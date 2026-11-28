@@ -6700,9 +6700,11 @@ export default function App() {
           window.history.pushState({ tab: 'status' }, '', '/status');
         } else if (normalizedNext === 'portal-tournament' && currentPath !== '/portal-tournament') {
           window.history.pushState({ tab: 'portal-tournament' }, '', '/portal-tournament');
+        } else if (normalizedNext === 'overlay-studio' && currentPath !== '/overlay-studio') {
+          window.history.pushState({ tab: 'overlay-studio' }, '', '/overlay-studio');
         } else if (
-          !['register', 'status', 'portal-tournament'].includes(normalizedNext) &&
-          ['/register', '/status', '/portal-tournament'].includes(currentPath)
+          !['register', 'status', 'portal-tournament', 'overlay-studio'].includes(normalizedNext) &&
+          ['/register', '/status', '/portal-tournament', '/overlay-studio'].includes(currentPath)
         ) {
           window.history.pushState({ tab: normalizedNext }, '', '/');
         }
@@ -8840,6 +8842,17 @@ export default function App() {
                       >
                         <ExternalLink className="w-3.5 h-3.5 shrink-0" />
                         <span>Portal Tournament</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigateToTab('overlay-studio');
+                          setIsNavMenuOpen(false);
+                        }}
+                        className="w-full px-4 py-2 text-left hover:bg-white/5 text-[#D7FF00] transition font-bold cursor-pointer flex items-center gap-2"
+                      >
+                        <Video className="w-3.5 h-3.5 shrink-0" />
+                        <span>Overlay Studio OBS</span>
                       </button>
                       <button
                         type="button"
