@@ -1482,6 +1482,7 @@ export function computeStandingsSorted(standings) {
         kills,
         bonusPts,
         totalPts,
+        eliminated: Boolean(r?.eliminated),
       };
     })
     .sort((a, b) => {
@@ -1517,14 +1518,16 @@ function getStandingsMotionState(ctx, sorted) {
 
   const curOrder = new Map();
   const curPts = new Map();
+  const curElim = new Map();
   for (let i = 0; i < sorted.length; i++) {
     curOrder.set(sorted[i].id, i);
     curPts.set(sorted[i].id, sorted[i].totalPts);
+    curElim.set(sorted[i].id, Boolean(sorted[i].eliminated));
   }
 
   let state = standingsMotionTracker.get(key);
   if (!state) {
-    state = { prevOrder: curOrder, prevPts: curPts, fx: new Map() };
+    state = { prevOrder: curOrder, prevPts: curPts, prevElim: curElim, fx: new Map() };
     standingsMotionTracker.set(key, state);
     return { fx: state.fx, now };
   }
@@ -1532,7 +1535,11 @@ function getStandingsMotionState(ctx, sorted) {
   let hasChange = state.prevOrder.size !== curOrder.size;
   if (!hasChange) {
     for (const [id, idx] of curOrder.entries()) {
-      if (state.prevOrder.get(id) !== idx || state.prevPts.get(id) !== curPts.get(id)) {
+      if (
+        state.prevOrder.get(id) !== idx ||
+        state.prevPts.get(id) !== curPts.get(id) ||
+        state.prevElim.get(id) !== curElim.get(id)
+      ) {
         hasChange = true;
         break;
       }
@@ -1544,14 +1551,24 @@ function getStandingsMotionState(ctx, sorted) {
       const row = sorted[toIdx];
       const fromIdx = state.prevOrder.get(row.id) ?? toIdx;
       const oldPts = state.prevPts.get(row.id) ?? row.totalPts;
+      const wasElim = Boolean(state.prevElim?.get(row.id));
       const rankDelta = fromIdx - toIdx;
       const ptsDelta = row.totalPts - oldPts;
-      if (rankDelta !== 0 || ptsDelta !== 0) {
-        state.fx.set(row.id, { fromIdx, toIdx, rankDelta, ptsDelta, changedAt: now });
+      const elimFlipped = wasElim !== Boolean(row.eliminated);
+      if (rankDelta !== 0 || ptsDelta !== 0 || elimFlipped) {
+        state.fx.set(row.id, {
+          fromIdx,
+          toIdx,
+          rankDelta,
+          ptsDelta,
+          justEliminated: !wasElim && Boolean(row.eliminated),
+          changedAt: now,
+        });
       }
     }
     state.prevOrder = curOrder;
     state.prevPts = curPts;
+    state.prevElim = curElim;
   }
 
   for (const [id, entry] of state.fx.entries()) {
@@ -1631,16 +1648,23 @@ export function renderInGameStandingsHud(ctx, config, src = {}) {
   ctx.scale(scale, scale);
   ctx.translate(-STAGE_WIDTH / 2, -STAGE_HEIGHT / 2);
 
-  // Clip animated rows cleanly inside sidebar data band
+  // Clip animated rows cleanly across full sidebar width (#1-#18 RANK + TEAM + PTS)
   ctx.save();
   ctx.beginPath();
-  ctx.rect(1722, 412, 198, 638);
+  ctx.rect(1653, 413, 267, 637);
   ctx.clip();
 
   for (let i = 0; i < Math.min(INGAME_STANDINGS_ROW_CY.length, sorted.length); i++) {
     const row = sorted[i];
     const motion = fx.get(row.id);
     const targetY = INGAME_STANDINGS_ROW_CY[i];
+    const topBound =
+      i === 0 ? 414 : (INGAME_STANDINGS_ROW_CY[i - 1] + INGAME_STANDINGS_ROW_CY[i]) / 2;
+    const botBound =
+      i === INGAME_STANDINGS_ROW_CY.length - 1
+        ? 1050
+        : (INGAME_STANDINGS_ROW_CY[i] + INGAME_STANDINGS_ROW_CY[i + 1]) / 2;
+    const rowH = botBound - topBound;
     let ry = targetY;
 
     if (motion) {
@@ -1650,17 +1674,42 @@ export function renderInGameStandingsHud(ctx, config, src = {}) {
         const fromY = INGAME_STANDINGS_ROW_CY[fromIdx];
         ry = fromY + (targetY - fromY) * easeOutCubic(slideT);
       }
-      drawRankChangeGlow(ctx, 1723, ry - 16, 197, 32, 0, motion, now);
     }
 
-    const isClimber = motion && motion.rankDelta > 0 && now - motion.changedAt < 1800;
+    const rowTop = ry - (targetY - topBound);
+
+    if (row.eliminated) {
+      // Darken entire row including the left #1-#18 RANK halftone column just like PMGC
+      ctx.fillStyle = 'rgba(7, 8, 12, 0.78)';
+      ctx.fillRect(1654, rowTop, 266, rowH);
+      if (motion?.justEliminated) {
+        const elimFade = clamp(1 - (now - motion.changedAt) / 1400);
+        if (elimFade > 0.01) {
+          ctx.fillStyle = `rgba(244, 63, 94, ${0.42 * elimFade})`;
+          ctx.fillRect(1654, rowTop, 4, rowH);
+        }
+      }
+    } else if (motion && (motion.rankDelta !== 0 || motion.ptsDelta !== 0)) {
+      drawRankChangeGlow(ctx, 1654, rowTop, 266, rowH, 0, motion, now);
+    }
+
+    const isClimber =
+      !row.eliminated && motion && motion.rankDelta > 0 && now - motion.changedAt < 1800;
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = isClimber ? '#F7FEE7' : '#FFFFFF';
+    ctx.fillStyle = row.eliminated
+      ? 'rgba(212, 212, 216, 0.36)'
+      : isClimber
+      ? '#F7FEE7'
+      : '#FFFFFF';
     ctx.font = '800 17px "Geist", system-ui, sans-serif';
     ctx.textAlign = 'left';
     ctx.fillText(String(row.teamName || '').toUpperCase(), 1732, ry, 118);
 
-    ctx.fillStyle = isClimber ? '#D7FF00' : '#FFFFFF';
+    ctx.fillStyle = row.eliminated
+      ? 'rgba(212, 212, 216, 0.38)'
+      : isClimber
+      ? '#D7FF00'
+      : '#FFFFFF';
     ctx.font = '800 18px "Geist Mono", monospace';
     ctx.textAlign = 'center';
     ctx.fillText(String(row.totalPts), 1888, ry, 48);
@@ -1972,29 +2021,48 @@ export function renderActiveScene(ctx, config, scene, timeMs) {
             }
           }
 
-          const isTop1 = overallRank === 1;
+          const isTop1 = overallRank === 1 && !row.eliminated;
           drawRoundedRect(ctx, colX, ry, colW, rowH, 12);
-          ctx.fillStyle = isTop1 ? 'rgba(250, 204, 21, 0.14)' : 'rgba(255, 255, 255, 0.03)';
+          ctx.fillStyle = row.eliminated
+            ? 'rgba(7, 8, 12, 0.72)'
+            : isTop1
+            ? 'rgba(250, 204, 21, 0.14)'
+            : 'rgba(255, 255, 255, 0.03)';
           ctx.fill();
           ctx.lineWidth = 1;
-          ctx.strokeStyle = isTop1 ? accent : 'rgba(255, 255, 255, 0.08)';
+          ctx.strokeStyle = row.eliminated
+            ? 'rgba(255, 255, 255, 0.04)'
+            : isTop1
+            ? accent
+            : 'rgba(255, 255, 255, 0.08)';
           ctx.stroke();
 
-          if (motion) {
+          if (motion && !row.eliminated && (motion.rankDelta !== 0 || motion.ptsDelta !== 0)) {
             drawRankChangeGlow(ctx, colX, ry, colW, rowH, 12, motion, now);
           }
 
-          ctx.fillStyle = isTop1 ? accent : overallRank <= 3 ? '#FFFFFF' : '#A1A1AA';
+          ctx.fillStyle = row.eliminated
+            ? 'rgba(161, 161, 170, 0.42)'
+            : isTop1
+            ? accent
+            : overallRank <= 3
+            ? '#FFFFFF'
+            : '#A1A1AA';
           ctx.font = '800 20px "Geist Mono", monospace';
           ctx.textAlign = 'left';
           ctx.fillText(String(overallRank).padStart(2, '0'), colX + 16, ry + rowH / 2 + 1);
 
-          ctx.fillStyle = '#FFFFFF';
+          ctx.fillStyle = row.eliminated ? 'rgba(212, 212, 216, 0.42)' : '#FFFFFF';
           ctx.font = '800 21px "Geist", system-ui, sans-serif';
           const name = row.teamName.toUpperCase().slice(0, 18);
           ctx.fillText(name, colX + 66, ry + rowH / 2 + 1);
 
-          if (motion && motion.rankDelta !== 0 && now - motion.changedAt < RANK_FX_DURATION_MS) {
+          if (row.eliminated) {
+            const nameW = ctx.measureText(name).width;
+            ctx.fillStyle = 'rgba(244, 63, 94, 0.7)';
+            ctx.font = '700 10px "Geist Mono", monospace';
+            ctx.fillText('ELIM', Math.min(colX + colW - 258, colX + 76 + nameW), ry + rowH / 2 + 1);
+          } else if (motion && motion.rankDelta !== 0 && now - motion.changedAt < RANK_FX_DURATION_MS) {
             const nameW = ctx.measureText(name).width;
             const up = motion.rankDelta > 0;
             ctx.fillStyle = up ? '#D7FF00' : '#FB7185';
@@ -2008,21 +2076,26 @@ export function renderActiveScene(ctx, config, scene, timeMs) {
 
           ctx.font = '700 18px "Geist Mono", monospace';
           ctx.textAlign = 'right';
-          ctx.fillStyle = row.wwcd > 0 ? accent : '#52525B';
+          ctx.fillStyle = row.eliminated
+            ? 'rgba(113, 113, 122, 0.45)'
+            : row.wwcd > 0
+            ? accent
+            : '#52525B';
           ctx.fillText(String(row.wwcd), colX + colW - 210, ry + rowH / 2 + 1);
 
-          ctx.fillStyle = '#D4D4D8';
+          ctx.fillStyle = row.eliminated ? 'rgba(161, 161, 170, 0.42)' : '#D4D4D8';
           ctx.fillText(String(row.placePts), colX + colW - 140, ry + rowH / 2 + 1);
 
-          ctx.fillStyle = '#D4D4D8';
+          ctx.fillStyle = row.eliminated ? 'rgba(161, 161, 170, 0.42)' : '#D4D4D8';
           ctx.fillText(String(row.kills), colX + colW - 76, ry + rowH / 2 + 1);
 
-          ctx.fillStyle =
-            motion && motion.rankDelta > 0 && now - motion.changedAt < 1800
-              ? '#D7FF00'
-              : isTop1
-              ? accent
-              : '#FFFFFF';
+          ctx.fillStyle = row.eliminated
+            ? 'rgba(212, 212, 216, 0.45)'
+            : motion && motion.rankDelta > 0 && now - motion.changedAt < 1800
+            ? '#D7FF00'
+            : isTop1
+            ? accent
+            : '#FFFFFF';
           ctx.font = '900 22px "Geist Mono", monospace';
           ctx.fillText(String(row.totalPts), colX + colW - 18, ry + rowH / 2 + 1);
         });

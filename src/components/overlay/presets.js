@@ -273,6 +273,7 @@ export function createDefaultStandings() {
         rank: sample ? sample.rank : idx + 1,
         kills: sample ? sample.kills : 0,
         bonusPts: 0,
+        eliminated: false,
       };
     }),
   };
@@ -378,6 +379,7 @@ export function normalizeOverlayConfig(raw) {
             rank: r?.rank === '' || r?.rank === null || r?.rank === undefined ? '' : Number(r.rank),
             kills: Math.max(0, Number(r?.kills) || 0),
             bonusPts: Number(r?.bonusPts) || 0,
+            eliminated: Boolean(r?.eliminated),
           })),
         }
       : createDefaultStandings();
@@ -425,6 +427,7 @@ export function createDiyEsportsProfilePreset() {
       rank: '',
       kills: 0,
       bonusPts: Math.max(0, 89 - idx * 4),
+      eliminated: false,
     })),
   };
 

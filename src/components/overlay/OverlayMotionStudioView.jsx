@@ -1028,6 +1028,7 @@ export default function OverlayMotionStudioView() {
             rank: '',
             kills: 0,
             bonusPts: 0,
+            eliminated: false,
           },
         ],
       },
@@ -1056,6 +1057,7 @@ export default function OverlayMotionStudioView() {
           rank: '',
           kills: 0,
           bonusPts: 0,
+          eliminated: false,
         })),
       },
     });
@@ -3407,12 +3409,17 @@ export default function OverlayMotionStudioView() {
                         const total = placePts + kills + bonusPts;
                         const liveRank = liveRankById.get(row.id) || row.slot;
                         const isWWCD = rankNum === 1;
+                        const isEliminated = Boolean(row.eliminated);
 
                         return (
                           <div
                             key={row.id}
                             className={`p-2.5 space-y-2 transition-colors ${
-                              isWWCD ? 'bg-[#D7FF00]/[0.06]' : 'hover:bg-white/[0.02]'
+                              isEliminated
+                                ? 'bg-black/60 opacity-65'
+                                : isWWCD
+                                ? 'bg-[#D7FF00]/[0.06]'
+                                : 'hover:bg-white/[0.02]'
                             }`}
                           >
                             {/* Top Row: Live Rank + Full Team Name + Delete */}
@@ -3420,7 +3427,9 @@ export default function OverlayMotionStudioView() {
                               <span
                                 title={`Kedudukan Live semasa: #${liveRank}`}
                                 className={`px-1.5 py-1 rounded text-[11px] font-mono font-black tabular-nums shrink-0 min-w-[32px] text-center ${
-                                  liveRank === 1
+                                  isEliminated
+                                    ? 'bg-zinc-900 text-zinc-500'
+                                    : liveRank === 1
                                     ? 'bg-[#D7FF00] text-zinc-950'
                                     : liveRank <= 3
                                     ? 'bg-white/15 text-white'
@@ -3441,7 +3450,9 @@ export default function OverlayMotionStudioView() {
                                     { immediateRemote: false }
                                   )
                                 }
-                                className="flex-1 min-w-0 px-2 py-1 bg-[#141418] border border-white/[0.10] focus:border-[#D7FF00] rounded-md text-xs font-semibold text-white focus:outline-none"
+                                className={`flex-1 min-w-0 px-2 py-1 bg-[#141418] border border-white/[0.10] focus:border-[#D7FF00] rounded-md text-xs font-semibold focus:outline-none ${
+                                  isEliminated ? 'text-zinc-400 line-through' : 'text-white'
+                                }`}
                               />
                               <button
                                 type="button"
@@ -3454,8 +3465,8 @@ export default function OverlayMotionStudioView() {
                               </button>
                             </div>
 
-                            {/* Bottom Row: Placement Select + Kills Stepper + WWCD + Direct PTS */}
-                            <div className="grid grid-cols-[72px_1fr_58px_56px] gap-1.5 items-center">
+                            {/* Bottom Row: Placement Select + Kills Stepper + WWCD + Eliminated + Direct PTS */}
+                            <div className="grid grid-cols-[64px_1fr_48px_48px_48px] gap-1 items-center">
                               <select
                                 value={row.rank ?? ''}
                                 aria-label={`Placement ${row.teamName}`}
@@ -3464,9 +3475,9 @@ export default function OverlayMotionStudioView() {
                                     e.target.value === '' ? '' : Number(e.target.value);
                                   updateStandingsRow(row.id, { rank: val });
                                 }}
-                                className="w-full px-1.5 py-1.5 bg-[#070709] border border-white/[0.10] focus:border-[#D7FF00] rounded-md text-xs font-mono font-bold text-center text-white focus:outline-none cursor-pointer"
+                                className="w-full px-1 py-1.5 bg-[#070709] border border-white/[0.10] focus:border-[#D7FF00] rounded-md text-[11px] font-mono font-bold text-center text-white focus:outline-none cursor-pointer"
                               >
-                                <option value="">Place --</option>
+                                <option value="">Place</option>
                                 {Array.from({ length: Math.max(18, allRows.length) }, (_, i) => i + 1).map(
                                   (num) => {
                                     const pp = getPlacementPoints(num);
@@ -3486,7 +3497,7 @@ export default function OverlayMotionStudioView() {
                                   onClick={() =>
                                     updateStandingsRow(row.id, { kills: Math.max(0, kills - 1) })
                                   }
-                                  className="px-2 py-1.5 text-zinc-400 hover:text-white hover:bg-white/[0.08] cursor-pointer active:scale-95"
+                                  className="px-1.5 py-1.5 text-zinc-400 hover:text-white hover:bg-white/[0.08] cursor-pointer active:scale-95"
                                 >
                                   <Minus className="w-3 h-3" />
                                 </button>
@@ -3507,7 +3518,7 @@ export default function OverlayMotionStudioView() {
                                   type="button"
                                   aria-label={`Tambah kill ${row.teamName}`}
                                   onClick={() => updateStandingsRow(row.id, { kills: kills + 1 })}
-                                  className="px-2 py-1.5 text-zinc-400 hover:text-[#D7FF00] hover:bg-white/[0.08] cursor-pointer active:scale-95"
+                                  className="px-1.5 py-1.5 text-zinc-400 hover:text-[#D7FF00] hover:bg-white/[0.08] cursor-pointer active:scale-95"
                                 >
                                   <Plus className="w-3 h-3" />
                                 </button>
@@ -3515,16 +3526,39 @@ export default function OverlayMotionStudioView() {
 
                               <button
                                 type="button"
+                                title="Togol WWCD (#1)"
                                 onClick={() =>
-                                  updateStandingsRow(row.id, { rank: isWWCD ? '' : 1 })
+                                  updateStandingsRow(row.id, {
+                                    rank: isWWCD ? '' : 1,
+                                    ...(isWWCD ? {} : { eliminated: false }),
+                                  })
                                 }
-                                className={`py-1.5 px-1.5 rounded-md text-[10px] font-black uppercase tracking-wider transition cursor-pointer active:scale-95 ${
+                                className={`py-1.5 px-1 rounded-md text-[10px] font-black uppercase tracking-wider transition cursor-pointer active:scale-95 ${
                                   isWWCD
                                     ? 'bg-[#D7FF00] text-zinc-950'
                                     : 'bg-zinc-800 text-zinc-400 hover:bg-zinc-700 hover:text-zinc-200'
                                 }`}
                               >
-                                {isWWCD ? 'WWCD' : 'Normal'}
+                                WWCD
+                              </button>
+
+                              <button
+                                type="button"
+                                title={
+                                  isEliminated
+                                    ? 'Klik untuk aktifkan semula pasukan (Alive)'
+                                    : 'Klik bila pasukan Eliminated (gelapkan baris #1-#18)'
+                                }
+                                onClick={() =>
+                                  updateStandingsRow(row.id, { eliminated: !isEliminated })
+                                }
+                                className={`py-1.5 px-1 rounded-md text-[10px] font-black uppercase tracking-wider transition cursor-pointer active:scale-95 ${
+                                  isEliminated
+                                    ? 'bg-rose-500/25 border border-rose-500/45 text-rose-300'
+                                    : 'bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 hover:bg-emerald-500/25'
+                                }`}
+                              >
+                                {isEliminated ? 'ELIM' : 'LIVE'}
                               </button>
 
                               <input
@@ -3545,7 +3579,9 @@ export default function OverlayMotionStudioView() {
                                     { immediateRemote: false }
                                   );
                                 }}
-                                className="w-full px-1 py-1.5 bg-[#070709] border border-white/[0.12] focus:border-[#D7FF00] rounded-md text-xs font-mono font-black text-center tabular-nums text-[#FACC15] focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
+                                className={`w-full px-1 py-1.5 bg-[#070709] border border-white/[0.12] focus:border-[#D7FF00] rounded-md text-xs font-mono font-black text-center tabular-nums focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none ${
+                                  isEliminated ? 'text-zinc-500' : 'text-[#FACC15]'
+                                }`}
                               />
                             </div>
                           </div>
