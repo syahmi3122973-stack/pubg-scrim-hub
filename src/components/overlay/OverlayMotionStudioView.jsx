@@ -1,18 +1,19 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
+  ArrowLeft,
   ArrowUp,
   Check,
   Copy,
   ExternalLink,
   Eye,
+  EyeOff,
   FileCode2,
   Film,
   FolderArchive,
   Grid3X3,
   ImagePlus,
   Layers,
-  LayoutGrid,
   Link2,
   Minus,
   Pause,
@@ -34,7 +35,6 @@ import {
 import OverlayStage from './OverlayStage';
 import {
   ELEMENT_BOXES,
-  computeStandingsSorted,
   fileToOptimizedDataUrl,
 } from './overlayEngine';
 import {
@@ -69,12 +69,10 @@ import { exportOverlayWebm, getSupportedWebmMimeType } from './webmExporter';
 const CURRENT_BUILD_ID = typeof __APP_BUILD_ID__ !== 'undefined' ? __APP_BUILD_ID__ : null;
 
 const TABS = [
-  { id: 'scenes', label: 'Scenes', Icon: LayoutGrid },
+  { id: 'properties', label: 'Properties', Icon: Sliders },
   { id: 'standings', label: 'Standings', Icon: Trophy },
   { id: 'sponsors', label: 'Sponsors', Icon: Layers },
-  { id: 'loop', label: 'Loop', Icon: Sliders },
-  { id: 'stinger', label: 'Stinger', Icon: Zap },
-  { id: 'obs', label: 'OBS Links', Icon: Film },
+  { id: 'obs', label: 'Stinger & OBS', Icon: Film },
 ];
 
 const STINGER_STYLES = [
@@ -122,7 +120,8 @@ export default function OverlayMotionStudioView() {
   const route = useMemo(() => parseObsRouteParams(), []);
   const roomId = useMemo(() => route.roomId || getOrCreateSyncRoomId(), [route.roomId]);
   const [config, setConfig] = useState(route.initialConfig);
-  const [activeTab, setActiveTab] = useState('scenes');
+  const [activeTab, setActiveTab] = useState('properties');
+  const [inspectorFocus, setInspectorFocus] = useState('source');
   const [backdrop, setBackdrop] = useState('erangel');
   const [customBackdropUrl, setCustomBackdropUrl] = useState(null);
   const [showSafeZones, setShowSafeZones] = useState(true);
@@ -137,7 +136,6 @@ export default function OverlayMotionStudioView() {
   const [copiedSceneId, setCopiedSceneId] = useState(null);
 
   // Scene switcher local states
-  const [editingSceneId, setEditingSceneId] = useState(null);
   const [addingScene, setAddingScene] = useState(false);
   const [newSceneName, setNewSceneName] = useState('');
   const [newSceneKind, setNewSceneKind] = useState('custom');
@@ -407,7 +405,6 @@ export default function OverlayMotionStudioView() {
     (config.scenes || []).find((s) => s.id === config.activeSceneId) ||
     (config.scenes || [])[0] ||
     null;
-  const sortedStandings = computeStandingsSorted(config.standings);
 
   const switchPreset = (mode) => {
     updateConfig(normalizeOverlayConfig(structuredClone(PRESETS[mode])));
@@ -453,6 +450,30 @@ export default function OverlayMotionStudioView() {
   const selectScene = (sceneId) => {
     setEditingSponsorImgId(null);
     updateConfig({ ...config, activeSceneId: sceneId });
+  };
+
+  const focusSceneProperties = (sceneId) => {
+    setEditingSponsorImgId(null);
+    if (sceneId && sceneId !== config.activeSceneId) {
+      updateConfig({ ...config, activeSceneId: sceneId });
+    }
+    setInspectorFocus('scene');
+    setActiveTab('properties');
+  };
+
+  const focusSourceForEdit = (layerKey, sponsorId = null) => {
+    setSelectedLayerKey(layerKey);
+    setEditingSponsorImgId(sponsorId);
+    setInspectorFocus('source');
+    setActiveTab('properties');
+  };
+
+  const handleStageSelectLayer = (layerKey) => {
+    if (layerKey !== 'sponsor-img') {
+      setSelectedLayerKey(layerKey);
+    }
+    setInspectorFocus('source');
+    setActiveTab('properties');
   };
 
   const updateSceneProps = (sceneId, patch) => {
@@ -510,7 +531,6 @@ export default function OverlayMotionStudioView() {
       scenes: remaining,
       activeSceneId: nextActive,
     });
-    if (editingSceneId === sceneId) setEditingSceneId(null);
   };
 
   const updateStandingsRow = (rowId, patch, { immediateRemote = true } = {}) => {
@@ -829,20 +849,31 @@ export default function OverlayMotionStudioView() {
   return (
     <div className="min-h-screen lg:h-screen lg:overflow-hidden bg-black text-zinc-100 flex flex-col font-sans antialiased selection:bg-[#D7FF00] selection:text-black">
       {/* Top ScrimHub Studio Bar */}
-      <header className="bg-[#0A0A0A] border-b border-white/[0.08] px-4 py-2.5 flex items-center justify-between flex-wrap gap-3">
-        <div className="flex items-center gap-2.5">
+      <header className="bg-[#0A0A0A] border-b border-white/[0.08] px-4 py-2 flex items-center justify-between flex-wrap gap-2.5 shrink-0">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              if (window.history.length > 1) {
+                window.history.back();
+              } else {
+                window.history.pushState({}, '', '/');
+                window.dispatchEvent(new PopStateEvent('popstate'));
+              }
+            }}
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-white/[0.10] bg-white/[0.03] hover:bg-white/[0.08] text-xs font-semibold text-zinc-300 hover:text-white transition cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">ScrimHub</span>
+          </button>
           <img
             src="/logo.png"
             alt="SCRIMHUB"
             className="w-6 h-6 rounded-md border border-white/10 object-cover"
           />
-          <span className="text-zinc-600 font-mono text-xs">/</span>
-          <span className="text-[13px] font-semibold tracking-tight text-zinc-100">scrimhub</span>
-          <span className="text-[10px] font-mono text-zinc-500 px-1.5 py-0.5 rounded border border-white/[0.08] bg-white/[0.02]">
-            ry.khor
-          </span>
+          <span className="text-[13px] font-semibold tracking-tight text-zinc-100">OBS Studio</span>
           <span className="text-[10px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border border-[#D7FF00]/25 bg-[#D7FF00]/10 text-[#D7FF00]">
-            Overlay Studio
+            Overlay
           </span>
         </div>
 
@@ -855,7 +886,7 @@ export default function OverlayMotionStudioView() {
           <button
             type="button"
             onClick={() => switchPreset('tournament')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold transition cursor-pointer ${
               config.presetMode === 'tournament'
                 ? 'bg-[#D7FF00] text-zinc-950 font-bold'
                 : 'text-zinc-400 hover:text-zinc-100'
@@ -867,26 +898,26 @@ export default function OverlayMotionStudioView() {
           <button
             type="button"
             onClick={() => switchPreset('streamer')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold transition cursor-pointer ${
               config.presetMode === 'streamer'
                 ? 'bg-[#D7FF00] text-zinc-950 font-bold'
                 : 'text-zinc-400 hover:text-zinc-100'
             }`}
           >
             <Sparkles className="w-3.5 h-3.5" />
-            Personal Streamer
+            Streamer
           </button>
           <button
             type="button"
             onClick={() => switchPreset('logo-only')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold transition cursor-pointer ${
               config.presetMode === 'logo-only'
                 ? 'bg-[#D7FF00] text-zinc-950 font-bold'
                 : 'text-zinc-400 hover:text-zinc-100'
             }`}
           >
             <Layers className="w-3.5 h-3.5" />
-            Starting Soon / Logo Only
+            Logo Only
           </button>
         </div>
 
@@ -894,7 +925,7 @@ export default function OverlayMotionStudioView() {
           <button
             type="button"
             onClick={() => switchPreset(config.presetMode)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/[0.12] hover:border-white/[0.26] bg-white/[0.02] hover:bg-white/[0.05] text-xs font-medium text-zinc-200 transition cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-white/[0.12] hover:border-white/[0.26] bg-white/[0.02] hover:bg-white/[0.05] text-xs font-medium text-zinc-200 transition cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             Reset
@@ -914,202 +945,534 @@ export default function OverlayMotionStudioView() {
         </div>
       </header>
 
-      {/* Main Workspace */}
-      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[1fr_410px]">
-        {/* Left: Broadcast Stage & Cue Bar */}
+      {/* Main Workspace (OBS Studio Style) */}
+      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[1fr_390px]">
+        {/* Left: 16:9 Program Stage + Classic OBS 3-Dock Strip */}
         <section
-          aria-label="Paparan Stage Overlay"
-          className="bg-black p-4 flex flex-col gap-3 overflow-y-auto"
+          aria-label="Paparan Stage & Dock OBS Studio"
+          className="bg-[#050506] p-3 lg:p-4 flex flex-col gap-3 overflow-y-auto"
         >
-          {/* Stage Top Toolbar */}
-          <div className="flex items-center justify-between flex-wrap gap-2">
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="text-xs text-zinc-400 mr-1">Latar Stage:</span>
-              {[
-                { id: 'erangel', label: 'PUBG Sim', Icon: Eye },
-                { id: 'alpha', label: 'Alpha Grid', Icon: Grid3X3 },
-                { id: 'chroma', label: 'Transparent', Icon: ShieldCheck },
-              ].map((b) => (
-                <button
-                  key={b.id}
-                  type="button"
-                  onClick={() => setBackdrop(b.id)}
+          {/* Stage Wrapper */}
+          <div className="w-full max-w-[960px] mx-auto flex flex-col gap-2">
+            {/* Stage Top Toolbar */}
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="text-[11px] font-semibold text-zinc-400 mr-1">Latar Stage:</span>
+                {[
+                  { id: 'erangel', label: 'PUBG Sim', Icon: Eye },
+                  { id: 'alpha', label: 'Alpha Grid', Icon: Grid3X3 },
+                  { id: 'chroma', label: 'Transparent', Icon: ShieldCheck },
+                ].map((b) => (
+                  <button
+                    key={b.id}
+                    type="button"
+                    onClick={() => setBackdrop(b.id)}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold transition cursor-pointer ${
+                      backdrop === b.id
+                        ? 'bg-[#D7FF00] text-zinc-950 font-bold'
+                        : 'bg-[#0A0A0C] border border-white/[0.10] text-zinc-300 hover:border-white/[0.24]'
+                    }`}
+                  >
+                    <b.Icon className="w-3.5 h-3.5" />
+                    {b.label}
+                  </button>
+                ))}
+                <label
                   className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold transition cursor-pointer ${
-                    backdrop === b.id
+                    backdrop === 'custom'
                       ? 'bg-[#D7FF00] text-zinc-950 font-bold'
                       : 'bg-[#0A0A0C] border border-white/[0.10] text-zinc-300 hover:border-white/[0.24]'
                   }`}
                 >
-                  <b.Icon className="w-3.5 h-3.5" />
-                  {b.label}
-                </button>
-              ))}
-              <label
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold transition cursor-pointer ${
-                  backdrop === 'custom'
-                    ? 'bg-[#D7FF00] text-zinc-950 font-bold'
-                    : 'bg-[#0A0A0C] border border-white/[0.10] text-zinc-300 hover:border-white/[0.24]'
-                }`}
-              >
-                <ImagePlus className="w-3.5 h-3.5" />
-                {customBackdropUrl ? 'Scene Sendiri' : 'Uji Atas Scene'}
-                <input
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp"
-                  hidden
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) handleCustomBackdropUpload(f);
-                    e.target.value = '';
-                  }}
-                />
-              </label>
+                  <ImagePlus className="w-3.5 h-3.5" />
+                  {customBackdropUrl ? 'Scene Sendiri' : 'Uji Atas Scene'}
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    hidden
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) handleCustomBackdropUpload(f);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+              </div>
+
+              <div className="flex items-center gap-3">
+                <label className="inline-flex items-center gap-1.5 text-xs text-zinc-400 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={showSafeZones}
+                    onChange={(e) => setShowSafeZones(e.target.checked)}
+                    className="accent-[#D7FF00] rounded cursor-pointer"
+                  />
+                  Safe Zones (90% / 93%)
+                </label>
+                <span className="font-mono tabular-nums text-[11px] px-2 py-0.5 rounded bg-[#0A0A0C] border border-white/[0.10] text-zinc-400">
+                  1920×1080 • 60FPS
+                </span>
+              </div>
             </div>
 
-            <div className="flex items-center gap-3">
-              <label className="inline-flex items-center gap-1.5 text-xs text-zinc-400 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={showSafeZones}
-                  onChange={(e) => setShowSafeZones(e.target.checked)}
-                  className="accent-[#D7FF00] rounded cursor-pointer"
-                />
-                Safe Zones (90% / 93%)
-              </label>
-              <span className="font-mono tabular-nums text-[11px] px-2 py-0.5 rounded bg-[#0A0A0C] border border-white/[0.10] text-zinc-400">
-                1920×1080 • 60FPS
-              </span>
-            </div>
+            {/* 16:9 Program Canvas */}
+            <OverlayStage
+              config={config}
+              backdrop={backdrop}
+              customBackdropUrl={customBackdropUrl}
+              showSafeZones={showSafeZones}
+              loopPaused={loopPaused}
+              stingerRunKey={stingerRunKey}
+              activeSceneId={config.activeSceneId}
+              showSceneOverlay={showSceneOverlay}
+              selectedLayerKey={editingSponsorImgId ? 'sponsor-img' : selectedLayerKey}
+              previewSponsorId={editingSponsorImgId}
+              onSelectLayer={handleStageSelectLayer}
+              onActiveSponsorChange={setActiveSponsorIdx}
+              onStingerActiveChange={setStingerActive}
+              onUpdateLoopTransform={handleUpdateLogoTransform}
+              onUpdateSponsorTransform={handleUpdateSponsorTransform}
+            />
           </div>
 
-          {/* 16:9 Broadcast Canvas */}
-          <OverlayStage
-            config={config}
-            backdrop={backdrop}
-            customBackdropUrl={customBackdropUrl}
-            showSafeZones={showSafeZones}
-            loopPaused={loopPaused}
-            stingerRunKey={stingerRunKey}
-            activeSceneId={config.activeSceneId}
-            showSceneOverlay={showSceneOverlay}
-            selectedLayerKey={editingSponsorImgId ? 'sponsor-img' : selectedLayerKey}
-            previewSponsorId={editingSponsorImgId}
-            onSelectLayer={setSelectedLayerKey}
-            onActiveSponsorChange={setActiveSponsorIdx}
-            onStingerActiveChange={setStingerActive}
-            onUpdateLoopTransform={handleUpdateLogoTransform}
-            onUpdateSponsorTransform={handleUpdateSponsorTransform}
-          />
-
-          {/* Cue & Telemetry Bar */}
-          <div className="bg-[#0A0A0C] border border-white/[0.10] rounded-xl px-3.5 py-2.5 flex items-center justify-between flex-wrap gap-3">
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={toggleLoopPaused}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-white/[0.12] bg-[#141418] hover:bg-[#1C1C22] text-xs font-semibold text-zinc-100 transition cursor-pointer"
-              >
-                {loopPaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
-                {loopPaused ? 'Play Loop' : 'Pause Loop'}
-              </button>
-
-              <button
-                type="button"
-                onClick={triggerStinger}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#D7FF00] hover:bg-[#e5ff47] active:scale-[0.98] text-zinc-950 text-xs font-extrabold transition cursor-pointer"
-              >
-                <Zap className="w-3.5 h-3.5" />
-                {stingerActive ? 'Stinger Aktif…' : 'Uji Stinger [Space]'}
-              </button>
-
-              {activeSceneObj?.kind === 'standings' && (
+          {/* OBS Studio Classic 3-Dock Bar: Scenes | Sources | Controls */}
+          <div className="w-full max-w-[960px] mx-auto grid grid-cols-1 md:grid-cols-[1fr_1.35fr_0.95fr] gap-2.5">
+            {/* DOCK 1: SCENES */}
+            <div className="bg-[#0B0B0E] border border-white/[0.10] rounded-xl flex flex-col min-h-[210px] max-h-[250px] overflow-hidden">
+              <div className="bg-[#121216] border-b border-white/[0.08] px-3 py-1.5 flex items-center justify-between shrink-0">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-200">
+                    Scenes
+                  </span>
+                  <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-white/[0.06] text-zinc-400">
+                    {(config.scenes || []).length}
+                  </span>
+                </div>
                 <button
                   type="button"
-                  onClick={() => setActiveTab('standings')}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#FACC15]/40 bg-[#FACC15]/10 hover:bg-[#FACC15]/20 text-xs font-bold text-[#FDE047] transition cursor-pointer"
+                  onClick={() => setAddingScene((v) => !v)}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white/[0.06] hover:bg-white/[0.12] text-[11px] font-semibold text-zinc-200 transition cursor-pointer"
+                  title="Tambah Scene Baru"
                 >
-                  <Trophy className="w-3.5 h-3.5" />
-                  Edit Mata Live
+                  <Plus className="w-3 h-3" />
+                  Scene
                 </button>
+              </div>
+
+              {addingScene && (
+                <form
+                  onSubmit={handleCreateScene}
+                  className="p-2 border-b border-white/[0.08] bg-[#08080A] space-y-1.5 shrink-0"
+                >
+                  <input
+                    type="text"
+                    value={newSceneName}
+                    onChange={(e) => setNewSceneName(e.target.value)}
+                    placeholder="Nama scene (cth: Match 4)"
+                    className="w-full bg-[#111115] border border-white/[0.12] rounded px-2 py-1 text-xs text-white focus:outline-none focus:border-[#D7FF00]"
+                    autoFocus
+                  />
+                  <div className="flex items-center gap-1.5">
+                    <select
+                      value={newSceneKind}
+                      onChange={(e) => setNewSceneKind(e.target.value)}
+                      className="flex-1 bg-[#111115] border border-white/[0.12] rounded px-1.5 py-1 text-[11px] text-zinc-200 focus:outline-none"
+                    >
+                      {SCENE_KIND_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="submit"
+                      className="px-2.5 py-1 rounded bg-[#D7FF00] text-zinc-950 text-[11px] font-bold cursor-pointer"
+                    >
+                      Tambah
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAddingScene(false)}
+                      className="px-2 py-1 rounded bg-white/[0.06] text-zinc-400 text-[11px] cursor-pointer"
+                    >
+                      Batal
+                    </button>
+                  </div>
+                </form>
               )}
+
+              <div className="p-1.5 overflow-y-auto space-y-1 flex-1">
+                {(config.scenes || []).map((scene) => {
+                  const isCurrent = config.activeSceneId === scene.id;
+                  const isCopied = copiedSceneId === scene.id;
+                  return (
+                    <div
+                      key={scene.id}
+                      onClick={() => selectScene(scene.id)}
+                      className={`group flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs transition cursor-pointer ${
+                        isCurrent
+                          ? 'bg-[#D7FF00]/12 border-[#D7FF00]/50 text-white font-semibold'
+                          : 'bg-[#101014] border-transparent hover:border-white/[0.10] text-zinc-300'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className={`w-2 h-2 rounded-full shrink-0 ${
+                            isCurrent ? 'bg-[#D7FF00]' : 'bg-zinc-600'
+                          }`}
+                        />
+                        <span className="truncate">{scene.name}</span>
+                      </div>
+
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleCopySceneObsUrl(scene.id);
+                          }}
+                          aria-label={`Salin URL OBS scene ${scene.name}`}
+                          title="Salin URL OBS scene ini"
+                          className="p-1 rounded text-zinc-400 hover:text-[#D7FF00] hover:bg-white/[0.08] transition cursor-pointer"
+                        >
+                          {isCopied ? (
+                            <Check className="w-3.5 h-3.5 text-emerald-400" />
+                          ) : (
+                            <Link2 className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            focusSceneProperties(scene.id);
+                          }}
+                          aria-label={`Properties scene ${scene.name}`}
+                          title={`Properties scene ${scene.name}`}
+                          className={`p-1 rounded transition cursor-pointer ${
+                            isCurrent && inspectorFocus === 'scene' && activeTab === 'properties'
+                              ? 'text-[#D7FF00] bg-[#D7FF00]/15'
+                              : 'text-zinc-400 hover:text-white hover:bg-white/[0.08]'
+                          }`}
+                        >
+                          <Settings className="w-3.5 h-3.5" />
+                        </button>
+                        {!scene.builtIn && (config.scenes || []).length > 1 && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              removeCustomScene(scene.id);
+                            }}
+                            aria-label={`Padam scene ${scene.name}`}
+                            title="Padam scene"
+                            className="p-1 rounded text-zinc-500 hover:text-rose-400 hover:bg-rose-500/10 transition cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
 
-            <div className="flex items-center gap-5 flex-wrap">
-              <div>
-                <div className="text-[10px] font-mono uppercase tracking-wider text-zinc-500">
-                  Scene Aktif
-                </div>
-                <div className="text-xs font-bold text-white flex items-center gap-1.5">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                  {activeSceneObj?.name || 'Default'}
-                </div>
+            {/* DOCK 2: SOURCES */}
+            <div className="bg-[#0B0B0E] border border-white/[0.10] rounded-xl flex flex-col min-h-[210px] max-h-[250px] overflow-hidden">
+              <div className="bg-[#121216] border-b border-white/[0.08] px-3 py-1.5 flex items-center justify-between gap-2 shrink-0">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-200 truncate">
+                  Sources · {activeSceneObj?.name || 'Scene'}
+                </span>
+                <label className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white/[0.06] hover:bg-white/[0.12] text-[11px] font-semibold text-zinc-200 transition cursor-pointer shrink-0">
+                  <Plus className="w-3 h-3" />
+                  Logo
+                  <input
+                    type="file"
+                    accept="image/png,image/svg+xml,image/webp,image/jpeg"
+                    hidden
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) handleAddSponsor(f);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
               </div>
-              <div>
-                <div className="text-[10px] font-mono uppercase tracking-wider text-zinc-500">
-                  On Air Sponsor
-                </div>
-                <div className="text-xs font-bold text-[#D7FF00]">
-                  {currentSponsor ? currentSponsor.name : 'TIADA'}
-                </div>
-              </div>
-              <div>
-                <div className="text-[10px] font-mono uppercase tracking-wider text-zinc-500">
-                  Stinger Cut Point
-                </div>
-                <div className="text-xs font-mono font-bold tabular-nums text-emerald-300">
-                  {cutPointMs} ms
-                </div>
-              </div>
-            </div>
-          </div>
 
-          {/* Active Layers Strip */}
-          <div className="bg-[#0A0A0A] border border-white/[0.08] rounded-xl px-3.5 py-2 flex items-center justify-between flex-wrap gap-2">
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="text-xs text-zinc-400 mr-1">Layer Aktif:</span>
-              <button
-                type="button"
-                onClick={() => setShowSceneOverlay((v) => !v)}
-                className={`px-2.5 py-1 rounded-md text-xs font-semibold transition cursor-pointer ${
-                  showSceneOverlay
-                    ? 'bg-amber-400 text-zinc-950 font-bold'
-                    : 'bg-[#111114] border border-white/[0.08] text-zinc-400 hover:text-zinc-200'
-                }`}
-              >
-                Scene GFX
-              </button>
-              {[
-                { key: 'logoOnlyEnabled', label: 'Kotak Logo Loop' },
-                { key: 'cornerEnabled', label: 'Corner Badge' },
-                { key: 'tickerEnabled', label: 'Ticker Bar' },
-                { key: 'podiumEnabled', label: 'Podium Card' },
-              ].map((item) => {
-                const enabled = activeSceneConfig.loop[item.key];
-                return (
+              <div className="p-1.5 overflow-y-auto space-y-1 flex-1">
+                {/* Frame Scene overlay toggle */}
+                <div
+                  onClick={() => focusSceneProperties(config.activeSceneId)}
+                  className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-xs transition cursor-pointer ${
+                    inspectorFocus === 'scene' && activeTab === 'properties'
+                      ? 'bg-[#D7FF00]/12 border-[#D7FF00]/50 text-white font-semibold'
+                      : 'bg-[#101014] border-transparent hover:border-white/[0.10] text-zinc-300'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Tv className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                    <span className="truncate">Frame Scene ({activeSceneObj?.name || 'Aktif'})</span>
+                  </div>
                   <button
-                    key={item.key}
                     type="button"
-                    onClick={() => updateActiveSceneLoop({ [item.key]: !enabled })}
-                    className={`px-2.5 py-1 rounded-md text-xs font-semibold transition cursor-pointer ${
-                      enabled
-                        ? 'bg-[#D7FF00] text-zinc-950 font-bold'
-                        : 'bg-[#111114] border border-white/[0.08] text-zinc-400 hover:text-zinc-200'
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setShowSceneOverlay((v) => !v);
+                    }}
+                    aria-label={showSceneOverlay ? 'Sembunyi Frame Scene' : 'Tunjuk Frame Scene'}
+                    title={showSceneOverlay ? 'Sembunyi di Stage' : 'Tunjuk di Stage'}
+                    className={`p-1 rounded transition cursor-pointer ${
+                      showSceneOverlay
+                        ? 'text-[#D7FF00] hover:bg-white/[0.08]'
+                        : 'text-zinc-500 hover:text-zinc-300 hover:bg-white/[0.08]'
                     }`}
                   >
-                    {item.label}
+                    {showSceneOverlay ? (
+                      <Eye className="w-3.5 h-3.5" />
+                    ) : (
+                      <EyeOff className="w-3.5 h-3.5" />
+                    )}
                   </button>
-                );
-              })}
+                </div>
+
+                {/* Kotak Logo Sponsor container */}
+                <div
+                  onClick={() => focusSourceForEdit('logo', null)}
+                  className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-xs transition cursor-pointer ${
+                    inspectorFocus === 'source' &&
+                    selectedLayerKey === 'logo' &&
+                    !editingSponsorImgId
+                      ? 'bg-[#D7FF00]/12 border-[#D7FF00]/50 text-white font-semibold'
+                      : 'bg-[#101014] border-transparent hover:border-white/[0.10] text-zinc-300'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Layers className="w-3.5 h-3.5 text-[#D7FF00] shrink-0" />
+                    <span className="truncate">Kotak Logo Sponsor</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      updateActiveSceneLoop({
+                        logoOnlyEnabled: !activeSceneConfig.loop.logoOnlyEnabled,
+                      });
+                    }}
+                    aria-label={
+                      activeSceneConfig.loop.logoOnlyEnabled
+                        ? 'Sembunyi Kotak Logo Sponsor'
+                        : 'Aktifkan Kotak Logo Sponsor'
+                    }
+                    className={`p-1 rounded transition cursor-pointer ${
+                      activeSceneConfig.loop.logoOnlyEnabled
+                        ? 'text-[#D7FF00] hover:bg-white/[0.08]'
+                        : 'text-zinc-500 hover:text-zinc-300 hover:bg-white/[0.08]'
+                    }`}
+                  >
+                    {activeSceneConfig.loop.logoOnlyEnabled ? (
+                      <Eye className="w-3.5 h-3.5" />
+                    ) : (
+                      <EyeOff className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </div>
+
+                {/* Nested Individual Sponsor Image Sources */}
+                {(activeSceneConfig.sponsors || []).map((sp) => {
+                  const isEditingThis =
+                    inspectorFocus === 'source' && editingSponsorImgId === sp.id;
+                  return (
+                    <div
+                      key={sp.id}
+                      onClick={() => focusSourceForEdit('sponsor-img', sp.id)}
+                      className={`ml-3 pl-2.5 pr-2 py-1 rounded-lg border flex items-center justify-between gap-1.5 text-[11px] transition cursor-pointer ${
+                        isEditingThis
+                          ? 'bg-[#D7FF00]/12 border-[#D7FF00]/50 text-white font-semibold'
+                          : 'bg-[#0E0E12] border-l-2 border-l-white/[0.14] border-y-transparent border-r-transparent hover:border-white/[0.10] text-zinc-300'
+                      }`}
+                    >
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{ backgroundColor: sp.accentColor || '#D7FF00' }}
+                        />
+                        <span className="truncate">{sp.name}</span>
+                        <span className="font-mono text-[10px] text-zinc-500 shrink-0">
+                          {Math.round((sp.imgScale ?? 1) * 100)}%
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            updateSponsor(sp.id, { active: !sp.active });
+                          }}
+                          aria-label={sp.active ? `Sembunyi ${sp.name}` : `Tunjuk ${sp.name}`}
+                          className={`p-1 rounded transition cursor-pointer ${
+                            sp.active
+                              ? 'text-[#D7FF00] hover:bg-white/[0.08]'
+                              : 'text-zinc-500 hover:text-zinc-300 hover:bg-white/[0.08]'
+                          }`}
+                        >
+                          {sp.active ? (
+                            <Eye className="w-3 h-3" />
+                          ) : (
+                            <EyeOff className="w-3 h-3" />
+                          )}
+                        </button>
+                        {config.sponsors.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              removeSponsor(sp.id);
+                            }}
+                            aria-label={`Buang ${sp.name}`}
+                            className="p-1 rounded text-zinc-500 hover:text-rose-400 hover:bg-rose-500/10 transition cursor-pointer"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {/* Additional HUD Overlay Sources */}
+                {[
+                  { layerKey: 'corner', loopKey: 'cornerEnabled', label: 'Corner Badge' },
+                  { layerKey: 'ticker', loopKey: 'tickerEnabled', label: 'Ticker Bar' },
+                  { layerKey: 'podium', loopKey: 'podiumEnabled', label: 'Podium Card' },
+                ].map((src) => {
+                  const enabled = activeSceneConfig.loop[src.loopKey];
+                  const selected =
+                    inspectorFocus === 'source' &&
+                    selectedLayerKey === src.layerKey &&
+                    !editingSponsorImgId;
+                  return (
+                    <div
+                      key={src.layerKey}
+                      onClick={() => focusSourceForEdit(src.layerKey, null)}
+                      className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-xs transition cursor-pointer ${
+                        selected
+                          ? 'bg-[#D7FF00]/12 border-[#D7FF00]/50 text-white font-semibold'
+                          : 'bg-[#101014] border-transparent hover:border-white/[0.10] text-zinc-300'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Sliders className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                        <span className="truncate">{src.label}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          updateActiveSceneLoop({ [src.loopKey]: !enabled });
+                        }}
+                        aria-label={enabled ? `Sembunyi ${src.label}` : `Aktifkan ${src.label}`}
+                        className={`p-1 rounded transition cursor-pointer ${
+                          enabled
+                            ? 'text-[#D7FF00] hover:bg-white/[0.08]'
+                            : 'text-zinc-500 hover:text-zinc-300 hover:bg-white/[0.08]'
+                        }`}
+                      >
+                        {enabled ? (
+                          <Eye className="w-3.5 h-3.5" />
+                        ) : (
+                          <EyeOff className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
 
-            <div className="flex items-center gap-1.5 text-xs text-zinc-400">
-              <span className="w-2 h-2 rounded-full bg-emerald-400" />
-              <span className="font-mono text-[11px]">Sedia untuk OBS</span>
+            {/* DOCK 3: CONTROLS */}
+            <div className="bg-[#0B0B0E] border border-white/[0.10] rounded-xl flex flex-col min-h-[210px] max-h-[250px] overflow-hidden">
+              <div className="bg-[#121216] border-b border-white/[0.08] px-3 py-1.5 flex items-center justify-between shrink-0">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-200">
+                  Controls
+                </span>
+                <span className="inline-flex items-center gap-1 text-[10px] font-mono text-emerald-400">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                  Sedia OBS
+                </span>
+              </div>
+
+              <div className="p-2.5 flex flex-col justify-between gap-2 flex-1">
+                <div className="space-y-1.5">
+                  <button
+                    type="button"
+                    onClick={toggleLoopPaused}
+                    className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/[0.12] bg-[#141418] hover:bg-[#1C1C22] text-xs font-semibold text-zinc-100 transition cursor-pointer"
+                  >
+                    {loopPaused ? (
+                      <Play className="w-3.5 h-3.5" />
+                    ) : (
+                      <Pause className="w-3.5 h-3.5" />
+                    )}
+                    {loopPaused ? 'Play Animasi Loop' : 'Pause Animasi Loop'}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={triggerStinger}
+                    className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#D7FF00] hover:bg-[#e5ff47] active:scale-[0.99] text-zinc-950 text-xs font-extrabold transition cursor-pointer"
+                  >
+                    <Zap className="w-3.5 h-3.5" />
+                    {stingerActive ? 'Stinger Aktif…' : 'Uji Stinger [Space]'}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleCopySceneObsUrl(config.activeSceneId)}
+                    className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/[0.12] bg-[#141418] hover:bg-[#1C1C22] text-xs font-semibold text-zinc-100 transition cursor-pointer truncate"
+                  >
+                    {copiedSceneId === config.activeSceneId ? (
+                      <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    <span className="truncate">
+                      {copiedSceneId === config.activeSceneId
+                        ? 'Link Scene Disalin!'
+                        : `Salin OBS: ${activeSceneObj?.name || 'Scene'}`}
+                    </span>
+                  </button>
+
+                  {activeSceneObj?.kind === 'standings' && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('standings')}
+                      className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#FACC15]/40 bg-[#FACC15]/10 hover:bg-[#FACC15]/20 text-xs font-bold text-[#FDE047] transition cursor-pointer"
+                    >
+                      <Trophy className="w-3.5 h-3.5" />
+                      Standings Live →
+                    </button>
+                  )}
+                </div>
+
+                <div className="pt-1.5 border-t border-white/[0.08] flex items-center justify-between text-[11px] gap-2">
+                  <span className="text-zinc-400 truncate">
+                    On Air:{' '}
+                    <strong className="text-[#D7FF00]">
+                      {currentSponsor ? currentSponsor.name : 'TIADA'}
+                    </strong>
+                  </span>
+                  <span className="font-mono tabular-nums text-emerald-300 shrink-0">
+                    Cut {cutPointMs}ms
+                  </span>
+                </div>
+              </div>
             </div>
           </div>
         </section>
 
-        {/* Right: ScrimHub Inspector Dock */}
+        {/* Right: Context-Sensitive OBS Properties Inspector */}
         <aside
           aria-label="Konfigurasi Overlay Studio"
           className="bg-[#0A0A0A] border-t lg:border-t-0 lg:border-l border-white/[0.08] flex flex-col min-h-0"
@@ -1117,7 +1480,7 @@ export default function OverlayMotionStudioView() {
           <div
             role="tablist"
             aria-label="Bahagian studio overlay"
-            className="flex flex-nowrap overflow-x-auto border-b border-white/[0.08] px-2 gap-1 shrink-0"
+            className="grid grid-cols-4 border-b border-white/[0.08] px-1.5 gap-1 shrink-0"
           >
             {TABS.map((tab, idx) => {
               const selected = activeTab === tab.id;
@@ -1134,12 +1497,12 @@ export default function OverlayMotionStudioView() {
                   tabIndex={selected ? 0 : -1}
                   onClick={() => setActiveTab(tab.id)}
                   onKeyDown={(e) => handleTabKeyDown(e, idx)}
-                  className={`relative flex-1 shrink-0 inline-flex items-center justify-center gap-1.5 px-2.5 py-3 text-xs font-semibold whitespace-nowrap transition cursor-pointer ${
+                  className={`relative inline-flex items-center justify-center gap-1 px-1.5 py-2.5 text-[11px] font-semibold whitespace-nowrap transition cursor-pointer ${
                     selected ? 'text-[#D7FF00]' : 'text-zinc-400 hover:text-zinc-100'
                   }`}
                 >
-                  <tab.Icon className="w-3.5 h-3.5" />
-                  <span>{tab.label}</span>
+                  <tab.Icon className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">{tab.label}</span>
                   {selected && (
                     <span
                       aria-hidden="true"
@@ -1151,480 +1514,671 @@ export default function OverlayMotionStudioView() {
             })}
           </div>
 
-          {/* TAB 0: SCENES (OBS-Style Scene Switcher) */}
+          {/* TAB 1: CONTEXT PROPERTIES (Scene or Selected Source) */}
           <div
             role="tabpanel"
-            aria-labelledby="scrim-overlay-tab-scenes"
-            hidden={activeTab !== 'scenes'}
+            aria-labelledby="scrim-overlay-tab-properties"
+            hidden={activeTab !== 'properties'}
             className="p-4 overflow-y-auto flex-1 space-y-3"
           >
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-bold text-white tracking-tight">
-                  Scene Siaran ({(config.scenes || []).length})
-                </h2>
-                <p className="text-xs text-zinc-400">
-                  Pilih scene untuk stage atau salin URL Browser OBS bagi setiap scene.
-                </p>
+            <div className="rounded-xl bg-[#070709] border border-white/[0.10] p-2.5 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-[10px] font-mono uppercase tracking-wider text-zinc-500">
+                  Sedang Mengedit ({activeSceneObj?.name || 'Scene'})
+                </div>
+                <div className="text-xs font-bold text-[#D7FF00] truncate">
+                  {inspectorFocus === 'scene'
+                    ? `Properties Scene · ${activeSceneObj?.name}`
+                    : editingSponsorImgId
+                    ? `Logo Imej · ${
+                        activeSceneConfig.sponsors.find((s) => s.id === editingSponsorImgId)?.name ||
+                        'Logo'
+                      }`
+                    : selectedLayerKey === 'corner'
+                    ? 'Source · Corner Badge'
+                    : selectedLayerKey === 'ticker'
+                    ? 'Source · Ticker Bar'
+                    : selectedLayerKey === 'podium'
+                    ? 'Source · Podium Card'
+                    : 'Source · Kotak Logo Sponsor'}
+                </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setAddingScene((v) => !v)}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#D7FF00] hover:bg-[#e5ff47] text-zinc-950 text-xs font-extrabold transition cursor-pointer shrink-0"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Tambah Scene
-              </button>
+              {editingSponsorImgId ? (
+                <button
+                  type="button"
+                  onClick={() => focusSourceForEdit('logo', null)}
+                  className="px-2 py-1 rounded bg-[#D7FF00]/15 border border-[#D7FF00]/40 text-[10px] font-bold text-[#D7FF00] shrink-0 cursor-pointer"
+                >
+                  Auto Loop
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() =>
+                    inspectorFocus === 'scene'
+                      ? focusSourceForEdit('logo', null)
+                      : focusSceneProperties(config.activeSceneId)
+                  }
+                  className="px-2 py-1 rounded bg-[#141418] border border-white/[0.10] text-[10px] font-semibold text-zinc-300 hover:text-white shrink-0 cursor-pointer"
+                >
+                  {inspectorFocus === 'scene' ? 'Edit Sources →' : 'Edit Scene →'}
+                </button>
+              )}
             </div>
 
-            {addingScene && (
-              <form
-                onSubmit={handleCreateScene}
-                className="rounded-xl bg-[#0A0A0C] border border-[#D7FF00]/40 p-3 space-y-2.5"
-              >
-                <div className="text-xs font-bold text-[#D7FF00]">Cipta Scene Baru</div>
-                <div className="grid grid-cols-1 gap-2">
+            {inspectorFocus === 'scene' && activeSceneObj ? (
+              <div className="rounded-xl bg-[#0A0A0C] border border-white/[0.10] p-3.5 space-y-3">
+                <div>
+                  <label className="block text-[11px] text-zinc-400 mb-1">Nama Scene</label>
                   <input
                     type="text"
-                    required
-                    value={newSceneName}
-                    onChange={(e) => setNewSceneName(e.target.value)}
-                    placeholder="Nama scene (cth: Winner Interview)"
+                    value={activeSceneObj.name}
                     maxLength={32}
+                    onChange={(e) => updateSceneProps(activeSceneObj.id, { name: e.target.value })}
                     className={inputClass}
                   />
-                  <select
-                    value={newSceneKind}
-                    onChange={(e) => setNewSceneKind(e.target.value)}
+                </div>
+                <div>
+                  <label className="block text-[11px] text-zinc-400 mb-1">Subtajuk Banner</label>
+                  <input
+                    type="text"
+                    value={activeSceneObj.subtitle || ''}
+                    maxLength={54}
+                    onChange={(e) =>
+                      updateSceneProps(activeSceneObj.id, { subtitle: e.target.value })
+                    }
                     className={inputClass}
-                  >
-                    {SCENE_KIND_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        Template: {opt.label}
-                      </option>
-                    ))}
-                  </select>
+                  />
                 </div>
-                <div className="flex justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setAddingScene(false)}
-                    className="px-2.5 py-1.5 rounded-lg bg-[#141418] border border-white/[0.10] text-xs text-zinc-300 cursor-pointer"
-                  >
-                    Batal
-                  </button>
-                  <button
-                    type="submit"
-                    className="px-3 py-1.5 rounded-lg bg-[#D7FF00] text-zinc-950 text-xs font-bold cursor-pointer"
-                  >
-                    Simpan Scene
-                  </button>
-                </div>
-              </form>
-            )}
-
-            <div className="space-y-2">
-              {(config.scenes || []).map((scene) => {
-                const isActive = scene.id === config.activeSceneId;
-                const isEditing = editingSceneId === scene.id;
-                const isCopied = copiedSceneId === scene.id;
-                const sceneObsUrl = buildObsUrl(config, 'all', obsOrigin, scene.id, roomId);
-                return (
-                  <div
-                    key={scene.id}
-                    className={`rounded-xl border p-3 transition ${
-                      isActive
-                        ? 'bg-[#12130c] border-[#D7FF00]/65 shadow-[0_0_0_1px_rgba(215,255,0,0.18)]'
-                        : 'bg-[#0A0A0C] border-white/[0.10] hover:border-white/[0.22]'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
+                <div>
+                  <label className="block text-[11px] text-zinc-400 mb-1">
+                    Imej Design Scene (16:9 PNG/WebP)
+                  </label>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#141418] border border-white/[0.10] hover:border-white/[0.24] text-xs font-medium text-zinc-200 cursor-pointer">
+                      <ImagePlus className="w-3.5 h-3.5 text-[#D7FF00]" />
+                      {activeSceneObj.imageDataUrl ? 'Ganti Imej Scene' : 'Muat Naik Imej Scene'}
+                      <input
+                        type="file"
+                        accept="image/png,image/webp,image/jpeg"
+                        hidden
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (f) handleSceneImageUpload(activeSceneObj.id, f);
+                          e.target.value = '';
+                        }}
+                      />
+                    </label>
+                    {activeSceneObj.id === 'starting-soon' &&
+                      activeSceneObj.imageDataUrl !== defaultStartingSoonImage && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateSceneProps(activeSceneObj.id, {
+                              imageDataUrl: defaultStartingSoonImage,
+                            })
+                          }
+                          className="px-2.5 py-1.5 rounded-lg bg-[#141418] border border-white/[0.10] text-[11px] text-zinc-300 cursor-pointer"
+                        >
+                          Design Asal DIY
+                        </button>
+                      )}
+                    {activeSceneObj.imageDataUrl && (
                       <button
                         type="button"
-                        onClick={() => selectScene(scene.id)}
-                        className="flex-1 min-w-0 text-left flex items-center gap-2.5 cursor-pointer"
+                        onClick={() => updateSceneProps(activeSceneObj.id, { imageDataUrl: null })}
+                        className="px-2.5 py-1.5 rounded-lg bg-[#141418] border border-white/[0.10] text-[11px] text-zinc-400 hover:text-white cursor-pointer"
                       >
-                        <span
-                          className={`w-2.5 h-2.5 rounded-full shrink-0 ${
-                            isActive ? 'bg-[#D7FF00] shadow-[0_0_8px_#D7FF00]' : 'bg-zinc-700'
-                          }`}
-                        />
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2">
-                            <span className="text-sm font-bold text-white truncate">
-                              {scene.name}
-                            </span>
-                            {isActive && (
-                              <span className="px-1.5 py-0.5 rounded bg-[#D7FF00]/15 text-[#D7FF00] text-[10px] font-mono font-bold">
-                                ACTIVE
-                              </span>
-                            )}
-                          </div>
-                          {scene.subtitle && (
-                            <div className="text-[11px] text-zinc-400 truncate">
-                              {scene.subtitle}
-                            </div>
+                        Guna Template GFX
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div className="pt-2 border-t border-white/[0.08] flex items-center justify-between gap-2">
+                  <a
+                    href={buildObsUrl(config, 'all', obsOrigin, activeSceneObj.id, roomId)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#D7FF00] hover:underline no-underline"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    Buka Tab OBS Scene Ini
+                  </a>
+                  {!activeSceneObj.builtIn && (
+                    <button
+                      type="button"
+                      onClick={() => removeCustomScene(activeSceneObj.id)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-rose-500/10 border border-rose-500/25 text-rose-300 text-xs font-semibold cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Padam Scene
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : editingSponsorImgId ? (
+              (() => {
+                const sp = activeSceneConfig.sponsors.find((s) => s.id === editingSponsorImgId);
+                if (!sp) return null;
+                const scalePct = Math.round((sp.imgScale ?? 1) * 100);
+                return (
+                  <div className="rounded-xl bg-[#0A0A0C] border border-[#FACC15]/35 p-3.5 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="w-10 h-10 rounded-lg bg-[#070709] border border-white/[0.12] flex items-center justify-center overflow-hidden shrink-0">
+                          {sp.logoDataUrl ? (
+                            <img
+                              src={sp.logoDataUrl}
+                              alt={sp.name}
+                              className="w-4/5 h-4/5 object-contain"
+                            />
+                          ) : (
+                            <span className="text-xs font-bold text-white">{sp.monogram}</span>
                           )}
                         </div>
+                        <div className="min-w-0">
+                          <div className="text-sm font-bold text-white truncate">{sp.name}</div>
+                          <div className="text-[11px] text-zinc-400">
+                            Drag terus di skrin utama atau guna slider bawah
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateActiveSceneSponsor(sp.id, {
+                            imgOffsetX: 0,
+                            imgOffsetY: 0,
+                            imgScale: 1,
+                          })
+                        }
+                        className="px-2 py-1 rounded bg-[#141418] border border-white/[0.10] text-[11px] font-semibold text-zinc-300 hover:text-white shrink-0 cursor-pointer"
+                      >
+                        Reset
                       </button>
+                    </div>
 
-                      <div className="flex items-center gap-1 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => handleCopySceneObsUrl(scene.id)}
-                          title={`Salin OBS Browser URL untuk ${scene.name}`}
-                          className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border text-[11px] font-semibold transition cursor-pointer ${
-                            isCopied
-                              ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-                              : 'bg-[#141418] border-white/[0.10] hover:border-white/[0.24] text-zinc-200'
-                          }`}
-                        >
-                          {isCopied ? (
-                            <Check className="w-3.5 h-3.5" />
-                          ) : (
-                            <Link2 className="w-3.5 h-3.5 text-[#D7FF00]" />
-                          )}
-                          <span>{isCopied ? 'Disalin' : 'OBS'}</span>
-                        </button>
+                    <div>
+                      <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
+                        <span>Saiz Imej Logo</span>
+                        <span className="font-mono tabular-nums text-[#FACC15]">{scalePct}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.25}
+                        max={3.0}
+                        step={0.05}
+                        value={sp.imgScale ?? 1}
+                        onChange={(e) =>
+                          updateActiveSceneSponsor(
+                            sp.id,
+                            { imgScale: Number(e.target.value) },
+                            { immediateRemote: false }
+                          )
+                        }
+                        className="w-full accent-[#D7FF00]"
+                      />
+                    </div>
 
-                        <button
-                          type="button"
-                          aria-label={`Properties ${scene.name}`}
-                          title={`Properties ${scene.name}`}
-                          onClick={() => setEditingSceneId(isEditing ? null : scene.id)}
-                          className={`p-1.5 rounded-lg border transition cursor-pointer ${
-                            isEditing
-                              ? 'bg-[#D7FF00] border-[#D7FF00] text-zinc-950'
-                              : 'bg-[#141418] border-white/[0.10] hover:border-white/[0.24] text-zinc-300'
-                          }`}
-                        >
-                          <Settings className="w-3.5 h-3.5" />
-                        </button>
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
+                          <span>Offset X</span>
+                          <span className="font-mono tabular-nums">{sp.imgOffsetX || 0}px</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={-480}
+                          max={480}
+                          step={4}
+                          value={sp.imgOffsetX || 0}
+                          onChange={(e) =>
+                            updateActiveSceneSponsor(
+                              sp.id,
+                              { imgOffsetX: Number(e.target.value) },
+                              { immediateRemote: false }
+                            )
+                          }
+                          className="w-full accent-[#D7FF00]"
+                        />
+                      </div>
+                      <div>
+                        <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
+                          <span>Offset Y</span>
+                          <span className="font-mono tabular-nums">{sp.imgOffsetY || 0}px</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={-320}
+                          max={320}
+                          step={4}
+                          value={sp.imgOffsetY || 0}
+                          onChange={(e) =>
+                            updateActiveSceneSponsor(
+                              sp.id,
+                              { imgOffsetY: Number(e.target.value) },
+                              { immediateRemote: false }
+                            )
+                          }
+                          className="w-full accent-[#D7FF00]"
+                        />
                       </div>
                     </div>
 
-                    {isActive && (
-                      <div className="mt-2 pt-2 border-t border-white/[0.06] space-y-2">
-                        <div className="flex items-center justify-between gap-2 flex-wrap">
-                          <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={Boolean(activeSceneConfig.loop.logoOnlyEnabled)}
-                              onChange={(e) =>
-                                updateActiveSceneLoop({ logoOnlyEnabled: e.target.checked })
-                              }
-                              className="accent-[#D7FF00]"
-                            />
-                            <span className="text-[11px] font-bold text-white">
-                              Kotak Logo Sponsor ({activeSponsors.length} aktif di scene ini)
-                            </span>
-                          </label>
-                          <div className="flex items-center gap-1.5">
-                            <label className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#D7FF00] hover:bg-[#e5ff47] text-zinc-950 text-[10px] font-extrabold cursor-pointer">
-                              <Plus className="w-3 h-3" />
-                              Tambah Logo
-                              <input
-                                type="file"
-                                accept="image/png,image/svg+xml,image/webp,image/jpeg"
-                                hidden
-                                onChange={(e) => {
-                                  const f = e.target.files?.[0];
-                                  if (f) handleAddSponsor(f);
-                                  e.target.value = '';
-                                }}
-                              />
-                            </label>
-                            <button
-                              type="button"
-                              onClick={() => setActiveTab('loop')}
-                              className="px-2 py-0.5 rounded bg-[#141418] border border-white/[0.10] text-[10px] font-semibold text-zinc-300 hover:text-white cursor-pointer"
-                            >
-                              Animasi
-                            </button>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          {activeSceneConfig.sponsors.map((sp) => (
-                            <div
-                              key={sp.id}
-                              className={`inline-flex items-center gap-1.5 pl-1.5 pr-1 py-1 rounded-lg border text-[11px] transition ${
-                                sp.active
-                                  ? 'bg-[#070709] border-white/[0.14] text-zinc-100'
-                                  : 'bg-[#070709]/50 border-white/[0.06] text-zinc-500 opacity-60'
-                              }`}
-                            >
-                              <button
-                                type="button"
-                                title={
-                                  sp.active
-                                    ? `Sembunyikan ${sp.name} di scene ini`
-                                    : `Papar ${sp.name} di scene ini`
-                                }
-                                onClick={() =>
-                                  updateActiveSceneSponsor(sp.id, { active: !sp.active })
-                                }
-                                className="inline-flex items-center gap-1.5 cursor-pointer"
-                              >
-                                <span className="w-5 h-5 rounded bg-black/70 flex items-center justify-center overflow-hidden shrink-0">
-                                  {sp.logoDataUrl ? (
-                                    <img
-                                      src={sp.logoDataUrl}
-                                      alt={sp.name}
-                                      className="w-full h-full object-contain"
-                                    />
-                                  ) : (
-                                    <span className="text-[9px] font-bold">{sp.monogram}</span>
-                                  )}
-                                </span>
-                                <span className="max-w-[92px] truncate font-semibold">
-                                  {sp.name}
-                                </span>
-                              </button>
-                              {config.sponsors.length > 1 && (
-                                <button
-                                  type="button"
-                                  aria-label={`Buang ${sp.name}`}
-                                  title={`Buang ${sp.name}`}
-                                  onClick={() => removeSponsor(sp.id)}
-                                  className="p-0.5 rounded text-zinc-500 hover:text-rose-400 cursor-pointer"
-                                >
-                                  <X className="w-3 h-3" />
-                                </button>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-
-                        {/* Uploaded sponsor logo image selector for this scene */}
-                        <div className="pt-2 border-t border-white/[0.06] space-y-1.5">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
-                              Pilih Logo ({scene.name} — Posisi &amp; Saiz)
-                            </span>
-                            {editingSponsorImgId && (
-                              <button
-                                type="button"
-                                onClick={() => setEditingSponsorImgId(null)}
-                                className="text-[10px] font-bold text-[#D7FF00] hover:underline cursor-pointer"
-                              >
-                                Resume Auto Loop
-                              </button>
-                            )}
-                          </div>
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingSponsorImgId(null);
-                                setSelectedLayerKey('logo');
-                                if (!activeSceneConfig.loop.logoOnlyEnabled) {
-                                  updateActiveSceneLoop({ logoOnlyEnabled: true });
-                                }
-                              }}
-                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition cursor-pointer ${
-                                editingSponsorImgId === null &&
-                                activeSceneConfig.loop.logoOnlyEnabled
-                                  ? 'bg-white/[0.08] border-[#D7FF00] text-[#D7FF00]'
-                                  : 'bg-[#070709] border-white/[0.12] text-zinc-300 hover:border-white/[0.26]'
-                              }`}
-                            >
-                              Kotak Luar (Loop)
-                            </button>
-
-                            {activeSceneConfig.sponsors.map((sp) => {
-                              const isSel = editingSponsorImgId === sp.id;
-                              const pct = Math.round((sp.imgScale ?? 1) * 100);
-                              const hasOffset =
-                                Boolean(sp.imgOffsetX) || Boolean(sp.imgOffsetY) || pct !== 100;
-                              return (
-                                <div
-                                  key={`img-layer-${sp.id}`}
-                                  className={`inline-flex items-center gap-1 rounded-lg border pl-1.5 pr-1 py-1 transition ${
-                                    isSel
-                                      ? 'bg-white/[0.08] border-[#FACC15] text-white'
-                                      : 'bg-[#070709] border-white/[0.12] text-zinc-300 hover:border-white/[0.26]'
-                                  }`}
-                                >
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setEditingSponsorImgId(sp.id);
-                                      if (!activeSceneConfig.loop.logoOnlyEnabled) {
-                                        updateActiveSceneLoop({ logoOnlyEnabled: true });
-                                      }
-                                      if (!sp.active) {
-                                        updateActiveSceneSponsor(sp.id, { active: true });
-                                      }
-                                    }}
-                                    className="inline-flex items-center gap-1.5 text-[11px] font-semibold cursor-pointer"
-                                  >
-                                    <span className="w-4 h-4 rounded bg-black/70 flex items-center justify-center overflow-hidden shrink-0">
-                                      {sp.logoDataUrl ? (
-                                        <img
-                                          src={sp.logoDataUrl}
-                                          alt={sp.name}
-                                          className="w-full h-full object-contain"
-                                        />
-                                      ) : (
-                                        <span className="text-[8px] font-bold">{sp.monogram}</span>
-                                      )}
-                                    </span>
-                                    <span className="max-w-[84px] truncate">{sp.name}</span>
-                                    {hasOffset && (
-                                      <span className="text-[9px] font-mono text-[#FACC15]">
-                                        {pct}%
-                                      </span>
-                                    )}
-                                  </button>
-                                  {hasOffset && (
-                                    <button
-                                      type="button"
-                                      aria-label={`Reset saiz dan posisi ${sp.name}`}
-                                      title={`Reset posisi & saiz ${sp.name}`}
-                                      onClick={() =>
-                                        updateActiveSceneSponsor(sp.id, {
-                                          imgOffsetX: 0,
-                                          imgOffsetY: 0,
-                                          imgScale: 1,
-                                        })
-                                      }
-                                      className="p-0.5 rounded text-zinc-400 hover:text-white cursor-pointer"
-                                    >
-                                      <RotateCcw className="w-2.5 h-2.5" />
-                                    </button>
-                                  )}
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      </div>
-                    )}
-
-                    {scene.kind === 'standings' && (
-                      <div className="mt-2 pt-2 border-t border-white/[0.06] flex items-center justify-between gap-2">
-                        <span className="text-[11px] text-zinc-400">
-                          {sortedStandings[0]
-                            ? `#1 Semasa: ${sortedStandings[0].teamName} (${sortedStandings[0].totalPoints} pts)`
-                            : 'Kemas kini kedudukan live'}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            selectScene(scene.id);
-                            setActiveTab('standings');
+                    <div className="flex items-center gap-2 pt-1 border-t border-white/[0.06]">
+                      <label className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#141418] border border-white/[0.10] hover:border-white/[0.24] text-xs font-medium text-zinc-200 cursor-pointer">
+                        <ImagePlus className="w-3.5 h-3.5 text-[#D7FF00]" />
+                        Ganti Fail Logo
+                        <input
+                          type="file"
+                          accept="image/png,image/svg+xml,image/webp,image/jpeg"
+                          hidden
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) handleFileForSponsor(sp.id, f);
+                            e.target.value = '';
                           }}
-                          className="text-[11px] font-bold text-[#FACC15] hover:underline cursor-pointer"
-                        >
-                          Edit Mata Standings →
-                        </button>
-                      </div>
-                    )}
-
-                    {isEditing && (
-                      <div className="mt-2.5 pt-2.5 border-t border-white/[0.08] space-y-2">
-                        <div className="grid grid-cols-1 gap-2">
-                          <div>
-                            <label className="block text-[11px] text-zinc-400 mb-1">
-                              Tukar Nama Scene
-                            </label>
-                            <input
-                              type="text"
-                              value={scene.name}
-                              maxLength={32}
-                              onChange={(e) =>
-                                updateSceneProps(scene.id, { name: e.target.value })
-                              }
-                              className={inputClass}
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[11px] text-zinc-400 mb-1">
-                              Subtajuk Banner
-                            </label>
-                            <input
-                              type="text"
-                              value={scene.subtitle || ''}
-                              maxLength={54}
-                              onChange={(e) =>
-                                updateSceneProps(scene.id, { subtitle: e.target.value })
-                              }
-                              className={inputClass}
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[11px] text-zinc-400 mb-1">
-                              Imej Design Scene (16:9 PNG/WebP)
-                            </label>
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#141418] border border-white/[0.10] hover:border-white/[0.24] text-xs font-medium text-zinc-200 cursor-pointer">
-                                <ImagePlus className="w-3.5 h-3.5 text-[#D7FF00]" />
-                                {scene.imageDataUrl ? 'Ganti Imej Scene' : 'Muat Naik Imej Scene'}
-                                <input
-                                  type="file"
-                                  accept="image/png,image/webp,image/jpeg"
-                                  hidden
-                                  onChange={(e) => {
-                                    const f = e.target.files?.[0];
-                                    if (f) handleSceneImageUpload(scene.id, f);
-                                    e.target.value = '';
-                                  }}
-                                />
-                              </label>
-                              {scene.id === 'starting-soon' &&
-                                scene.imageDataUrl !== defaultStartingSoonImage && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      updateSceneProps(scene.id, {
-                                        imageDataUrl: defaultStartingSoonImage,
-                                      })
-                                    }
-                                    className="px-2 py-1.5 rounded-lg bg-[#141418] border border-white/[0.10] text-[11px] text-zinc-300 cursor-pointer"
-                                  >
-                                    Design Asal DIY
-                                  </button>
-                                )}
-                              {scene.imageDataUrl && (
-                                <button
-                                  type="button"
-                                  onClick={() => updateSceneProps(scene.id, { imageDataUrl: null })}
-                                  className="px-2 py-1.5 rounded-lg bg-[#141418] border border-white/[0.10] text-[11px] text-zinc-400 hover:text-white cursor-pointer"
-                                >
-                                  Guna Template GFX
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-                        <div className="flex items-center justify-between gap-2 pt-1">
-                          <a
-                            href={sceneObsUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1 text-[11px] text-zinc-300 hover:text-[#D7FF00] no-underline"
-                          >
-                            <ExternalLink className="w-3 h-3" />
-                            Buka Tab OBS Scene Ini
-                          </a>
-                          {!scene.builtIn && (
-                            <button
-                              type="button"
-                              onClick={() => removeCustomScene(scene.id)}
-                              className="inline-flex items-center gap-1 px-2 py-1 rounded bg-rose-500/10 border border-rose-500/25 text-rose-300 text-[11px] font-semibold cursor-pointer"
-                            >
-                              <Trash2 className="w-3 h-3" />
-                              Padam
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    )}
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('sponsors')}
+                        className="px-2.5 py-1.5 rounded-lg bg-[#141418] border border-white/[0.10] text-xs font-semibold text-zinc-300 hover:text-white cursor-pointer"
+                      >
+                        Urus Semua
+                      </button>
+                    </div>
                   </div>
                 );
-              })}
-            </div>
+              })()
+            ) : selectedLayerKey === 'corner' ? (
+              <div className="rounded-xl bg-[#0A0A0C] border border-white/[0.10] p-3.5 space-y-3">
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(activeSceneConfig.loop.cornerEnabled)}
+                    onChange={(e) => updateActiveSceneLoop({ cornerEnabled: e.target.checked })}
+                    className="accent-[#D7FF00]"
+                  />
+                  <span className="text-xs font-bold uppercase tracking-wider text-white">
+                    Corner Badge Aktif
+                  </span>
+                </label>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  {CORNERS.map((c) => {
+                    const active = activeSceneConfig.loop.cornerPosition === c.value;
+                    return (
+                      <button
+                        key={c.value}
+                        type="button"
+                        onClick={() =>
+                          updateActiveSceneLoop({
+                            cornerPosition: c.value,
+                            cornerStageX: null,
+                            cornerStageY: null,
+                          })
+                        }
+                        className={`py-1.5 px-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                          active
+                            ? 'bg-[#D7FF00] text-zinc-950 font-bold'
+                            : 'bg-[#070709] border border-white/[0.08] text-zinc-300 hover:border-white/[0.20]'
+                        }`}
+                      >
+                        {c.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
+                      <span>Hold / Sponsor</span>
+                      <span className="font-mono tabular-nums">
+                        {activeSceneConfig.loop.cornerDurationSec}s
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={2}
+                      max={15}
+                      step={0.5}
+                      value={activeSceneConfig.loop.cornerDurationSec}
+                      onChange={(e) =>
+                        updateActiveSceneLoop({ cornerDurationSec: Number(e.target.value) })
+                      }
+                      className="w-full accent-[#D7FF00]"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
+                      <span>Saiz</span>
+                      <span className="font-mono tabular-nums">
+                        {Math.round((activeSceneConfig.loop.cornerScale ?? 1) * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.35}
+                      max={2.2}
+                      step={0.05}
+                      value={activeSceneConfig.loop.cornerScale ?? 1}
+                      onChange={(e) =>
+                        updateActiveSceneLoop({ cornerScale: Number(e.target.value) })
+                      }
+                      className="w-full accent-[#D7FF00]"
+                    />
+                  </div>
+                </div>
+              </div>
+            ) : selectedLayerKey === 'ticker' ? (
+              <div className="rounded-xl bg-[#0A0A0C] border border-white/[0.10] p-3.5 space-y-2.5">
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(activeSceneConfig.loop.tickerEnabled)}
+                    onChange={(e) => updateActiveSceneLoop({ tickerEnabled: e.target.checked })}
+                    className="accent-[#D7FF00]"
+                  />
+                  <span className="text-xs font-bold uppercase tracking-wider text-white">
+                    Broadcast Ticker Bar Aktif
+                  </span>
+                </label>
+
+                <div>
+                  <label className="block text-[11px] text-zinc-400 mb-1">Label Pill Kiri</label>
+                  <input
+                    type="text"
+                    value={activeSceneConfig.loop.tickerLabel}
+                    maxLength={22}
+                    className={inputClass}
+                    onChange={(e) => updateActiveSceneLoop({ tickerLabel: e.target.value })}
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] text-zinc-400 mb-1">
+                    Teks Telemetri / Promo Kanan
+                  </label>
+                  <input
+                    type="text"
+                    value={activeSceneConfig.loop.tickerMessage}
+                    maxLength={44}
+                    className={inputClass}
+                    onChange={(e) => updateActiveSceneLoop({ tickerMessage: e.target.value })}
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
+                      <span>Kelajuan</span>
+                      <span className="font-mono tabular-nums">
+                        {activeSceneConfig.loop.tickerSpeed} px/s
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={50}
+                      max={220}
+                      step={10}
+                      value={activeSceneConfig.loop.tickerSpeed}
+                      onChange={(e) =>
+                        updateActiveSceneLoop({ tickerSpeed: Number(e.target.value) })
+                      }
+                      className="w-full accent-[#D7FF00]"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
+                      <span>Saiz</span>
+                      <span className="font-mono tabular-nums">
+                        {Math.round((activeSceneConfig.loop.tickerScale ?? 1) * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.35}
+                      max={1.5}
+                      step={0.05}
+                      value={activeSceneConfig.loop.tickerScale ?? 1}
+                      onChange={(e) =>
+                        updateActiveSceneLoop({ tickerScale: Number(e.target.value) })
+                      }
+                      className="w-full accent-[#D7FF00]"
+                    />
+                  </div>
+                </div>
+              </div>
+            ) : selectedLayerKey === 'podium' ? (
+              <div className="rounded-xl bg-[#0A0A0C] border border-white/[0.10] p-3.5 space-y-2.5">
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(activeSceneConfig.loop.podiumEnabled)}
+                    onChange={(e) => updateActiveSceneLoop({ podiumEnabled: e.target.checked })}
+                    className="accent-[#D7FF00]"
+                  />
+                  <span className="text-xs font-bold uppercase tracking-wider text-white">
+                    Podium Carousel Aktif
+                  </span>
+                </label>
+
+                <div>
+                  <label className="block text-[11px] text-zinc-400 mb-1">Tajuk Header Kad</label>
+                  <input
+                    type="text"
+                    value={activeSceneConfig.loop.podiumTitle}
+                    maxLength={24}
+                    className={inputClass}
+                    onChange={(e) => updateActiveSceneLoop({ podiumTitle: e.target.value })}
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
+                      <span>Hold / Kad</span>
+                      <span className="font-mono tabular-nums">
+                        {activeSceneConfig.loop.podiumDurationSec}s
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={3}
+                      max={15}
+                      step={0.5}
+                      value={activeSceneConfig.loop.podiumDurationSec}
+                      onChange={(e) =>
+                        updateActiveSceneLoop({ podiumDurationSec: Number(e.target.value) })
+                      }
+                      className="w-full accent-[#D7FF00]"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
+                      <span>Saiz</span>
+                      <span className="font-mono tabular-nums">
+                        {Math.round((activeSceneConfig.loop.podiumScale ?? 1) * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.35}
+                      max={2.2}
+                      step={0.05}
+                      value={activeSceneConfig.loop.podiumScale ?? 1}
+                      onChange={(e) =>
+                        updateActiveSceneLoop({ podiumScale: Number(e.target.value) })
+                      }
+                      className="w-full accent-[#D7FF00]"
+                    />
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-xl bg-[#0A0A0C] border border-white/[0.10] p-3.5 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(activeSceneConfig.loop.logoOnlyEnabled)}
+                      onChange={(e) =>
+                        updateActiveSceneLoop({ logoOnlyEnabled: e.target.checked })
+                      }
+                      className="accent-[#D7FF00]"
+                    />
+                    <span className="text-xs font-bold uppercase tracking-wider text-white">
+                      Kotak Logo Loop
+                    </span>
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 text-[11px] text-zinc-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={activeSceneConfig.loop.logoBoxEnabled !== false}
+                      onChange={(e) =>
+                        updateActiveSceneLoop({ logoBoxEnabled: e.target.checked })
+                      }
+                      className="accent-[#D7FF00]"
+                    />
+                    Bingkai Kotak
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  {[
+                    { value: 'crossfade', label: 'Crossfade' },
+                    { value: 'slide-up', label: 'Slide Up' },
+                    { value: 'zoom', label: 'Zoom Pop' },
+                    { value: 'slide-left', label: 'Slide Left' },
+                  ].map((anim) => {
+                    const active =
+                      (activeSceneConfig.loop.logoTransition || 'crossfade') === anim.value;
+                    return (
+                      <button
+                        key={anim.value}
+                        type="button"
+                        onClick={() => updateActiveSceneLoop({ logoTransition: anim.value })}
+                        className={`py-1.5 px-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                          active
+                            ? 'bg-[#D7FF00] text-zinc-950 font-bold'
+                            : 'bg-[#070709] border border-white/[0.08] text-zinc-300 hover:border-white/[0.20]'
+                        }`}
+                      >
+                        {anim.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
+                      <span>Hold / Logo</span>
+                      <span className="font-mono tabular-nums">
+                        {activeSceneConfig.loop.logoDurationSec ?? 3.2}s
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={1.5}
+                      max={12}
+                      step={0.5}
+                      value={activeSceneConfig.loop.logoDurationSec ?? 3.2}
+                      onChange={(e) =>
+                        updateActiveSceneLoop({ logoDurationSec: Number(e.target.value) })
+                      }
+                      className="w-full accent-[#D7FF00]"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
+                      <span>Saiz Kotak</span>
+                      <span className="font-mono tabular-nums">
+                        {Math.round((activeSceneConfig.loop.logoStageScale ?? 0.88) * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.25}
+                      max={2.5}
+                      step={0.05}
+                      value={activeSceneConfig.loop.logoStageScale ?? 0.88}
+                      onChange={(e) =>
+                        updateActiveSceneLoop({ logoStageScale: Number(e.target.value) })
+                      }
+                      className="w-full accent-[#D7FF00]"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
+                      <span>Posisi X</span>
+                      <span className="font-mono tabular-nums">
+                        {activeSceneConfig.loop.logoStageX ?? 54}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={4}
+                      max={96}
+                      step={1}
+                      value={activeSceneConfig.loop.logoStageX ?? 54}
+                      onChange={(e) => updateActiveSceneLoop({ logoStageX: Number(e.target.value) })}
+                      className="w-full accent-[#D7FF00]"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
+                      <span>Posisi Y</span>
+                      <span className="font-mono tabular-nums">
+                        {activeSceneConfig.loop.logoStageY ?? 89}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={4}
+                      max={96}
+                      step={1}
+                      value={activeSceneConfig.loop.logoStageY ?? 89}
+                      onChange={(e) => updateActiveSceneLoop({ logoStageY: Number(e.target.value) })}
+                      className="w-full accent-[#D7FF00]"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/[0.06]">
+                  <span className="text-[11px] text-zinc-400">
+                    Klik mana-mana logo di <strong>Sources</strong> untuk resize individu
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateActiveSceneLoop({
+                        logoStageX: 54,
+                        logoStageY: 89,
+                        logoStageScale: 0.88,
+                        cornerStageX: null,
+                        cornerStageY: null,
+                        cornerScale: 1,
+                        tickerStageX: null,
+                        tickerStageY: null,
+                        tickerScale: 1,
+                        podiumStageX: null,
+                        podiumStageY: null,
+                        podiumScale: 1,
+                      })
+                    }
+                    className="px-2 py-1 rounded bg-[#141418] border border-white/[0.10] text-[11px] font-semibold text-zinc-300 hover:text-white shrink-0 cursor-pointer"
+                  >
+                    Reset Posisi
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* TAB 0.5: STANDINGS LIVE EDITOR */}
@@ -2046,456 +2600,96 @@ export default function OverlayMotionStudioView() {
             })}
           </div>
 
-          {/* TAB 2: LOOP */}
+          {/* TAB 4: STINGER & OBS EXPORT */}
           <div
             role="tabpanel"
-            aria-labelledby="scrim-overlay-tab-loop"
-            hidden={activeTab !== 'loop'}
+            aria-labelledby="scrim-overlay-tab-obs"
+            hidden={activeTab !== 'obs'}
             className="p-4 overflow-y-auto flex-1 space-y-3"
           >
-            <div className="rounded-lg bg-[#0A0A0C] border border-[#D7FF00]/25 px-3 py-2 flex items-center justify-between gap-2">
-              <span className="text-[11px] text-zinc-400">Profil Scene Semasa:</span>
-              <span className="text-xs font-bold text-[#D7FF00] truncate">
-                {activeSceneObj?.name || 'Scene'}
-              </span>
-            </div>
-
-            {/* Kotak Logo Sponsor Loop (Per-Scene) */}
+            {/* Stinger Quick Cue & Customize */}
             <div className="rounded-xl bg-[#0A0A0C] border border-white/[0.10] p-3.5 space-y-3">
               <div className="flex items-center justify-between gap-2">
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(activeSceneConfig.loop.logoOnlyEnabled)}
-                    onChange={(e) =>
-                      updateActiveSceneLoop({ logoOnlyEnabled: e.target.checked })
-                    }
-                    className="accent-[#D7FF00]"
-                  />
-                  <span className="text-xs font-bold uppercase tracking-wider text-white">
-                    Kotak Logo Sponsor Loop
-                  </span>
-                </label>
-                <label className="inline-flex items-center gap-1.5 text-[11px] text-zinc-300 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={activeSceneConfig.loop.logoBoxEnabled !== false}
-                    onChange={(e) =>
-                      updateActiveSceneLoop({ logoBoxEnabled: e.target.checked })
-                    }
-                    className="accent-[#D7FF00]"
-                  />
-                  Bingkai Kotak
-                </label>
-              </div>
-
-              <div className="grid grid-cols-2 gap-1.5">
-                {[
-                  { value: 'crossfade', label: 'Crossfade' },
-                  { value: 'slide-up', label: 'Slide Up' },
-                  { value: 'zoom', label: 'Zoom Pop' },
-                  { value: 'slide-left', label: 'Slide Left' },
-                ].map((anim) => {
-                  const active = (activeSceneConfig.loop.logoTransition || 'crossfade') === anim.value;
-                  return (
-                    <button
-                      key={anim.value}
-                      type="button"
-                      onClick={() => updateActiveSceneLoop({ logoTransition: anim.value })}
-                      className={`py-1.5 px-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                        active
-                          ? 'bg-[#D7FF00] text-zinc-950 font-bold'
-                          : 'bg-[#070709] border border-white/[0.08] text-zinc-300 hover:border-white/[0.20]'
-                      }`}
-                    >
-                      {anim.label}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
-                    <span>Hold / Logo</span>
-                    <span className="font-mono tabular-nums">
-                      {activeSceneConfig.loop.logoDurationSec ?? 3.2}s
-                    </span>
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-white">
+                    Stinger Transisi DIY
+                  </h3>
+                  <div className="text-[11px] text-emerald-300 font-mono">
+                    Cut Point: {cutPointMs} ms
                   </div>
-                  <input
-                    type="range"
-                    min={1.5}
-                    max={12}
-                    step={0.5}
-                    value={activeSceneConfig.loop.logoDurationSec ?? 3.2}
-                    onChange={(e) =>
-                      updateActiveSceneLoop({ logoDurationSec: Number(e.target.value) })
-                    }
-                    className="w-full accent-[#D7FF00]"
-                  />
                 </div>
-                <div>
-                  <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
-                    <span>Saiz Kotak</span>
-                    <span className="font-mono tabular-nums">
-                      {Math.round((activeSceneConfig.loop.logoStageScale ?? 0.88) * 100)}%
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0.25}
-                    max={2.5}
-                    step={0.05}
-                    value={activeSceneConfig.loop.logoStageScale ?? 0.88}
-                    onChange={(e) =>
-                      updateActiveSceneLoop({ logoStageScale: Number(e.target.value) })
-                    }
-                    className="w-full accent-[#D7FF00]"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
-                    <span>Posisi X</span>
-                    <span className="font-mono tabular-nums">
-                      {activeSceneConfig.loop.logoStageX ?? 54}%
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={4}
-                    max={96}
-                    step={1}
-                    value={activeSceneConfig.loop.logoStageX ?? 54}
-                    onChange={(e) => updateActiveSceneLoop({ logoStageX: Number(e.target.value) })}
-                    className="w-full accent-[#D7FF00]"
-                  />
-                </div>
-                <div>
-                  <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
-                    <span>Posisi Y</span>
-                    <span className="font-mono tabular-nums">
-                      {activeSceneConfig.loop.logoStageY ?? 89}%
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={4}
-                    max={96}
-                    step={1}
-                    value={activeSceneConfig.loop.logoStageY ?? 89}
-                    onChange={(e) => updateActiveSceneLoop({ logoStageY: Number(e.target.value) })}
-                    className="w-full accent-[#D7FF00]"
-                  />
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/[0.06]">
-                <span className="text-[11px] text-zinc-400">
-                  Tip: Drag terus kotak &amp; bucu pada stage utama
-                </span>
                 <button
                   type="button"
-                  onClick={() =>
-                    updateActiveSceneLoop({
-                      logoStageX: 54,
-                      logoStageY: 89,
-                      logoStageScale: 0.88,
-                      cornerStageX: null,
-                      cornerStageY: null,
-                      cornerScale: 1,
-                      tickerStageX: null,
-                      tickerStageY: null,
-                      tickerScale: 1,
-                      podiumStageX: null,
-                      podiumStageY: null,
-                      podiumScale: 1,
-                    })
-                  }
-                  className="px-2 py-1 rounded bg-[#141418] border border-white/[0.10] text-[11px] font-semibold text-zinc-300 hover:text-white cursor-pointer"
+                  onClick={triggerStinger}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#D7FF00] hover:bg-[#e5ff47] text-zinc-950 text-xs font-extrabold transition cursor-pointer"
                 >
-                  Reset Posisi
+                  <Zap className="w-3.5 h-3.5" />
+                  Uji Stinger
                 </button>
               </div>
-            </div>
-
-            {/* Corner Badge */}
-            <div className="rounded-xl bg-[#0A0A0C] border border-white/[0.10] p-3.5 space-y-3">
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={Boolean(activeSceneConfig.loop.cornerEnabled)}
-                  onChange={(e) => updateActiveSceneLoop({ cornerEnabled: e.target.checked })}
-                  className="accent-[#D7FF00]"
-                />
-                <span className="text-xs font-bold uppercase tracking-wider text-white">
-                  Corner Badge Rotation
-                </span>
-              </label>
 
               <div className="grid grid-cols-2 gap-1.5">
-                {CORNERS.map((c) => {
-                  const active = activeSceneConfig.loop.cornerPosition === c.value;
+                {STINGER_STYLES.map((item) => {
+                  const selected = config.stinger.style === item.value;
                   return (
                     <button
-                      key={c.value}
+                      key={item.value}
                       type="button"
-                      onClick={() => updateActiveSceneLoop({ cornerPosition: c.value })}
-                      className={`py-1.5 px-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                        active
-                          ? 'bg-[#D7FF00] text-zinc-950 font-bold'
-                          : 'bg-[#070709] border border-white/[0.08] text-zinc-300 hover:border-white/[0.20]'
+                      onClick={() =>
+                        updateConfig({
+                          ...config,
+                          stinger: { ...config.stinger, style: item.value },
+                        })
+                      }
+                      className={`py-1.5 px-2 rounded-lg text-[11px] font-semibold text-left border transition cursor-pointer ${
+                        selected
+                          ? 'bg-[#D7FF00]/15 border-[#D7FF00] text-[#D7FF00]'
+                          : 'bg-[#070709] border-white/[0.08] text-zinc-300 hover:border-white/[0.20]'
                       }`}
                     >
-                      {c.label}
+                      {item.name}
                     </button>
                   );
                 })}
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
-                    <span>Hold / Sponsor</span>
-                    <span className="font-mono tabular-nums">
-                      {activeSceneConfig.loop.cornerDurationSec}s
-                    </span>
-                  </div>
+                  <label className="block text-[11px] text-zinc-400 mb-1">Tajuk</label>
                   <input
-                    type="range"
-                    min={2}
-                    max={15}
-                    step={0.5}
-                    value={activeSceneConfig.loop.cornerDurationSec}
+                    type="text"
+                    value={config.stinger.brandTitle}
+                    maxLength={26}
+                    className={inputClass}
                     onChange={(e) =>
-                      updateActiveSceneLoop({ cornerDurationSec: Number(e.target.value) })
-                    }
-                    className="w-full accent-[#D7FF00]"
-                  />
-                </div>
-                <div>
-                  <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
-                    <span>Saiz</span>
-                    <span className="font-mono tabular-nums">
-                      {Math.round(activeSceneConfig.loop.cornerScale * 100)}%
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0.35}
-                    max={2.2}
-                    step={0.05}
-                    value={activeSceneConfig.loop.cornerScale}
-                    onChange={(e) => updateActiveSceneLoop({ cornerScale: Number(e.target.value) })}
-                    className="w-full accent-[#D7FF00]"
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* Ticker Bar */}
-            <div className="rounded-xl bg-[#0A0A0C] border border-white/[0.10] p-3.5 space-y-2.5">
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={Boolean(activeSceneConfig.loop.tickerEnabled)}
-                  onChange={(e) => updateActiveSceneLoop({ tickerEnabled: e.target.checked })}
-                  className="accent-[#D7FF00]"
-                />
-                <span className="text-xs font-bold uppercase tracking-wider text-white">
-                  Broadcast Ticker Bar
-                </span>
-              </label>
-
-              <div>
-                <label className="block text-[11px] text-zinc-400 mb-1">Label Pill Kiri</label>
-                <input
-                  type="text"
-                  value={activeSceneConfig.loop.tickerLabel}
-                  maxLength={22}
-                  className={inputClass}
-                  onChange={(e) => updateActiveSceneLoop({ tickerLabel: e.target.value })}
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] text-zinc-400 mb-1">
-                  Teks Telemetri / Promo Kanan
-                </label>
-                <input
-                  type="text"
-                  value={activeSceneConfig.loop.tickerMessage}
-                  maxLength={44}
-                  className={inputClass}
-                  onChange={(e) => updateActiveSceneLoop({ tickerMessage: e.target.value })}
-                />
-              </div>
-
-              <div>
-                <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
-                  <span>Kelajuan Marquee</span>
-                  <span className="font-mono tabular-nums">
-                    {activeSceneConfig.loop.tickerSpeed} px/s
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={50}
-                  max={220}
-                  step={10}
-                  value={activeSceneConfig.loop.tickerSpeed}
-                  onChange={(e) => updateActiveSceneLoop({ tickerSpeed: Number(e.target.value) })}
-                  className="w-full accent-[#D7FF00]"
-                />
-              </div>
-            </div>
-
-            {/* Podium Card */}
-            <div className="rounded-xl bg-[#0A0A0C] border border-white/[0.10] p-3.5 space-y-2.5">
-              <div className="flex items-center justify-between">
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(activeSceneConfig.loop.podiumEnabled)}
-                    onChange={(e) => updateActiveSceneLoop({ podiumEnabled: e.target.checked })}
-                    className="accent-[#D7FF00]"
-                  />
-                  <span className="text-xs font-bold uppercase tracking-wider text-white">
-                    Podium / Card Carousel
-                  </span>
-                </label>
-                <span className="text-[10px] font-mono text-zinc-500">Lobby / Intermission</span>
-              </div>
-
-              <div>
-                <label className="block text-[11px] text-zinc-400 mb-1">Tajuk Header Kad</label>
-                <input
-                  type="text"
-                  value={activeSceneConfig.loop.podiumTitle}
-                  maxLength={24}
-                  className={inputClass}
-                  onChange={(e) => updateActiveSceneLoop({ podiumTitle: e.target.value })}
-                />
-              </div>
-
-              <div>
-                <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
-                  <span>Hold / Kad</span>
-                  <span className="font-mono tabular-nums">
-                    {activeSceneConfig.loop.podiumDurationSec}s
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={3}
-                  max={15}
-                  step={0.5}
-                  value={activeSceneConfig.loop.podiumDurationSec}
-                  onChange={(e) =>
-                    updateActiveSceneLoop({ podiumDurationSec: Number(e.target.value) })
-                  }
-                  className="w-full accent-[#D7FF00]"
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* TAB 3: STINGER */}
-          <div
-            role="tabpanel"
-            aria-labelledby="scrim-overlay-tab-stinger"
-            hidden={activeTab !== 'stinger'}
-            className="p-4 overflow-y-auto flex-1 space-y-3"
-          >
-            <div className="rounded-xl bg-[#0A0A0C] border border-white/[0.10] p-3.5 flex items-center justify-between gap-3">
-              <div>
-                <div className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
-                  OBS Transition Cut Point
-                </div>
-                <div className="font-mono font-bold tabular-nums text-lg text-emerald-300">
-                  {cutPointMs} ms
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={triggerStinger}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#D7FF00] hover:bg-[#e5ff47] text-zinc-950 text-xs font-extrabold transition cursor-pointer"
-              >
-                <Play className="w-3.5 h-3.5" />
-                Uji Stinger
-              </button>
-            </div>
-
-            <div className="rounded-xl bg-[#0A0A0C] border border-white/[0.10] p-3.5 space-y-2">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-white">
-                Gaya Animasi Transisi
-              </h3>
-              {STINGER_STYLES.map((item) => {
-                const selected = config.stinger.style === item.value;
-                return (
-                  <button
-                    key={item.value}
-                    type="button"
-                    onClick={() =>
                       updateConfig({
                         ...config,
-                        stinger: { ...config.stinger, style: item.value },
+                        stinger: { ...config.stinger, brandTitle: e.target.value },
                       })
                     }
-                    className={`w-full text-left p-2.5 rounded-lg border transition cursor-pointer ${
-                      selected
-                        ? 'border-[#D7FF00] bg-[#D7FF00]/10'
-                        : 'border-white/[0.08] bg-[#070709] hover:border-white/[0.20]'
-                    }`}
-                  >
-                    <div className="text-xs font-bold text-white">{item.name}</div>
-                    <div className="text-[11px] text-zinc-400 mt-0.5">{item.desc}</div>
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="rounded-xl bg-[#0A0A0C] border border-white/[0.10] p-3.5 space-y-2.5">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-white">
-                Teks Tengah &amp; Warna
-              </h3>
-              <div>
-                <label className="block text-[11px] text-zinc-400 mb-1">Tajuk Utama</label>
-                <input
-                  type="text"
-                  value={config.stinger.brandTitle}
-                  maxLength={26}
-                  className={inputClass}
-                  onChange={(e) =>
-                    updateConfig({
-                      ...config,
-                      stinger: { ...config.stinger, brandTitle: e.target.value },
-                    })
-                  }
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] text-zinc-400 mb-1">Subtajuk</label>
-                <input
-                  type="text"
-                  value={config.stinger.brandSubtitle}
-                  maxLength={36}
-                  className={inputClass}
-                  onChange={(e) =>
-                    updateConfig({
-                      ...config,
-                      stinger: { ...config.stinger, brandSubtitle: e.target.value },
-                    })
-                  }
-                />
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-zinc-400 mb-1">Subtajuk</label>
+                  <input
+                    type="text"
+                    value={config.stinger.brandSubtitle}
+                    maxLength={36}
+                    className={inputClass}
+                    onChange={(e) =>
+                      updateConfig({
+                        ...config,
+                        stinger: { ...config.stinger, brandSubtitle: e.target.value },
+                      })
+                    }
+                  />
+                </div>
               </div>
 
               <div className="flex items-center gap-2">
                 <label className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#141418] border border-white/[0.10] hover:border-white/[0.22] text-xs font-medium text-zinc-200 cursor-pointer">
                   <Upload className="w-3.5 h-3.5" />
-                  {config.stinger.emblemDataUrl ? 'Ganti Logo Tengah' : 'Muat Naik Logo Tengah'}
+                  {config.stinger.emblemDataUrl ? 'Ganti Logo Stinger' : 'Muat Naik Logo'}
                   <input
                     type="file"
                     accept="image/png,image/svg+xml,image/webp"
@@ -2523,91 +2717,51 @@ export default function OverlayMotionStudioView() {
                 )}
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[11px] text-zinc-400 mb-1">Aksen Utama</label>
+                  <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
+                    <span>Durasi</span>
+                    <span className="font-mono tabular-nums">{config.stinger.durationMs}ms</span>
+                  </div>
                   <input
-                    type="color"
-                    value={config.stinger.primaryColor}
+                    type="range"
+                    min={700}
+                    max={2500}
+                    step={50}
+                    value={config.stinger.durationMs}
                     onChange={(e) =>
                       updateConfig({
                         ...config,
-                        stinger: { ...config.stinger, primaryColor: e.target.value },
+                        stinger: { ...config.stinger, durationMs: Number(e.target.value) },
                       })
                     }
-                    className="w-full h-[34px] p-0.5 bg-[#070709] border border-white/[0.10] rounded-lg cursor-pointer"
+                    className="w-full accent-[#D7FF00]"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] text-zinc-400 mb-1">Latar Panel</label>
+                  <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
+                    <span>Cut Point</span>
+                    <span className="font-mono tabular-nums">
+                      {Math.round(config.stinger.cutPointRatio * 100)}%
+                    </span>
+                  </div>
                   <input
-                    type="color"
-                    value={config.stinger.secondaryColor}
+                    type="range"
+                    min={0.35}
+                    max={0.65}
+                    step={0.01}
+                    value={config.stinger.cutPointRatio}
                     onChange={(e) =>
                       updateConfig({
                         ...config,
-                        stinger: { ...config.stinger, secondaryColor: e.target.value },
+                        stinger: { ...config.stinger, cutPointRatio: Number(e.target.value) },
                       })
                     }
-                    className="w-full h-[34px] p-0.5 bg-[#070709] border border-white/[0.10] rounded-lg cursor-pointer"
+                    className="w-full accent-[#D7FF00]"
                   />
                 </div>
               </div>
             </div>
-
-            <div className="rounded-xl bg-[#0A0A0C] border border-white/[0.10] p-3.5 space-y-2.5">
-              <div>
-                <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
-                  <span>Jumlah Durasi</span>
-                  <span className="font-mono tabular-nums">{config.stinger.durationMs} ms</span>
-                </div>
-                <input
-                  type="range"
-                  min={700}
-                  max={2500}
-                  step={50}
-                  value={config.stinger.durationMs}
-                  onChange={(e) =>
-                    updateConfig({
-                      ...config,
-                      stinger: { ...config.stinger, durationMs: Number(e.target.value) },
-                    })
-                  }
-                  className="w-full accent-[#D7FF00]"
-                />
-              </div>
-              <div>
-                <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
-                  <span>Kedudukan Cut Point</span>
-                  <span className="font-mono tabular-nums">
-                    {Math.round(config.stinger.cutPointRatio * 100)}% ({cutPointMs} ms)
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0.35}
-                  max={0.65}
-                  step={0.01}
-                  value={config.stinger.cutPointRatio}
-                  onChange={(e) =>
-                    updateConfig({
-                      ...config,
-                      stinger: { ...config.stinger, cutPointRatio: Number(e.target.value) },
-                    })
-                  }
-                  className="w-full accent-[#D7FF00]"
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* TAB 4: OBS LINKS & CLIENT EXPORT */}
-          <div
-            role="tabpanel"
-            aria-labelledby="scrim-overlay-tab-obs"
-            hidden={activeTab !== 'obs'}
-            className="p-4 overflow-y-auto flex-1 space-y-3"
-          >
             {/* Dedicated OBS Browser Source Link Per Scene */}
             <div className="rounded-xl bg-[#0A0A0C] border border-[#D7FF00]/30 p-3.5 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
