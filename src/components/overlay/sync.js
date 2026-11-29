@@ -98,8 +98,56 @@ export function postSyncMessage(channel, msg) {
 }
 
 /**
- * Subscribe to Supabase Realtime Broadcast so Studio edits in Chrome
- * immediately sync to external OBS Browser Source instances.
+ * Fetch persisted overlay room config & presets from Supabase Postgres.
+ */
+export async function fetchOverlayRoomFromDb(roomId) {
+  if (!supabase || !roomId) return null;
+  try {
+    const { data, error } = await supabase
+      .from('overlay_rooms')
+      .select('config, presets, updated_at')
+      .eq('room_id', roomId)
+      .maybeSingle();
+    if (error || !data) return null;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Upsert full overlay room config (and optional user presets) to Supabase Postgres,
+ * triggering Realtime `postgres_changes` to any connected OBS Browser Source.
+ */
+export async function saveOverlayRoomToDb(roomId, config, presets = undefined) {
+  if (!supabase || !roomId || !config) {
+    return { ok: false, error: 'Supabase tidak tersedia' };
+  }
+  try {
+    const nowIso = new Date().toISOString();
+    const row = {
+      room_id: roomId,
+      config,
+      updated_at: nowIso,
+    };
+    if (Array.isArray(presets)) {
+      row.presets = presets;
+    }
+    const { error } = await supabase
+      .from('overlay_rooms')
+      .upsert(row, { onConflict: 'room_id' });
+    if (error) {
+      return { ok: false, error: error.message || 'Ralat simpan DB' };
+    }
+    return { ok: true, savedAt: Date.now(), updatedAt: nowIso };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Ralat sambungan DB' };
+  }
+}
+
+/**
+ * Subscribe to BOTH Supabase Realtime Postgres Changes (persistent DB source of truth)
+ * and Broadcast (instant triggers like stinger & loop pause).
  */
 export function createRemoteSyncChannel(roomId, onMessage, onSubscribed) {
   if (!supabase || !roomId) return null;
@@ -110,6 +158,34 @@ export function createRemoteSyncChannel(roomId, onMessage, onSubscribed) {
     .on('broadcast', { event: 'overlay-sync' }, ({ payload }) => {
       if (payload) onMessage?.(payload);
     })
+    .on(
+      'postgres_changes',
+      {
+        event: '*',
+        schema: 'public',
+        table: 'overlay_rooms',
+        filter: `room_id=eq.${roomId}`,
+      },
+      async (pgPayload) => {
+        const nextRow = pgPayload?.new;
+        let nextConfig = nextRow?.config;
+        let nextPresets = nextRow?.presets;
+        if (!nextConfig || !Array.isArray(nextConfig.scenes)) {
+          const fresh = await fetchOverlayRoomFromDb(roomId);
+          nextConfig = fresh?.config;
+          nextPresets = fresh?.presets;
+        }
+        if (nextConfig && nextConfig.sponsors) {
+          onMessage?.({
+            type: 'CONFIG_UPDATE',
+            payload: nextConfig,
+            presets: Array.isArray(nextPresets) ? nextPresets : undefined,
+            source: 'db',
+            timestamp: Date.now(),
+          });
+        }
+      }
+    )
     .subscribe((status) => {
       if (status === 'SUBSCRIBED') {
         onSubscribed?.(channel);
@@ -121,22 +197,17 @@ export function createRemoteSyncChannel(roomId, onMessage, onSubscribed) {
 export function sendRemoteSyncMessage(remoteChannel, msg) {
   if (!remoteChannel || !msg) return;
   try {
-    let payloadToSend = msg;
     if (msg.type === 'CONFIG_UPDATE' && msg.payload) {
-      const approxLen = JSON.stringify(msg.payload).length;
-      if (approxLen > 75000) {
-        const trimmed = buildCompactConfigForTransport(msg.payload, 18000);
-        const safePayload =
-          JSON.stringify(trimmed).length > 75000
-            ? buildCompactConfigForTransport(msg.payload, 0)
-            : trimmed;
-        payloadToSend = { ...msg, payload: safePayload };
+      // Skip ephemeral broadcast when payload is too large so we never strip uploaded images;
+      // Supabase Realtime Postgres Changes handles full-resolution payloads reliably.
+      if (JSON.stringify(msg.payload).length > 75000) {
+        return;
       }
     }
     remoteChannel.send({
       type: 'broadcast',
       event: 'overlay-sync',
-      payload: payloadToSend,
+      payload: msg,
     });
   } catch {
     // Non-fatal if socket is not ready
