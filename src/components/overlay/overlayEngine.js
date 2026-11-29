@@ -1771,7 +1771,7 @@ const STANDINGS_MATCH_COLS = [
 
 /**
  * Render live #1-#18 Standings Match columns (rank, team, WWCD, rank pts, elims, total pts)
- * with rank-change motion/glow and eliminated row dimming over the DIY ESPORTS frame.
+ * with rank-change motion and glow over the DIY ESPORTS frame.
  */
 export function renderStandingsMatchFrameHud(ctx, config, src = {}) {
   const sorted = computeStandingsSorted(config?.standings).slice(0, 18);
@@ -1821,42 +1821,27 @@ export function renderStandingsMatchFrameHud(ctx, config, src = {}) {
       const rowTop = (ry1024 - (box.cy - box.y1) - 1) * s;
       const rowH = (box.y2 - box.y1 + 2) * s;
 
-      if (row.eliminated) {
-        ctx.fillStyle = 'rgba(7, 8, 12, 0.72)';
-        ctx.fillRect(col.rowX1 * s, rowTop, col.rowW * s, rowH);
-        if (motion?.justEliminated) {
-          const elimFade = clamp(1 - (now - motion.changedAt) / 1400);
-          if (elimFade > 0.01) {
-            ctx.fillStyle = `rgba(244, 63, 94, ${0.46 * elimFade})`;
-            ctx.fillRect(col.rowX1 * s, rowTop, 6, rowH);
-          }
-        }
-      } else if (motion && (motion.rankDelta !== 0 || motion.ptsDelta !== 0)) {
+      if (motion && (motion.rankDelta !== 0 || motion.ptsDelta !== 0)) {
         drawRankChangeGlow(ctx, col.statX * s, rowTop, col.statW * s, rowH, 0, motion, now);
       }
 
-      const isClimber =
-        !row.eliminated && motion && motion.rankDelta > 0 && now - motion.changedAt < 1800;
+      const isClimber = motion && motion.rankDelta > 0 && now - motion.changedAt < 1800;
 
       ctx.textBaseline = 'middle';
       ctx.textAlign = 'center';
 
       // #1-#18 rank label on grey left column
-      ctx.fillStyle = row.eliminated
-        ? 'rgba(228, 228, 231, 0.34)'
-        : isClimber
-        ? '#D7FF00'
-        : '#FFFFFF';
+      ctx.fillStyle = isClimber ? '#D7FF00' : '#FFFFFF';
       ctx.font = `italic 900 ${Math.round(17 * s)}px "Geist", system-ui, sans-serif`;
       ctx.fillText(`#${idx + 1}`, col.rankX * s, ry, 52 * s);
 
       // Team name inside yellow-to-white gradient pill
-      ctx.fillStyle = row.eliminated ? 'rgba(7, 7, 9, 0.42)' : '#070709';
+      ctx.fillStyle = '#070709';
       ctx.font = `800 ${Math.round(11 * s)}px "Geist", system-ui, sans-serif`;
       ctx.fillText(String(row.teamName || '').toUpperCase(), col.teamX * s, ry, 98 * s);
 
       // Stat bar: WWCD, RANK POINTS, ELIMS, TOTAL POINTS
-      ctx.fillStyle = row.eliminated ? 'rgba(7, 7, 9, 0.42)' : '#070709';
+      ctx.fillStyle = '#070709';
       ctx.font = `italic 900 ${Math.round(14 * s)}px "Geist", system-ui, sans-serif`;
       const stats = [row.wwcd, row.placePts, row.kills, row.totalPts];
       for (let c = 0; c < stats.length; c++) {
@@ -2421,48 +2406,29 @@ export function renderActiveScene(ctx, config, scene, timeMs) {
             }
           }
 
-          const isTop1 = overallRank === 1 && !row.eliminated;
+          const isTop1 = overallRank === 1;
           drawRoundedRect(ctx, colX, ry, colW, rowH, 12);
-          ctx.fillStyle = row.eliminated
-            ? 'rgba(7, 8, 12, 0.72)'
-            : isTop1
-            ? 'rgba(250, 204, 21, 0.14)'
-            : 'rgba(255, 255, 255, 0.03)';
+          ctx.fillStyle = isTop1 ? 'rgba(250, 204, 21, 0.14)' : 'rgba(255, 255, 255, 0.03)';
           ctx.fill();
           ctx.lineWidth = 1;
-          ctx.strokeStyle = row.eliminated
-            ? 'rgba(255, 255, 255, 0.04)'
-            : isTop1
-            ? accent
-            : 'rgba(255, 255, 255, 0.08)';
+          ctx.strokeStyle = isTop1 ? accent : 'rgba(255, 255, 255, 0.08)';
           ctx.stroke();
 
-          if (motion && !row.eliminated && (motion.rankDelta !== 0 || motion.ptsDelta !== 0)) {
+          if (motion && (motion.rankDelta !== 0 || motion.ptsDelta !== 0)) {
             drawRankChangeGlow(ctx, colX, ry, colW, rowH, 12, motion, now);
           }
 
-          ctx.fillStyle = row.eliminated
-            ? 'rgba(161, 161, 170, 0.42)'
-            : isTop1
-            ? accent
-            : overallRank <= 3
-            ? '#FFFFFF'
-            : '#A1A1AA';
+          ctx.fillStyle = isTop1 ? accent : overallRank <= 3 ? '#FFFFFF' : '#A1A1AA';
           ctx.font = '800 20px "Geist Mono", monospace';
           ctx.textAlign = 'left';
           ctx.fillText(String(overallRank).padStart(2, '0'), colX + 16, ry + rowH / 2 + 1);
 
-          ctx.fillStyle = row.eliminated ? 'rgba(212, 212, 216, 0.42)' : '#FFFFFF';
+          ctx.fillStyle = '#FFFFFF';
           ctx.font = '800 21px "Geist", system-ui, sans-serif';
           const name = row.teamName.toUpperCase().slice(0, 18);
           ctx.fillText(name, colX + 66, ry + rowH / 2 + 1);
 
-          if (row.eliminated) {
-            const nameW = ctx.measureText(name).width;
-            ctx.fillStyle = 'rgba(244, 63, 94, 0.7)';
-            ctx.font = '700 10px "Geist Mono", monospace';
-            ctx.fillText('ELIM', Math.min(colX + colW - 258, colX + 76 + nameW), ry + rowH / 2 + 1);
-          } else if (motion && motion.rankDelta !== 0 && now - motion.changedAt < RANK_FX_DURATION_MS) {
+          if (motion && motion.rankDelta !== 0 && now - motion.changedAt < RANK_FX_DURATION_MS) {
             const nameW = ctx.measureText(name).width;
             const up = motion.rankDelta > 0;
             ctx.fillStyle = up ? '#D7FF00' : '#FB7185';
@@ -2476,26 +2442,21 @@ export function renderActiveScene(ctx, config, scene, timeMs) {
 
           ctx.font = '700 18px "Geist Mono", monospace';
           ctx.textAlign = 'right';
-          ctx.fillStyle = row.eliminated
-            ? 'rgba(113, 113, 122, 0.45)'
-            : row.wwcd > 0
-            ? accent
-            : '#52525B';
+          ctx.fillStyle = row.wwcd > 0 ? accent : '#52525B';
           ctx.fillText(String(row.wwcd), colX + colW - 210, ry + rowH / 2 + 1);
 
-          ctx.fillStyle = row.eliminated ? 'rgba(161, 161, 170, 0.42)' : '#D4D4D8';
+          ctx.fillStyle = '#D4D4D8';
           ctx.fillText(String(row.placePts), colX + colW - 140, ry + rowH / 2 + 1);
 
-          ctx.fillStyle = row.eliminated ? 'rgba(161, 161, 170, 0.42)' : '#D4D4D8';
+          ctx.fillStyle = '#D4D4D8';
           ctx.fillText(String(row.kills), colX + colW - 76, ry + rowH / 2 + 1);
 
-          ctx.fillStyle = row.eliminated
-            ? 'rgba(212, 212, 216, 0.45)'
-            : motion && motion.rankDelta > 0 && now - motion.changedAt < 1800
-            ? '#D7FF00'
-            : isTop1
-            ? accent
-            : '#FFFFFF';
+          ctx.fillStyle =
+            motion && motion.rankDelta > 0 && now - motion.changedAt < 1800
+              ? '#D7FF00'
+              : isTop1
+              ? accent
+              : '#FFFFFF';
           ctx.font = '900 22px "Geist Mono", monospace';
           ctx.fillText(String(row.totalPts), colX + colW - 18, ry + rowH / 2 + 1);
         });

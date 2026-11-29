@@ -205,7 +205,13 @@ export default function OverlayStage({
           notice: incomingNotice,
         };
       }
+      const isInGameStandingsScene =
+        activeScene?.id === 'in-game-standings' ||
+        (Array.isArray(activeScene?.sources) &&
+          activeScene.sources.some((s) => s?.type === 'ingame-standings' && s?.visible !== false));
+
       if (
+        isInGameStandingsScene &&
         (activeLayer === 'all' || activeLayer === 'scene' || activeLayer === 'loop') &&
         activeElimRef.current.notice
       ) {
