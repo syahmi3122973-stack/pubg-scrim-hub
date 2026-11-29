@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { resolveConfigForScene } from './presets';
+import { diyEliminatedBanner, resolveConfigForScene } from './presets';
 import {
   STAGE_HEIGHT,
   STAGE_WIDTH,
@@ -15,6 +15,7 @@ import {
   getStandingsSourceRect,
   getTextSourceRect,
   getTickerStageRect,
+  renderEliminatedNotification,
   renderLayerOnStage,
   renderSourceLayer,
   renderStingerFrame,
@@ -43,6 +44,7 @@ export default function OverlayStage({
   onUpdateLoopTransform = null,
   onUpdateSponsorTransform = null,
   onUpdateSource = null,
+  elimNoticeEvent = null,
 }) {
   const canvasRef = useRef(null);
   const stageRef = useRef(null);
@@ -60,6 +62,7 @@ export default function OverlayStage({
   const previewSponsorIdRef = useRef(previewSponsorId);
   const onActiveSponsorChangeRef = useRef(onActiveSponsorChange);
   const onStingerActiveChangeRef = useRef(onStingerActiveChange);
+  const elimNoticeRef = useRef(elimNoticeEvent);
 
   useEffect(() => {
     configRef.current = config;
@@ -72,12 +75,18 @@ export default function OverlayStage({
     previewSponsorIdRef.current = previewSponsorId;
     onActiveSponsorChangeRef.current = onActiveSponsorChange;
     onStingerActiveChangeRef.current = onStingerActiveChange;
+    elimNoticeRef.current = elimNoticeEvent;
   });
 
   const stingerStartRef = useRef(null);
   const lastStingerKeyRef = useRef(stingerRunKey);
   const wasStingerActiveRef = useRef(false);
   const lastSponsorIdxRef = useRef(-1);
+  const activeElimRef = useRef({ key: 0, startPerf: 0, notice: null });
+
+  useEffect(() => {
+    getCachedImage(diyEliminatedBanner);
+  }, []);
 
   useEffect(() => {
     (config?.sponsors || []).forEach((sp) => {
@@ -181,6 +190,28 @@ export default function OverlayStage({
         if (idx !== lastSponsorIdxRef.current) {
           lastSponsorIdxRef.current = idx;
           onActiveSponsorChangeRef.current(idx);
+        }
+      }
+
+      const incomingNotice = elimNoticeRef.current || cfg?.standings?.lastElimNotice;
+      if (
+        incomingNotice?.triggeredAt &&
+        incomingNotice.triggeredAt !== activeElimRef.current.key &&
+        Date.now() - incomingNotice.triggeredAt < 15000
+      ) {
+        activeElimRef.current = {
+          key: incomingNotice.triggeredAt,
+          startPerf: now,
+          notice: incomingNotice,
+        };
+      }
+      if (
+        (activeLayer === 'all' || activeLayer === 'scene' || activeLayer === 'loop') &&
+        activeElimRef.current.notice
+      ) {
+        const elimElapsed = now - activeElimRef.current.startPerf;
+        if (elimElapsed < 5000) {
+          renderEliminatedNotification(ctx, activeElimRef.current.notice, elimElapsed, 5000);
         }
       }
 

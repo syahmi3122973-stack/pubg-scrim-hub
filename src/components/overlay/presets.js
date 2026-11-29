@@ -3,6 +3,7 @@ const bbcCltvLogo = '/overlay/bbc-cltv.png';
 export const diyStingerLogo = '/overlay/diy-stinger-logo.png';
 export const defaultStartingSoonImage = '/overlay/starting-soon-bg.png';
 export const diyIngameStandingsFrame = '/overlay/diy-ingame-standings-frame.png';
+export const diyEliminatedBanner = '/overlay/diy-eliminated-banner.png';
 
 export const PLACEMENT_POINTS_TABLE = {
   1: 10,
@@ -372,6 +373,7 @@ export function normalizeOverlayConfig(raw) {
     raw.standings && Array.isArray(raw.standings.rows) && raw.standings.rows.length > 0
       ? {
           matchLabel: String(raw.standings.matchLabel || 'MATCH 1 • ERANGEL'),
+          ...(raw.standings.lastElimNotice ? { lastElimNotice: raw.standings.lastElimNotice } : {}),
           rows: raw.standings.rows.map((r, i) => ({
             id: r?.id || `st-slot-${i + 1}`,
             slot: Number(r?.slot) || i + 1,

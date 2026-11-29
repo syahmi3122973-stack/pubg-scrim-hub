@@ -173,6 +173,7 @@ export default function OverlayMotionStudioView() {
   const [uploadError, setUploadError] = useState(null);
   const [videoUploading, setVideoUploading] = useState(false);
   const [standingsSearch, setStandingsSearch] = useState('');
+  const [elimNotice, setElimNotice] = useState(null);
 
   // Export panel local states
   const [obsLayer, setObsLayer] = useState('all');
@@ -299,6 +300,8 @@ export default function OverlayMotionStudioView() {
         }
       } else if (msg.type === 'TRIGGER_STINGER') {
         setStingerRunKey((k) => k + 1);
+      } else if (msg.type === 'ELIM_NOTIFY' && msg.payload) {
+        setElimNotice(msg.payload);
       } else if (
         msg.type === 'TOGGLE_LOOP' &&
         msg.payload &&
@@ -568,6 +571,7 @@ export default function OverlayMotionStudioView() {
         stingerRunKey={stingerRunKey}
         layer={route.layer}
         activeSceneId={route.lockedSceneId || config.activeSceneId}
+        elimNoticeEvent={elimNotice}
         isObs
       />
     );
@@ -1047,11 +1051,32 @@ export default function OverlayMotionStudioView() {
     });
   };
 
+  const triggerEliminatedNotice = (row, elimRank) => {
+    const notice = {
+      id: row.id,
+      teamId: row.id,
+      teamName: row.teamName || `SQUAD ${row.slot}`,
+      rank: elimRank,
+      triggeredAt: Date.now(),
+    };
+    setElimNotice(notice);
+    const msg = {
+      type: 'ELIM_NOTIFY',
+      payload: notice,
+      timestamp: Date.now(),
+    };
+    postSyncMessage(channelRef.current, msg);
+    sendRemoteSyncMessage(remoteChannelRef.current, msg);
+    return notice;
+  };
+
   const resetStandingsScores = () => {
+    setElimNotice(null);
     updateConfig({
       ...config,
       standings: {
         ...config.standings,
+        lastElimNotice: null,
         rows: (config.standings?.rows || []).map((r) => ({
           ...r,
           rank: '',
@@ -1584,6 +1609,7 @@ export default function OverlayMotionStudioView() {
               onUpdateLoopTransform={handleUpdateLogoTransform}
               onUpdateSponsorTransform={handleUpdateSponsorTransform}
               onUpdateSource={handleUpdateSource}
+              elimNoticeEvent={elimNotice}
             />
           </div>
 
@@ -3547,18 +3573,33 @@ export default function OverlayMotionStudioView() {
                                 title={
                                   isEliminated
                                     ? 'Klik untuk aktifkan semula pasukan (Alive)'
-                                    : 'Klik bila pasukan Eliminated (gelapkan baris #1-#18)'
+                                    : 'Klik bila pasukan Eliminated (gelapkan #1-#18 & paparkan notifikasi 5s)'
                                 }
-                                onClick={() =>
-                                  updateStandingsRow(row.id, { eliminated: !isEliminated })
-                                }
+                                onClick={() => {
+                                  if (isEliminated) {
+                                    updateStandingsRow(row.id, { eliminated: false });
+                                    return;
+                                  }
+                                  const elimRank = rankNum > 0 ? rankNum : liveRank;
+                                  const notice = triggerEliminatedNotice(row, elimRank);
+                                  updateConfig({
+                                    ...config,
+                                    standings: {
+                                      ...config.standings,
+                                      lastElimNotice: notice,
+                                      rows: (config.standings?.rows || []).map((r) =>
+                                        r.id === row.id ? { ...r, eliminated: true } : r
+                                      ),
+                                    },
+                                  });
+                                }}
                                 className={`py-1.5 px-1 rounded-md text-[10px] font-black uppercase tracking-wider transition cursor-pointer active:scale-95 ${
                                   isEliminated
-                                    ? 'bg-rose-500/25 border border-rose-500/45 text-rose-300'
-                                    : 'bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 hover:bg-emerald-500/25'
+                                    ? 'bg-zinc-900 border border-white/[0.12] text-zinc-400 hover:text-emerald-300 hover:border-emerald-500/40'
+                                    : 'bg-rose-500/20 border border-rose-500/50 text-rose-300 hover:bg-rose-500/35'
                                 }`}
                               >
-                                {isEliminated ? 'ELIM' : 'LIVE'}
+                                {isEliminated ? 'OUT' : 'ELIM'}
                               </button>
 
                               <input

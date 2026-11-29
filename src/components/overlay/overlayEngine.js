@@ -1,4 +1,4 @@
-import { getPlacementPoints } from './presets';
+import { diyEliminatedBanner, getPlacementPoints } from './presets';
 
 export const STAGE_WIDTH = 1920;
 export const STAGE_HEIGHT = 1080;
@@ -1722,6 +1722,111 @@ export function renderInGameStandingsHud(ctx, config, src = {}) {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(matchText, 358, 1050, 240);
+  }
+
+  ctx.restore();
+}
+
+/**
+ * Draw the 5-second animated DIY ESPORTS Eliminated banner (top-center)
+ * showing live team rank (#8) and squad name when marked Eliminated.
+ */
+export function renderEliminatedNotification(ctx, notice, elapsedMs, durationMs = 5000) {
+  if (!notice || elapsedMs < 0 || elapsedMs > durationMs) return;
+  const bannerImg = getCachedImage(diyEliminatedBanner);
+
+  const enterMs = 420;
+  const exitMs = 520;
+  const exitStart = Math.max(enterMs, durationMs - exitMs);
+
+  let alpha = 1;
+  let offsetY = 0;
+  let scale = 1;
+
+  if (elapsedMs < enterMs) {
+    const t = easeOutCubic(clamp(elapsedMs / enterMs));
+    alpha = t;
+    offsetY = (1 - t) * -58;
+    scale = 0.84 + 0.16 * t;
+  } else if (elapsedMs > exitStart) {
+    const t = clamp((elapsedMs - exitStart) / exitMs);
+    const e = t * t * (3 - 2 * t);
+    alpha = 1 - e;
+    offsetY = e * -46;
+    scale = 1 - 0.08 * e;
+  } else {
+    offsetY = Math.sin((elapsedMs - enterMs) / 420) * 1.6;
+  }
+
+  if (alpha <= 0.01) return;
+
+  const baseW = 718;
+  const baseH = 214;
+  const drawW = 540;
+  const drawH = drawW * (baseH / baseW);
+  const k = drawW / baseW;
+  const cx = STAGE_WIDTH / 2;
+  const cy = 122 + offsetY;
+
+  ctx.save();
+  ctx.globalAlpha = clamp(alpha);
+  ctx.translate(cx, cy);
+  ctx.scale(scale, scale);
+
+  ctx.save();
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.72)';
+  ctx.shadowBlur = 28;
+  ctx.shadowOffsetY = 8;
+
+  if (bannerImg) {
+    ctx.drawImage(bannerImg, -drawW / 2, -drawH / 2, drawW, drawH);
+  } else {
+    drawRoundedRect(ctx, -drawW / 2, -drawH / 2, drawW, drawH, 24);
+    ctx.fillStyle = '#FACC15';
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // Subtle light shimmer flash shortly after entry & mid-hold
+  if (elapsedMs < 2400) {
+    const flashT = (elapsedMs % 1200) / 1200;
+    const sw = 120;
+    const sx = -drawW / 2 - sw + flashT * (drawW + sw * 2);
+    const grad = ctx.createLinearGradient(sx, -drawH / 2, sx + sw, drawH / 2);
+    grad.addColorStop(0, 'rgba(255,255,255,0)');
+    grad.addColorStop(0.5, 'rgba(255,255,255,0.28)');
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(-drawW / 2, -drawH / 2, drawW, drawH);
+    ctx.clip();
+    ctx.fillStyle = grad;
+    ctx.fillRect(-drawW / 2, -drawH / 2, drawW, drawH);
+    ctx.restore();
+  }
+
+  // Dynamic rank (#1-#18) inside bottom-left rounded badge
+  const rankLabel = `#${Math.max(1, Number(notice.rank) || 1)}`;
+  ctx.fillStyle = '#070709';
+  ctx.font = `italic 900 ${Math.round(70 * k)}px "Geist", system-ui, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(rankLabel, -drawW / 2 + 142 * k, -drawH / 2 + 149 * k, 128 * k);
+
+  // Dynamic squad name on right side (auto 1 or 2 balanced lines)
+  const rawName = String(notice.teamName || 'TEAM').trim().toUpperCase();
+  const words = rawName.split(/\s+/).filter(Boolean);
+  const nameCx = -drawW / 2 + 504 * k;
+  if (words.length >= 2 && rawName.length > 9) {
+    const splitIdx = Math.ceil(words.length / 2);
+    const line1 = words.slice(0, splitIdx).join(' ');
+    const line2 = words.slice(splitIdx).join(' ');
+    ctx.font = `italic 900 ${Math.round(43 * k)}px "Geist", system-ui, sans-serif`;
+    ctx.fillText(line1, nameCx, -drawH / 2 + 101 * k, 325 * k);
+    ctx.fillText(line2, nameCx, -drawH / 2 + 149 * k, 325 * k);
+  } else {
+    ctx.font = `italic 900 ${Math.round(52 * k)}px "Geist", system-ui, sans-serif`;
+    ctx.fillText(rawName, nameCx, -drawH / 2 + 126 * k, 325 * k);
   }
 
   ctx.restore();
