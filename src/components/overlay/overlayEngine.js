@@ -1727,108 +1727,260 @@ export function renderInGameStandingsHud(ctx, config, src = {}) {
   ctx.restore();
 }
 
+let elimBadgeBuffer = null;
+let elimFxBuffer = null;
+
+function drawBadgeWithCompositeTint(targetCtx, badgeCanvas, drawW, drawH, drawFx) {
+  if (!drawFx) {
+    targetCtx.drawImage(badgeCanvas, -drawW / 2, -drawH / 2, drawW, drawH);
+    return;
+  }
+  const fxCanvas = elimFxBuffer || document.createElement('canvas');
+  fxCanvas.width = badgeCanvas.width;
+  fxCanvas.height = badgeCanvas.height;
+  elimFxBuffer = fxCanvas;
+  const fctx = fxCanvas.getContext('2d');
+  if (!fctx) {
+    targetCtx.drawImage(badgeCanvas, -drawW / 2, -drawH / 2, drawW, drawH);
+    return;
+  }
+  fctx.globalCompositeOperation = 'source-over';
+  fctx.clearRect(0, 0, fxCanvas.width, fxCanvas.height);
+  fctx.drawImage(badgeCanvas, 0, 0);
+  fctx.globalCompositeOperation = 'source-atop';
+  drawFx(fctx, fxCanvas.width, fxCanvas.height);
+  fctx.globalCompositeOperation = 'source-over';
+  targetCtx.drawImage(fxCanvas, -drawW / 2, -drawH / 2, drawW, drawH);
+}
+
+function getEliminatedBadgeCanvas(bannerImg, notice) {
+  if (typeof document === 'undefined') return null;
+  const key = `${notice.teamName || ''}|${notice.rank || ''}|${bannerImg ? '1' : '0'}`;
+  if (elimBadgeBuffer && elimBadgeBuffer.key === key) {
+    return elimBadgeBuffer.canvas;
+  }
+
+  const w = 718;
+  const h = 214;
+  const canvas = elimBadgeBuffer?.canvas || document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const bctx = canvas.getContext('2d');
+  if (!bctx) return null;
+
+  bctx.clearRect(0, 0, w, h);
+  if (bannerImg) {
+    bctx.drawImage(bannerImg, 0, 0, w, h);
+  } else {
+    drawRoundedRect(bctx, 0, 0, w, h, 28);
+    bctx.fillStyle = '#FACC15';
+    bctx.fill();
+  }
+
+  const rankLabel = `#${Math.max(1, Number(notice.rank) || 1)}`;
+  bctx.fillStyle = '#070709';
+  bctx.font = 'italic 900 70px "Geist", system-ui, sans-serif';
+  bctx.textAlign = 'center';
+  bctx.textBaseline = 'middle';
+  bctx.fillText(rankLabel, 142, 149, 128);
+
+  const rawName = String(notice.teamName || 'TEAM').trim().toUpperCase();
+  const words = rawName.split(/\s+/).filter(Boolean);
+  if (words.length >= 2 && rawName.length > 9) {
+    const splitIdx = Math.ceil(words.length / 2);
+    bctx.font = 'italic 900 43px "Geist", system-ui, sans-serif';
+    bctx.fillText(words.slice(0, splitIdx).join(' '), 504, 101, 325);
+    bctx.fillText(words.slice(splitIdx).join(' '), 504, 149, 325);
+  } else {
+    bctx.font = 'italic 900 52px "Geist", system-ui, sans-serif';
+    bctx.fillText(rawName, 504, 126, 325);
+  }
+
+  elimBadgeBuffer = { key, canvas };
+  return canvas;
+}
+
+function drawSkewedBlock(ctx, x, y, w, h, skewPx) {
+  ctx.beginPath();
+  ctx.moveTo(x + skewPx, y);
+  ctx.lineTo(x + w + skewPx, y);
+  ctx.lineTo(x + w, y + h);
+  ctx.lineTo(x, y + h);
+  ctx.closePath();
+}
+
 /**
- * Draw the 5-second animated DIY ESPORTS Eliminated banner (top-center)
- * showing live team rank (#8) and squad name when marked Eliminated.
+ * Draw the 5-second PMGC-style kinetic Eliminated banner at top-center:
+ * split white-flash slam entry, crisp hold + specular glint punch, and diagonal shear-slice exit.
  */
 export function renderEliminatedNotification(ctx, notice, elapsedMs, durationMs = 5000) {
   if (!notice || elapsedMs < 0 || elapsedMs > durationMs) return;
   const bannerImg = getCachedImage(diyEliminatedBanner);
+  const badgeCanvas = getEliminatedBadgeCanvas(bannerImg, notice);
+  if (!badgeCanvas) return;
 
-  const enterMs = 420;
-  const exitMs = 520;
+  const enterMs = 580;
+  const exitMs = 540;
   const exitStart = Math.max(enterMs, durationMs - exitMs);
+  const drawW = 540;
+  const drawH = drawW * (214 / 718);
+  const cx = STAGE_WIDTH / 2;
+  const cy = 122;
 
-  let alpha = 1;
-  let offsetY = 0;
-  let scale = 1;
+  ctx.save();
+  ctx.translate(cx, cy);
 
+  // PHASE 1: PMGC Split-Blade White-Flash Slam Entry (0..580ms)
   if (elapsedMs < enterMs) {
-    const t = easeOutCubic(clamp(elapsedMs / enterMs));
-    alpha = t;
-    offsetY = (1 - t) * -58;
-    scale = 0.84 + 0.16 * t;
-  } else if (elapsedMs > exitStart) {
-    const t = clamp((elapsedMs - exitStart) / exitMs);
-    const e = t * t * (3 - 2 * t);
-    alpha = 1 - e;
-    offsetY = e * -46;
-    scale = 1 - 0.08 * e;
-  } else {
-    offsetY = Math.sin((elapsedMs - enterMs) / 420) * 1.6;
+    // Stage 1a: Outer skewed white flash blocks slam inward (0..260ms)
+    if (elapsedMs < 320) {
+      const f = clamp(elapsedMs / 260);
+      const easeF = easeOutExpo(f);
+      const spread = (1 - easeF) * 210;
+      const blockW = 70 + easeF * 210;
+      const blockAlpha = elapsedMs < 140 ? easeOutCubic(elapsedMs / 140) : clamp(1 - (elapsedMs - 140) / 180);
+
+      ctx.save();
+      ctx.globalAlpha = blockAlpha * 0.92;
+      ctx.fillStyle = '#FFFFFF';
+      drawSkewedBlock(ctx, -drawW / 2 - spread, -drawH / 2 + 12, blockW, drawH * 0.56, 26);
+      ctx.fill();
+      drawSkewedBlock(ctx, drawW / 2 + spread - blockW, -drawH / 2 + 28, blockW, drawH * 0.62, 26);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Stage 1b: Badge horizontal kinetic wipe-in with horizontal stretch & shadow trail (110..580ms)
+    if (elapsedMs >= 90) {
+      const bt = clamp((elapsedMs - 90) / (enterMs - 90));
+      const e = easeOutExpo(bt);
+      const sx = 1.22 - 0.22 * e;
+      const skew = -0.26 * (1 - e);
+
+      // Horizontal kinetic motion-streak echo
+      if (bt < 0.78) {
+        const echoAlpha = (1 - bt / 0.78) * 0.34;
+        for (const dir of [-1, 1]) {
+          ctx.save();
+          ctx.globalAlpha = echoAlpha;
+          ctx.transform(sx * 1.05, 0, skew, 1, dir * (1 - e) * 46, 0);
+          ctx.drawImage(badgeCanvas, -drawW / 2, -drawH / 2, drawW, drawH);
+          ctx.restore();
+        }
+      }
+
+      // Clipped split reveal left+right panels
+      ctx.save();
+      ctx.transform(sx, 0, skew, 1, 0, 0);
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.75)';
+      ctx.shadowBlur = 26;
+      ctx.shadowOffsetY = 8;
+
+      const revW = drawW * (0.28 + 0.72 * e);
+      drawSkewedBlock(ctx, -revW / 2, -drawH / 2 - 4, revW, drawH + 8, 34);
+      ctx.clip();
+
+      const flashOpacity = bt < 0.68 ? (1 - bt / 0.68) * 0.78 : 0;
+      drawBadgeWithCompositeTint(
+        ctx,
+        badgeCanvas,
+        drawW,
+        drawH,
+        flashOpacity > 0.01
+          ? (fctx, fw, fh) => {
+              fctx.fillStyle = `rgba(255, 255, 235, ${flashOpacity})`;
+              fctx.fillRect(0, 0, fw, fh);
+            }
+          : null
+      );
+      ctx.restore();
+    }
+
+    ctx.restore();
+    return;
   }
 
-  if (alpha <= 0.01) return;
+  // PHASE 3: PMGC Diagonal Shear-Slice Collapse Exit (4460..5000ms)
+  if (elapsedMs > exitStart) {
+    const t = clamp((elapsedMs - exitStart) / exitMs);
+    const e = easeInExpo(t);
+    const shear = -0.78 * e;
+    const sx = Math.max(0.02, 1 - 0.88 * e);
+    const sy = Math.max(0.08, 1 - 0.82 * Math.max(0, t - 0.35) / 0.65);
+    const slideX = e * 70;
+    const alpha = clamp(1 - Math.max(0, t - 0.55) / 0.45);
 
-  const baseW = 718;
-  const baseH = 214;
-  const drawW = 540;
-  const drawH = drawW * (baseH / baseW);
-  const k = drawW / baseW;
-  const cx = STAGE_WIDTH / 2;
-  const cy = 122 + offsetY;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.transform(sx, 0, shear, sy, slideX, 0);
+
+    // Trailing kinetic slice behind collapsing banner
+    if (t > 0.12 && t < 0.88) {
+      ctx.save();
+      ctx.globalAlpha = alpha * 0.45;
+      ctx.fillStyle = '#09090C';
+      drawSkewedBlock(ctx, -drawW / 2 - 36, -drawH / 2 + 8, drawW * 0.7, drawH * 0.85, 32);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    const exitFlash = t > 0.2 && t < 0.75 ? (t - 0.2) * 0.75 : 0;
+    drawBadgeWithCompositeTint(
+      ctx,
+      badgeCanvas,
+      drawW,
+      drawH,
+      exitFlash > 0.01
+        ? (fctx, fw, fh) => {
+            fctx.fillStyle = `rgba(255, 255, 255, ${exitFlash})`;
+            fctx.fillRect(0, 0, fw, fh);
+          }
+        : null
+    );
+    ctx.restore();
+    ctx.restore();
+    return;
+  }
+
+  // PHASE 2: Hold + Mid-Toast Kinetic Skew Flash Punch (~2.25s, mimicking reference phase flip)
+  let punchScale = 1;
+  let punchSkew = 0;
+  let shineProgress = -1;
+
+  if (elapsedMs >= 580 && elapsedMs <= 1100) {
+    shineProgress = (elapsedMs - 580) / 520;
+  } else if (elapsedMs >= 2180 && elapsedMs <= 2720) {
+    const pt = (elapsedMs - 2180) / 540;
+    const bell = Math.sin(pt * Math.PI);
+    punchScale = 1 + 0.045 * bell;
+    punchSkew = -0.09 * Math.sin(pt * Math.PI * 2) * (1 - pt);
+    shineProgress = pt;
+  }
 
   ctx.save();
-  ctx.globalAlpha = clamp(alpha);
-  ctx.translate(cx, cy);
-  ctx.scale(scale, scale);
-
-  ctx.save();
+  ctx.transform(punchScale, 0, punchSkew, punchScale, 0, 0);
   ctx.shadowColor = 'rgba(0, 0, 0, 0.72)';
   ctx.shadowBlur = 28;
   ctx.shadowOffsetY = 8;
-
-  if (bannerImg) {
-    ctx.drawImage(bannerImg, -drawW / 2, -drawH / 2, drawW, drawH);
-  } else {
-    drawRoundedRect(ctx, -drawW / 2, -drawH / 2, drawW, drawH, 24);
-    ctx.fillStyle = '#FACC15';
-    ctx.fill();
-  }
+  drawBadgeWithCompositeTint(
+    ctx,
+    badgeCanvas,
+    drawW,
+    drawH,
+    shineProgress >= 0 && shineProgress <= 1
+      ? (fctx, fw, fh) => {
+          const sw = 180;
+          const sx = -sw + shineProgress * (fw + sw * 2);
+          const grad = fctx.createLinearGradient(sx, 0, sx + sw, fh);
+          grad.addColorStop(0, 'rgba(255,255,255,0)');
+          grad.addColorStop(0.5, 'rgba(255,255,235,0.45)');
+          grad.addColorStop(1, 'rgba(255,255,255,0)');
+          fctx.fillStyle = grad;
+          fctx.fillRect(0, 0, fw, fh);
+        }
+      : null
+  );
   ctx.restore();
-
-  // Subtle light shimmer flash shortly after entry & mid-hold
-  if (elapsedMs < 2400) {
-    const flashT = (elapsedMs % 1200) / 1200;
-    const sw = 120;
-    const sx = -drawW / 2 - sw + flashT * (drawW + sw * 2);
-    const grad = ctx.createLinearGradient(sx, -drawH / 2, sx + sw, drawH / 2);
-    grad.addColorStop(0, 'rgba(255,255,255,0)');
-    grad.addColorStop(0.5, 'rgba(255,255,255,0.28)');
-    grad.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(-drawW / 2, -drawH / 2, drawW, drawH);
-    ctx.clip();
-    ctx.fillStyle = grad;
-    ctx.fillRect(-drawW / 2, -drawH / 2, drawW, drawH);
-    ctx.restore();
-  }
-
-  // Dynamic rank (#1-#18) inside bottom-left rounded badge
-  const rankLabel = `#${Math.max(1, Number(notice.rank) || 1)}`;
-  ctx.fillStyle = '#070709';
-  ctx.font = `italic 900 ${Math.round(70 * k)}px "Geist", system-ui, sans-serif`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(rankLabel, -drawW / 2 + 142 * k, -drawH / 2 + 149 * k, 128 * k);
-
-  // Dynamic squad name on right side (auto 1 or 2 balanced lines)
-  const rawName = String(notice.teamName || 'TEAM').trim().toUpperCase();
-  const words = rawName.split(/\s+/).filter(Boolean);
-  const nameCx = -drawW / 2 + 504 * k;
-  if (words.length >= 2 && rawName.length > 9) {
-    const splitIdx = Math.ceil(words.length / 2);
-    const line1 = words.slice(0, splitIdx).join(' ');
-    const line2 = words.slice(splitIdx).join(' ');
-    ctx.font = `italic 900 ${Math.round(43 * k)}px "Geist", system-ui, sans-serif`;
-    ctx.fillText(line1, nameCx, -drawH / 2 + 101 * k, 325 * k);
-    ctx.fillText(line2, nameCx, -drawH / 2 + 149 * k, 325 * k);
-  } else {
-    ctx.font = `italic 900 ${Math.round(52 * k)}px "Geist", system-ui, sans-serif`;
-    ctx.fillText(rawName, nameCx, -drawH / 2 + 126 * k, 325 * k);
-  }
-
   ctx.restore();
 }
 
