@@ -12,6 +12,7 @@ import {
   Film,
   FolderArchive,
   Grid3X3,
+  GripVertical,
   ImagePlus,
   Layers,
   Link2,
@@ -21,13 +22,13 @@ import {
   Plus,
   Radio,
   RotateCcw,
+  Save,
   Settings,
   ShieldCheck,
   Sliders,
-  Sparkles,
   Trash2,
   Trophy,
-  Tv,
+  Type,
   Upload,
   X,
   Zap,
@@ -41,10 +42,10 @@ import {
   PRESETS,
   SCENE_KIND_OPTIONS,
   createDefaultSceneLoop,
-  defaultStartingSoonImage,
   diyStingerLogo,
   getPlacementPoints,
   normalizeOverlayConfig,
+  normalizeSceneSource,
   resolveConfigForScene,
 } from './presets';
 import {
@@ -59,9 +60,11 @@ import {
   createRemoteSyncChannel,
   createSyncChannel,
   getOrCreateSyncRoomId,
+  loadUserPresets,
   parseObsRouteParams,
   postSyncMessage,
   saveStoredConfig,
+  saveUserPresets,
   sendRemoteSyncMessage,
 } from './sync';
 import { exportOverlayWebm, getSupportedWebmMimeType } from './webmExporter';
@@ -125,9 +128,22 @@ export default function OverlayMotionStudioView() {
   const [backdrop, setBackdrop] = useState('erangel');
   const [customBackdropUrl, setCustomBackdropUrl] = useState(null);
   const [showSafeZones, setShowSafeZones] = useState(true);
-  const [showSceneOverlay, setShowSceneOverlay] = useState(true);
-  const [selectedLayerKey, setSelectedLayerKey] = useState('logo');
+  const [selectedSourceId, setSelectedSourceId] = useState(() => {
+    const sc =
+      (route.initialConfig.scenes || []).find(
+        (s) => s.id === route.initialConfig.activeSceneId
+      ) || route.initialConfig.scenes?.[0];
+    return sc?.sources?.[0]?.id || null;
+  });
   const [editingSponsorImgId, setEditingSponsorImgId] = useState(null);
+  const [addSourceMenuOpen, setAddSourceMenuOpen] = useState(false);
+  const [draggingSourceId, setDraggingSourceId] = useState(null);
+  const [dragOverSource, setDragOverSource] = useState(null);
+  const [saveState, setSaveState] = useState({ ok: true, savedAt: Date.now(), error: null });
+  const [userPresets, setUserPresets] = useState(() => loadUserPresets());
+  const [selectedPresetId, setSelectedPresetId] = useState('');
+  const [savingPreset, setSavingPreset] = useState(false);
+  const [newPresetName, setNewPresetName] = useState('');
   const [loopPaused, setLoopPaused] = useState(false);
   const [stingerRunKey, setStingerRunKey] = useState(0);
   const [stingerActive, setStingerActive] = useState(false);
@@ -167,6 +183,8 @@ export default function OverlayMotionStudioView() {
   const latestConfigRef = useRef(config);
   const tabRefs = useRef([]);
   const abortRef = useRef(null);
+  const frameUploadInputRef = useRef(null);
+  const imageUploadInputRef = useRef(null);
 
   useEffect(() => {
     latestConfigRef.current = config;
@@ -313,7 +331,12 @@ export default function OverlayMotionStudioView() {
   const updateConfig = useCallback((next, { immediateRemote = true } = {}) => {
     latestConfigRef.current = next;
     setConfig(next);
-    saveStoredConfig(next);
+    const saved = saveStoredConfig(next);
+    setSaveState({
+      ok: Boolean(saved?.ok),
+      savedAt: saved?.savedAt || Date.now(),
+      error: saved?.error || null,
+    });
     const msg = {
       type: 'CONFIG_UPDATE',
       payload: next,
@@ -405,9 +428,78 @@ export default function OverlayMotionStudioView() {
     (config.scenes || []).find((s) => s.id === config.activeSceneId) ||
     (config.scenes || [])[0] ||
     null;
+  const activeSources = Array.isArray(activeSceneObj?.sources) ? activeSceneObj.sources : [];
+  const selectedSourceObj = activeSources.find((s) => s.id === selectedSourceId) || null;
 
-  const switchPreset = (mode) => {
-    updateConfig(normalizeOverlayConfig(structuredClone(PRESETS[mode])));
+  const measureDataUrlBox = (dataUrl, maxBox = 380) =>
+    new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        const nw = img.naturalWidth || maxBox;
+        const nh = img.naturalHeight || maxBox;
+        const ratio = Math.min(maxBox / nw, maxBox / nh);
+        resolve({ baseW: Math.round(nw * ratio), baseH: Math.round(nh * ratio) });
+      };
+      img.onerror = () => resolve({ baseW: maxBox, baseH: maxBox });
+      img.src = dataUrl;
+    });
+
+  const handleResetWorkspace = () => {
+    if (!window.confirm('Reset semua scene & source kepada paparan kosong asal?')) return;
+    const blank = normalizeOverlayConfig(structuredClone(PRESETS.tournament));
+    setSelectedPresetId('');
+    setSelectedSourceId(null);
+    setEditingSponsorImgId(null);
+    updateConfig(blank);
+  };
+
+  const handleSelectLivePreset = (presetId) => {
+    setSelectedPresetId(presetId);
+    if (!presetId) return;
+    const found = userPresets.find((p) => p.id === presetId);
+    if (!found?.config) return;
+    const nextCfg = normalizeOverlayConfig(structuredClone(found.config));
+    const nextScene =
+      (nextCfg.scenes || []).find((s) => s.id === nextCfg.activeSceneId) || nextCfg.scenes?.[0];
+    setEditingSponsorImgId(null);
+    setSelectedSourceId(nextScene?.sources?.[0]?.id || null);
+    updateConfig(nextCfg);
+  };
+
+  const handleSaveUserPreset = (e) => {
+    e?.preventDefault?.();
+    const trimmed = newPresetName.trim();
+    if (!trimmed) return;
+    const existingIdx = userPresets.findIndex(
+      (p) => p.name.toLowerCase() === trimmed.toLowerCase()
+    );
+    const id = existingIdx >= 0 ? userPresets[existingIdx].id : `preset-${Date.now()}`;
+    const entry = {
+      id,
+      name: trimmed.slice(0, 32),
+      updatedAt: Date.now(),
+      config: structuredClone(latestConfigRef.current),
+    };
+    const nextList =
+      existingIdx >= 0
+        ? userPresets.map((p, i) => (i === existingIdx ? entry : p))
+        : [entry, ...userPresets];
+    const res = saveUserPresets(nextList);
+    if (!res.ok) {
+      setUploadError(res.error || 'Gagal menyimpan preset.');
+      return;
+    }
+    setUserPresets(nextList);
+    setSelectedPresetId(id);
+    setNewPresetName('');
+    setSavingPreset(false);
+  };
+
+  const handleDeleteUserPreset = (id) => {
+    const nextList = userPresets.filter((p) => p.id !== id);
+    saveUserPresets(nextList);
+    setUserPresets(nextList);
+    if (selectedPresetId === id) setSelectedPresetId('');
   };
 
   const updateActiveSceneLoop = (patch, opts = { immediateRemote: true }) => {
@@ -415,10 +507,28 @@ export default function OverlayMotionStudioView() {
     const targetId = cur.activeSceneId || cur.scenes?.[0]?.id;
     const nextScenes = (cur.scenes || []).map((sc) => {
       if (sc.id !== targetId) return sc;
-      const baseLoop = sc.loop || createDefaultSceneLoop(sc.id);
+      const baseLoop = sc.loop || createDefaultSceneLoop();
       return { ...sc, loop: { ...baseLoop, ...patch } };
     });
     updateConfig({ ...cur, scenes: nextScenes }, opts);
+  };
+
+  const updateActiveSceneSources = (updater, opts = { immediateRemote: true }) => {
+    const cur = latestConfigRef.current;
+    const targetId = cur.activeSceneId || cur.scenes?.[0]?.id;
+    const nextScenes = (cur.scenes || []).map((sc) => {
+      if (sc.id !== targetId) return sc;
+      const prev = Array.isArray(sc.sources) ? sc.sources : [];
+      return { ...sc, sources: updater(prev) };
+    });
+    updateConfig({ ...cur, scenes: nextScenes }, opts);
+  };
+
+  const handleUpdateSource = (sourceId, patch, opts = { immediateRemote: true }) => {
+    updateActiveSceneSources(
+      (prev) => prev.map((src) => (src.id === sourceId ? { ...src, ...patch } : src)),
+      opts
+    );
   };
 
   const updateActiveSceneSponsor = (sponsorId, patch, opts = { immediateRemote: true }) => {
@@ -449,31 +559,150 @@ export default function OverlayMotionStudioView() {
 
   const selectScene = (sceneId) => {
     setEditingSponsorImgId(null);
+    setAddSourceMenuOpen(false);
+    const targetScene = (config.scenes || []).find((s) => s.id === sceneId);
+    setSelectedSourceId(targetScene?.sources?.[0]?.id || null);
+    setInspectorFocus('source');
     updateConfig({ ...config, activeSceneId: sceneId });
   };
 
   const focusSceneProperties = (sceneId) => {
     setEditingSponsorImgId(null);
+    setAddSourceMenuOpen(false);
     if (sceneId && sceneId !== config.activeSceneId) {
+      const targetScene = (config.scenes || []).find((s) => s.id === sceneId);
+      setSelectedSourceId(targetScene?.sources?.[0]?.id || null);
       updateConfig({ ...config, activeSceneId: sceneId });
     }
     setInspectorFocus('scene');
     setActiveTab('properties');
   };
 
-  const focusSourceForEdit = (layerKey, sponsorId = null) => {
-    setSelectedLayerKey(layerKey);
+  const focusSourceById = (sourceId, sponsorId = null) => {
+    setSelectedSourceId(sourceId);
     setEditingSponsorImgId(sponsorId);
     setInspectorFocus('source');
     setActiveTab('properties');
   };
 
-  const handleStageSelectLayer = (layerKey) => {
-    if (layerKey !== 'sponsor-img') {
-      setSelectedLayerKey(layerKey);
-    }
+  const handleStageSelectLayer = (layerKey, sourceId = null) => {
+    if (sourceId) setSelectedSourceId(sourceId);
+    if (layerKey !== 'sponsor-img') setEditingSponsorImgId(null);
     setInspectorFocus('source');
     setActiveTab('properties');
+  };
+
+  const handleAddSourceType = (type) => {
+    setAddSourceMenuOpen(false);
+    const widgetLabels = {
+      text: 'Teks / Tajuk',
+      'logo-loop': 'Kotak Logo Sponsor',
+      corner: 'Corner Badge',
+      ticker: 'Ticker Bar',
+      podium: 'Podium Card',
+      standings: 'Jadual Standings Live',
+    };
+    const isSingleWidget = type === 'logo-loop' || type === 'corner' || type === 'ticker' || type === 'podium' || type === 'standings';
+    const existing = isSingleWidget ? activeSources.find((s) => s.type === type) : null;
+    if (existing) {
+      handleUpdateSource(existing.id, { visible: true });
+      focusSourceById(existing.id, null);
+      return;
+    }
+    const newSrc = normalizeSceneSource({
+      id: `src-${type}-${Date.now()}`,
+      type,
+      name: widgetLabels[type] || 'Source',
+      visible: true,
+    });
+    updateActiveSceneSources((prev) => [newSrc, ...prev]);
+    focusSourceById(newSrc.id, null);
+  };
+
+  const handleUploadImageSource = async (file, isFrame = false) => {
+    setUploadError(null);
+    setAddSourceMenuOpen(false);
+    if (!file || !file.type.startsWith('image/')) {
+      setUploadError('Fail mestilah PNG, SVG, WebP, atau JPG.');
+      return;
+    }
+    try {
+      const dataUrl = await fileToOptimizedDataUrl(file, isFrame ? 1400 : 640);
+      const dims = isFrame ? { baseW: 1920, baseH: 1080 } : await measureDataUrlBox(dataUrl, 380);
+      const cleanName =
+        file.name.replace(/\.[^.]+$/, '').slice(0, 24) || (isFrame ? 'Frame Scene' : 'Imej');
+      const newSrc = normalizeSceneSource({
+        id: `src-img-${Date.now()}`,
+        type: 'image',
+        name: isFrame ? `Frame · ${cleanName}` : cleanName,
+        visible: true,
+        dataUrl,
+        isFrame,
+        baseW: dims.baseW,
+        baseH: dims.baseH,
+        xPct: 50,
+        yPct: 50,
+        scale: 1,
+        opacity: 1,
+      });
+      updateActiveSceneSources((prev) => (isFrame ? [...prev, newSrc] : [newSrc, ...prev]));
+      focusSourceById(newSrc.id, null);
+    } catch {
+      setUploadError('Gagal memproses fail imej.');
+    }
+  };
+
+  const handleReplaceSourceImage = async (sourceId, file) => {
+    setUploadError(null);
+    if (!file || !file.type.startsWith('image/')) {
+      setUploadError('Fail mestilah PNG, SVG, WebP, atau JPG.');
+      return;
+    }
+    const target = activeSources.find((s) => s.id === sourceId);
+    const isFrame = Boolean(target?.isFrame);
+    try {
+      const dataUrl = await fileToOptimizedDataUrl(file, isFrame ? 1400 : 640);
+      const dims = isFrame ? { baseW: 1920, baseH: 1080 } : await measureDataUrlBox(dataUrl, 380);
+      handleUpdateSource(sourceId, { dataUrl, baseW: dims.baseW, baseH: dims.baseH });
+    } catch {
+      setUploadError('Gagal membaca imej ganti.');
+    }
+  };
+
+  const moveActiveSceneSource = (sourceId, delta) => {
+    updateActiveSceneSources((prev) => {
+      const idx = prev.findIndex((s) => s.id === sourceId);
+      const target = idx + delta;
+      if (idx < 0 || target < 0 || target >= prev.length) return prev;
+      const copy = [...prev];
+      const [item] = copy.splice(idx, 1);
+      copy.splice(target, 0, item);
+      return copy;
+    });
+  };
+
+  const reorderActiveSceneSource = (dragId, targetId, position = 'above') => {
+    if (!dragId || !targetId || dragId === targetId) return;
+    updateActiveSceneSources((prev) => {
+      const fromIdx = prev.findIndex((s) => s.id === dragId);
+      const toIdx = prev.findIndex((s) => s.id === targetId);
+      if (fromIdx < 0 || toIdx < 0) return prev;
+      const copy = [...prev];
+      const [dragged] = copy.splice(fromIdx, 1);
+      const adjustedTarget = copy.findIndex((s) => s.id === targetId);
+      const insertAt = position === 'below' ? adjustedTarget + 1 : adjustedTarget;
+      copy.splice(Math.max(0, insertAt), 0, dragged);
+      return copy;
+    });
+  };
+
+  const removeActiveSceneSource = (sourceId) => {
+    const remaining = activeSources.filter((s) => s.id !== sourceId);
+    updateActiveSceneSources(() => remaining);
+    if (selectedSourceId === sourceId) {
+      setSelectedSourceId(remaining[0]?.id || null);
+      setEditingSponsorImgId(null);
+    }
   };
 
   const updateSceneProps = (sceneId, patch) => {
@@ -481,20 +710,6 @@ export default function OverlayMotionStudioView() {
       ...config,
       scenes: (config.scenes || []).map((s) => (s.id === sceneId ? { ...s, ...patch } : s)),
     });
-  };
-
-  const handleSceneImageUpload = async (sceneId, file) => {
-    setUploadError(null);
-    if (!file || !file.type.startsWith('image/')) {
-      setUploadError('Fail imej scene mestilah PNG, WebP, atau JPG.');
-      return;
-    }
-    try {
-      const dataUrl = await fileToOptimizedDataUrl(file, 1600);
-      updateSceneProps(sceneId, { imageDataUrl: dataUrl });
-    } catch {
-      setUploadError('Gagal membaca imej scene.');
-    }
   };
 
   const handleCreateScene = (e) => {
@@ -507,8 +722,9 @@ export default function OverlayMotionStudioView() {
       name: trimmed.slice(0, 32),
       kind: newSceneKind || 'custom',
       subtitle: 'SIARAN LANGSUNG PUBG MOBILE',
-      loop: createDefaultSceneLoop(id),
+      loop: createDefaultSceneLoop(),
       sponsorTransforms: {},
+      sources: [],
       builtIn: false,
     };
     updateConfig({
@@ -516,6 +732,8 @@ export default function OverlayMotionStudioView() {
       scenes: [...(config.scenes || []), newScene],
       activeSceneId: id,
     });
+    setSelectedSourceId(null);
+    setEditingSponsorImgId(null);
     setNewSceneName('');
     setNewSceneKind('custom');
     setAddingScene(false);
@@ -526,6 +744,9 @@ export default function OverlayMotionStudioView() {
     if (remaining.length === 0) return;
     const nextActive =
       config.activeSceneId === sceneId ? remaining[0].id : config.activeSceneId;
+    const nextSceneObj = remaining.find((s) => s.id === nextActive) || remaining[0];
+    setSelectedSourceId(nextSceneObj?.sources?.[0]?.id || null);
+    setEditingSponsorImgId(null);
     updateConfig({
       ...config,
       scenes: remaining,
@@ -872,59 +1093,102 @@ export default function OverlayMotionStudioView() {
             className="w-6 h-6 rounded-md border border-white/10 object-cover"
           />
           <span className="text-[13px] font-semibold tracking-tight text-zinc-100">OBS Studio</span>
-          <span className="text-[10px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border border-[#D7FF00]/25 bg-[#D7FF00]/10 text-[#D7FF00]">
-            Overlay
+          <span
+            title={
+              saveState.ok
+                ? `Autosave aktif pada ${new Date(saveState.savedAt).toLocaleTimeString()}`
+                : saveState.error || 'Storan browser penuh'
+            }
+            className={`inline-flex items-center gap-1.5 text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full border ${
+              saveState.ok
+                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                : 'border-rose-500/40 bg-rose-500/15 text-rose-300'
+            }`}
+          >
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${
+                saveState.ok ? 'bg-emerald-400' : 'bg-rose-400'
+              }`}
+            />
+            {saveState.ok ? 'Autosave' : 'Storan Penuh'}
           </span>
         </div>
 
-        {/* Preset Switcher (ScrimHub pill style) */}
-        <div
-          role="group"
-          aria-label="Preset siaran"
-          className="inline-flex items-center rounded-lg border border-white/[0.08] bg-white/[0.02] p-0.5 gap-0.5"
-        >
-          <button
-            type="button"
-            onClick={() => switchPreset('tournament')}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold transition cursor-pointer ${
-              config.presetMode === 'tournament'
-                ? 'bg-[#D7FF00] text-zinc-950 font-bold'
-                : 'text-zinc-400 hover:text-zinc-100'
-            }`}
+        {/* Live Custom Preset Selector & Save Preset */}
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <select
+            aria-label="Pilih Preset Live"
+            value={selectedPresetId}
+            onChange={(e) => handleSelectLivePreset(e.target.value)}
+            className="bg-[#121216] border border-white/[0.12] rounded-lg px-2.5 py-1.5 text-xs font-medium text-zinc-200 focus:outline-none focus:border-[#D7FF00] min-w-[160px] cursor-pointer"
           >
-            <Tv className="w-3.5 h-3.5" />
-            Tournament Scrim
-          </button>
-          <button
-            type="button"
-            onClick={() => switchPreset('streamer')}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold transition cursor-pointer ${
-              config.presetMode === 'streamer'
-                ? 'bg-[#D7FF00] text-zinc-950 font-bold'
-                : 'text-zinc-400 hover:text-zinc-100'
-            }`}
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-            Streamer
-          </button>
-          <button
-            type="button"
-            onClick={() => switchPreset('logo-only')}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold transition cursor-pointer ${
-              config.presetMode === 'logo-only'
-                ? 'bg-[#D7FF00] text-zinc-950 font-bold'
-                : 'text-zinc-400 hover:text-zinc-100'
-            }`}
-          >
-            <Layers className="w-3.5 h-3.5" />
-            Logo Only
-          </button>
+            <option value="">
+              {userPresets.length > 0 ? 'Pilih Preset Live…' : 'Belum ada Preset'}
+            </option>
+            {userPresets.map((pr) => (
+              <option key={pr.id} value={pr.id}>
+                {pr.name}
+              </option>
+            ))}
+          </select>
+
+          {selectedPresetId && (
+            <button
+              type="button"
+              onClick={() => handleDeleteUserPreset(selectedPresetId)}
+              title="Padam preset dipilih"
+              aria-label="Padam preset dipilih"
+              className="p-1.5 rounded-lg border border-white/[0.10] bg-white/[0.02] hover:bg-rose-500/15 hover:border-rose-500/30 text-zinc-400 hover:text-rose-300 transition cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          )}
+
+          {savingPreset ? (
+            <form onSubmit={handleSaveUserPreset} className="inline-flex items-center gap-1">
+              <input
+                type="text"
+                value={newPresetName}
+                onChange={(e) => setNewPresetName(e.target.value)}
+                placeholder="Nama preset…"
+                maxLength={32}
+                autoFocus
+                className="bg-[#121216] border border-[#D7FF00]/60 rounded-lg px-2.5 py-1 text-xs text-white focus:outline-none w-36"
+              />
+              <button
+                type="submit"
+                className="px-2.5 py-1 rounded-lg bg-[#D7FF00] hover:bg-[#e5ff47] text-zinc-950 text-xs font-bold cursor-pointer"
+              >
+                Simpan
+              </button>
+              <button
+                type="button"
+                onClick={() => setSavingPreset(false)}
+                className="px-2 py-1 rounded-lg bg-white/[0.06] text-zinc-400 hover:text-white text-xs cursor-pointer"
+              >
+                Batal
+              </button>
+            </form>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                const currentPreset = userPresets.find((p) => p.id === selectedPresetId);
+                setNewPresetName(currentPreset ? currentPreset.name : '');
+                setSavingPreset(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#D7FF00]/12 border border-[#D7FF00]/40 hover:bg-[#D7FF00]/20 text-xs font-semibold text-[#D7FF00] transition cursor-pointer"
+            >
+              <Save className="w-3.5 h-3.5" />
+              Save Preset
+            </button>
+          )}
         </div>
 
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => switchPreset(config.presetMode)}
+            onClick={handleResetWorkspace}
             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-white/[0.12] hover:border-white/[0.26] bg-white/[0.02] hover:bg-white/[0.05] text-xs font-medium text-zinc-200 transition cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5" />
@@ -1024,14 +1288,14 @@ export default function OverlayMotionStudioView() {
               loopPaused={loopPaused}
               stingerRunKey={stingerRunKey}
               activeSceneId={config.activeSceneId}
-              showSceneOverlay={showSceneOverlay}
-              selectedLayerKey={editingSponsorImgId ? 'sponsor-img' : selectedLayerKey}
+              selectedLayerKey={editingSponsorImgId ? 'sponsor-img' : selectedSourceId || ''}
               previewSponsorId={editingSponsorImgId}
               onSelectLayer={handleStageSelectLayer}
               onActiveSponsorChange={setActiveSponsorIdx}
               onStingerActiveChange={setStingerActive}
               onUpdateLoopTransform={handleUpdateLogoTransform}
               onUpdateSponsorTransform={handleUpdateSponsorTransform}
+              onUpdateSource={handleUpdateSource}
             />
           </div>
 
@@ -1178,216 +1442,342 @@ export default function OverlayMotionStudioView() {
               </div>
             </div>
 
-            {/* DOCK 2: SOURCES */}
-            <div className="bg-[#0B0B0E] border border-white/[0.10] rounded-xl flex flex-col min-h-[210px] max-h-[250px] overflow-hidden">
-              <div className="bg-[#121216] border-b border-white/[0.08] px-3 py-1.5 flex items-center justify-between gap-2 shrink-0">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-200 truncate">
-                  Sources · {activeSceneObj?.name || 'Scene'}
-                </span>
-                <label className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white/[0.06] hover:bg-white/[0.12] text-[11px] font-semibold text-zinc-200 transition cursor-pointer shrink-0">
-                  <Plus className="w-3 h-3" />
-                  Logo
+            {/* DOCK 2: SOURCES (Per-Scene Canva-style Layer Stack) */}
+            <div className="bg-[#0B0B0E] border border-white/[0.10] rounded-xl flex flex-col min-h-[210px] max-h-[250px] overflow-visible relative">
+              <div className="bg-[#121216] border-b border-white/[0.08] px-3 py-1.5 rounded-t-xl flex items-center justify-between gap-2 shrink-0">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-200 truncate">
+                    Sources · {activeSceneObj?.name || 'Scene'}
+                  </span>
+                  <span className="text-[10px] font-mono px-1.5 rounded bg-white/[0.06] text-zinc-400 shrink-0">
+                    {activeSources.length}
+                  </span>
+                </div>
+
+                <div className="relative shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setAddSourceMenuOpen((v) => !v)}
+                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded bg-[#D7FF00] hover:bg-[#e5ff47] text-[11px] font-bold text-zinc-950 transition cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" />
+                    Source
+                  </button>
+
                   <input
+                    ref={frameUploadInputRef}
                     type="file"
                     accept="image/png,image/svg+xml,image/webp,image/jpeg"
                     hidden
                     onChange={(e) => {
                       const f = e.target.files?.[0];
-                      if (f) handleAddSponsor(f);
+                      if (f) handleUploadImageSource(f, true);
                       e.target.value = '';
                     }}
                   />
-                </label>
-              </div>
-
-              <div className="p-1.5 overflow-y-auto space-y-1 flex-1">
-                {/* Frame Scene overlay toggle */}
-                <div
-                  onClick={() => focusSceneProperties(config.activeSceneId)}
-                  className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-xs transition cursor-pointer ${
-                    inspectorFocus === 'scene' && activeTab === 'properties'
-                      ? 'bg-[#D7FF00]/12 border-[#D7FF00]/50 text-white font-semibold'
-                      : 'bg-[#101014] border-transparent hover:border-white/[0.10] text-zinc-300'
-                  }`}
-                >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <Tv className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                    <span className="truncate">Frame Scene ({activeSceneObj?.name || 'Aktif'})</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setShowSceneOverlay((v) => !v);
+                  <input
+                    ref={imageUploadInputRef}
+                    type="file"
+                    accept="image/png,image/svg+xml,image/webp,image/jpeg"
+                    hidden
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) handleUploadImageSource(f, false);
+                      e.target.value = '';
                     }}
-                    aria-label={showSceneOverlay ? 'Sembunyi Frame Scene' : 'Tunjuk Frame Scene'}
-                    title={showSceneOverlay ? 'Sembunyi di Stage' : 'Tunjuk di Stage'}
-                    className={`p-1 rounded transition cursor-pointer ${
-                      showSceneOverlay
-                        ? 'text-[#D7FF00] hover:bg-white/[0.08]'
-                        : 'text-zinc-500 hover:text-zinc-300 hover:bg-white/[0.08]'
-                    }`}
-                  >
-                    {showSceneOverlay ? (
-                      <Eye className="w-3.5 h-3.5" />
-                    ) : (
-                      <EyeOff className="w-3.5 h-3.5" />
-                    )}
-                  </button>
-                </div>
+                  />
 
-                {/* Kotak Logo Sponsor container */}
-                <div
-                  onClick={() => focusSourceForEdit('logo', null)}
-                  className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-xs transition cursor-pointer ${
-                    inspectorFocus === 'source' &&
-                    selectedLayerKey === 'logo' &&
-                    !editingSponsorImgId
-                      ? 'bg-[#D7FF00]/12 border-[#D7FF00]/50 text-white font-semibold'
-                      : 'bg-[#101014] border-transparent hover:border-white/[0.10] text-zinc-300'
-                  }`}
-                >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <Layers className="w-3.5 h-3.5 text-[#D7FF00] shrink-0" />
-                    <span className="truncate">Kotak Logo Sponsor</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      updateActiveSceneLoop({
-                        logoOnlyEnabled: !activeSceneConfig.loop.logoOnlyEnabled,
-                      });
-                    }}
-                    aria-label={
-                      activeSceneConfig.loop.logoOnlyEnabled
-                        ? 'Sembunyi Kotak Logo Sponsor'
-                        : 'Aktifkan Kotak Logo Sponsor'
-                    }
-                    className={`p-1 rounded transition cursor-pointer ${
-                      activeSceneConfig.loop.logoOnlyEnabled
-                        ? 'text-[#D7FF00] hover:bg-white/[0.08]'
-                        : 'text-zinc-500 hover:text-zinc-300 hover:bg-white/[0.08]'
-                    }`}
-                  >
-                    {activeSceneConfig.loop.logoOnlyEnabled ? (
-                      <Eye className="w-3.5 h-3.5" />
-                    ) : (
-                      <EyeOff className="w-3.5 h-3.5" />
-                    )}
-                  </button>
-                </div>
-
-                {/* Nested Individual Sponsor Image Sources */}
-                {(activeSceneConfig.sponsors || []).map((sp) => {
-                  const isEditingThis =
-                    inspectorFocus === 'source' && editingSponsorImgId === sp.id;
-                  return (
-                    <div
-                      key={sp.id}
-                      onClick={() => focusSourceForEdit('sponsor-img', sp.id)}
-                      className={`ml-3 pl-2.5 pr-2 py-1 rounded-lg border flex items-center justify-between gap-1.5 text-[11px] transition cursor-pointer ${
-                        isEditingThis
-                          ? 'bg-[#D7FF00]/12 border-[#D7FF00]/50 text-white font-semibold'
-                          : 'bg-[#0E0E12] border-l-2 border-l-white/[0.14] border-y-transparent border-r-transparent hover:border-white/[0.10] text-zinc-300'
-                      }`}
-                    >
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span
-                          className="w-2 h-2 rounded-full shrink-0"
-                          style={{ backgroundColor: sp.accentColor || '#D7FF00' }}
-                        />
-                        <span className="truncate">{sp.name}</span>
-                        <span className="font-mono text-[10px] text-zinc-500 shrink-0">
-                          {Math.round((sp.imgScale ?? 1) * 100)}%
-                        </span>
-                      </div>
-
-                      <div className="flex items-center gap-0.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            updateSponsor(sp.id, { active: !sp.active });
-                          }}
-                          aria-label={sp.active ? `Sembunyi ${sp.name}` : `Tunjuk ${sp.name}`}
-                          className={`p-1 rounded transition cursor-pointer ${
-                            sp.active
-                              ? 'text-[#D7FF00] hover:bg-white/[0.08]'
-                              : 'text-zinc-500 hover:text-zinc-300 hover:bg-white/[0.08]'
-                          }`}
-                        >
-                          {sp.active ? (
-                            <Eye className="w-3 h-3" />
-                          ) : (
-                            <EyeOff className="w-3 h-3" />
-                          )}
-                        </button>
-                        {config.sponsors.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              removeSponsor(sp.id);
-                            }}
-                            aria-label={`Buang ${sp.name}`}
-                            className="p-1 rounded text-zinc-500 hover:text-rose-400 hover:bg-rose-500/10 transition cursor-pointer"
-                          >
-                            <X className="w-3 h-3" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-
-                {/* Additional HUD Overlay Sources */}
-                {[
-                  { layerKey: 'corner', loopKey: 'cornerEnabled', label: 'Corner Badge' },
-                  { layerKey: 'ticker', loopKey: 'tickerEnabled', label: 'Ticker Bar' },
-                  { layerKey: 'podium', loopKey: 'podiumEnabled', label: 'Podium Card' },
-                ].map((src) => {
-                  const enabled = activeSceneConfig.loop[src.loopKey];
-                  const selected =
-                    inspectorFocus === 'source' &&
-                    selectedLayerKey === src.layerKey &&
-                    !editingSponsorImgId;
-                  return (
-                    <div
-                      key={src.layerKey}
-                      onClick={() => focusSourceForEdit(src.layerKey, null)}
-                      className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-xs transition cursor-pointer ${
-                        selected
-                          ? 'bg-[#D7FF00]/12 border-[#D7FF00]/50 text-white font-semibold'
-                          : 'bg-[#101014] border-transparent hover:border-white/[0.10] text-zinc-300'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <Sliders className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-                        <span className="truncate">{src.label}</span>
+                  {addSourceMenuOpen && (
+                    <div className="absolute right-0 bottom-full mb-1.5 w-56 rounded-xl bg-[#141418] border border-white/[0.14] shadow-2xl p-1.5 z-50 space-y-0.5">
+                      <div className="px-2 py-1 text-[10px] font-mono uppercase tracking-wider text-zinc-500">
+                        Tambah Source ke Scene Ini
                       </div>
                       <button
                         type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          updateActiveSceneLoop({ [src.loopKey]: !enabled });
-                        }}
-                        aria-label={enabled ? `Sembunyi ${src.label}` : `Aktifkan ${src.label}`}
-                        className={`p-1 rounded transition cursor-pointer ${
-                          enabled
-                            ? 'text-[#D7FF00] hover:bg-white/[0.08]'
-                            : 'text-zinc-500 hover:text-zinc-300 hover:bg-white/[0.08]'
-                        }`}
+                        onClick={() => frameUploadInputRef.current?.click()}
+                        className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs text-zinc-200 hover:bg-white/[0.08] cursor-pointer"
                       >
-                        {enabled ? (
-                          <Eye className="w-3.5 h-3.5" />
-                        ) : (
-                          <EyeOff className="w-3.5 h-3.5" />
-                        )}
+                        <ImagePlus className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
+                        <span>Imej / Frame Scene (16:9)</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => imageUploadInputRef.current?.click()}
+                        className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs text-zinc-200 hover:bg-white/[0.08] cursor-pointer"
+                      >
+                        <Upload className="w-3.5 h-3.5 text-[#D7FF00] shrink-0" />
+                        <span>Imej / Logo Bebas</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleAddSourceType('text')}
+                        className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs text-zinc-200 hover:bg-white/[0.08] cursor-pointer"
+                      >
+                        <Type className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                        <span>Teks / Tajuk Siaran</span>
+                      </button>
+                      <div className="my-1 border-t border-white/[0.08]" />
+                      <button
+                        type="button"
+                        onClick={() => handleAddSourceType('logo-loop')}
+                        className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs text-zinc-200 hover:bg-white/[0.08] cursor-pointer"
+                      >
+                        <Layers className="w-3.5 h-3.5 text-[#D7FF00] shrink-0" />
+                        <span>Kotak Logo Sponsor Loop</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleAddSourceType('standings')}
+                        className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs text-zinc-200 hover:bg-white/[0.08] cursor-pointer"
+                      >
+                        <Trophy className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                        <span>Jadual Standings Live</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleAddSourceType('corner')}
+                        className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs text-zinc-200 hover:bg-white/[0.08] cursor-pointer"
+                      >
+                        <Sliders className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                        <span>Corner Badge Sponsor</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleAddSourceType('ticker')}
+                        className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs text-zinc-200 hover:bg-white/[0.08] cursor-pointer"
+                      >
+                        <Sliders className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                        <span>Ticker Bar Bawah</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleAddSourceType('podium')}
+                        className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs text-zinc-200 hover:bg-white/[0.08] cursor-pointer"
+                      >
+                        <Sliders className="w-3.5 h-3.5 text-violet-400 shrink-0" />
+                        <span>Podium Card Sponsor</span>
                       </button>
                     </div>
-                  );
-                })}
+                  )}
+                </div>
+              </div>
+
+              <div className="p-1.5 overflow-y-auto space-y-1 flex-1 rounded-b-xl">
+                {activeSources.length === 0 ? (
+                  <div className="h-full min-h-[140px] flex flex-col items-center justify-center text-center px-4 gap-2 text-zinc-500">
+                    <p className="text-xs leading-relaxed">
+                      Tiada source dalam scene ini. Tekan{' '}
+                      <button
+                        type="button"
+                        onClick={() => setAddSourceMenuOpen(true)}
+                        className="text-[#D7FF00] font-semibold hover:underline cursor-pointer"
+                      >
+                        + Source
+                      </button>{' '}
+                      untuk tambah imej, frame scene, teks, atau overlay.
+                    </p>
+                  </div>
+                ) : (
+                  activeSources.map((src, idx) => {
+                    const isSelected =
+                      inspectorFocus === 'source' &&
+                      selectedSourceId === src.id &&
+                      !editingSponsorImgId;
+                    const isOverTop =
+                      dragOverSource?.id === src.id && dragOverSource.position === 'above';
+                    const isOverBottom =
+                      dragOverSource?.id === src.id && dragOverSource.position === 'below';
+                    const scaleLabel =
+                      src.type === 'image' || src.type === 'text' || src.type === 'standings'
+                        ? `${Math.round((src.scale ?? 1) * 100)}%`
+                        : null;
+
+                    return (
+                      <React.Fragment key={src.id}>
+                        <div
+                          draggable
+                          onDragStart={(e) => {
+                            setDraggingSourceId(src.id);
+                            e.dataTransfer.effectAllowed = 'move';
+                            e.dataTransfer.setData('text/plain', src.id);
+                          }}
+                          onDragOver={(e) => {
+                            e.preventDefault();
+                            if (!draggingSourceId || draggingSourceId === src.id) return;
+                            const rect = e.currentTarget.getBoundingClientRect();
+                            const pos = e.clientY - rect.top < rect.height / 2 ? 'above' : 'below';
+                            setDragOverSource({ id: src.id, position: pos });
+                          }}
+                          onDrop={(e) => {
+                            e.preventDefault();
+                            if (draggingSourceId && draggingSourceId !== src.id) {
+                              reorderActiveSceneSource(
+                                draggingSourceId,
+                                src.id,
+                                dragOverSource?.position || 'above'
+                              );
+                            }
+                            setDraggingSourceId(null);
+                            setDragOverSource(null);
+                          }}
+                          onDragEnd={() => {
+                            setDraggingSourceId(null);
+                            setDragOverSource(null);
+                          }}
+                          onClick={() => focusSourceById(src.id, null)}
+                          className={`group flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-lg border text-xs transition cursor-pointer ${
+                            draggingSourceId === src.id ? 'opacity-40' : ''
+                          } ${isOverTop ? 'border-t-2 border-t-[#D7FF00]' : ''} ${
+                            isOverBottom ? 'border-b-2 border-b-[#D7FF00]' : ''
+                          } ${
+                            isSelected
+                              ? 'bg-[#D7FF00]/12 border-[#D7FF00]/50 text-white font-semibold'
+                              : 'bg-[#101014] border-transparent hover:border-white/[0.10] text-zinc-300'
+                          }`}
+                        >
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <GripVertical
+                              className="w-3.5 h-3.5 text-zinc-500 group-hover:text-zinc-300 cursor-grab shrink-0"
+                              title="Seret atas/bawah untuk susun layer"
+                            />
+                            {src.type === 'image' && src.dataUrl ? (
+                              <img
+                                src={src.dataUrl}
+                                alt=""
+                                className="w-5 h-5 rounded object-contain bg-black/50 border border-white/10 shrink-0"
+                              />
+                            ) : src.type === 'text' ? (
+                              <Type className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                            ) : src.type === 'standings' ? (
+                              <Trophy className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                            ) : src.type === 'logo-loop' ? (
+                              <Layers className="w-3.5 h-3.5 text-[#D7FF00] shrink-0" />
+                            ) : (
+                              <Sliders className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                            )}
+                            <span className="truncate">{src.name}</span>
+                            {scaleLabel && (
+                              <span className="font-mono text-[10px] text-zinc-500 shrink-0">
+                                {scaleLabel}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-0.5 shrink-0">
+                            <button
+                              type="button"
+                              disabled={idx === 0}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                moveActiveSceneSource(src.id, -1);
+                              }}
+                              aria-label={`Naikkan layer ${src.name}`}
+                              title="Naikkan layer ke depan"
+                              className="p-0.5 rounded text-zinc-500 hover:text-white disabled:opacity-25 cursor-pointer"
+                            >
+                              <ArrowUp className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === activeSources.length - 1}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                moveActiveSceneSource(src.id, 1);
+                              }}
+                              aria-label={`Turunkan layer ${src.name}`}
+                              title="Turunkan layer ke belakang"
+                              className="p-0.5 rounded text-zinc-500 hover:text-white disabled:opacity-25 cursor-pointer"
+                            >
+                              <ArrowDown className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleUpdateSource(src.id, { visible: src.visible === false });
+                              }}
+                              aria-label={
+                                src.visible === false
+                                  ? `Tunjuk ${src.name}`
+                                  : `Sembunyi ${src.name}`
+                              }
+                              className={`p-1 rounded transition cursor-pointer ${
+                                src.visible !== false
+                                  ? 'text-[#D7FF00] hover:bg-white/[0.08]'
+                                  : 'text-zinc-500 hover:text-zinc-300 hover:bg-white/[0.08]'
+                              }`}
+                            >
+                              {src.visible !== false ? (
+                                <Eye className="w-3.5 h-3.5" />
+                              ) : (
+                                <EyeOff className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                removeActiveSceneSource(src.id);
+                              }}
+                              aria-label={`Padam ${src.name}`}
+                              className="p-1 rounded text-zinc-500 hover:text-rose-400 hover:bg-rose-500/10 transition cursor-pointer"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Sub-layers sponsor jika Kotak Logo Sponsor wujud */}
+                        {src.type === 'logo-loop' &&
+                          (activeSceneConfig.sponsors || []).map((sp) => {
+                            const isEditingThis =
+                              inspectorFocus === 'source' && editingSponsorImgId === sp.id;
+                            return (
+                              <div
+                                key={`${src.id}-${sp.id}`}
+                                onClick={() => focusSourceById(src.id, sp.id)}
+                                className={`ml-4 pl-2.5 pr-2 py-1 rounded-lg border flex items-center justify-between gap-1.5 text-[11px] transition cursor-pointer ${
+                                  isEditingThis
+                                    ? 'bg-[#D7FF00]/12 border-[#D7FF00]/50 text-white font-semibold'
+                                    : 'bg-[#0E0E12] border-l-2 border-l-white/[0.14] border-y-transparent border-r-transparent hover:border-white/[0.10] text-zinc-300'
+                                }`}
+                              >
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <span
+                                    className="w-2 h-2 rounded-full shrink-0"
+                                    style={{ backgroundColor: sp.accentColor || '#D7FF00' }}
+                                  />
+                                  <span className="truncate">{sp.name}</span>
+                                  <span className="font-mono text-[10px] text-zinc-500 shrink-0">
+                                    {Math.round((sp.imgScale ?? 1) * 100)}%
+                                  </span>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    updateSponsor(sp.id, { active: !sp.active });
+                                  }}
+                                  aria-label={sp.active ? `Sembunyi ${sp.name}` : `Tunjuk ${sp.name}`}
+                                  className={`p-1 rounded transition cursor-pointer ${
+                                    sp.active
+                                      ? 'text-[#D7FF00] hover:bg-white/[0.08]'
+                                      : 'text-zinc-500 hover:text-zinc-300 hover:bg-white/[0.08]'
+                                  }`}
+                                >
+                                  {sp.active ? (
+                                    <Eye className="w-3 h-3" />
+                                  ) : (
+                                    <EyeOff className="w-3 h-3" />
+                                  )}
+                                </button>
+                              </div>
+                            );
+                          })}
+                      </React.Fragment>
+                    );
+                  })
+                )}
               </div>
             </div>
 
@@ -1534,19 +1924,15 @@ export default function OverlayMotionStudioView() {
                         activeSceneConfig.sponsors.find((s) => s.id === editingSponsorImgId)?.name ||
                         'Logo'
                       }`
-                    : selectedLayerKey === 'corner'
-                    ? 'Source · Corner Badge'
-                    : selectedLayerKey === 'ticker'
-                    ? 'Source · Ticker Bar'
-                    : selectedLayerKey === 'podium'
-                    ? 'Source · Podium Card'
-                    : 'Source · Kotak Logo Sponsor'}
+                    : selectedSourceObj
+                    ? `Source · ${selectedSourceObj.name}`
+                    : 'Tiada Source Dipilih'}
                 </div>
               </div>
               {editingSponsorImgId ? (
                 <button
                   type="button"
-                  onClick={() => focusSourceForEdit('logo', null)}
+                  onClick={() => focusSourceById(selectedSourceObj?.id || null, null)}
                   className="px-2 py-1 rounded bg-[#D7FF00]/15 border border-[#D7FF00]/40 text-[10px] font-bold text-[#D7FF00] shrink-0 cursor-pointer"
                 >
                   Auto Loop
@@ -1556,7 +1942,7 @@ export default function OverlayMotionStudioView() {
                   type="button"
                   onClick={() =>
                     inspectorFocus === 'scene'
-                      ? focusSourceForEdit('logo', null)
+                      ? focusSourceById(activeSources[0]?.id || null, null)
                       : focusSceneProperties(config.activeSceneId)
                   }
                   className="px-2 py-1 rounded bg-[#141418] border border-white/[0.10] text-[10px] font-semibold text-zinc-300 hover:text-white shrink-0 cursor-pointer"
@@ -1578,62 +1964,11 @@ export default function OverlayMotionStudioView() {
                     className={inputClass}
                   />
                 </div>
-                <div>
-                  <label className="block text-[11px] text-zinc-400 mb-1">Subtajuk Banner</label>
-                  <input
-                    type="text"
-                    value={activeSceneObj.subtitle || ''}
-                    maxLength={54}
-                    onChange={(e) =>
-                      updateSceneProps(activeSceneObj.id, { subtitle: e.target.value })
-                    }
-                    className={inputClass}
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] text-zinc-400 mb-1">
-                    Imej Design Scene (16:9 PNG/WebP)
-                  </label>
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#141418] border border-white/[0.10] hover:border-white/[0.24] text-xs font-medium text-zinc-200 cursor-pointer">
-                      <ImagePlus className="w-3.5 h-3.5 text-[#D7FF00]" />
-                      {activeSceneObj.imageDataUrl ? 'Ganti Imej Scene' : 'Muat Naik Imej Scene'}
-                      <input
-                        type="file"
-                        accept="image/png,image/webp,image/jpeg"
-                        hidden
-                        onChange={(e) => {
-                          const f = e.target.files?.[0];
-                          if (f) handleSceneImageUpload(activeSceneObj.id, f);
-                          e.target.value = '';
-                        }}
-                      />
-                    </label>
-                    {activeSceneObj.id === 'starting-soon' &&
-                      activeSceneObj.imageDataUrl !== defaultStartingSoonImage && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateSceneProps(activeSceneObj.id, {
-                              imageDataUrl: defaultStartingSoonImage,
-                            })
-                          }
-                          className="px-2.5 py-1.5 rounded-lg bg-[#141418] border border-white/[0.10] text-[11px] text-zinc-300 cursor-pointer"
-                        >
-                          Design Asal DIY
-                        </button>
-                      )}
-                    {activeSceneObj.imageDataUrl && (
-                      <button
-                        type="button"
-                        onClick={() => updateSceneProps(activeSceneObj.id, { imageDataUrl: null })}
-                        className="px-2.5 py-1.5 rounded-lg bg-[#141418] border border-white/[0.10] text-[11px] text-zinc-400 hover:text-white cursor-pointer"
-                      >
-                        Guna Template GFX
-                      </button>
-                    )}
-                  </div>
-                </div>
+                <p className="text-[11px] text-zinc-400 leading-relaxed">
+                  Untuk masukkan <strong>Frame Scene / Gambar / Logo</strong> buatan sendiri,
+                  tekan <strong className="text-[#D7FF00]">+ Source</strong> di dock{' '}
+                  <strong>Sources</strong>.
+                </p>
                 <div className="pt-2 border-t border-white/[0.08] flex items-center justify-between gap-2">
                   <a
                     href={buildObsUrl(config, 'all', obsOrigin, activeSceneObj.id, roomId)}
@@ -1679,7 +2014,7 @@ export default function OverlayMotionStudioView() {
                         <div className="min-w-0">
                           <div className="text-sm font-bold text-white truncate">{sp.name}</div>
                           <div className="text-[11px] text-zinc-400">
-                            Drag terus di skrin utama atau guna slider bawah
+                            Seret di skrin atau guna slider bawah
                           </div>
                         </div>
                       </div>
@@ -1791,20 +2126,370 @@ export default function OverlayMotionStudioView() {
                   </div>
                 );
               })()
-            ) : selectedLayerKey === 'corner' ? (
+            ) : !selectedSourceObj ? (
+              <div className="rounded-xl bg-[#0A0A0C] border border-white/[0.10] p-4 text-center space-y-2.5">
+                <p className="text-xs text-zinc-400 leading-relaxed">
+                  Belum ada source dipilih dalam scene <strong>{activeSceneObj?.name}</strong>.
+                  Tekan <strong>+ Source</strong> di dock <strong>Sources</strong> untuk tambah
+                  frame scene, gambar/logo, atau teks.
+                </p>
+                <div className="flex items-center justify-center gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => frameUploadInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#141418] border border-white/[0.12] hover:border-white/[0.24] text-xs font-semibold text-zinc-200 cursor-pointer"
+                  >
+                    <ImagePlus className="w-3.5 h-3.5 text-[#38BDF8]" />
+                    Upload Frame Scene
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => imageUploadInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#D7FF00] text-zinc-950 text-xs font-bold cursor-pointer"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    Upload Imej/Logo
+                  </button>
+                </div>
+              </div>
+            ) : selectedSourceObj.type === 'image' ? (
               <div className="rounded-xl bg-[#0A0A0C] border border-white/[0.10] p-3.5 space-y-3">
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(activeSceneConfig.loop.cornerEnabled)}
-                    onChange={(e) => updateActiveSceneLoop({ cornerEnabled: e.target.checked })}
-                    className="accent-[#D7FF00]"
-                  />
-                  <span className="text-xs font-bold uppercase tracking-wider text-white">
-                    Corner Badge Aktif
-                  </span>
-                </label>
+                <div className="flex items-center gap-2.5">
+                  <div className="w-11 h-11 rounded-lg bg-[#070709] border border-white/[0.12] flex items-center justify-center overflow-hidden shrink-0">
+                    {selectedSourceObj.dataUrl ? (
+                      <img
+                        src={selectedSourceObj.dataUrl}
+                        alt={selectedSourceObj.name}
+                        className="w-full h-full object-contain"
+                      />
+                    ) : (
+                      <ImagePlus className="w-4 h-4 text-zinc-500" />
+                    )}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <label className="block text-[10px] font-mono uppercase text-zinc-500 mb-0.5">
+                      Nama Layer
+                    </label>
+                    <input
+                      type="text"
+                      value={selectedSourceObj.name}
+                      maxLength={32}
+                      onChange={(e) =>
+                        handleUpdateSource(selectedSourceObj.id, { name: e.target.value })
+                      }
+                      className={inputClass}
+                    />
+                  </div>
+                </div>
 
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleUpdateSource(selectedSourceObj.id, {
+                        isFrame: true,
+                        baseW: 1920,
+                        baseH: 1080,
+                        xPct: 50,
+                        yPct: 50,
+                        scale: 1,
+                      })
+                    }
+                    className="px-2.5 py-1 rounded-md bg-[#141418] border border-white/[0.10] hover:border-white/[0.24] text-[11px] font-semibold text-zinc-200 cursor-pointer"
+                  >
+                    Penuh 16:9
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleUpdateSource(selectedSourceObj.id, { xPct: 50, yPct: 50 })
+                    }
+                    className="px-2.5 py-1 rounded-md bg-[#141418] border border-white/[0.10] hover:border-white/[0.24] text-[11px] font-semibold text-zinc-200 cursor-pointer"
+                  >
+                    Tengah Canvas
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleUpdateSource(selectedSourceObj.id, {
+                        scale: 1,
+                        opacity: 1,
+                        xPct: 50,
+                        yPct: 50,
+                      })
+                    }
+                    className="px-2.5 py-1 rounded-md bg-[#141418] border border-white/[0.10] hover:border-white/[0.24] text-[11px] font-semibold text-zinc-400 hover:text-white cursor-pointer"
+                  >
+                    Reset 100%
+                  </button>
+                </div>
+
+                <div>
+                  <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
+                    <span>Saiz</span>
+                    <span className="font-mono tabular-nums text-[#D7FF00]">
+                      {Math.round((selectedSourceObj.scale ?? 1) * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.1}
+                    max={4.0}
+                    step={0.02}
+                    value={selectedSourceObj.scale ?? 1}
+                    onChange={(e) =>
+                      handleUpdateSource(
+                        selectedSourceObj.id,
+                        { scale: Number(e.target.value) },
+                        { immediateRemote: false }
+                      )
+                    }
+                    className="w-full accent-[#D7FF00]"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
+                      <span>Posisi X</span>
+                      <span className="font-mono tabular-nums">
+                        {Math.round((selectedSourceObj.xPct ?? 50) * 10) / 10}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={-10}
+                      max={110}
+                      step={0.5}
+                      value={selectedSourceObj.xPct ?? 50}
+                      onChange={(e) =>
+                        handleUpdateSource(
+                          selectedSourceObj.id,
+                          { xPct: Number(e.target.value) },
+                          { immediateRemote: false }
+                        )
+                      }
+                      className="w-full accent-[#D7FF00]"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
+                      <span>Posisi Y</span>
+                      <span className="font-mono tabular-nums">
+                        {Math.round((selectedSourceObj.yPct ?? 50) * 10) / 10}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={-10}
+                      max={110}
+                      step={0.5}
+                      value={selectedSourceObj.yPct ?? 50}
+                      onChange={(e) =>
+                        handleUpdateSource(
+                          selectedSourceObj.id,
+                          { yPct: Number(e.target.value) },
+                          { immediateRemote: false }
+                        )
+                      }
+                      className="w-full accent-[#D7FF00]"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
+                    <span>Kelegapan / Opacity</span>
+                    <span className="font-mono tabular-nums">
+                      {Math.round((selectedSourceObj.opacity ?? 1) * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.1}
+                    max={1}
+                    step={0.05}
+                    value={selectedSourceObj.opacity ?? 1}
+                    onChange={(e) =>
+                      handleUpdateSource(
+                        selectedSourceObj.id,
+                        { opacity: Number(e.target.value) },
+                        { immediateRemote: false }
+                      )
+                    }
+                    className="w-full accent-[#D7FF00]"
+                  />
+                </div>
+
+                <div className="flex items-center gap-1.5 pt-2 border-t border-white/[0.06]">
+                  <label className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#141418] border border-white/[0.10] hover:border-white/[0.24] text-xs font-medium text-zinc-200 cursor-pointer">
+                    <ImagePlus className="w-3.5 h-3.5 text-[#D7FF00]" />
+                    Ganti Imej
+                    <input
+                      type="file"
+                      accept="image/png,image/svg+xml,image/webp,image/jpeg"
+                      hidden
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) handleReplaceSourceImage(selectedSourceObj.id, f);
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => removeActiveSceneSource(selectedSourceObj.id)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-500/10 border border-rose-500/25 text-rose-300 text-xs font-semibold cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Padam
+                  </button>
+                </div>
+              </div>
+            ) : selectedSourceObj.type === 'text' ? (
+              <div className="rounded-xl bg-[#0A0A0C] border border-white/[0.10] p-3.5 space-y-3">
+                <div>
+                  <label className="block text-[11px] text-zinc-400 mb-1">Teks Siaran</label>
+                  <input
+                    type="text"
+                    value={selectedSourceObj.text || ''}
+                    maxLength={80}
+                    onChange={(e) =>
+                      handleUpdateSource(selectedSourceObj.id, {
+                        text: e.target.value,
+                        name: e.target.value.slice(0, 22) || 'Teks',
+                      })
+                    }
+                    className={inputClass}
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
+                      <span>Saiz</span>
+                      <span className="font-mono tabular-nums">
+                        {Math.round((selectedSourceObj.scale ?? 1) * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.3}
+                      max={3.5}
+                      step={0.05}
+                      value={selectedSourceObj.scale ?? 1}
+                      onChange={(e) =>
+                        handleUpdateSource(selectedSourceObj.id, { scale: Number(e.target.value) })
+                      }
+                      className="w-full accent-[#D7FF00]"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
+                      <span>Warna Teks</span>
+                      <span className="font-mono">{selectedSourceObj.color || '#FFFFFF'}</span>
+                    </div>
+                    <input
+                      type="color"
+                      value={selectedSourceObj.color || '#FFFFFF'}
+                      onChange={(e) =>
+                        handleUpdateSource(selectedSourceObj.id, { color: e.target.value })
+                      }
+                      className="w-full h-8 rounded bg-[#141418] border border-white/[0.10] cursor-pointer"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <label className="inline-flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={selectedSourceObj.bgEnabled !== false}
+                      onChange={(e) =>
+                        handleUpdateSource(selectedSourceObj.id, { bgEnabled: e.target.checked })
+                      }
+                      className="accent-[#D7FF00]"
+                    />
+                    Latar Kotak
+                  </label>
+                  {selectedSourceObj.bgEnabled !== false && (
+                    <input
+                      type="color"
+                      value={selectedSourceObj.bgColor || '#0A0A0C'}
+                      onChange={(e) =>
+                        handleUpdateSource(selectedSourceObj.id, { bgColor: e.target.value })
+                      }
+                      className="w-16 h-7 rounded bg-[#141418] border border-white/[0.10] cursor-pointer"
+                    />
+                  )}
+                </div>
+
+                <div className="flex justify-end pt-2 border-t border-white/[0.06]">
+                  <button
+                    type="button"
+                    onClick={() => removeActiveSceneSource(selectedSourceObj.id)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-500/10 border border-rose-500/25 text-rose-300 text-xs font-semibold cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Padam Teks
+                  </button>
+                </div>
+              </div>
+            ) : selectedSourceObj.type === 'standings' ? (
+              <div className="rounded-xl bg-[#0A0A0C] border border-white/[0.10] p-3.5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-white">Jadual Standings Live</span>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('standings')}
+                    className="px-2.5 py-1 rounded bg-[#D7FF00] text-zinc-950 text-[11px] font-bold cursor-pointer"
+                  >
+                    Edit Mata →
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
+                      <span>Saiz</span>
+                      <span className="font-mono tabular-nums">
+                        {Math.round((selectedSourceObj.scale ?? 0.85) * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.25}
+                      max={1.5}
+                      step={0.05}
+                      value={selectedSourceObj.scale ?? 0.85}
+                      onChange={(e) =>
+                        handleUpdateSource(selectedSourceObj.id, { scale: Number(e.target.value) })
+                      }
+                      className="w-full accent-[#D7FF00]"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
+                      <span>Opacity</span>
+                      <span className="font-mono tabular-nums">
+                        {Math.round((selectedSourceObj.opacity ?? 1) * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.15}
+                      max={1}
+                      step={0.05}
+                      value={selectedSourceObj.opacity ?? 1}
+                      onChange={(e) =>
+                        handleUpdateSource(selectedSourceObj.id, { opacity: Number(e.target.value) })
+                      }
+                      className="w-full accent-[#D7FF00]"
+                    />
+                  </div>
+                </div>
+              </div>
+            ) : selectedSourceObj.type === 'corner' ? (
+              <div className="rounded-xl bg-[#0A0A0C] border border-white/[0.10] p-3.5 space-y-3">
                 <div className="grid grid-cols-2 gap-1.5">
                   {CORNERS.map((c) => {
                     const active = activeSceneConfig.loop.cornerPosition === c.value;
@@ -1872,20 +2557,8 @@ export default function OverlayMotionStudioView() {
                   </div>
                 </div>
               </div>
-            ) : selectedLayerKey === 'ticker' ? (
+            ) : selectedSourceObj.type === 'ticker' ? (
               <div className="rounded-xl bg-[#0A0A0C] border border-white/[0.10] p-3.5 space-y-2.5">
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(activeSceneConfig.loop.tickerEnabled)}
-                    onChange={(e) => updateActiveSceneLoop({ tickerEnabled: e.target.checked })}
-                    className="accent-[#D7FF00]"
-                  />
-                  <span className="text-xs font-bold uppercase tracking-wider text-white">
-                    Broadcast Ticker Bar Aktif
-                  </span>
-                </label>
-
                 <div>
                   <label className="block text-[11px] text-zinc-400 mb-1">Label Pill Kiri</label>
                   <input
@@ -1951,20 +2624,8 @@ export default function OverlayMotionStudioView() {
                   </div>
                 </div>
               </div>
-            ) : selectedLayerKey === 'podium' ? (
+            ) : selectedSourceObj.type === 'podium' ? (
               <div className="rounded-xl bg-[#0A0A0C] border border-white/[0.10] p-3.5 space-y-2.5">
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(activeSceneConfig.loop.podiumEnabled)}
-                    onChange={(e) => updateActiveSceneLoop({ podiumEnabled: e.target.checked })}
-                    className="accent-[#D7FF00]"
-                  />
-                  <span className="text-xs font-bold uppercase tracking-wider text-white">
-                    Podium Carousel Aktif
-                  </span>
-                </label>
-
                 <div>
                   <label className="block text-[11px] text-zinc-400 mb-1">Tajuk Header Kad</label>
                   <input
@@ -2020,19 +2681,9 @@ export default function OverlayMotionStudioView() {
             ) : (
               <div className="rounded-xl bg-[#0A0A0C] border border-white/[0.10] p-3.5 space-y-3">
                 <div className="flex items-center justify-between gap-2">
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(activeSceneConfig.loop.logoOnlyEnabled)}
-                      onChange={(e) =>
-                        updateActiveSceneLoop({ logoOnlyEnabled: e.target.checked })
-                      }
-                      className="accent-[#D7FF00]"
-                    />
-                    <span className="text-xs font-bold uppercase tracking-wider text-white">
-                      Kotak Logo Loop
-                    </span>
-                  </label>
+                  <span className="text-xs font-bold uppercase tracking-wider text-white">
+                    Kotak Logo Loop
+                  </span>
                   <label className="inline-flex items-center gap-1.5 text-[11px] text-zinc-300 cursor-pointer">
                     <input
                       type="checkbox"
@@ -2148,34 +2799,6 @@ export default function OverlayMotionStudioView() {
                       className="w-full accent-[#D7FF00]"
                     />
                   </div>
-                </div>
-
-                <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/[0.06]">
-                  <span className="text-[11px] text-zinc-400">
-                    Klik mana-mana logo di <strong>Sources</strong> untuk resize individu
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      updateActiveSceneLoop({
-                        logoStageX: 54,
-                        logoStageY: 89,
-                        logoStageScale: 0.88,
-                        cornerStageX: null,
-                        cornerStageY: null,
-                        cornerScale: 1,
-                        tickerStageX: null,
-                        tickerStageY: null,
-                        tickerScale: 1,
-                        podiumStageX: null,
-                        podiumStageY: null,
-                        podiumScale: 1,
-                      })
-                    }
-                    className="px-2 py-1 rounded bg-[#141418] border border-white/[0.10] text-[11px] font-semibold text-zinc-300 hover:text-white shrink-0 cursor-pointer"
-                  >
-                    Reset Posisi
-                  </button>
                 </div>
               </div>
             )}

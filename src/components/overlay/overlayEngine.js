@@ -112,6 +112,41 @@ export function getPodiumStageRect(config) {
   return { x: cx - w / 2, y: cy - h / 2, w, h, cx, cy, scale };
 }
 
+export function getImageSourceRect(src) {
+  const scale = clamp(src?.scale ?? 1, 0.05, 5);
+  const cx = STAGE_WIDTH * (clamp(src?.xPct ?? 50, -50, 150) / 100);
+  const cy = STAGE_HEIGHT * (clamp(src?.yPct ?? 50, -50, 150) / 100);
+  const baseW = Number(src?.baseW) || (src?.isFrame ? STAGE_WIDTH : 380);
+  const baseH = Number(src?.baseH) || (src?.isFrame ? STAGE_HEIGHT : 380);
+  const w = baseW * scale;
+  const h = baseH * scale;
+  return { cx, cy, w, h, halfW: w / 2, halfH: h / 2, scale, opacity: clamp(src?.opacity ?? 1, 0.05, 1) };
+}
+
+export function getTextSourceRect(src) {
+  const scale = clamp(src?.scale ?? 1, 0.25, 4);
+  const fontSize = clamp(src?.fontSize ?? 52, 14, 180);
+  const text = String(src?.text || 'TEKS SIARAN');
+  const fontPx = fontSize * scale;
+  const padX = src?.bgEnabled !== false ? 36 * scale : 16 * scale;
+  const padY = src?.bgEnabled !== false ? 18 * scale : 10 * scale;
+  const estCharW = fontPx * 0.62;
+  const w = Math.max(160 * scale, text.length * estCharW + padX * 2);
+  const h = Math.max(48 * scale, fontPx * 1.25 + padY * 2);
+  const cx = STAGE_WIDTH * (clamp(src?.xPct ?? 50, 2, 98) / 100);
+  const cy = STAGE_HEIGHT * (clamp(src?.yPct ?? 16, 2, 98) / 100);
+  return { cx, cy, w, h, halfW: w / 2, halfH: h / 2, scale, fontPx, opacity: clamp(src?.opacity ?? 1, 0.05, 1) };
+}
+
+export function getStandingsSourceRect(src) {
+  const scale = clamp(src?.scale ?? 0.85, 0.2, 2);
+  const w = 1540 * scale;
+  const h = 740 * scale;
+  const cx = STAGE_WIDTH * (clamp(src?.xPct ?? 50, 4, 96) / 100);
+  const cy = STAGE_HEIGHT * (clamp(src?.yPct ?? 52, 4, 96) / 100);
+  return { cx, cy, w, h, halfW: w / 2, halfH: h / 2, scale, opacity: clamp(src?.opacity ?? 1, 0.1, 1) };
+}
+
 const imageCache = new Map();
 const failedImages = new Set();
 
@@ -162,8 +197,8 @@ export async function fileToOptimizedDataUrl(file, maxDim = 512) {
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('Canvas 2D context tidak tersedia.');
     ctx.drawImage(img, 0, 0, width, height);
-    const webp = canvas.toDataURL('image/webp', 0.88);
-    if (webp.startsWith('data:image/webp') && webp.length < 28000) {
+    const webp = canvas.toDataURL('image/webp', 0.86);
+    if (webp.startsWith('data:image/webp') && webp.length < 220000) {
       return webp;
     }
     return canvas.toDataURL('image/png');
@@ -370,6 +405,111 @@ export function renderSponsorLoops(ctx, config, timeMs, previewSponsorId = null)
   }
   if (config.loop.podiumEnabled) {
     renderPodiumCard(ctx, config, sponsors, timeMs, false);
+  }
+}
+
+export function renderSourceLayer(ctx, config, src, timeMs, previewSponsorId = null) {
+  if (!src || src.visible === false) return;
+  const sponsors = getActiveSponsors(config);
+
+  switch (src.type) {
+    case 'image': {
+      const img = getCachedImage(src.dataUrl);
+      if (!img) return;
+      const rect = getImageSourceRect(src);
+      ctx.save();
+      ctx.globalAlpha = rect.opacity;
+      if (src.isFrame) {
+        ctx.drawImage(img, rect.cx - rect.halfW, rect.cy - rect.halfH, rect.w, rect.h);
+      } else {
+        const ratio = Math.min(rect.w / (img.naturalWidth || 1), rect.h / (img.naturalHeight || 1));
+        const dw = img.naturalWidth * ratio;
+        const dh = img.naturalHeight * ratio;
+        ctx.drawImage(img, rect.cx - dw / 2, rect.cy - dh / 2, dw, dh);
+      }
+      ctx.restore();
+      return;
+    }
+
+    case 'text': {
+      const rect = getTextSourceRect(src);
+      const text = String(src.text || 'TEKS SIARAN');
+      ctx.save();
+      ctx.globalAlpha = rect.opacity;
+      ctx.font = `900 ${Math.round(rect.fontPx)}px "Geist", system-ui, sans-serif`;
+      const measuredW = ctx.measureText(text).width;
+      const padX = (src.bgEnabled !== false ? 36 : 16) * rect.scale;
+      const boxW = Math.max(120 * rect.scale, measuredW + padX * 2);
+      const x = rect.cx - boxW / 2;
+      const y = rect.cy - rect.halfH;
+
+      if (src.bgEnabled !== false) {
+        ctx.shadowColor = 'rgba(0,0,0,0.65)';
+        ctx.shadowBlur = 24 * rect.scale;
+        drawRoundedRect(ctx, x, y, boxW, rect.h, 14 * rect.scale);
+        ctx.fillStyle = src.bgColor || 'rgba(10, 10, 14, 0.9)';
+        ctx.fill();
+        ctx.shadowColor = 'transparent';
+        ctx.lineWidth = Math.max(1.2, 1.5 * rect.scale);
+        ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+        ctx.stroke();
+      }
+
+      ctx.fillStyle = src.color || '#FFFFFF';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, rect.cx, rect.cy);
+      ctx.restore();
+      return;
+    }
+
+    case 'logo-loop': {
+      if (sponsors.length > 0) {
+        renderLogoOnly(ctx, config, sponsors, timeMs, false, previewSponsorId);
+      }
+      return;
+    }
+
+    case 'corner': {
+      if (sponsors.length > 0) {
+        renderCornerBadge(ctx, config, sponsors, timeMs, false);
+      }
+      return;
+    }
+
+    case 'ticker': {
+      if (sponsors.length > 0) {
+        renderTickerBar(ctx, config, sponsors, timeMs, false);
+      }
+      return;
+    }
+
+    case 'podium': {
+      if (sponsors.length > 0) {
+        renderPodiumCard(ctx, config, sponsors, timeMs, false);
+      }
+      return;
+    }
+
+    case 'standings': {
+      const rect = getStandingsSourceRect(src);
+      ctx.save();
+      ctx.globalAlpha = rect.opacity;
+      ctx.translate(rect.cx, rect.cy);
+      ctx.scale(rect.scale, rect.scale);
+      ctx.translate(-STAGE_WIDTH / 2, -160 - 370);
+      renderActiveScene(
+        ctx,
+        config,
+        { id: 'standings', name: config?.standings?.matchLabel || 'STANDINGS', kind: 'standings' },
+        timeMs
+      );
+      ctx.restore();
+      return;
+    }
+
+    default:
+      return;
   }
 }
 

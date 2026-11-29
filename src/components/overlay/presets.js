@@ -31,10 +31,9 @@ export const SCENE_KIND_OPTIONS = [
   { kind: 'custom', label: 'Custom Scene', subtitle: 'SIARAN LANGSUNG KEJOHANAN' },
 ];
 
-export function createDefaultSceneLoop(sceneId) {
-  const isStartingSoon = sceneId === 'starting-soon';
+export function createDefaultSceneLoop() {
   return {
-    logoOnlyEnabled: isStartingSoon,
+    logoOnlyEnabled: false,
     logoBoxEnabled: true,
     logoDurationSec: 3.2,
     logoTransition: 'crossfade',
@@ -61,6 +60,60 @@ export function createDefaultSceneLoop(sceneId) {
     podiumStageY: null,
     podiumScale: 1,
   };
+}
+
+function clampNum(v, min, max, fallback) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
+export function normalizeSceneSource(src, idx = 0) {
+  const type = src?.type || 'image';
+  const id = String(src?.id || `src-${type}-${idx}-${Date.now()}`);
+  const base = {
+    id,
+    type,
+    name: String(src?.name || 'Source'),
+    visible: src?.visible !== false,
+  };
+  if (type === 'image') {
+    return {
+      ...base,
+      dataUrl: src?.dataUrl || null,
+      isFrame: Boolean(src?.isFrame),
+      baseW: clampNum(src?.baseW, 32, 3840, src?.isFrame ? 1920 : 380),
+      baseH: clampNum(src?.baseH, 32, 2160, src?.isFrame ? 1080 : 380),
+      xPct: clampNum(src?.xPct, -50, 150, 50),
+      yPct: clampNum(src?.yPct, -50, 150, 50),
+      scale: clampNum(src?.scale, 0.05, 5, 1),
+      opacity: clampNum(src?.opacity, 0.05, 1, 1),
+    };
+  }
+  if (type === 'text') {
+    return {
+      ...base,
+      text: String(src?.text ?? 'TEKS SIARAN'),
+      fontSize: clampNum(src?.fontSize, 14, 180, 52),
+      color: String(src?.color || '#FFFFFF'),
+      bgEnabled: src?.bgEnabled !== false,
+      bgColor: String(src?.bgColor || '#0A0A0C'),
+      xPct: clampNum(src?.xPct, 2, 98, 50),
+      yPct: clampNum(src?.yPct, 2, 98, 16),
+      scale: clampNum(src?.scale, 0.25, 4, 1),
+      opacity: clampNum(src?.opacity, 0.05, 1, 1),
+    };
+  }
+  if (type === 'standings') {
+    return {
+      ...base,
+      xPct: clampNum(src?.xPct, 4, 96, 50),
+      yPct: clampNum(src?.yPct, 4, 96, 52),
+      scale: clampNum(src?.scale, 0.2, 2, 0.85),
+      opacity: clampNum(src?.opacity, 0.1, 1, 1),
+    };
+  }
+  return base;
 }
 
 export function resolveConfigForScene(config, sceneId = null) {
@@ -103,9 +156,9 @@ export function createDefaultScenes() {
       name: 'Starting Soon',
       kind: 'starting-soon',
       subtitle: 'BERSIAP SEDIA • LOBBY AKAN BERMULA',
-      imageDataUrl: defaultStartingSoonImage,
-      loop: createDefaultSceneLoop('starting-soon'),
+      loop: createDefaultSceneLoop(),
       sponsorTransforms: {},
+      sources: [],
       builtIn: true,
     },
     {
@@ -113,8 +166,9 @@ export function createDefaultScenes() {
       name: 'In game flight',
       kind: 'in-game-flight',
       subtitle: 'FLIGHT PATH • DROP ZONE PHASE',
-      loop: createDefaultSceneLoop('in-game-flight'),
+      loop: createDefaultSceneLoop(),
       sponsorTransforms: {},
+      sources: [],
       builtIn: true,
     },
     {
@@ -122,8 +176,9 @@ export function createDefaultScenes() {
       name: 'Caster Scene',
       kind: 'caster',
       subtitle: 'ANALISIS & ULASAN PENYIAR',
-      loop: createDefaultSceneLoop('caster'),
+      loop: createDefaultSceneLoop(),
       sponsorTransforms: {},
+      sources: [],
       builtIn: true,
     },
     {
@@ -131,8 +186,9 @@ export function createDefaultScenes() {
       name: 'Ingame Map',
       kind: 'ingame-map',
       subtitle: 'PAPARAN PETA & ZON SEMASA',
-      loop: createDefaultSceneLoop('ingame-map'),
+      loop: createDefaultSceneLoop(),
       sponsorTransforms: {},
+      sources: [],
       builtIn: true,
     },
     {
@@ -140,8 +196,9 @@ export function createDefaultScenes() {
       name: 'Standings Match',
       kind: 'standings',
       subtitle: 'KEDUDUKAN MATA RASMI',
-      loop: createDefaultSceneLoop('standings'),
+      loop: createDefaultSceneLoop(),
       sponsorTransforms: {},
+      sources: [],
       builtIn: true,
     },
     {
@@ -149,8 +206,9 @@ export function createDefaultScenes() {
       name: 'Point System',
       kind: 'point-system',
       subtitle: 'FORMAT PEMARKAHAN PMGC',
-      loop: createDefaultSceneLoop('point-system'),
+      loop: createDefaultSceneLoop(),
       sponsorTransforms: {},
+      sources: [],
       builtIn: true,
     },
     {
@@ -158,8 +216,9 @@ export function createDefaultScenes() {
       name: 'Intermission',
       kind: 'intermission',
       subtitle: 'REHAT SEBENTAR • MATCH SETERUSNYA',
-      loop: createDefaultSceneLoop('intermission'),
+      loop: createDefaultSceneLoop(),
       sponsorTransforms: {},
+      sources: [],
       builtIn: true,
     },
   ];
@@ -217,39 +276,63 @@ export function normalizeOverlayConfig(raw) {
   }));
   const rawScenes = Array.isArray(raw.scenes) && raw.scenes.length > 0 ? raw.scenes : createDefaultScenes();
   const scenes = rawScenes.map((sc) => {
-    const baseLoop = createDefaultSceneLoop(sc?.id || sc?.kind);
+    const baseLoop = createDefaultSceneLoop();
     let sceneLoop = sc?.loop;
     let sceneSponsorTx = sc?.sponsorTransforms;
 
     if (!sceneLoop) {
-      if (sc?.id === 'starting-soon' && raw.loop) {
-        sceneLoop = { ...baseLoop, ...raw.loop, logoOnlyEnabled: true };
-        sceneSponsorTx = {};
-        sponsors.forEach((sp) => {
-          if (sp.imgOffsetX || sp.imgOffsetY || (sp.imgScale && sp.imgScale !== 1) || sp.active === false) {
-            sceneSponsorTx[sp.id] = {
-              active: sp.active !== false,
-              imgOffsetX: sp.imgOffsetX || 0,
-              imgOffsetY: sp.imgOffsetY || 0,
-              imgScale: sp.imgScale ?? 1,
-            };
-          }
-        });
-      } else {
-        sceneLoop = baseLoop;
-      }
+      sceneLoop = baseLoop;
     } else {
       sceneLoop = { ...baseLoop, ...sceneLoop };
     }
 
+    let sources;
+    if (Array.isArray(sc?.sources)) {
+      sources = sc.sources.map((src, i) => normalizeSceneSource(src, i));
+    } else {
+      sources = [];
+      if (sceneLoop.cornerEnabled) {
+        sources.push({ id: `src-corner-${sc?.id || 'sc'}`, type: 'corner', name: 'Corner Badge', visible: true });
+      }
+      if (sceneLoop.tickerEnabled) {
+        sources.push({ id: `src-ticker-${sc?.id || 'sc'}`, type: 'ticker', name: 'Ticker Bar', visible: true });
+      }
+      if (sceneLoop.podiumEnabled) {
+        sources.push({ id: `src-podium-${sc?.id || 'sc'}`, type: 'podium', name: 'Podium Card', visible: true });
+      }
+      if (sceneLoop.logoOnlyEnabled) {
+        sources.push({
+          id: `src-logo-loop-${sc?.id || 'sc'}`,
+          type: 'logo-loop',
+          name: 'Kotak Logo Sponsor',
+          visible: true,
+        });
+      }
+      if (sc?.imageDataUrl && sc.imageDataUrl !== defaultStartingSoonImage) {
+        sources.push(
+          normalizeSceneSource({
+            id: `src-frame-${sc?.id || 'sc'}`,
+            type: 'image',
+            name: 'Frame Scene',
+            visible: true,
+            dataUrl: sc.imageDataUrl,
+            isFrame: true,
+            baseW: 1920,
+            baseH: 1080,
+            xPct: 50,
+            yPct: 50,
+            scale: 1,
+            opacity: 1,
+          })
+        );
+      }
+    }
+
     return {
       ...sc,
-      imageDataUrl:
-        sc?.id === 'starting-soon' && sc.imageDataUrl === undefined
-          ? defaultStartingSoonImage
-          : sc?.imageDataUrl,
       loop: sceneLoop,
       sponsorTransforms: sceneSponsorTx || {},
+      sources,
     };
   });
   const activeSceneId =
@@ -345,7 +428,7 @@ export const PRESETS = {
       podiumEnabled: false,
       podiumTitle: 'BROUGHT TO YOU BY',
       podiumDurationSec: 6,
-      logoOnlyEnabled: true,
+      logoOnlyEnabled: false,
       logoBoxEnabled: true,
       logoDurationSec: 3.2,
       logoTransition: 'crossfade',

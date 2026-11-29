@@ -3,6 +3,7 @@ import { normalizeOverlayConfig, PRESETS } from './presets';
 
 export const OVERLAY_STORAGE_KEY = 'scrimhub:overlay-motion:v2';
 const LEGACY_STORAGE_KEY = 'scrimhub:overlay-motion:v1';
+const USER_PRESETS_STORAGE_KEY = 'scrimhub:overlay-user-presets:v1';
 const OVERLAY_ROOM_STORAGE_KEY = 'scrimhub:overlay-room-id';
 export const PRODUCTION_ORIGIN = 'https://scrim.rykhor.my';
 const CHANNEL_NAME = 'scrimhub-overlay-motion-v2';
@@ -54,8 +55,31 @@ export function loadStoredConfig() {
 export function saveStoredConfig(config) {
   try {
     localStorage.setItem(OVERLAY_STORAGE_KEY, JSON.stringify(config));
+    return { ok: true, savedAt: Date.now() };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Storan browser penuh' };
+  }
+}
+
+export function loadUserPresets() {
+  try {
+    const raw = localStorage.getItem(USER_PRESETS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((p) => p && typeof p.id === 'string' && typeof p.name === 'string' && p.config)
+      : [];
   } catch {
-    // Ignore storage quota errors
+    return [];
+  }
+}
+
+export function saveUserPresets(presets) {
+  try {
+    localStorage.setItem(USER_PRESETS_STORAGE_KEY, JSON.stringify(presets));
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Storan preset penuh' };
   }
 }
 
@@ -145,13 +169,14 @@ export function buildCompactConfigForTransport(config, maxInlineLen = 4000) {
     ...config,
     scenes: (config.scenes || []).map((sc) => ({
       ...sc,
-      imageDataUrl:
-        sc.imageDataUrl === null
-          ? null
-          : keepTransportUrl(sc.imageDataUrl, maxInlineLen) ??
-            (sc.id === 'starting-soon'
-              ? PRESETS.tournament.scenes[0]?.imageDataUrl || null
-              : null),
+      imageDataUrl: sc.imageDataUrl === null ? null : keepTransportUrl(sc.imageDataUrl, maxInlineLen),
+      sources: Array.isArray(sc.sources)
+        ? sc.sources.map((src) =>
+            src?.dataUrl
+              ? { ...src, dataUrl: keepTransportUrl(src.dataUrl, maxInlineLen) }
+              : src
+          )
+        : [],
     })),
     sponsors: (config.sponsors || []).map((s) => ({
       ...s,

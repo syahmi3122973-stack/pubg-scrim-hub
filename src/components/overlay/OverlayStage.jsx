@@ -8,13 +8,15 @@ import {
   getActiveSponsors,
   getCachedImage,
   getCornerStageRect,
+  getImageSourceRect,
   getLogoTransformBox,
   getPodiumStageRect,
   getSponsorImageTransformBox,
+  getStandingsSourceRect,
+  getTextSourceRect,
   getTickerStageRect,
-  renderActiveScene,
   renderLayerOnStage,
-  renderSponsorLoops,
+  renderSourceLayer,
   renderStingerFrame,
 } from './overlayEngine';
 
@@ -32,7 +34,6 @@ export default function OverlayStage({
   layer = 'all',
   isObs = false,
   activeSceneId = null,
-  showSceneOverlay = true,
   selectedLayerKey = 'logo',
   previewSponsorId = null,
   onSelectLayer = null,
@@ -40,6 +41,7 @@ export default function OverlayStage({
   onStingerActiveChange,
   onUpdateLoopTransform = null,
   onUpdateSponsorTransform = null,
+  onUpdateSource = null,
 }) {
   const canvasRef = useRef(null);
   const stageRef = useRef(null);
@@ -54,7 +56,6 @@ export default function OverlayStage({
   const showSafeZonesRef = useRef(showSafeZones);
   const layerRef = useRef(layer);
   const activeSceneIdRef = useRef(activeSceneId);
-  const showSceneOverlayRef = useRef(showSceneOverlay);
   const previewSponsorIdRef = useRef(previewSponsorId);
   const onActiveSponsorChangeRef = useRef(onActiveSponsorChange);
   const onStingerActiveChangeRef = useRef(onStingerActiveChange);
@@ -67,7 +68,6 @@ export default function OverlayStage({
     showSafeZonesRef.current = showSafeZones;
     layerRef.current = layer;
     activeSceneIdRef.current = activeSceneId;
-    showSceneOverlayRef.current = showSceneOverlay;
     previewSponsorIdRef.current = previewSponsorId;
     onActiveSponsorChangeRef.current = onActiveSponsorChange;
     onStingerActiveChangeRef.current = onStingerActiveChange;
@@ -93,6 +93,9 @@ export default function OverlayStage({
   useEffect(() => {
     (config?.scenes || []).forEach((sc) => {
       if (sc?.imageDataUrl) getCachedImage(sc.imageDataUrl);
+      (sc?.sources || []).forEach((src) => {
+        if (src?.dataUrl) getCachedImage(src.dataUrl);
+      });
     });
   }, [config?.scenes]);
 
@@ -146,18 +149,16 @@ export default function OverlayStage({
       const activeScene =
         scenes.find((s) => s.id === targetSceneId) || scenes[0] || null;
       const sceneCfg = resolveConfigForScene(cfg, targetSceneId);
-
-      if (
-        showSceneOverlayRef.current &&
-        activeScene &&
-        (activeLayer === 'all' || activeLayer === 'scene')
-      ) {
-        renderActiveScene(ctx, sceneCfg, activeScene, elapsed);
-      }
-
       const previewId = !isObs ? previewSponsorIdRef.current : null;
-      if (activeLayer === 'all' || activeLayer === 'loop') {
-        renderSponsorLoops(ctx, sceneCfg, elapsed, previewId);
+
+      if (activeLayer === 'all' || activeLayer === 'loop' || activeLayer === 'scene') {
+        const sceneSources = Array.isArray(activeScene?.sources) ? activeScene.sources : [];
+        for (let i = sceneSources.length - 1; i >= 0; i--) {
+          const src = sceneSources[i];
+          if (src && src.visible !== false) {
+            renderSourceLayer(ctx, sceneCfg, src, elapsed, previewId);
+          }
+        }
       } else if (
         activeLayer === 'logo-only' ||
         activeLayer === 'corner' ||
@@ -227,105 +228,157 @@ export default function OverlayStage({
   }, [isObs, backdrop]);
 
   const interactiveLayers = useMemo(() => {
-    if (isObs || typeof onUpdateLoopTransform !== 'function') return [];
-    const sceneCfg = resolveConfigForScene(config, activeSceneId);
+    if (isObs) return [];
+    const scenes = config?.scenes || [];
+    const targetSceneId = activeSceneId || config?.activeSceneId;
+    const activeScene = scenes.find((s) => s.id === targetSceneId) || scenes[0] || null;
+    const sceneCfg = resolveConfigForScene(config, targetSceneId);
+    const sources = Array.isArray(activeScene?.sources) ? activeScene.sources : [];
     const items = [];
     const allowAll = layer === 'all' || layer === 'loop';
+    const total = sources.length;
 
-    if ((allowAll || layer === 'logo-only') && sceneCfg?.loop?.logoOnlyEnabled) {
-      const targetSponsor = previewSponsorId
-        ? (sceneCfg?.sponsors || []).find((s) => s.id === previewSponsorId && s.active) ||
-          (sceneCfg?.sponsors || []).find((s) => s.id === previewSponsorId)
-        : null;
-      if (targetSponsor && typeof onUpdateSponsorTransform === 'function') {
-        const imgBox = getSponsorImageTransformBox(sceneCfg, targetSponsor);
+    sources.forEach((src, idx) => {
+      if (!src || src.visible === false) return;
+      const zOrder = 10 + (total - idx);
+
+      if (src.type === 'image' && allowAll && typeof onUpdateSource === 'function') {
         items.push({
-          key: 'sponsor-img',
-          sponsorId: targetSponsor.id,
-          label: targetSponsor.name || 'Logo Imej',
-          box: imgBox,
-          minS: 0.25,
-          maxS: 3.0,
-          accent: targetSponsor.accentColor || '#FACC15',
+          key: src.id,
+          sourceId: src.id,
+          sourceType: 'image',
+          label: src.name || 'Imej',
+          box: getImageSourceRect(src),
+          minS: 0.08,
+          maxS: 4.5,
+          accent: src.isFrame ? '#38BDF8' : '#D7FF00',
+          zOrder,
         });
-      } else {
-        const box = getLogoTransformBox(sceneCfg);
+        return;
+      }
+
+      if (src.type === 'text' && allowAll && typeof onUpdateSource === 'function') {
         items.push({
-          key: 'logo',
-          label: 'Kotak Logo',
-          box,
-          xKey: 'logoStageX',
-          yKey: 'logoStageY',
-          sKey: 'logoStageScale',
+          key: src.id,
+          sourceId: src.id,
+          sourceType: 'text',
+          label: src.name || 'Teks',
+          box: getTextSourceRect(src),
           minS: 0.25,
-          maxS: 2.5,
+          maxS: 4.0,
+          accent: '#38BDF8',
+          zOrder,
+        });
+        return;
+      }
+
+      if (src.type === 'standings' && allowAll && typeof onUpdateSource === 'function') {
+        items.push({
+          key: src.id,
+          sourceId: src.id,
+          sourceType: 'standings',
+          label: src.name || 'Standings',
+          box: getStandingsSourceRect(src),
+          minS: 0.2,
+          maxS: 2.0,
           accent: '#FACC15',
+          zOrder,
+        });
+        return;
+      }
+
+      if (src.type === 'logo-loop' && (allowAll || layer === 'logo-only')) {
+        const targetSponsor = previewSponsorId
+          ? (sceneCfg?.sponsors || []).find((s) => s.id === previewSponsorId && s.active) ||
+            (sceneCfg?.sponsors || []).find((s) => s.id === previewSponsorId)
+          : null;
+        if (targetSponsor && typeof onUpdateSponsorTransform === 'function') {
+          items.push({
+            key: 'sponsor-img',
+            sourceId: src.id,
+            sponsorId: targetSponsor.id,
+            label: targetSponsor.name || 'Logo Imej',
+            box: getSponsorImageTransformBox(sceneCfg, targetSponsor),
+            minS: 0.25,
+            maxS: 3.0,
+            accent: targetSponsor.accentColor || '#FACC15',
+            zOrder,
+          });
+        } else if (typeof onUpdateLoopTransform === 'function') {
+          items.push({
+            key: src.id,
+            sourceId: src.id,
+            loopLayerKey: 'logo',
+            label: src.name || 'Kotak Logo',
+            box: getLogoTransformBox(sceneCfg),
+            xKey: 'logoStageX',
+            yKey: 'logoStageY',
+            sKey: 'logoStageScale',
+            minS: 0.25,
+            maxS: 2.5,
+            accent: '#FACC15',
+            zOrder,
+          });
+        }
+        return;
+      }
+
+      if (src.type === 'corner' && (allowAll || layer === 'corner') && typeof onUpdateLoopTransform === 'function') {
+        const rect = getCornerStageRect(sceneCfg);
+        items.push({
+          key: src.id,
+          sourceId: src.id,
+          loopLayerKey: 'corner',
+          label: src.name || 'Corner Badge',
+          box: { cx: rect.cx, cy: rect.cy, halfW: rect.w / 2, halfH: rect.h / 2, scale: rect.scale },
+          xKey: 'cornerStageX',
+          yKey: 'cornerStageY',
+          sKey: 'cornerScale',
+          minS: 0.35,
+          maxS: 2.2,
+          accent: '#38BDF8',
+          zOrder,
+        });
+        return;
+      }
+
+      if (src.type === 'ticker' && (allowAll || layer === 'ticker') && typeof onUpdateLoopTransform === 'function') {
+        const rect = getTickerStageRect(sceneCfg);
+        items.push({
+          key: src.id,
+          sourceId: src.id,
+          loopLayerKey: 'ticker',
+          label: src.name || 'Ticker Bar',
+          box: { cx: rect.cx, cy: rect.cy, halfW: rect.w / 2, halfH: rect.h / 2, scale: rect.scale },
+          xKey: 'tickerStageX',
+          yKey: 'tickerStageY',
+          sKey: 'tickerScale',
+          minS: 0.35,
+          maxS: 1.5,
+          accent: '#34D399',
+          zOrder,
+        });
+        return;
+      }
+
+      if (src.type === 'podium' && (allowAll || layer === 'podium') && typeof onUpdateLoopTransform === 'function') {
+        const rect = getPodiumStageRect(sceneCfg);
+        items.push({
+          key: src.id,
+          sourceId: src.id,
+          loopLayerKey: 'podium',
+          label: src.name || 'Podium Card',
+          box: { cx: rect.cx, cy: rect.cy, halfW: rect.w / 2, halfH: rect.h / 2, scale: rect.scale },
+          xKey: 'podiumStageX',
+          yKey: 'podiumStageY',
+          sKey: 'podiumScale',
+          minS: 0.35,
+          maxS: 2.2,
+          accent: '#A78BFA',
+          zOrder,
         });
       }
-    }
-
-    if ((allowAll || layer === 'corner') && sceneCfg?.loop?.cornerEnabled) {
-      const rect = getCornerStageRect(sceneCfg);
-      items.push({
-        key: 'corner',
-        label: 'Corner Badge',
-        box: {
-          cx: rect.cx,
-          cy: rect.cy,
-          halfW: rect.w / 2,
-          halfH: rect.h / 2,
-          scale: rect.scale,
-        },
-        xKey: 'cornerStageX',
-        yKey: 'cornerStageY',
-        sKey: 'cornerScale',
-        minS: 0.35,
-        maxS: 2.2,
-        accent: '#38BDF8',
-      });
-    }
-
-    if ((allowAll || layer === 'ticker') && sceneCfg?.loop?.tickerEnabled) {
-      const rect = getTickerStageRect(sceneCfg);
-      items.push({
-        key: 'ticker',
-        label: 'Ticker Bar',
-        box: {
-          cx: rect.cx,
-          cy: rect.cy,
-          halfW: rect.w / 2,
-          halfH: rect.h / 2,
-          scale: rect.scale,
-        },
-        xKey: 'tickerStageX',
-        yKey: 'tickerStageY',
-        sKey: 'tickerScale',
-        minS: 0.35,
-        maxS: 1.5,
-        accent: '#34D399',
-      });
-    }
-
-    if ((allowAll || layer === 'podium') && sceneCfg?.loop?.podiumEnabled) {
-      const rect = getPodiumStageRect(sceneCfg);
-      items.push({
-        key: 'podium',
-        label: 'Podium Card',
-        box: {
-          cx: rect.cx,
-          cy: rect.cy,
-          halfW: rect.w / 2,
-          halfH: rect.h / 2,
-          scale: rect.scale,
-        },
-        xKey: 'podiumStageX',
-        yKey: 'podiumStageY',
-        sKey: 'podiumScale',
-        minS: 0.35,
-        maxS: 2.2,
-        accent: '#A78BFA',
-      });
-    }
+    });
 
     return items.map((it) => ({
       ...it,
@@ -337,13 +390,22 @@ export default function OverlayStage({
       yPct: Math.round((it.box.cy / STAGE_HEIGHT) * 1000) / 10,
       scalePct: Math.round((it.sponsorId ? it.box.imgScale : it.box.scale) * 100),
     }));
-  }, [isObs, layer, config, activeSceneId, previewSponsorId, onUpdateLoopTransform, onUpdateSponsorTransform]);
+  }, [
+    isObs,
+    layer,
+    config,
+    activeSceneId,
+    previewSponsorId,
+    onUpdateLoopTransform,
+    onUpdateSponsorTransform,
+    onUpdateSource,
+  ]);
 
   const beginLayerPointerAction = (item, mode, corner, e) => {
-    if (!stageRef.current || (!onUpdateLoopTransform && !onUpdateSponsorTransform)) return;
+    if (!stageRef.current) return;
     e.preventDefault();
     e.stopPropagation();
-    onSelectLayer?.(item.key);
+    onSelectLayer?.(item.key, item.sourceId || null);
 
     const rect = stageRef.current.getBoundingClientRect();
     const origX = (item.box.cx / STAGE_WIDTH) * 100;
@@ -361,6 +423,25 @@ export default function OverlayStage({
     setDragState({ target: item.key, mode, corner });
 
     const onMove = (ev) => {
+      if (item.sourceType && onUpdateSource) {
+        if (mode === 'move') {
+          const dxPct = ((ev.clientX - startX) / rect.width) * 100;
+          const dyPct = ((ev.clientY - startY) / rect.height) * 100;
+          const nextX = clamp(Math.round((origX + dxPct) * 10) / 10, -25, 125);
+          const nextY = clamp(Math.round((origY + dyPct) * 10) / 10, -25, 125);
+          onUpdateSource(item.sourceId, { xPct: nextX, yPct: nextY }, { immediateRemote: false });
+        } else {
+          const curDist = Math.max(10, Math.hypot(ev.clientX - centerPxX, ev.clientY - centerPxY));
+          const nextScale = clamp(
+            Math.round(origScale * (curDist / origDist) * 100) / 100,
+            item.minS,
+            item.maxS
+          );
+          onUpdateSource(item.sourceId, { scale: nextScale }, { immediateRemote: false });
+        }
+        return;
+      }
+
       if (item.sponsorId && onUpdateSponsorTransform) {
         if (mode === 'move') {
           const dxStage = ((ev.clientX - startX) / rect.width) * STAGE_WIDTH;
@@ -453,13 +534,10 @@ export default function OverlayStage({
               height: `${item.height}%`,
               borderColor: isActive ? item.accent : `${item.accent}55`,
               backgroundColor: isActive ? `${item.accent}0D` : 'transparent',
+              zIndex: isSelected ? 60 : isActive ? 50 : item.zOrder || 10,
             }}
             className={`absolute cursor-move rounded-lg border border-dashed transition-colors ${
-              isSelected
-                ? 'border-2 shadow-[0_0_0_1px_rgba(0,0,0,0.65)] z-30'
-                : isActive
-                ? 'border-2 shadow-[0_0_0_1px_rgba(0,0,0,0.6)] z-20'
-                : 'z-10'
+              isSelected || isActive ? 'border-2 shadow-[0_0_0_1px_rgba(0,0,0,0.65)]' : ''
             }`}
           >
             {isActive && (
