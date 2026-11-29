@@ -110,14 +110,15 @@ export function postSyncMessage(channel, msg) {
 }
 
 /**
- * Fetch persisted overlay room config & presets from Supabase Postgres.
+ * Fetch persisted overlay room config (and optionally presets) from Supabase Postgres.
  */
-export async function fetchOverlayRoomFromDb(roomId) {
+export async function fetchOverlayRoomFromDb(roomId, { includePresets = true } = {}) {
   if (!supabase || !roomId) return null;
   try {
+    const cols = includePresets ? 'config, presets, updated_at' : 'config, updated_at';
     const { data, error } = await supabase
       .from('overlay_rooms')
-      .select('config, presets, updated_at')
+      .select(cols)
       .eq('room_id', roomId)
       .maybeSingle();
     if (error || !data) return null;
@@ -192,7 +193,12 @@ export function buildPhoneStudioUrl(roomId, baseOrigin = PRODUCTION_ORIGIN) {
   return url.toString();
 }
 
-export function createRemoteSyncChannel(roomId, onMessage, onSubscribed) {
+export function createRemoteSyncChannel(
+  roomId,
+  onMessage,
+  onSubscribed,
+  { includePresets = true } = {}
+) {
   if (!supabase || !roomId) return null;
   const channel = supabase.channel(`overlay-live-${roomId}`, {
     config: { broadcast: { self: false } },
@@ -212,11 +218,11 @@ export function createRemoteSyncChannel(roomId, onMessage, onSubscribed) {
       async (pgPayload) => {
         const nextRow = pgPayload?.new;
         let nextConfig = nextRow?.config;
-        let nextPresets = nextRow?.presets;
+        let nextPresets = includePresets ? nextRow?.presets : undefined;
         if (!nextConfig || !Array.isArray(nextConfig.scenes)) {
-          const fresh = await fetchOverlayRoomFromDb(roomId);
+          const fresh = await fetchOverlayRoomFromDb(roomId, { includePresets });
           nextConfig = fresh?.config;
-          nextPresets = fresh?.presets;
+          nextPresets = includePresets ? fresh?.presets : undefined;
         }
         if (nextConfig && nextConfig.sponsors) {
           onMessage?.({
@@ -238,13 +244,13 @@ export function createRemoteSyncChannel(roomId, onMessage, onSubscribed) {
 }
 
 export function sendRemoteSyncMessage(remoteChannel, msg) {
-  if (!remoteChannel || !msg) return;
+  if (!remoteChannel || !msg) return false;
   try {
     if (msg.type === 'CONFIG_UPDATE' && msg.payload) {
-      // Skip ephemeral broadcast when payload is too large so we never strip uploaded images;
-      // Supabase Realtime Postgres Changes handles full-resolution payloads reliably.
-      if (JSON.stringify(msg.payload).length > 75000) {
-        return;
+      // Skip ephemeral broadcast when payload exceeds safe size;
+      // Postgres Changes fallback delivers large legacy payloads reliably.
+      if (JSON.stringify(msg.payload).length > 120000) {
+        return false;
       }
     }
     remoteChannel.send({
@@ -252,8 +258,9 @@ export function sendRemoteSyncMessage(remoteChannel, msg) {
       event: 'overlay-sync',
       payload: msg,
     });
+    return true;
   } catch {
-    // Non-fatal if socket is not ready
+    return false;
   }
 }
 
@@ -307,6 +314,53 @@ export function buildCompactConfigForTransport(config, maxInlineLen = 4000) {
   };
 }
 
+async function uploadAssetToStorage(folder, fileOrBlob, ext, contentType, roomId = 'shared', requireAuth = true) {
+  const { data: sessionData } = await supabase.auth.getSession();
+  if (!sessionData?.session?.user) {
+    if (requireAuth) {
+      const err = new Error(
+        'Log masuk ScrimHub dulu untuk simpan video ke awan OBS (atau tampal URL .mp4 terus).'
+      );
+      err.code = 'AUTH_REQUIRED';
+      throw err;
+    }
+    return null;
+  }
+
+  const safeRoom = String(roomId || 'shared').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'shared';
+  const rand = Math.random().toString(36).slice(2, 8);
+  const path = `${folder}/${safeRoom}/${Date.now()}_${rand}.${ext}`;
+
+  const { error: uploadError } = await supabase.storage
+    .from('scrim-assets')
+    .upload(path, fileOrBlob, { contentType, cacheControl: '31536000', upsert: false });
+
+  if (uploadError) throw uploadError;
+
+  const { data } = supabase.storage.from('scrim-assets').getPublicUrl(path);
+  return data.publicUrl;
+}
+
+/**
+ * Upload an optimized image dataUrl to Supabase Storage ('scrim-assets') when signed in
+ * so JSONB config stays tiny; falls back cleanly to the inline dataUrl if offline/guest.
+ */
+export async function persistOverlayImageUrl(dataUrl, roomId = 'shared') {
+  if (!dataUrl || typeof dataUrl !== 'string' || !dataUrl.startsWith('data:')) {
+    return dataUrl;
+  }
+  try {
+    const res = await fetch(dataUrl);
+    const blob = await res.blob();
+    const mime = blob.type || 'image/webp';
+    const ext = mime.includes('png') ? 'png' : mime.includes('svg') ? 'svg' : 'webp';
+    const publicUrl = await uploadAssetToStorage('overlay-images', blob, ext, mime, roomId, false);
+    return publicUrl || dataUrl;
+  } catch {
+    return dataUrl;
+  }
+}
+
 /**
  * Upload an MP4/WebM overlay background video to public Supabase Storage ('scrim-assets')
  * so both Studio and OBS Browser Source stream it without exceeding DB/localStorage limits.
@@ -323,28 +377,9 @@ export async function uploadOverlayVideoToStorage(file, roomId = 'shared') {
     throw new Error('Saiz fail video melebihi had 45MB. Sila kecilkan atau guna pautan URL terus.');
   }
 
-  const { data: sessionData } = await supabase.auth.getSession();
-  if (!sessionData?.session?.user) {
-    const err = new Error(
-      'Log masuk ScrimHub dulu untuk simpan video ke awan OBS (atau tampal URL .mp4 terus).'
-    );
-    err.code = 'AUTH_REQUIRED';
-    throw err;
-  }
-
-  const safeRoom = String(roomId || 'shared').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'shared';
-  const rand = Math.random().toString(36).slice(2, 8);
-  const path = `overlay-videos/${safeRoom}/${Date.now()}_${rand}.${ext}`;
   const contentType = file.type || (ext === 'webm' ? 'video/webm' : 'video/mp4');
-
-  const { error: uploadError } = await supabase.storage
-    .from('scrim-assets')
-    .upload(path, file, { contentType, upsert: false });
-
-  if (uploadError) throw uploadError;
-
-  const { data } = supabase.storage.from('scrim-assets').getPublicUrl(path);
-  return { url: data.publicUrl, localOnly: false };
+  const url = await uploadAssetToStorage('overlay-videos', file, ext, contentType, roomId, true);
+  return { url, localOnly: false };
 }
 
 export function buildObsUrl(

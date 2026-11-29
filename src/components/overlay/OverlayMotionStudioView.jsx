@@ -68,6 +68,7 @@ import {
   getOrCreateSyncRoomId,
   loadUserPresets,
   parseObsRouteParams,
+  persistOverlayImageUrl,
   persistSyncRoomId,
   postSyncMessage,
   saveCloudProfilesToDb,
@@ -196,6 +197,8 @@ export default function OverlayMotionStudioView() {
   const remoteChannelRef = useRef(null);
   const remoteTimerRef = useRef(null);
   const dbTimerRef = useRef(null);
+  const hasPendingDbSaveRef = useRef(false);
+  const lastSavedJsonRef = useRef('');
   const latestConfigRef = useRef(config);
   const userPresetsRef = useRef(userPresets);
   const tabRefs = useRef([]);
@@ -243,7 +246,7 @@ export default function OverlayMotionStudioView() {
         // Ignore network check glitches
       }
     };
-    const timer = setInterval(checkVersion, 20000);
+    const timer = setInterval(checkVersion, 90000);
     return () => {
       active = false;
       clearInterval(timer);
@@ -253,7 +256,20 @@ export default function OverlayMotionStudioView() {
   const flushConfigToDb = useCallback(
     async (cfg, presetsArg = undefined) => {
       if (!roomId || !cfg) return;
+      if (dbTimerRef.current) {
+        clearTimeout(dbTimerRef.current);
+        dbTimerRef.current = null;
+      }
+      hasPendingDbSaveRef.current = false;
+      const hashPayload = JSON.stringify(presetsArg ? [cfg, presetsArg] : cfg);
+      if (hashPayload === lastSavedJsonRef.current) {
+        setDbSyncState({ status: 'synced', error: null });
+        return;
+      }
       const res = await saveOverlayRoomToDb(roomId, cfg, presetsArg);
+      if (res.ok) {
+        lastSavedJsonRef.current = hashPayload;
+      }
       setDbSyncState(
         res.ok
           ? { status: 'synced', error: null }
@@ -262,6 +278,24 @@ export default function OverlayMotionStudioView() {
     },
     [roomId]
   );
+
+  useEffect(() => {
+    if (route.isObs) return undefined;
+    const flushIfPending = () => {
+      if (hasPendingDbSaveRef.current && latestConfigRef.current) {
+        flushConfigToDb(latestConfigRef.current);
+      }
+    };
+    const onVisChange = () => {
+      if (document.visibilityState === 'hidden') flushIfPending();
+    };
+    window.addEventListener('pagehide', flushIfPending);
+    document.addEventListener('visibilitychange', onVisChange);
+    return () => {
+      window.removeEventListener('pagehide', flushIfPending);
+      document.removeEventListener('visibilitychange', onVisChange);
+    };
+  }, [route.isObs, flushConfigToDb]);
 
   useEffect(() => {
     let cancelled = false;
@@ -317,13 +351,15 @@ export default function OverlayMotionStudioView() {
         0
       );
 
+    let lastHydrateAt = 0;
     const hydrateFromDb = async ({ pushLocalIfEmpty = false } = {}) => {
       if (route.roomId && !route.isObs) {
         persistSyncRoomId(route.roomId);
       }
 
+      lastHydrateAt = Date.now();
       const [row, cloudPresets] = await Promise.all([
-        fetchOverlayRoomFromDb(roomId),
+        fetchOverlayRoomFromDb(roomId, { includePresets: !route.isObs }),
         route.isObs ? Promise.resolve([]) : fetchCloudProfilesFromDb(),
       ]);
       if (cancelled) return;
@@ -360,6 +396,7 @@ export default function OverlayMotionStudioView() {
 
       if (dbCfg && (route.roomId || (dbCount > 0 && localCount === 0))) {
         latestConfigRef.current = dbCfg;
+        lastSavedJsonRef.current = JSON.stringify(dbCfg);
         setConfig(dbCfg);
         saveStoredConfig(dbCfg);
         setDbSyncState({ status: 'synced', error: null });
@@ -387,22 +424,29 @@ export default function OverlayMotionStudioView() {
       });
     }
 
-    const remoteChannel = createRemoteSyncChannel(roomId, applyIncomingMsg, (ch) => {
-      if (route.isObs) {
-        hydrateFromDb();
-        sendRemoteSyncMessage(ch, {
-          type: 'REQUEST_STATE',
-          timestamp: Date.now(),
-        });
-      } else {
-        sendRemoteSyncMessage(ch, {
-          type: 'CONFIG_UPDATE',
-          payload: latestConfigRef.current,
-          buildId: CURRENT_BUILD_ID,
-          timestamp: Date.now(),
-        });
-      }
-    });
+    const remoteChannel = createRemoteSyncChannel(
+      roomId,
+      applyIncomingMsg,
+      (ch) => {
+        if (route.isObs) {
+          if (Date.now() - lastHydrateAt > 15000) {
+            hydrateFromDb();
+          }
+          sendRemoteSyncMessage(ch, {
+            type: 'REQUEST_STATE',
+            timestamp: Date.now(),
+          });
+        } else {
+          sendRemoteSyncMessage(ch, {
+            type: 'CONFIG_UPDATE',
+            payload: latestConfigRef.current,
+            buildId: CURRENT_BUILD_ID,
+            timestamp: Date.now(),
+          });
+        }
+      },
+      { includePresets: !route.isObs }
+    );
     remoteChannelRef.current = remoteChannel;
 
     const cloudProfilesChannel = !route.isObs
@@ -469,21 +513,31 @@ export default function OverlayMotionStudioView() {
         clearTimeout(remoteTimerRef.current);
         remoteTimerRef.current = null;
       }
+
+      const scheduleDbPersist = (broadcastDelivered) => {
+        hasPendingDbSaveRef.current = true;
+        setDbSyncState({ status: 'syncing', error: null });
+        if (dbTimerRef.current) {
+          clearTimeout(dbTimerRef.current);
+        }
+        dbTimerRef.current = setTimeout(
+          () => flushConfigToDb(latestConfigRef.current),
+          broadcastDelivered ? 1500 : 400
+        );
+      };
+
       if (immediateRemote) {
-        sendRemoteSyncMessage(remoteChannelRef.current, msg);
+        const sent = sendRemoteSyncMessage(remoteChannelRef.current, msg);
+        scheduleDbPersist(sent);
       } else {
         remoteTimerRef.current = setTimeout(() => {
-          sendRemoteSyncMessage(remoteChannelRef.current, msg);
+          const sent = sendRemoteSyncMessage(remoteChannelRef.current, msg);
+          scheduleDbPersist(sent);
         }, 90);
+        if (!dbTimerRef.current) {
+          scheduleDbPersist(true);
+        }
       }
-
-      setDbSyncState({ status: 'syncing', error: null });
-      if (dbTimerRef.current) {
-        clearTimeout(dbTimerRef.current);
-      }
-      dbTimerRef.current = setTimeout(() => {
-        flushConfigToDb(latestConfigRef.current);
-      }, immediateRemote ? 80 : 260);
     },
     [flushConfigToDb]
   );
@@ -799,7 +853,8 @@ export default function OverlayMotionStudioView() {
       return;
     }
     try {
-      const dataUrl = await fileToOptimizedDataUrl(file, isFrame ? 1400 : 640);
+      const rawDataUrl = await fileToOptimizedDataUrl(file, isFrame ? 1400 : 640);
+      const dataUrl = await persistOverlayImageUrl(rawDataUrl, roomId);
       const dims = isFrame ? { baseW: 1920, baseH: 1080 } : await measureDataUrlBox(dataUrl, 380);
       const cleanName =
         file.name.replace(/\.[^.]+$/, '').slice(0, 24) || (isFrame ? 'Frame Scene' : 'Imej');
@@ -840,7 +895,8 @@ export default function OverlayMotionStudioView() {
     const target = activeSources.find((s) => s.id === sourceId);
     const isFrame = Boolean(target?.isFrame);
     try {
-      const dataUrl = await fileToOptimizedDataUrl(file, isFrame ? 1400 : 640);
+      const rawDataUrl = await fileToOptimizedDataUrl(file, isFrame ? 1400 : 640);
+      const dataUrl = await persistOverlayImageUrl(rawDataUrl, roomId);
       const dims = isFrame ? { baseW: 1920, baseH: 1080 } : await measureDataUrlBox(dataUrl, 380);
       handleUpdateSource(sourceId, { dataUrl, baseW: dims.baseW, baseH: dims.baseH });
     } catch {
@@ -1174,7 +1230,8 @@ export default function OverlayMotionStudioView() {
       return;
     }
     try {
-      const dataUrl = await fileToOptimizedDataUrl(file);
+      const rawDataUrl = await fileToOptimizedDataUrl(file);
+      const dataUrl = await persistOverlayImageUrl(rawDataUrl, roomId);
       updateSponsor(id, { logoDataUrl: dataUrl, isSample: false });
     } catch {
       setUploadError('Gagal membaca fail logo. Cuba format PNG/SVG lain.');
@@ -1192,7 +1249,8 @@ export default function OverlayMotionStudioView() {
         return;
       }
       try {
-        logoDataUrl = await fileToOptimizedDataUrl(file);
+        const rawDataUrl = await fileToOptimizedDataUrl(file);
+        logoDataUrl = await persistOverlayImageUrl(rawDataUrl, roomId);
         name = file.name.replace(/\.[^.]+$/, '').slice(0, 20).toUpperCase();
       } catch {
         setUploadError('Gagal memproses fail logo.');
@@ -1216,7 +1274,8 @@ export default function OverlayMotionStudioView() {
 
   const handleEmblemUpload = async (file) => {
     if (!file.type.startsWith('image/')) return;
-    const dataUrl = await fileToOptimizedDataUrl(file);
+    const rawDataUrl = await fileToOptimizedDataUrl(file);
+    const dataUrl = await persistOverlayImageUrl(rawDataUrl, roomId);
     updateConfig({ ...config, stinger: { ...config.stinger, emblemDataUrl: dataUrl } });
   };
 
