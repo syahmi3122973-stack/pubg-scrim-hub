@@ -380,16 +380,21 @@ export default function OverlayStage({
       }
     });
 
-    return items.map((it) => ({
-      ...it,
-      left: ((it.box.cx - it.box.halfW) / STAGE_WIDTH) * 100,
-      top: ((it.box.cy - it.box.halfH) / STAGE_HEIGHT) * 100,
-      width: ((it.box.halfW * 2) / STAGE_WIDTH) * 100,
-      height: ((it.box.halfH * 2) / STAGE_HEIGHT) * 100,
-      xPct: Math.round((it.box.cx / STAGE_WIDTH) * 1000) / 10,
-      yPct: Math.round((it.box.cy / STAGE_HEIGHT) * 1000) / 10,
-      scalePct: Math.round((it.sponsorId ? it.box.imgScale : it.box.scale) * 100),
-    }));
+    return items.map((it) => {
+      const width = ((it.box.halfW * 2) / STAGE_WIDTH) * 100;
+      const height = ((it.box.halfH * 2) / STAGE_HEIGHT) * 100;
+      return {
+        ...it,
+        left: ((it.box.cx - it.box.halfW) / STAGE_WIDTH) * 100,
+        top: ((it.box.cy - it.box.halfH) / STAGE_HEIGHT) * 100,
+        width,
+        height,
+        isFullCanvas: width >= 92 && height >= 92,
+        xPct: Math.round((it.box.cx / STAGE_WIDTH) * 1000) / 10,
+        yPct: Math.round((it.box.cy / STAGE_HEIGHT) * 1000) / 10,
+        scalePct: Math.round((it.sponsorId ? it.box.imgScale : it.box.scale) * 100),
+      };
+    });
   }, [
     isObs,
     layer,
@@ -499,28 +504,45 @@ export default function OverlayStage({
       className={
         isObs
           ? 'w-screen h-screen bg-transparent overflow-hidden'
-          : `relative w-full aspect-video rounded-xl overflow-hidden border border-white/[0.12] select-none ${
-              backdrop === 'chroma' || backdrop === 'transparent' ? 'bg-transparent' : 'bg-[#070709]'
-            }`
+          : 'relative isolate z-0 w-full aspect-video rounded-xl select-none'
       }
-      style={stageStyle}
+      style={isObs ? stageStyle : undefined}
     >
-      <canvas
-        ref={canvasRef}
-        width={STAGE_WIDTH}
-        height={STAGE_HEIGHT}
-        className="w-full h-full block object-contain pointer-events-none"
-      />
+      <div
+        className={
+          isObs
+            ? 'w-full h-full'
+            : `w-full h-full rounded-xl overflow-hidden border border-white/[0.12] ${
+                backdrop === 'chroma' || backdrop === 'transparent' ? 'bg-transparent' : 'bg-[#070709]'
+              }`
+        }
+        style={isObs ? undefined : stageStyle}
+      >
+        <canvas
+          ref={canvasRef}
+          width={STAGE_WIDTH}
+          height={STAGE_HEIGHT}
+          className="w-full h-full block object-contain pointer-events-none"
+        />
+      </div>
 
       {interactiveLayers.map((item) => {
         const isSelected = selectedLayerKey === item.key;
         const isActive =
           isSelected || hoveredTarget === item.key || dragState?.target === item.key;
+        const baseZ = item.zOrder || 10;
+        const layerZ = item.isFullCanvas
+          ? baseZ
+          : isSelected
+          ? baseZ + 30
+          : isActive
+          ? baseZ + 15
+          : baseZ;
+        const pillInsideTop = item.top < 8;
         return (
           <div
             key={item.key}
-            role="button"
-            tabIndex={0}
+            role="group"
             aria-label={`Seret posisi ${item.label}, atau tarik bucu untuk saiz`}
             onPointerEnter={() => setHoveredTarget(item.key)}
             onPointerLeave={() =>
@@ -534,7 +556,7 @@ export default function OverlayStage({
               height: `${item.height}%`,
               borderColor: isActive ? item.accent : `${item.accent}55`,
               backgroundColor: isActive ? `${item.accent}0D` : 'transparent',
-              zIndex: isSelected ? 60 : isActive ? 50 : item.zOrder || 10,
+              zIndex: layerZ,
             }}
             className={`absolute cursor-move rounded-lg border border-dashed transition-colors ${
               isSelected || isActive ? 'border-2 shadow-[0_0_0_1px_rgba(0,0,0,0.65)]' : ''
@@ -543,7 +565,9 @@ export default function OverlayStage({
             {isActive && (
               <div
                 style={{ borderColor: `${item.accent}88`, color: item.accent }}
-                className="absolute -top-7 left-1/2 -translate-x-1/2 px-2.5 py-0.5 rounded-full bg-black/90 border text-[10px] font-semibold whitespace-nowrap pointer-events-none shadow-lg"
+                className={`absolute left-1/2 -translate-x-1/2 px-2.5 py-0.5 rounded-full bg-black/90 border text-[10px] font-semibold whitespace-nowrap pointer-events-none shadow-lg ${
+                  pillInsideTop ? 'top-2' : '-top-7'
+                }`}
               >
                 {item.label} · X {item.xPct}% · Y {item.yPct}% · {item.scalePct}%
               </div>

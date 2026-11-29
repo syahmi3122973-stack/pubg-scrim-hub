@@ -190,6 +190,7 @@ export default function OverlayMotionStudioView() {
   const abortRef = useRef(null);
   const frameUploadInputRef = useRef(null);
   const imageUploadInputRef = useRef(null);
+  const addSourceMenuRef = useRef(null);
 
   useEffect(() => {
     latestConfigRef.current = config;
@@ -472,15 +473,40 @@ export default function OverlayMotionStudioView() {
   useEffect(() => {
     if (route.isObs) return undefined;
     const onKeyDown = (e) => {
+      if (e.code === 'Escape') {
+        setAddSourceMenuOpen(false);
+        setAddingScene(false);
+        setSavingPreset(false);
+        return;
+      }
       if (e.code !== 'Space') return;
       const tag = e.target?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON') return;
+      if (
+        e.target?.isContentEditable ||
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        tag === 'BUTTON'
+      ) {
+        return;
+      }
       e.preventDefault();
       triggerStinger();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [route.isObs, triggerStinger]);
+
+  useEffect(() => {
+    if (!addSourceMenuOpen) return undefined;
+    const onPointerDownOutside = (e) => {
+      if (addSourceMenuRef.current && !addSourceMenuRef.current.contains(e.target)) {
+        setAddSourceMenuOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDownOutside);
+    return () => document.removeEventListener('pointerdown', onPointerDownOutside);
+  }, [addSourceMenuOpen]);
 
   const obsUrl = useMemo(
     () => buildObsUrl(config, obsLayer, obsOrigin, config.activeSceneId, roomId),
@@ -668,6 +694,7 @@ export default function OverlayMotionStudioView() {
   };
 
   const focusSourceById = (sourceId, sponsorId = null) => {
+    setAddSourceMenuOpen(false);
     setSelectedSourceId(sourceId);
     setEditingSponsorImgId(sponsorId);
     setInspectorFocus('source');
@@ -1322,7 +1349,7 @@ export default function OverlayMotionStudioView() {
           className="bg-[#050506] p-3 lg:p-4 flex flex-col gap-3 overflow-y-auto"
         >
           {/* Stage Wrapper */}
-          <div className="w-full max-w-[960px] mx-auto flex flex-col gap-2">
+          <div className="relative z-0 w-full max-w-[960px] mx-auto flex flex-col gap-2">
             {/* Stage Top Toolbar */}
             <div className="flex items-center justify-between flex-wrap gap-2">
               <div className="flex items-center gap-1.5 flex-wrap">
@@ -1405,7 +1432,7 @@ export default function OverlayMotionStudioView() {
           </div>
 
           {/* OBS Studio Classic 3-Dock Bar: Scenes | Sources | Controls */}
-          <div className="w-full max-w-[960px] mx-auto grid grid-cols-1 md:grid-cols-[1fr_1.35fr_0.95fr] gap-2.5">
+          <div className="relative z-30 w-full max-w-[960px] mx-auto grid grid-cols-1 md:grid-cols-[1fr_1.35fr_0.95fr] gap-2.5">
             {/* DOCK 1: SCENES */}
             <div className="bg-[#0B0B0E] border border-white/[0.10] rounded-xl flex flex-col min-h-[210px] max-h-[250px] overflow-hidden">
               <div className="bg-[#121216] border-b border-white/[0.08] px-3 py-1.5 flex items-center justify-between shrink-0">
@@ -1470,7 +1497,7 @@ export default function OverlayMotionStudioView() {
                 </form>
               )}
 
-              <div className="p-1.5 overflow-y-auto space-y-1 flex-1">
+              <div className="p-1.5 min-h-0 overflow-y-auto space-y-1 flex-1">
                 {(config.scenes || []).map((scene) => {
                   const isCurrent = config.activeSceneId === scene.id;
                   const isCopied = copiedSceneId === scene.id;
@@ -1559,9 +1586,11 @@ export default function OverlayMotionStudioView() {
                   </span>
                 </div>
 
-                <div className="relative shrink-0">
+                <div ref={addSourceMenuRef} className="relative shrink-0">
                   <button
                     type="button"
+                    aria-expanded={addSourceMenuOpen}
+                    aria-haspopup="menu"
                     onClick={() => setAddSourceMenuOpen((v) => !v)}
                     className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded bg-[#D7FF00] hover:bg-[#e5ff47] text-[11px] font-bold text-zinc-950 transition cursor-pointer"
                   >
@@ -1593,13 +1622,21 @@ export default function OverlayMotionStudioView() {
                   />
 
                   {addSourceMenuOpen && (
-                    <div className="absolute right-0 bottom-full mb-1.5 w-56 rounded-xl bg-[#141418] border border-white/[0.14] shadow-2xl p-1.5 z-50 space-y-0.5">
+                    <div
+                      role="menu"
+                      aria-label="Tambah Source ke Scene Ini"
+                      className="absolute right-0 bottom-full mb-1.5 w-60 max-h-[300px] overflow-y-auto rounded-xl bg-[#141418] border border-white/[0.16] shadow-[0_18px_48px_rgba(0,0,0,0.85)] p-1.5 z-[80] space-y-0.5"
+                    >
                       <div className="px-2 py-1 text-[10px] font-mono uppercase tracking-wider text-zinc-500">
                         Tambah Source ke Scene Ini
                       </div>
                       <button
                         type="button"
-                        onClick={() => frameUploadInputRef.current?.click()}
+                        role="menuitem"
+                        onClick={() => {
+                          setAddSourceMenuOpen(false);
+                          frameUploadInputRef.current?.click();
+                        }}
                         className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs text-zinc-200 hover:bg-white/[0.08] cursor-pointer"
                       >
                         <ImagePlus className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
@@ -1607,7 +1644,11 @@ export default function OverlayMotionStudioView() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => imageUploadInputRef.current?.click()}
+                        role="menuitem"
+                        onClick={() => {
+                          setAddSourceMenuOpen(false);
+                          imageUploadInputRef.current?.click();
+                        }}
                         className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs text-zinc-200 hover:bg-white/[0.08] cursor-pointer"
                       >
                         <Upload className="w-3.5 h-3.5 text-[#D7FF00] shrink-0" />
@@ -1615,6 +1656,7 @@ export default function OverlayMotionStudioView() {
                       </button>
                       <button
                         type="button"
+                        role="menuitem"
                         onClick={() => handleAddSourceType('text')}
                         className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs text-zinc-200 hover:bg-white/[0.08] cursor-pointer"
                       >
@@ -1624,6 +1666,7 @@ export default function OverlayMotionStudioView() {
                       <div className="my-1 border-t border-white/[0.08]" />
                       <button
                         type="button"
+                        role="menuitem"
                         onClick={() => handleAddSourceType('logo-loop')}
                         className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs text-zinc-200 hover:bg-white/[0.08] cursor-pointer"
                       >
@@ -1632,6 +1675,7 @@ export default function OverlayMotionStudioView() {
                       </button>
                       <button
                         type="button"
+                        role="menuitem"
                         onClick={() => handleAddSourceType('standings')}
                         className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs text-zinc-200 hover:bg-white/[0.08] cursor-pointer"
                       >
@@ -1640,6 +1684,7 @@ export default function OverlayMotionStudioView() {
                       </button>
                       <button
                         type="button"
+                        role="menuitem"
                         onClick={() => handleAddSourceType('corner')}
                         className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs text-zinc-200 hover:bg-white/[0.08] cursor-pointer"
                       >
@@ -1648,6 +1693,7 @@ export default function OverlayMotionStudioView() {
                       </button>
                       <button
                         type="button"
+                        role="menuitem"
                         onClick={() => handleAddSourceType('ticker')}
                         className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs text-zinc-200 hover:bg-white/[0.08] cursor-pointer"
                       >
@@ -1656,6 +1702,7 @@ export default function OverlayMotionStudioView() {
                       </button>
                       <button
                         type="button"
+                        role="menuitem"
                         onClick={() => handleAddSourceType('podium')}
                         className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs text-zinc-200 hover:bg-white/[0.08] cursor-pointer"
                       >
@@ -1667,14 +1714,17 @@ export default function OverlayMotionStudioView() {
                 </div>
               </div>
 
-              <div className="p-1.5 overflow-y-auto space-y-1 flex-1 rounded-b-xl">
+              <div className="p-1.5 min-h-0 overflow-y-auto space-y-1 flex-1 rounded-b-xl">
                 {activeSources.length === 0 ? (
                   <div className="h-full min-h-[140px] flex flex-col items-center justify-center text-center px-4 gap-2 text-zinc-500">
                     <p className="text-xs leading-relaxed">
                       Tiada source dalam scene ini. Tekan{' '}
                       <button
                         type="button"
-                        onClick={() => setAddSourceMenuOpen(true)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setAddSourceMenuOpen(true);
+                        }}
                         className="text-[#D7FF00] font-semibold hover:underline cursor-pointer"
                       >
                         + Source
@@ -1715,9 +1765,11 @@ export default function OverlayMotionStudioView() {
                           }}
                           onDrop={(e) => {
                             e.preventDefault();
-                            if (draggingSourceId && draggingSourceId !== src.id) {
+                            const draggedId =
+                              draggingSourceId || e.dataTransfer?.getData('text/plain');
+                            if (draggedId && draggedId !== src.id) {
                               reorderActiveSceneSource(
-                                draggingSourceId,
+                                draggedId,
                                 src.id,
                                 dragOverSource?.position || 'above'
                               );
@@ -1898,7 +1950,7 @@ export default function OverlayMotionStudioView() {
                 </span>
               </div>
 
-              <div className="p-2.5 flex flex-col justify-between gap-2 flex-1">
+              <div className="p-2.5 min-h-0 overflow-y-auto flex flex-col justify-between gap-2 flex-1">
                 <div className="space-y-1.5">
                   <button
                     type="button"
