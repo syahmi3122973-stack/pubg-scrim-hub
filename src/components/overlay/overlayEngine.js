@@ -157,6 +157,9 @@ export function getCachedImage(dataUrl) {
     return existing.complete && existing.naturalWidth > 0 ? existing : null;
   }
   const img = new Image();
+  if (!/^data:|^blob:/i.test(dataUrl)) {
+    img.crossOrigin = 'anonymous';
+  }
   img.onerror = () => {
     failedImages.add(dataUrl);
     imageCache.delete(dataUrl);
@@ -164,6 +167,27 @@ export function getCachedImage(dataUrl) {
   img.src = dataUrl;
   imageCache.set(dataUrl, img);
   return img.complete && img.naturalWidth > 0 ? img : null;
+}
+
+/** Preload and decode image assets into cache before headless/offscreen export. */
+export async function preloadOverlayImages(urls) {
+  const unique = [...new Set((urls || []).filter(Boolean))];
+  await Promise.all(
+    unique.map(async (url) => {
+      getCachedImage(url);
+      const img = imageCache.get(url);
+      if (!img) return;
+      if (img.complete && img.naturalWidth > 0) return;
+      await new Promise((resolve) => {
+        const done = () => resolve();
+        img.addEventListener('load', done, { once: true });
+        img.addEventListener('error', done, { once: true });
+      });
+      if (typeof img.decode === 'function' && img.naturalWidth > 0) {
+        await img.decode().catch(() => {});
+      }
+    })
+  );
 }
 
 export async function fileToOptimizedDataUrl(file, maxDim = 512) {
