@@ -3,6 +3,7 @@ const bbcCltvLogo = '/overlay/bbc-cltv.png';
 export const diyStingerLogo = '/overlay/diy-stinger-logo.png';
 export const defaultStartingSoonImage = '/overlay/starting-soon-bg.png';
 export const diyIngameStandingsFrame = '/overlay/diy-ingame-standings-frame.png';
+export const diyStandingsMatchFrame = '/overlay/diy-standings-match-frame.png';
 export const diyEliminatedBanner = '/overlay/diy-eliminated-banner.png';
 
 export const PLACEMENT_POINTS_TABLE = {
@@ -131,7 +132,7 @@ export function normalizeSceneSource(src, idx = 0) {
       opacity: clampNum(src?.opacity, 0.1, 1, 1),
     };
   }
-  if (type === 'ingame-standings') {
+  if (type === 'ingame-standings' || type === 'standings-frame-hud') {
     return {
       ...base,
       xPct: clampNum(src?.xPct, 4, 96, 50),
@@ -475,13 +476,27 @@ export function createDiyEsportsProfilePreset() {
           ...sc,
           sources: [
             normalizeSceneSource({
-              id: 'src-standings-live-table',
-              type: 'standings',
-              name: 'Jadual Standings Live',
+              id: 'src-standings-frame-live',
+              type: 'standings-frame-hud',
+              name: 'Teks Live · Standings Match',
               visible: true,
               xPct: 50,
-              yPct: 52,
-              scale: 0.88,
+              yPct: 50,
+              scale: 1,
+              opacity: 1,
+            }),
+            normalizeSceneSource({
+              id: 'src-frame-standings-match',
+              type: 'image',
+              name: 'Frame · Standings Match',
+              visible: true,
+              dataUrl: diyStandingsMatchFrame,
+              isFrame: true,
+              baseW: 1920,
+              baseH: 1080,
+              xPct: 50,
+              yPct: 50,
+              scale: 1,
               opacity: 1,
             }),
           ],
@@ -493,7 +508,7 @@ export function createDiyEsportsProfilePreset() {
   return {
     id: DIY_ESPORTS_PRESET_ID,
     name: 'DIY ESPORTS',
-    updatedAt: 1795951200000,
+    updatedAt: 1795986000000,
     config: {
       ...cfg,
       activeSceneId: 'in-game-standings',

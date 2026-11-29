@@ -765,6 +765,7 @@ export default function OverlayMotionStudioView() {
       podium: 'Podium Card',
       standings: 'Jadual Standings Live',
       'ingame-standings': 'Teks Live · In-Game Standings',
+      'standings-frame-hud': 'Teks Live · Standings Match',
     };
     const isSingleWidget =
       type === 'logo-loop' ||
@@ -772,7 +773,8 @@ export default function OverlayMotionStudioView() {
       type === 'ticker' ||
       type === 'podium' ||
       type === 'standings' ||
-      type === 'ingame-standings';
+      type === 'ingame-standings' ||
+      type === 'standings-frame-hud';
     const existing = isSingleWidget ? activeSources.find((s) => s.type === type) : null;
     if (existing) {
       handleUpdateSource(existing.id, { visible: true });
@@ -1899,6 +1901,15 @@ export default function OverlayMotionStudioView() {
                       <button
                         type="button"
                         role="menuitem"
+                        onClick={() => handleAddSourceType('standings-frame-hud')}
+                        className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs text-zinc-200 hover:bg-white/[0.08] cursor-pointer"
+                      >
+                        <Trophy className="w-3.5 h-3.5 text-[#D7FF00] shrink-0" />
+                        <span>Teks Live · Standings Match</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
                         onClick={() => handleAddSourceType('corner')}
                         className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs text-zinc-200 hover:bg-white/[0.08] cursor-pointer"
                       >
@@ -2024,10 +2035,12 @@ export default function OverlayMotionStudioView() {
                               <Film className="w-3.5 h-3.5 text-purple-400 shrink-0" />
                             ) : src.type === 'text' ? (
                               <Type className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-                            ) : src.type === 'standings' || src.type === 'ingame-standings' ? (
+                            ) : src.type === 'standings' ||
+                              src.type === 'ingame-standings' ||
+                              src.type === 'standings-frame-hud' ? (
                               <Trophy
                                 className={`w-3.5 h-3.5 shrink-0 ${
-                                  src.type === 'ingame-standings' ? 'text-[#D7FF00]' : 'text-amber-400'
+                                  src.type === 'standings' ? 'text-amber-400' : 'text-[#D7FF00]'
                                 }`}
                               />
                             ) : src.type === 'logo-loop' ? (
@@ -2923,12 +2936,15 @@ export default function OverlayMotionStudioView() {
                 </div>
               </div>
             ) : selectedSourceObj.type === 'standings' ||
-              selectedSourceObj.type === 'ingame-standings' ? (
+              selectedSourceObj.type === 'ingame-standings' ||
+              selectedSourceObj.type === 'standings-frame-hud' ? (
               <div className="rounded-xl bg-[#0A0A0C] border border-white/[0.10] p-3.5 space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold text-white">
                     {selectedSourceObj.type === 'ingame-standings'
                       ? 'Teks Live · In-Game Standings'
+                      : selectedSourceObj.type === 'standings-frame-hud'
+                      ? 'Teks Live · Standings Match'
                       : 'Jadual Standings Live'}
                   </span>
                   <button

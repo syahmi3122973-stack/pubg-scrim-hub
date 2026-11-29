@@ -623,6 +623,11 @@ export function renderSourceLayer(ctx, config, src, timeMs, previewSponsorId = n
       return;
     }
 
+    case 'standings-frame-hud': {
+      renderStandingsMatchFrameHud(ctx, config, src);
+      return;
+    }
+
     default:
       return;
   }
@@ -1722,6 +1727,144 @@ export function renderInGameStandingsHud(ctx, config, src = {}) {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(matchText, 358, 1050, 240);
+  }
+
+  ctx.restore();
+}
+
+const STANDINGS_MATCH_SCALE = STAGE_WIDTH / 1024; // 1.875
+const STANDINGS_MATCH_ROWS = [
+  { y1: 187, y2: 214, cy: 200.5 },
+  { y1: 221, y2: 247, cy: 234 },
+  { y1: 255, y2: 281, cy: 268 },
+  { y1: 289, y2: 315, cy: 302 },
+  { y1: 323, y2: 349, cy: 336 },
+  { y1: 357, y2: 383, cy: 370 },
+  { y1: 390, y2: 416, cy: 403 },
+  { y1: 425, y2: 451, cy: 438 },
+  { y1: 460, y2: 487, cy: 473.5 },
+];
+const STANDINGS_MATCH_COLS = [
+  {
+    clipX: 25,
+    clipW: 476,
+    rowX1: 29,
+    rowW: 470,
+    statX: 222,
+    statW: 276,
+    rankX: 58,
+    teamX: 150,
+    statCols: [319.5, 372.5, 423, 475.5],
+  },
+  {
+    clipX: 519,
+    clipW: 476,
+    rowX1: 523,
+    rowW: 471,
+    statX: 717,
+    statW: 276,
+    rankX: 553,
+    teamX: 646,
+    statCols: [814.5, 867.5, 918, 970.5],
+  },
+];
+
+/**
+ * Render live #1-#18 Standings Match columns (rank, team, WWCD, rank pts, elims, total pts)
+ * with rank-change motion/glow and eliminated row dimming over the DIY ESPORTS frame.
+ */
+export function renderStandingsMatchFrameHud(ctx, config, src = {}) {
+  const sorted = computeStandingsSorted(config?.standings).slice(0, 18);
+  const { fx, now } = getStandingsMotionState(ctx, sorted);
+  const cx = STAGE_WIDTH * (clamp(src?.xPct ?? 50, 4, 96) / 100);
+  const cy = STAGE_HEIGHT * (clamp(src?.yPct ?? 50, 4, 96) / 100);
+  const scale = clamp(src?.scale ?? 1, 0.25, 2);
+  const opacity = clamp(src?.opacity ?? 1, 0.05, 1);
+  const s = STANDINGS_MATCH_SCALE;
+
+  ctx.save();
+  ctx.globalAlpha = opacity;
+  ctx.translate(cx, cy);
+  ctx.scale(scale, scale);
+  ctx.translate(-STAGE_WIDTH / 2, -STAGE_HEIGHT / 2);
+
+  for (let side = 0; side < STANDINGS_MATCH_COLS.length; side++) {
+    const col = STANDINGS_MATCH_COLS[side];
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(col.clipX * s, 180 * s, col.clipW * s, 320 * s);
+    ctx.clip();
+
+    for (let rIdx = 0; rIdx < STANDINGS_MATCH_ROWS.length; rIdx++) {
+      const idx = side * 9 + rIdx;
+      const row = sorted[idx];
+      if (!row) continue;
+
+      const box = STANDINGS_MATCH_ROWS[rIdx];
+      const motion = fx.get(row.id);
+      let ry1024 = box.cy;
+      if (motion) {
+        const slideT = clamp((now - motion.changedAt) / RANK_SLIDE_DURATION_MS);
+        if (slideT < 1 && motion.fromIdx !== idx) {
+          const sameSide = Math.floor(motion.fromIdx / 9) === side;
+          const fromRowIdx = sameSide
+            ? Math.max(0, Math.min(8, motion.fromIdx % 9))
+            : side === 0
+            ? 8
+            : 0;
+          const fromY = STANDINGS_MATCH_ROWS[fromRowIdx].cy;
+          ry1024 = fromY + (box.cy - fromY) * easeOutCubic(slideT);
+        }
+      }
+
+      const ry = (ry1024 + 1) * s;
+      const rowTop = (ry1024 - (box.cy - box.y1) - 1) * s;
+      const rowH = (box.y2 - box.y1 + 2) * s;
+
+      if (row.eliminated) {
+        ctx.fillStyle = 'rgba(7, 8, 12, 0.72)';
+        ctx.fillRect(col.rowX1 * s, rowTop, col.rowW * s, rowH);
+        if (motion?.justEliminated) {
+          const elimFade = clamp(1 - (now - motion.changedAt) / 1400);
+          if (elimFade > 0.01) {
+            ctx.fillStyle = `rgba(244, 63, 94, ${0.46 * elimFade})`;
+            ctx.fillRect(col.rowX1 * s, rowTop, 6, rowH);
+          }
+        }
+      } else if (motion && (motion.rankDelta !== 0 || motion.ptsDelta !== 0)) {
+        drawRankChangeGlow(ctx, col.statX * s, rowTop, col.statW * s, rowH, 0, motion, now);
+      }
+
+      const isClimber =
+        !row.eliminated && motion && motion.rankDelta > 0 && now - motion.changedAt < 1800;
+
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'center';
+
+      // #1-#18 rank label on grey left column
+      ctx.fillStyle = row.eliminated
+        ? 'rgba(228, 228, 231, 0.34)'
+        : isClimber
+        ? '#D7FF00'
+        : '#FFFFFF';
+      ctx.font = `italic 900 ${Math.round(17 * s)}px "Geist", system-ui, sans-serif`;
+      ctx.fillText(`#${idx + 1}`, col.rankX * s, ry, 52 * s);
+
+      // Team name inside yellow-to-white gradient pill
+      ctx.fillStyle = row.eliminated ? 'rgba(7, 7, 9, 0.42)' : '#070709';
+      ctx.font = `800 ${Math.round(11 * s)}px "Geist", system-ui, sans-serif`;
+      ctx.fillText(String(row.teamName || '').toUpperCase(), col.teamX * s, ry, 98 * s);
+
+      // Stat bar: WWCD, RANK POINTS, ELIMS, TOTAL POINTS
+      ctx.fillStyle = row.eliminated ? 'rgba(7, 7, 9, 0.42)' : '#070709';
+      ctx.font = `italic 900 ${Math.round(14 * s)}px "Geist", system-ui, sans-serif`;
+      const stats = [row.wwcd, row.placePts, row.kills, row.totalPts];
+      for (let c = 0; c < stats.length; c++) {
+        ctx.fillText(String(stats[c]), col.statCols[c] * s, ry, 46 * s);
+      }
+    }
+
+    ctx.restore();
   }
 
   ctx.restore();
