@@ -1855,7 +1855,7 @@ export function renderStandingsMatchFrameHud(ctx, config, src = {}) {
   ctx.restore();
 }
 
-let elimBadgeBuffer = null;
+let elimBadgeCache = null;
 let elimFxBuffer = null;
 
 function drawBadgeWithCompositeTint(targetCtx, badgeCanvas, drawW, drawH, drawFx) {
@@ -1881,22 +1881,45 @@ function drawBadgeWithCompositeTint(targetCtx, badgeCanvas, drawW, drawH, drawFx
   targetCtx.drawImage(fxCanvas, -drawW / 2, -drawH / 2, drawW, drawH);
 }
 
-function getEliminatedBadgeCanvas(bannerImg, notice) {
+function drawElimHeaderText(ctx, label, x, y, maxW) {
+  ctx.fillStyle = '#070709';
+  ctx.font = 'italic 900 58px "Geist", system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, x, y, maxW);
+}
+
+function buildElimVariantCanvas(baseCanvas, headerLabel) {
+  const canvas = document.createElement('canvas');
+  canvas.width = baseCanvas.width;
+  canvas.height = baseCanvas.height;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.drawImage(baseCanvas, 0, 0);
+    if (headerLabel) {
+      drawElimHeaderText(ctx, headerLabel, 248, 48, 360);
+    }
+  }
+  return canvas;
+}
+
+function getEliminatedBadgeSet(bannerImg, notice) {
   if (typeof document === 'undefined') return null;
-  const key = `${notice.teamName || ''}|${notice.rank || ''}|${bannerImg ? '1' : '0'}`;
-  if (elimBadgeBuffer && elimBadgeBuffer.key === key) {
-    return elimBadgeBuffer.canvas;
+  const killsCount = Math.max(0, Number(notice?.kills) || 0);
+  const killsLabel = `${killsCount} ELIM${killsCount === 1 ? '' : 'S'}`;
+  const key = `${notice.teamName || ''}|${notice.rank || ''}|${killsLabel}|${bannerImg ? '1' : '0'}`;
+  if (elimBadgeCache && elimBadgeCache.key === key) {
+    return elimBadgeCache;
   }
 
   const w = 718;
   const h = 214;
-  const canvas = elimBadgeBuffer?.canvas || document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const bctx = canvas.getContext('2d');
+  const baseCanvas = document.createElement('canvas');
+  baseCanvas.width = w;
+  baseCanvas.height = h;
+  const bctx = baseCanvas.getContext('2d');
   if (!bctx) return null;
 
-  bctx.clearRect(0, 0, w, h);
   if (bannerImg) {
     bctx.drawImage(bannerImg, 0, 0, w, h);
   } else {
@@ -1924,8 +1947,14 @@ function getEliminatedBadgeCanvas(bannerImg, notice) {
     bctx.fillText(rawName, 504, 126, 325);
   }
 
-  elimBadgeBuffer = { key, canvas };
-  return canvas;
+  elimBadgeCache = {
+    key,
+    killsLabel,
+    baseCanvas,
+    elimCanvas: buildElimVariantCanvas(baseCanvas, 'Eliminated'),
+    killsCanvas: buildElimVariantCanvas(baseCanvas, killsLabel),
+  };
+  return elimBadgeCache;
 }
 
 function drawSkewedBlock(ctx, x, y, w, h, skewPx) {
@@ -1938,18 +1967,22 @@ function drawSkewedBlock(ctx, x, y, w, h, skewPx) {
 }
 
 /**
- * Draw the 5-second PMGC-style kinetic Eliminated banner at top-center:
- * split white-flash slam entry, crisp hold + specular glint punch, and diagonal shear-slice exit.
+ * Draw the 6-second PMGC-style kinetic Eliminated banner at top-center:
+ * 1) Split white-flash slam entry + hold with "Eliminated"
+ * 2) Smooth fade/slide morph from "Eliminated" into team kill count ("X ELIMS")
+ * 3) Hold kill count + diagonal shear-slice collapse exit.
  */
-export function renderEliminatedNotification(ctx, notice, elapsedMs, durationMs = 5000) {
+export function renderEliminatedNotification(ctx, notice, elapsedMs, durationMs = 6000) {
   if (!notice || elapsedMs < 0 || elapsedMs > durationMs) return;
   const bannerImg = getCachedImage(diyEliminatedBanner);
-  const badgeCanvas = getEliminatedBadgeCanvas(bannerImg, notice);
-  if (!badgeCanvas) return;
+  const badgeSet = getEliminatedBadgeSet(bannerImg, notice);
+  if (!badgeSet) return;
 
   const enterMs = 580;
   const exitMs = 540;
   const exitStart = Math.max(enterMs, durationMs - exitMs);
+  const swapStart = 2650;
+  const swapEnd = 3350;
   const drawW = 540;
   const drawH = drawW * (214 / 718);
   const cx = STAGE_WIDTH / 2;
@@ -1978,26 +2011,24 @@ export function renderEliminatedNotification(ctx, notice, elapsedMs, durationMs 
       ctx.restore();
     }
 
-    // Stage 1b: Badge horizontal kinetic wipe-in with horizontal stretch & shadow trail (110..580ms)
+    // Stage 1b: Badge horizontal kinetic wipe-in with horizontal stretch & shadow trail (90..580ms)
     if (elapsedMs >= 90) {
       const bt = clamp((elapsedMs - 90) / (enterMs - 90));
       const e = easeOutExpo(bt);
       const sx = 1.22 - 0.22 * e;
       const skew = -0.26 * (1 - e);
 
-      // Horizontal kinetic motion-streak echo
       if (bt < 0.78) {
         const echoAlpha = (1 - bt / 0.78) * 0.34;
         for (const dir of [-1, 1]) {
           ctx.save();
           ctx.globalAlpha = echoAlpha;
           ctx.transform(sx * 1.05, 0, skew, 1, dir * (1 - e) * 46, 0);
-          ctx.drawImage(badgeCanvas, -drawW / 2, -drawH / 2, drawW, drawH);
+          ctx.drawImage(badgeSet.elimCanvas, -drawW / 2, -drawH / 2, drawW, drawH);
           ctx.restore();
         }
       }
 
-      // Clipped split reveal left+right panels
       ctx.save();
       ctx.transform(sx, 0, skew, 1, 0, 0);
       ctx.shadowColor = 'rgba(0, 0, 0, 0.75)';
@@ -2011,7 +2042,7 @@ export function renderEliminatedNotification(ctx, notice, elapsedMs, durationMs 
       const flashOpacity = bt < 0.68 ? (1 - bt / 0.68) * 0.78 : 0;
       drawBadgeWithCompositeTint(
         ctx,
-        badgeCanvas,
+        badgeSet.elimCanvas,
         drawW,
         drawH,
         flashOpacity > 0.01
@@ -2028,7 +2059,7 @@ export function renderEliminatedNotification(ctx, notice, elapsedMs, durationMs 
     return;
   }
 
-  // PHASE 3: PMGC Diagonal Shear-Slice Collapse Exit (4460..5000ms)
+  // PHASE 4: PMGC Diagonal Shear-Slice Collapse Exit (5460..6000ms)
   if (elapsedMs > exitStart) {
     const t = clamp((elapsedMs - exitStart) / exitMs);
     const e = easeInExpo(t);
@@ -2042,7 +2073,6 @@ export function renderEliminatedNotification(ctx, notice, elapsedMs, durationMs 
     ctx.globalAlpha = alpha;
     ctx.transform(sx, 0, shear, sy, slideX, 0);
 
-    // Trailing kinetic slice behind collapsing banner
     if (t > 0.12 && t < 0.88) {
       ctx.save();
       ctx.globalAlpha = alpha * 0.45;
@@ -2055,7 +2085,7 @@ export function renderEliminatedNotification(ctx, notice, elapsedMs, durationMs 
     const exitFlash = t > 0.2 && t < 0.75 ? (t - 0.2) * 0.75 : 0;
     drawBadgeWithCompositeTint(
       ctx,
-      badgeCanvas,
+      badgeSet.killsCanvas,
       drawW,
       drawH,
       exitFlash > 0.01
@@ -2070,20 +2100,27 @@ export function renderEliminatedNotification(ctx, notice, elapsedMs, durationMs 
     return;
   }
 
-  // PHASE 2: Hold + Mid-Toast Kinetic Skew Flash Punch (~2.25s, mimicking reference phase flip)
+  // PHASE 2 & 3: Hold "Eliminated" -> Fade & Swap to Kill Count ("X ELIMS") -> Hold
   let punchScale = 1;
   let punchSkew = 0;
   let shineProgress = -1;
 
   if (elapsedMs >= 580 && elapsedMs <= 1100) {
     shineProgress = (elapsedMs - 580) / 520;
-  } else if (elapsedMs >= 2180 && elapsedMs <= 2720) {
-    const pt = (elapsedMs - 2180) / 540;
+  } else if (elapsedMs >= swapStart && elapsedMs <= swapEnd) {
+    const pt = (elapsedMs - swapStart) / (swapEnd - swapStart);
     const bell = Math.sin(pt * Math.PI);
-    punchScale = 1 + 0.045 * bell;
-    punchSkew = -0.09 * Math.sin(pt * Math.PI * 2) * (1 - pt);
+    punchScale = 1 + 0.035 * bell;
+    punchSkew = -0.07 * Math.sin(pt * Math.PI * 2) * (1 - pt);
     shineProgress = pt;
   }
+
+  const inSwap = elapsedMs >= swapStart && elapsedMs < swapEnd;
+  const activeCanvas = inSwap
+    ? badgeSet.baseCanvas
+    : elapsedMs < swapStart
+    ? badgeSet.elimCanvas
+    : badgeSet.killsCanvas;
 
   ctx.save();
   ctx.transform(punchScale, 0, punchSkew, punchScale, 0, 0);
@@ -2092,7 +2129,7 @@ export function renderEliminatedNotification(ctx, notice, elapsedMs, durationMs 
   ctx.shadowOffsetY = 8;
   drawBadgeWithCompositeTint(
     ctx,
-    badgeCanvas,
+    activeCanvas,
     drawW,
     drawH,
     shineProgress >= 0 && shineProgress <= 1
@@ -2108,6 +2145,44 @@ export function renderEliminatedNotification(ctx, notice, elapsedMs, durationMs 
         }
       : null
   );
+
+  // Morph top-left header text cleanly: fade out "Eliminated" then slide/fade in "X ELIMS"
+  if (inSwap) {
+    const uiScale = drawW / badgeSet.baseCanvas.width;
+    const headerX = -drawW / 2 + 248 * uiScale;
+    const headerY = -drawH / 2 + 48 * uiScale;
+    const outProgress = clamp((elapsedMs - swapStart) / 340);
+    const inProgress = clamp((elapsedMs - (swapStart + 260)) / 420);
+
+    ctx.shadowColor = 'transparent';
+    ctx.save();
+    ctx.scale(uiScale, uiScale);
+    const scaledX = headerX / uiScale;
+    const scaledY = headerY / uiScale;
+
+    if (outProgress < 1) {
+      const eOut = easeOutCubic(outProgress);
+      ctx.save();
+      ctx.globalAlpha = 1 - eOut;
+      ctx.translate(-eOut * 10, -eOut * 14);
+      drawElimHeaderText(ctx, 'Eliminated', scaledX, scaledY, 360);
+      ctx.restore();
+    }
+
+    if (inProgress > 0) {
+      const eIn = easeOutCubic(inProgress);
+      const pop = 1 + 0.08 * (1 - eIn);
+      ctx.save();
+      ctx.globalAlpha = eIn;
+      ctx.translate(scaledX, scaledY + (1 - eIn) * 16);
+      ctx.scale(pop, pop);
+      drawElimHeaderText(ctx, badgeSet.killsLabel, 0, 0, 360);
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
   ctx.restore();
   ctx.restore();
 }

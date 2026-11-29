@@ -216,8 +216,8 @@ export default function OverlayStage({
         activeElimRef.current.notice
       ) {
         const elimElapsed = now - activeElimRef.current.startPerf;
-        if (elimElapsed < 5000) {
-          renderEliminatedNotification(ctx, activeElimRef.current.notice, elimElapsed, 5000);
+        if (elimElapsed < 6000) {
+          renderEliminatedNotification(ctx, activeElimRef.current.notice, elimElapsed, 6000);
         }
       }
 

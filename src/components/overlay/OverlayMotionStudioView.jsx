@@ -1115,6 +1115,7 @@ export default function OverlayMotionStudioView() {
       teamId: row.id,
       teamName: row.teamName || `SQUAD ${row.slot}`,
       rank: elimRank,
+      kills: Math.max(0, Number(row?.kills) || 0),
       triggeredAt: Date.now(),
     };
     setElimNotice(notice);
