@@ -618,6 +618,11 @@ export function renderSourceLayer(ctx, config, src, timeMs, previewSponsorId = n
       return;
     }
 
+    case 'ingame-standings': {
+      renderInGameStandingsHud(ctx, config, src);
+      return;
+    }
+
     default:
       return;
   }
@@ -1463,9 +1468,10 @@ export function computeStandingsSorted(standings) {
     .map((r, idx) => {
       const rankNum = r?.rank === '' || r?.rank === null || r?.rank === undefined ? 0 : Number(r.rank);
       const kills = Math.max(0, Number(r?.kills) || 0);
+      const bonusPts = Number(r?.bonusPts) || 0;
       const placePts = getPlacementPoints(rankNum);
       const wwcd = rankNum === 1 ? 1 : 0;
-      const totalPts = placePts + kills;
+      const totalPts = placePts + kills + bonusPts;
       return {
         id: r?.id || `row-${idx + 1}`,
         slot: Number(r?.slot) || idx + 1,
@@ -1474,6 +1480,7 @@ export function computeStandingsSorted(standings) {
         wwcd,
         placePts,
         kills,
+        bonusPts,
         totalPts,
       };
     })
@@ -1487,6 +1494,56 @@ export function computeStandingsSorted(standings) {
       if (aRank !== bRank) return aRank - bRank;
       return a.slot - b.slot;
     });
+}
+
+// Row center Y coordinates scaled cleanly from 1024x576 to 1920x1080 (x1.875)
+const INGAME_STANDINGS_ROW_CY = [
+  429.4, 465.9, 501.6, 537.2, 571.9, 607.5, 642.2, 677.8, 713.4, 749.1, 783.8, 819.4, 854.1, 889.7,
+  925.3, 960.9, 995.6, 1032.2,
+];
+
+/**
+ * Render live editable team names, points (#1-#18 sidebar), and match badge
+ * aligned cleanly over the DIY ESPORTS In Game Standings frame.
+ */
+export function renderInGameStandingsHud(ctx, config, src = {}) {
+  const sorted = computeStandingsSorted(config?.standings).slice(0, 18);
+  const matchText = String(config?.standings?.matchLabel || 'Match 1 / 5').trim();
+  const cx = STAGE_WIDTH * (clamp(src?.xPct ?? 50, 4, 96) / 100);
+  const cy = STAGE_HEIGHT * (clamp(src?.yPct ?? 50, 4, 96) / 100);
+  const scale = clamp(src?.scale ?? 1, 0.25, 2);
+  const opacity = clamp(src?.opacity ?? 1, 0.05, 1);
+
+  ctx.save();
+  ctx.globalAlpha = opacity;
+  ctx.translate(cx, cy);
+  ctx.scale(scale, scale);
+  ctx.translate(-STAGE_WIDTH / 2, -STAGE_HEIGHT / 2);
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.textBaseline = 'middle';
+
+  for (let i = 0; i < Math.min(INGAME_STANDINGS_ROW_CY.length, sorted.length); i++) {
+    const row = sorted[i];
+    const ry = INGAME_STANDINGS_ROW_CY[i];
+
+    ctx.font = '800 17px "Geist", system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(String(row.teamName || '').toUpperCase(), 1732, ry, 118);
+
+    ctx.font = '800 18px "Geist Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(String(row.totalPts), 1888, ry, 48);
+  }
+
+  if (matchText) {
+    ctx.font = '900 34px "Geist", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(matchText, 358, 1050, 240);
+  }
+
+  ctx.restore();
 }
 
 function drawBroadcastHeaderPill(ctx, accent, sceneName, subtitle, eventTitle, y = 44) {

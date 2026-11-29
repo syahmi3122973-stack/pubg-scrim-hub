@@ -1,12 +1,26 @@
 import { supabase } from '../../supabaseClient';
-import { normalizeOverlayConfig, PRESETS } from './presets';
+import {
+  mergeCloudPresetLists,
+  normalizeOverlayConfig,
+  PRESETS,
+} from './presets';
 
 export const OVERLAY_STORAGE_KEY = 'scrimhub:overlay-motion:v2';
 const LEGACY_STORAGE_KEY = 'scrimhub:overlay-motion:v1';
 const USER_PRESETS_STORAGE_KEY = 'scrimhub:overlay-user-presets:v1';
 const OVERLAY_ROOM_STORAGE_KEY = 'scrimhub:overlay-room-id';
+export const CLOUD_PROFILES_ROOM_ID = 'scrimhub_cloud_profiles';
 export const PRODUCTION_ORIGIN = 'https://scrim.rykhor.my';
 const CHANNEL_NAME = 'scrimhub-overlay-motion-v2';
+
+export function persistSyncRoomId(roomId) {
+  if (!roomId || !/^[a-z0-9_-]{4,32}$/i.test(roomId)) return;
+  try {
+    localStorage.setItem(OVERLAY_ROOM_STORAGE_KEY, roomId);
+  } catch {
+    // Ignore storage restriction
+  }
+}
 
 export function getOrCreateSyncRoomId() {
   try {
@@ -64,22 +78,20 @@ export function saveStoredConfig(config) {
 export function loadUserPresets() {
   try {
     const raw = localStorage.getItem(USER_PRESETS_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed)
-      ? parsed.filter((p) => p && typeof p.id === 'string' && typeof p.name === 'string' && p.config)
-      : [];
+    const parsed = raw ? JSON.parse(raw) : [];
+    return mergeCloudPresetLists(parsed);
   } catch {
-    return [];
+    return mergeCloudPresetLists([]);
   }
 }
 
 export function saveUserPresets(presets) {
+  const merged = mergeCloudPresetLists(presets);
   try {
-    localStorage.setItem(USER_PRESETS_STORAGE_KEY, JSON.stringify(presets));
-    return { ok: true };
+    localStorage.setItem(USER_PRESETS_STORAGE_KEY, JSON.stringify(merged));
+    return { ok: true, presets: merged };
   } catch (err) {
-    return { ok: false, error: err?.message || 'Storan preset penuh' };
+    return { ok: false, error: err?.message || 'Storan preset penuh', presets: merged };
   }
 }
 
@@ -149,6 +161,37 @@ export async function saveOverlayRoomToDb(roomId, config, presets = undefined) {
  * Subscribe to BOTH Supabase Realtime Postgres Changes (persistent DB source of truth)
  * and Broadcast (instant triggers like stinger & loop pause).
  */
+export async function fetchCloudProfilesFromDb() {
+  const row = await fetchOverlayRoomFromDb(CLOUD_PROFILES_ROOM_ID);
+  return mergeCloudPresetLists(row?.presets || []);
+}
+
+export async function saveCloudProfilesToDb(presets) {
+  if (!supabase || !Array.isArray(presets)) return { ok: false };
+  try {
+    const merged = mergeCloudPresetLists(presets);
+    const { error } = await supabase.from('overlay_rooms').upsert(
+      {
+        room_id: CLOUD_PROFILES_ROOM_ID,
+        config: {},
+        presets: merged,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'room_id' }
+    );
+    if (error) return { ok: false, error: error.message };
+    return { ok: true, presets: merged };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Ralat sync profil awan' };
+  }
+}
+
+export function buildPhoneStudioUrl(roomId, baseOrigin = PRODUCTION_ORIGIN) {
+  const url = new URL('/overlay-studio', baseOrigin || window.location.origin);
+  if (roomId) url.searchParams.set('room', roomId);
+  return url.toString();
+}
+
 export function createRemoteSyncChannel(roomId, onMessage, onSubscribed) {
   if (!supabase || !roomId) return null;
   const channel = supabase.channel(`overlay-live-${roomId}`, {

@@ -2,6 +2,7 @@ const rykhorMediaLogo = '/overlay/rykhor-media.png';
 const bbcCltvLogo = '/overlay/bbc-cltv.png';
 export const diyStingerLogo = '/overlay/diy-stinger-logo.png';
 export const defaultStartingSoonImage = '/overlay/starting-soon-bg.png';
+export const diyIngameStandingsFrame = '/overlay/diy-ingame-standings-frame.png';
 
 export const PLACEMENT_POINTS_TABLE = {
   1: 10,
@@ -25,6 +26,7 @@ export const SCENE_KIND_OPTIONS = [
   { kind: 'in-game-flight', label: 'In game flight', subtitle: 'FLIGHT PATH • DROP ZONE PHASE' },
   { kind: 'caster', label: 'Caster Scene', subtitle: 'ANALISIS & ULASAN PENYIAR' },
   { kind: 'ingame-map', label: 'Ingame Map', subtitle: 'PAPARAN PETA & ZON SEMASA' },
+  { kind: 'in-game-standings', label: 'In Game Standings', subtitle: 'PAPARAN STANDINGS DALAM GAME' },
   { kind: 'standings', label: 'Standings Match', subtitle: 'KEDUDUKAN MATA RASMI' },
   { kind: 'point-system', label: 'Point System', subtitle: 'FORMAT PEMARKAHAN PMGC' },
   { kind: 'intermission', label: 'Intermission', subtitle: 'REHAT SEBENTAR • MATCH SETERUSNYA' },
@@ -125,6 +127,15 @@ export function normalizeSceneSource(src, idx = 0) {
       xPct: clampNum(src?.xPct, 4, 96, 50),
       yPct: clampNum(src?.yPct, 4, 96, 52),
       scale: clampNum(src?.scale, 0.2, 2, 0.85),
+      opacity: clampNum(src?.opacity, 0.1, 1, 1),
+    };
+  }
+  if (type === 'ingame-standings') {
+    return {
+      ...base,
+      xPct: clampNum(src?.xPct, 4, 96, 50),
+      yPct: clampNum(src?.yPct, 4, 96, 50),
+      scale: clampNum(src?.scale, 0.25, 2, 1),
       opacity: clampNum(src?.opacity, 0.1, 1, 1),
     };
   }
@@ -253,7 +264,7 @@ export function createDefaultStandings() {
 
   return {
     matchLabel: 'MATCH 1 • ERANGEL',
-    rows: Array.from({ length: 16 }, (_, idx) => {
+    rows: Array.from({ length: 18 }, (_, idx) => {
       const sample = sampleTeams[idx];
       return {
         id: `st-slot-${idx + 1}`,
@@ -261,6 +272,7 @@ export function createDefaultStandings() {
         teamName: sample ? sample.name : `SQUAD ${idx + 1}`,
         rank: sample ? sample.rank : idx + 1,
         kills: sample ? sample.kills : 0,
+        bonusPts: 0,
       };
     }),
   };
@@ -365,6 +377,7 @@ export function normalizeOverlayConfig(raw) {
             teamName: String(r?.teamName || `SQUAD ${i + 1}`),
             rank: r?.rank === '' || r?.rank === null || r?.rank === undefined ? '' : Number(r.rank),
             kills: Math.max(0, Number(r?.kills) || 0),
+            bonusPts: Number(r?.bonusPts) || 0,
           })),
         }
       : createDefaultStandings();
@@ -395,6 +408,116 @@ export function normalizeOverlayConfig(raw) {
       emblemDataUrl: raw.stinger?.emblemDataUrl || diyStingerLogo,
     },
   };
+}
+
+export const DIY_ESPORTS_PRESET_ID = 'preset-diy-esports';
+
+/** Build the default cloud profile "DIY ESPORTS" featuring editable "In Game Standings". */
+export function createDiyEsportsProfilePreset() {
+  const cfg = structuredClone(PRESETS.tournament);
+  cfg.eventTitle = 'DIY ESPORTS // GRAND FINALS';
+  cfg.standings = {
+    matchLabel: 'Match 1 / 5',
+    rows: Array.from({ length: 18 }, (_, idx) => ({
+      id: `st-diy-${idx + 1}`,
+      slot: idx + 1,
+      teamName: idx === 0 ? 'DIY REVENANT' : `DIY SQUAD ${idx + 1}`,
+      rank: '',
+      kills: 0,
+      bonusPts: Math.max(0, 89 - idx * 4),
+    })),
+  };
+
+  const inGameStandingsScene = {
+    id: 'in-game-standings',
+    name: 'In Game Standings',
+    kind: 'in-game-standings',
+    subtitle: 'GRAND FINALS • LIVE STANDINGS',
+    loop: createDefaultSceneLoop(),
+    sponsorTransforms: {},
+    sources: [
+      normalizeSceneSource({
+        id: 'src-ingame-standings-live',
+        type: 'ingame-standings',
+        name: 'Teks Live · In-Game Standings',
+        visible: true,
+        xPct: 50,
+        yPct: 50,
+        scale: 1,
+        opacity: 1,
+      }),
+      normalizeSceneSource({
+        id: 'src-frame-ingame-standings',
+        type: 'image',
+        name: 'Frame · In Game Standings',
+        visible: true,
+        dataUrl: diyIngameStandingsFrame,
+        isFrame: true,
+        baseW: 1920,
+        baseH: 1080,
+        xPct: 50,
+        yPct: 50,
+        scale: 1,
+        opacity: 1,
+      }),
+    ],
+    builtIn: false,
+  };
+
+  const scenes = cfg.scenes.map((sc) =>
+    sc.id === 'standings'
+      ? {
+          ...sc,
+          sources: [
+            normalizeSceneSource({
+              id: 'src-standings-live-table',
+              type: 'standings',
+              name: 'Jadual Standings Live',
+              visible: true,
+              xPct: 50,
+              yPct: 52,
+              scale: 0.88,
+              opacity: 1,
+            }),
+          ],
+        }
+      : sc
+  );
+  scenes.push(inGameStandingsScene);
+
+  return {
+    id: DIY_ESPORTS_PRESET_ID,
+    name: 'DIY ESPORTS',
+    updatedAt: 1795951200000,
+    config: {
+      ...cfg,
+      activeSceneId: 'in-game-standings',
+      scenes,
+    },
+  };
+}
+
+/** Merge cloud, room, local, and built-in DIY ESPORTS presets by id cleanly. */
+export function mergeCloudPresetLists(...lists) {
+  const byId = new Map();
+  for (const list of lists) {
+    if (!Array.isArray(list)) continue;
+    for (const item of list) {
+      if (!item || typeof item.id !== 'string' || typeof item.name !== 'string' || !item.config) {
+        continue;
+      }
+      const prev = byId.get(item.id);
+      if (!prev || (Number(item.updatedAt) || 0) >= (Number(prev.updatedAt) || 0)) {
+        byId.set(item.id, item);
+      }
+    }
+  }
+  if (!byId.has(DIY_ESPORTS_PRESET_ID)) {
+    byId.set(DIY_ESPORTS_PRESET_ID, createDiyEsportsProfilePreset());
+  }
+  return Array.from(byId.values()).sort(
+    (a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0)
+  );
 }
 
 export const PRESETS = {

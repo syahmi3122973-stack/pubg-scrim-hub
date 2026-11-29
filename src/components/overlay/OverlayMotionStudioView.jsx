@@ -44,6 +44,7 @@ import {
   createDefaultSceneLoop,
   diyStingerLogo,
   getPlacementPoints,
+  mergeCloudPresetLists,
   normalizeOverlayConfig,
   normalizeSceneSource,
   resolveConfigForScene,
@@ -54,16 +55,21 @@ import {
   inlineConfigAssets,
 } from './standaloneHtml';
 import {
+  CLOUD_PROFILES_ROOM_ID,
   OVERLAY_STORAGE_KEY,
   PRODUCTION_ORIGIN,
   buildObsUrl,
+  buildPhoneStudioUrl,
   createRemoteSyncChannel,
   createSyncChannel,
+  fetchCloudProfilesFromDb,
   fetchOverlayRoomFromDb,
   getOrCreateSyncRoomId,
   loadUserPresets,
   parseObsRouteParams,
+  persistSyncRoomId,
   postSyncMessage,
+  saveCloudProfilesToDb,
   saveOverlayRoomToDb,
   saveStoredConfig,
   saveUserPresets,
@@ -153,6 +159,7 @@ export default function OverlayMotionStudioView() {
   const [stingerActive, setStingerActive] = useState(false);
   const [activeSponsorIdx, setActiveSponsorIdx] = useState(0);
   const [copiedTopUrl, setCopiedTopUrl] = useState(false);
+  const [copiedPhoneUrl, setCopiedPhoneUrl] = useState(false);
   const [copiedSceneId, setCopiedSceneId] = useState(null);
 
   // Scene switcher local states
@@ -306,7 +313,14 @@ export default function OverlayMotionStudioView() {
       );
 
     const hydrateFromDb = async ({ pushLocalIfEmpty = false } = {}) => {
-      const row = await fetchOverlayRoomFromDb(roomId);
+      if (route.roomId && !route.isObs) {
+        persistSyncRoomId(route.roomId);
+      }
+
+      const [row, cloudPresets] = await Promise.all([
+        fetchOverlayRoomFromDb(roomId),
+        route.isObs ? Promise.resolve([]) : fetchCloudProfilesFromDb(),
+      ]);
       if (cancelled) return;
 
       if (route.isObs) {
@@ -322,22 +336,30 @@ export default function OverlayMotionStudioView() {
         return;
       }
 
+      const mergedPresets = mergeCloudPresetLists(
+        cloudPresets,
+        row?.presets || [],
+        userPresetsRef.current
+      );
+      saveUserPresets(mergedPresets);
+      userPresetsRef.current = mergedPresets;
+      setUserPresets(mergedPresets);
+      if (mergedPresets.length > cloudPresets.length) {
+        saveCloudProfilesToDb(mergedPresets);
+      }
+
       const localCfg = latestConfigRef.current;
       const localCount = countSources(localCfg);
       const dbCfg = row?.config?.sponsors ? normalizeOverlayConfig(row.config) : null;
       const dbCount = countSources(dbCfg);
 
-      if (dbCfg && dbCount > 0 && localCount === 0) {
+      if (dbCfg && (route.roomId || (dbCount > 0 && localCount === 0))) {
         latestConfigRef.current = dbCfg;
         setConfig(dbCfg);
         saveStoredConfig(dbCfg);
-        if (Array.isArray(row.presets) && row.presets.length > 0) {
-          saveUserPresets(row.presets);
-          setUserPresets(row.presets);
-        }
         setDbSyncState({ status: 'synced', error: null });
       } else if (pushLocalIfEmpty || !dbCfg) {
-        await flushConfigToDb(localCfg, userPresetsRef.current);
+        await flushConfigToDb(localCfg, mergedPresets);
       } else {
         setDbSyncState({ status: 'synced', error: null });
       }
@@ -378,6 +400,17 @@ export default function OverlayMotionStudioView() {
     });
     remoteChannelRef.current = remoteChannel;
 
+    const cloudProfilesChannel = !route.isObs
+      ? createRemoteSyncChannel(CLOUD_PROFILES_ROOM_ID, (msg) => {
+          if (Array.isArray(msg?.presets) && msg.presets.length > 0) {
+            const merged = mergeCloudPresetLists(msg.presets, userPresetsRef.current);
+            saveUserPresets(merged);
+            userPresetsRef.current = merged;
+            setUserPresets(merged);
+          }
+        })
+      : null;
+
     const handleStorage = (ev) => {
       if (ev.key === OVERLAY_STORAGE_KEY && ev.newValue) {
         try {
@@ -404,9 +437,10 @@ export default function OverlayMotionStudioView() {
       channel?.removeEventListener('message', handleMsg);
       channel?.close();
       remoteChannel?.unsubscribe?.();
+      cloudProfilesChannel?.unsubscribe?.();
       window.removeEventListener('storage', handleStorage);
     };
-  }, [roomId, route.isObs, route.lockedSceneId, flushConfigToDb]);
+  }, [roomId, route.isObs, route.lockedSceneId, route.roomId, flushConfigToDb]);
 
   const updateConfig = useCallback(
     (next, { immediateRemote = true } = {}) => {
@@ -605,19 +639,23 @@ export default function OverlayMotionStudioView() {
       setUploadError(res.error || 'Gagal menyimpan preset.');
       return;
     }
-    setUserPresets(nextList);
+    const syncedList = res.presets || nextList;
+    setUserPresets(syncedList);
     setSelectedPresetId(id);
     setNewPresetName('');
     setSavingPreset(false);
-    flushConfigToDb(latestConfigRef.current, nextList);
+    flushConfigToDb(latestConfigRef.current, syncedList);
+    saveCloudProfilesToDb(syncedList);
   };
 
   const handleDeleteUserPreset = (id) => {
-    const nextList = userPresets.filter((p) => p.id !== id);
-    saveUserPresets(nextList);
+    const filtered = userPresets.filter((p) => p.id !== id);
+    const res = saveUserPresets(filtered);
+    const nextList = res.presets || filtered;
     setUserPresets(nextList);
     if (selectedPresetId === id) setSelectedPresetId('');
     flushConfigToDb(latestConfigRef.current, nextList);
+    saveCloudProfilesToDb(nextList);
   };
 
   const updateActiveSceneLoop = (patch, opts = { immediateRemote: true }) => {
@@ -720,8 +758,15 @@ export default function OverlayMotionStudioView() {
       ticker: 'Ticker Bar',
       podium: 'Podium Card',
       standings: 'Jadual Standings Live',
+      'ingame-standings': 'Teks Live · In-Game Standings',
     };
-    const isSingleWidget = type === 'logo-loop' || type === 'corner' || type === 'ticker' || type === 'podium' || type === 'standings';
+    const isSingleWidget =
+      type === 'logo-loop' ||
+      type === 'corner' ||
+      type === 'ticker' ||
+      type === 'podium' ||
+      type === 'standings' ||
+      type === 'ingame-standings';
     const existing = isSingleWidget ? activeSources.find((s) => s.type === type) : null;
     if (existing) {
       handleUpdateSource(existing.id, { visible: true });
@@ -980,6 +1025,7 @@ export default function OverlayMotionStudioView() {
             teamName: `TEAM ${nextNum}`,
             rank: '',
             kills: 0,
+            bonusPts: 0,
           },
         ],
       },
@@ -1007,6 +1053,7 @@ export default function OverlayMotionStudioView() {
           ...r,
           rank: '',
           kills: 0,
+          bonusPts: 0,
         })),
       },
     });
@@ -1030,6 +1077,16 @@ export default function OverlayMotionStudioView() {
       );
       setCopiedTopUrl(true);
       setTimeout(() => setCopiedTopUrl(false), 1800);
+    } catch {
+      // Ignore clipboard failures
+    }
+  };
+
+  const handleCopyPhoneUrl = async () => {
+    try {
+      await navigator.clipboard.writeText(buildPhoneStudioUrl(roomId, obsOrigin));
+      setCopiedPhoneUrl(true);
+      setTimeout(() => setCopiedPhoneUrl(false), 1800);
     } catch {
       // Ignore clipboard failures
     }
@@ -1398,6 +1455,21 @@ export default function OverlayMotionStudioView() {
         </div>
 
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={handleCopyPhoneUrl}
+            title="Salin pautan Studio untuk buka & edit dari Phone secara Cloud Realtime"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-white/[0.12] hover:border-[#D7FF00]/60 bg-white/[0.02] hover:bg-white/[0.05] text-xs font-medium text-zinc-200 transition cursor-pointer"
+          >
+            {copiedPhoneUrl ? (
+              <Check className="w-3.5 h-3.5 text-emerald-400" />
+            ) : (
+              <Link2 className="w-3.5 h-3.5 text-[#D7FF00]" />
+            )}
+            <span className="hidden sm:inline">
+              {copiedPhoneUrl ? 'Link Phone Disalin' : 'Link Phone'}
+            </span>
+          </button>
           <button
             type="button"
             onClick={handleResetWorkspace}
@@ -1788,6 +1860,15 @@ export default function OverlayMotionStudioView() {
                       <button
                         type="button"
                         role="menuitem"
+                        onClick={() => handleAddSourceType('ingame-standings')}
+                        className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs text-zinc-200 hover:bg-white/[0.08] cursor-pointer"
+                      >
+                        <Trophy className="w-3.5 h-3.5 text-[#D7FF00] shrink-0" />
+                        <span>Teks Live · In-Game Standings</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
                         onClick={() => handleAddSourceType('corner')}
                         className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs text-zinc-200 hover:bg-white/[0.08] cursor-pointer"
                       >
@@ -1913,8 +1994,12 @@ export default function OverlayMotionStudioView() {
                               <Film className="w-3.5 h-3.5 text-purple-400 shrink-0" />
                             ) : src.type === 'text' ? (
                               <Type className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-                            ) : src.type === 'standings' ? (
-                              <Trophy className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                            ) : src.type === 'standings' || src.type === 'ingame-standings' ? (
+                              <Trophy
+                                className={`w-3.5 h-3.5 shrink-0 ${
+                                  src.type === 'ingame-standings' ? 'text-[#D7FF00]' : 'text-amber-400'
+                                }`}
+                              />
                             ) : src.type === 'logo-loop' ? (
                               <Layers className="w-3.5 h-3.5 text-[#D7FF00] shrink-0" />
                             ) : (
@@ -2099,7 +2184,8 @@ export default function OverlayMotionStudioView() {
                     </span>
                   </button>
 
-                  {activeSceneObj?.kind === 'standings' && (
+                  {(activeSceneObj?.kind === 'standings' ||
+                    activeSceneObj?.kind === 'in-game-standings') && (
                     <button
                       type="button"
                       onClick={() => setActiveTab('standings')}
@@ -2806,14 +2892,19 @@ export default function OverlayMotionStudioView() {
                   </button>
                 </div>
               </div>
-            ) : selectedSourceObj.type === 'standings' ? (
+            ) : selectedSourceObj.type === 'standings' ||
+              selectedSourceObj.type === 'ingame-standings' ? (
               <div className="rounded-xl bg-[#0A0A0C] border border-white/[0.10] p-3.5 space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-white">Jadual Standings Live</span>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-white">
+                    {selectedSourceObj.type === 'ingame-standings'
+                      ? 'Teks Live · In-Game Standings'
+                      : 'Jadual Standings Live'}
+                  </span>
                   <button
                     type="button"
                     onClick={() => setActiveTab('standings')}
-                    className="px-2.5 py-1 rounded bg-[#D7FF00] text-zinc-950 text-[11px] font-bold cursor-pointer"
+                    className="px-2.5 py-1 rounded bg-[#D7FF00] text-zinc-950 text-[11px] font-bold cursor-pointer shrink-0"
                   >
                     Edit Mata →
                   </button>
@@ -3188,7 +3279,8 @@ export default function OverlayMotionStudioView() {
                   Standings Match Live
                 </h2>
                 <p className="text-xs text-zinc-400">
-                  Isi Rank &amp; Kill sahaja — mata &amp; OBS overlay terus dikemas kini.
+                  Edit sekali untuk kemas kini serentak scene <strong>Standings Match</strong> &amp;{' '}
+                  <strong>In Game Standings</strong>.
                 </p>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
@@ -3210,44 +3302,81 @@ export default function OverlayMotionStudioView() {
               </div>
             </div>
 
-            <div className="grid grid-cols-[1fr_auto] gap-2 items-end">
-              <div>
-                <label className="block text-[11px] text-zinc-400 mb-1">Label Match</label>
-                <input
-                  type="text"
-                  value={config.standings?.matchLabel || ''}
-                  maxLength={32}
-                  onChange={(e) =>
-                    updateConfig(
-                      {
-                        ...config,
-                        standings: { ...config.standings, matchLabel: e.target.value },
-                      },
-                      { immediateRemote: false }
-                    )
-                  }
-                  className={inputClass}
-                />
-              </div>
-              <button
-                type="button"
-                onClick={() => selectScene('standings')}
-                className={`px-3 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
-                  config.activeSceneId === 'standings'
-                    ? 'bg-emerald-500/15 border border-emerald-500/40 text-emerald-300'
-                    : 'bg-[#141418] border border-white/[0.12] text-zinc-200 hover:border-[#D7FF00]'
-                }`}
-              >
-                {config.activeSceneId === 'standings' ? 'Live di Stage' : 'Papar Standings'}
-              </button>
-            </div>
+            {(() => {
+              const standingsMatchScene =
+                (config.scenes || []).find((s) => s.id === 'standings' || s.kind === 'standings') ||
+                null;
+              const inGameStandingsScene =
+                (config.scenes || []).find(
+                  (s) =>
+                    s.id === 'in-game-standings' ||
+                    s.kind === 'in-game-standings' ||
+                    /in\s*game\s*standings/i.test(s.name || '')
+                ) || null;
+              return (
+                <div className="space-y-2">
+                  <div>
+                    <label className="block text-[11px] text-zinc-400 mb-1">
+                      Label Match (cth: Match 1 / 5)
+                    </label>
+                    <input
+                      type="text"
+                      value={config.standings?.matchLabel || ''}
+                      maxLength={32}
+                      onChange={(e) =>
+                        updateConfig(
+                          {
+                            ...config,
+                            standings: { ...config.standings, matchLabel: e.target.value },
+                          },
+                          { immediateRemote: false }
+                        )
+                      }
+                      className={inputClass}
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {standingsMatchScene && (
+                      <button
+                        type="button"
+                        onClick={() => selectScene(standingsMatchScene.id)}
+                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer truncate ${
+                          config.activeSceneId === standingsMatchScene.id
+                            ? 'bg-emerald-500/15 border border-emerald-500/40 text-emerald-300'
+                            : 'bg-[#141418] border border-white/[0.12] text-zinc-300 hover:border-[#D7FF00]'
+                        }`}
+                      >
+                        {config.activeSceneId === standingsMatchScene.id
+                          ? '● Standings Match'
+                          : 'Papar: Standings Match'}
+                      </button>
+                    )}
+                    {inGameStandingsScene && (
+                      <button
+                        type="button"
+                        onClick={() => selectScene(inGameStandingsScene.id)}
+                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer truncate ${
+                          config.activeSceneId === inGameStandingsScene.id
+                            ? 'bg-emerald-500/15 border border-emerald-500/40 text-emerald-300'
+                            : 'bg-[#141418] border border-white/[0.12] text-zinc-300 hover:border-[#D7FF00]'
+                        }`}
+                      >
+                        {config.activeSceneId === inGameStandingsScene.id
+                          ? '● In Game Standings'
+                          : 'Papar: In Game Standings'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
 
             <div className="rounded-xl bg-[#0A0A0C] border border-white/[0.10] overflow-hidden">
-              <div className="grid grid-cols-[1fr_64px_92px_54px_28px] gap-1.5 px-3 py-2 border-b border-white/[0.08] text-[10px] font-mono uppercase tracking-wider text-zinc-500">
+              <div className="grid grid-cols-[1fr_56px_88px_58px_28px] gap-1.5 px-3 py-2 border-b border-white/[0.08] text-[10px] font-mono uppercase tracking-wider text-zinc-500">
                 <span>Pasukan</span>
                 <span className="text-center">Rank</span>
                 <span className="text-center">Kills</span>
-                <span className="text-right">Total</span>
+                <span className="text-center">PTS</span>
                 <span />
               </div>
 
@@ -3256,11 +3385,12 @@ export default function OverlayMotionStudioView() {
                   const rankNum = row.rank === '' || row.rank === null ? 0 : Number(row.rank);
                   const placePts = getPlacementPoints(rankNum);
                   const kills = Math.max(0, Number(row.kills) || 0);
-                  const total = placePts + kills;
+                  const bonusPts = Number(row.bonusPts) || 0;
+                  const total = placePts + kills + bonusPts;
                   return (
                     <div
                       key={row.id}
-                      className="grid grid-cols-[1fr_64px_92px_54px_28px] gap-1.5 px-2.5 py-2 items-center"
+                      className="grid grid-cols-[1fr_56px_88px_58px_28px] gap-1.5 px-2.5 py-2 items-center"
                     >
                       <input
                         type="text"
@@ -3312,12 +3442,12 @@ export default function OverlayMotionStudioView() {
                         <input
                           type="number"
                           min={0}
-                          max={99}
+                          max={999}
                           value={kills}
                           aria-label={`Bilangan kill ${row.teamName}`}
                           onChange={(e) =>
                             updateStandingsRow(row.id, {
-                              kills: Math.max(0, Math.min(99, Number(e.target.value) || 0)),
+                              kills: Math.max(0, Math.min(999, Number(e.target.value) || 0)),
                             })
                           }
                           className="w-full bg-transparent text-xs font-mono font-bold text-center text-white focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
@@ -3332,9 +3462,22 @@ export default function OverlayMotionStudioView() {
                         </button>
                       </div>
 
-                      <div className="text-right font-mono font-black text-sm tabular-nums text-[#FACC15]">
-                        {total}
-                      </div>
+                      <input
+                        type="number"
+                        min={0}
+                        max={999}
+                        value={total}
+                        aria-label={`Jumlah PTS ${row.teamName}`}
+                        onChange={(e) => {
+                          const targetTotal = Math.max(0, Math.min(999, Number(e.target.value) || 0));
+                          updateStandingsRow(
+                            row.id,
+                            { bonusPts: targetTotal - (placePts + kills) },
+                            { immediateRemote: false }
+                          );
+                        }}
+                        className="w-full px-1.5 py-1.5 bg-[#070709] border border-white/[0.10] rounded-md text-xs font-mono font-black text-center tabular-nums text-[#FACC15] focus:outline-none focus:border-[#D7FF00] [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
+                      />
 
                       <button
                         type="button"
