@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef } from 'react';
-import { toPng } from 'html-to-image';
 import { 
   Trophy, 
   Swords, 
@@ -64,12 +63,11 @@ import {
   Image as ImageIcon
 } from 'lucide-react';
 import { supabase } from './supabaseClient';
-import ScrimDataHubView, { executePosterOcrExtraction } from './components/ScrimDataHubView';
-import LegacyGuestLandingView from './components/LegacyGuestLandingView';
 import ScrimDualLineChart, { buildScrimTrendSeries, computeSmoothBezierSegments, buildSvgLinePath } from './components/ScrimDualLineChart';
-import TeamLogoCropper from './components/TeamLogoCropper';
 import AuroraPetalCanvas from './components/AuroraPetalCanvas';
-import PortalTournamentView from './components/PortalTournamentView';
+const ScrimDataHubView = React.lazy(() => import('./components/ScrimDataHubView'));
+const TeamLogoCropper = React.lazy(() => import('./components/TeamLogoCropper'));
+const PortalTournamentView = React.lazy(() => import('./components/PortalTournamentView'));
 const OverlayMotionStudioView = React.lazy(() => import('./components/overlay/OverlayMotionStudioView'));
 import { BackButtonHandler } from './hooks/useMobileBackButton';
 import {
@@ -1486,6 +1484,7 @@ export default function App() {
     if (!posterRef.current) return;
     try {
       setIsDownloadingPoster(true);
+      const { toPng } = await import('html-to-image');
       const dataUrl = await toPng(posterRef.current, {
         quality: 0.98,
         pixelRatio: 2,
@@ -1514,6 +1513,7 @@ export default function App() {
     if (!adminPosterRef.current || !activeAdminScrim) return;
     try {
       setIsDownloadingAdminPoster(true);
+      const { toPng } = await import('html-to-image');
       const dataUrl = await toPng(adminPosterRef.current, {
         quality: 0.99,
         pixelRatio: 3,
@@ -1998,10 +1998,25 @@ export default function App() {
       return timeB - timeA;
     });
 
+  const withPromiseTimeout = (promise, ms, timeoutMessage = 'Timeout') =>
+    new Promise((resolve, reject) => {
+      const timer = window.setTimeout(() => reject(new Error(timeoutMessage)), ms);
+      Promise.resolve(promise).then(
+        (val) => {
+          window.clearTimeout(timer);
+          resolve(val);
+        },
+        (err) => {
+          window.clearTimeout(timer);
+          reject(err);
+        }
+      );
+    });
+
   const lastScrimSyncRef = useRef(0);
   const refreshScrimsFromCloud = useCallback(async (force = false) => {
     const now = Date.now();
-    if (!force && now - lastScrimSyncRef.current < 45_000) return;
+    if (!force && now - lastScrimSyncRef.current < 90_000) return;
     lastScrimSyncRef.current = now;
     try {
       const { data: scrimData, error } = await supabase
@@ -2029,7 +2044,7 @@ export default function App() {
   const lastProfileSyncRef = useRef(0);
   const refreshProfilesFromCloud = useCallback(async (force = false) => {
     const now = Date.now();
-    if (!force && now - lastProfileSyncRef.current < 45_000) return;
+    if (!force && now - lastProfileSyncRef.current < 90_000) return;
     lastProfileSyncRef.current = now;
     try {
       const { data: profileData, error } = await supabase
@@ -2109,9 +2124,71 @@ export default function App() {
       setIsPasswordRecoveryModalOpen(true);
     }
 
+    let isMounted = true;
+    let localSavedScrims = [];
+    try {
+      const rawTeams = localStorage.getItem('pubg_hub_custom_teams');
+      if (rawTeams) {
+        const parsedTeams = JSON.parse(rawTeams);
+        if (Array.isArray(parsedTeams) && parsedTeams.length > 0) {
+          setTeams(parsedTeams);
+        }
+      }
+    } catch {}
+    try {
+      const rawLocal = localStorage.getItem('pubg_hub_saved_scrims');
+      if (rawLocal) {
+        const parsedLocal = JSON.parse(rawLocal);
+        if (Array.isArray(parsedLocal) && parsedLocal.length > 0) {
+          localSavedScrims = parsedLocal;
+          const cachedSorted = sortScrimsNewest(parsedLocal);
+          setScrims(cachedSorted);
+          setSelectedScrimId((prevId) => prevId || cachedSorted[0].id);
+          setAdminSelectedScrimId((prevId) => prevId || cachedSorted[0].id);
+          setIsDataLoading(false);
+        }
+      }
+    } catch (e) {
+      console.warn('Failed to read local saved scrims:', e);
+    }
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      if (!isMounted) return;
+      const u = session?.user || null;
+      setCurrentUser(u);
+      setIsAuthChecking(false);
+      if (event === 'PASSWORD_RECOVERY') {
+        setIsAuthModalOpen(false);
+        setIsPasswordRecoveryModalOpen(true);
+      } else if (event === 'SIGNED_IN' && u) {
+        setIsAuthModalOpen(false);
+        setIsForgotPasswordMode(false);
+        refreshProfilesFromCloud();
+      }
+      if (!u || event === 'SIGNED_OUT') {
+        setProfileName('');
+        setProfileContact('');
+        setProfileBio('');
+        setProfileAvatarUrl('');
+        setAvatarFile(null);
+        setNewHostName('');
+        setNewHostContact('');
+        setNewScrimTitle('');
+        setAdminSelectedScrimId('');
+        setIsOrgPopoverOpen(false);
+        setIsProfileModalOpen(false);
+        setIsChangePasswordOpen(false);
+      }
+    });
+
     async function initApp() {
       try {
-        const { data: { session } } = await supabase.auth.getSession();
+        const { data: { session } } = await withPromiseTimeout(
+          supabase.auth.getSession(),
+          2500,
+          'Semakan sesi lambat'
+        );
+        if (!isMounted) return;
         const user = session?.user || null;
         setCurrentUser(user);
         if (user && session) {
@@ -2144,43 +2221,24 @@ export default function App() {
       } catch (err) {
         console.warn('Auth session check note:', err);
       } finally {
-        setIsAuthChecking(false);
+        if (isMounted) setIsAuthChecking(false);
       }
 
-      const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
-        const u = session?.user || null;
-        setCurrentUser(u);
-        setIsAuthChecking(false);
-        if (event === 'PASSWORD_RECOVERY') {
-          setIsAuthModalOpen(false);
-          setIsPasswordRecoveryModalOpen(true);
-        } else if (event === 'SIGNED_IN' && u) {
-          setIsAuthModalOpen(false);
-          setIsForgotPasswordMode(false);
-          refreshProfilesFromCloud();
-        }
-        if (!u || event === 'SIGNED_OUT') {
-          setProfileName('');
-          setProfileContact('');
-          setProfileBio('');
-          setProfileAvatarUrl('');
-          setAvatarFile(null);
-          setNewHostName('');
-          setNewHostContact('');
-          setNewScrimTitle('');
-          setAdminSelectedScrimId('');
-          setIsOrgPopoverOpen(false);
-          setIsProfileModalOpen(false);
-          setIsChangePasswordOpen(false);
-        }
-      });
-
       try {
-        const { data: teamsData } = await supabase
-          .from('teams')
-          .select('*')
-          .order('name', { ascending: true });
+        const [teamsRes, scrimsRes, postsRes, profilesRes] = await withPromiseTimeout(
+          Promise.allSettled([
+            supabase.from('teams').select('*').order('name', { ascending: true }),
+            supabase.from('scrims').select('*').order('date', { ascending: false }),
+            supabase.from('posts').select('*').order('created_at', { ascending: false }).limit(60),
+            supabase.from('profiles').select('*')
+          ]),
+          10000,
+          'Pangkalan data lambat membalas'
+        );
 
+        if (!isMounted) return;
+
+        const teamsData = teamsRes.status === 'fulfilled' ? teamsRes.value?.data : null;
         if (teamsData && teamsData.length > 0) {
           setTeams(() => {
             const map = new Map(teamsData.map(t => [(t.name || '').trim().toLowerCase(), t]));
@@ -2217,64 +2275,45 @@ export default function App() {
           });
         }
 
-        const { data: scrimData } = await supabase
-          .from('scrims')
-          .select('*')
-          .order('date', { ascending: false });
-
-        let localSavedScrims = [];
-        try {
-          const rawLocal = localStorage.getItem('pubg_hub_saved_scrims');
-          if (rawLocal) {
-            const parsedLocal = JSON.parse(rawLocal);
-            if (Array.isArray(parsedLocal)) {
-              localSavedScrims = parsedLocal;
-            }
+        const scrimData = scrimsRes.status === 'fulfilled' ? scrimsRes.value?.data : null;
+        if (Array.isArray(scrimData)) {
+          lastScrimSyncRef.current = Date.now();
+          const dbIds = new Set(scrimData.map((s) => s.id));
+          const mergedScrims = [
+            ...scrimData,
+            ...localSavedScrims.filter((s) => s && s.id && !dbIds.has(s.id))
+          ];
+          if (mergedScrims.length > 0) {
+            const sorted = sortScrimsNewest(mergedScrims);
+            setScrims(sorted);
+            setSelectedScrimId((prevId) => prevId || sorted[0].id);
+            setAdminSelectedScrimId((prevId) => prevId || sorted[0].id);
           }
-        } catch (e) {
-          console.warn('Failed to read local saved scrims:', e);
         }
 
-        const dbList = Array.isArray(scrimData) ? scrimData : [];
-        const dbIds = new Set(dbList.map((s) => s.id));
-        const mergedScrims = [
-          ...dbList,
-          ...localSavedScrims.filter((s) => s && s.id && !dbIds.has(s.id))
-        ];
-
-        if (mergedScrims.length > 0) {
-          const sorted = sortScrimsNewest(mergedScrims);
-
-          setScrims(sorted);
-          setSelectedScrimId(sorted[0].id);
-          setAdminSelectedScrimId(sorted[0].id);
-        }
-
-        const { data: postData } = await supabase
-          .from('posts')
-          .select('*')
-          .order('created_at', { ascending: false });
-
+        const postData = postsRes.status === 'fulfilled' ? postsRes.value?.data : null;
         if (postData && postData.length > 0) {
           setPosts(postData);
         }
 
-        const { data: profileData } = await supabase
-          .from('profiles')
-          .select('*');
-
+        const profileData = profilesRes.status === 'fulfilled' ? profilesRes.value?.data : null;
         if (profileData) {
+          lastProfileSyncRef.current = Date.now();
           setProfiles(profileData);
         }
+      } catch (err) {
+        console.warn('Initial cloud sync timeout/note:', err);
       } finally {
-        setIsDataLoading(false);
+        if (isMounted) setIsDataLoading(false);
       }
-
-      return () => subscription.unsubscribe();
     }
 
     initApp();
-  }, []);
+    return () => {
+      isMounted = false;
+      subscription.unsubscribe();
+    };
+  }, [refreshProfilesFromCloud]);
 
   const persistSignedInSession = async (data) => {
     if (!data?.user) return;
@@ -2313,11 +2352,15 @@ export default function App() {
     if (!credential) return;
     setIsGoogleAuthLoading(true);
     try {
-      const { data, error } = await supabase.auth.signInWithIdToken({
-        provider: 'google',
-        token: credential,
-        nonce: rawNonce
-      });
+      const { data, error } = await withPromiseTimeout(
+        supabase.auth.signInWithIdToken({
+          provider: 'google',
+          token: credential,
+          nonce: rawNonce
+        }),
+        15000,
+        'Pelayan Supabase lambat membalas. Cuba sebentar lagi.'
+      );
       if (error) {
         showToast('Log masuk Google gagal: ' + error.message);
       } else {
@@ -2333,12 +2376,16 @@ export default function App() {
   const handleGoogleAuth = async () => {
     setIsGoogleAuthLoading(true);
     try {
-      const { error } = await supabase.auth.signInWithOAuth({
-        provider: 'google',
-        options: {
-          redirectTo: window.location.origin
-        }
-      });
+      const { error } = await withPromiseTimeout(
+        supabase.auth.signInWithOAuth({
+          provider: 'google',
+          options: {
+            redirectTo: window.location.origin
+          }
+        }),
+        12000,
+        'Pelayan Supabase lambat membalas. Cuba sebentar lagi.'
+      );
       if (error) {
         const msg = String(error.message || '');
         if (/not enabled|unsupported provider/i.test(msg)) {
@@ -2412,68 +2459,52 @@ export default function App() {
       return;
     }
     setAuthLoading(true);
+    try {
+      if (isRegisterMode) {
+        const { data, error } = await withPromiseTimeout(
+          supabase.auth.signUp({
+            email: cleanEmail,
+            password: authPassword
+          }),
+          15000,
+          'Pelayan Supabase lambat membalas. Cuba sebentar lagi.'
+        );
 
-    if (isRegisterMode) {
-      const { data, error } = await supabase.auth.signUp({
-        email: cleanEmail,
-        password: authPassword
-      });
-
-      if (error) {
-        showToast('Daftar gagal: ' + error.message);
-      } else {
-        showToast('Akaun siap! Boleh log masuk sekarang.');
-        setIsRegisterMode(false);
-        refreshProfilesFromCloud();
-        if (data?.user) {
-          setCurrentUser(data.user);
-          setIsAuthModalOpen(false);
-          if (pendingCloudSync) {
-            await syncMatchToCloud(data.user, playgroundSession);
+        if (error) {
+          showToast('Daftar gagal: ' + error.message);
+        } else {
+          showToast('Akaun siap! Boleh log masuk sekarang.');
+          setIsRegisterMode(false);
+          refreshProfilesFromCloud();
+          if (data?.user) {
+            setCurrentUser(data.user);
+            setIsAuthModalOpen(false);
+            if (pendingCloudSync) {
+              await syncMatchToCloud(data.user, playgroundSession);
+            }
           }
         }
-      }
-    } else {
-      const { data, error } = await supabase.auth.signInWithPassword({
-        email: cleanEmail,
-        password: authPassword
-      });
-
-      if (error) {
-        showToast('Log masuk gagal: ' + error.message);
       } else {
-        setCurrentUser(data.user);
-        showToast('Welcome back, ' + data.user.email);
-        setAuthPassword('');
-        setIsAuthModalOpen(false);
-        refreshProfilesFromCloud();
-        if (data?.user && data?.session) {
-          const acc = {
-            id: data.user.id,
-            email: data.user.email,
-            name: data.user.email.split('@')[0],
-            avatarUrl: '',
-            session: {
-              access_token: data.session.access_token,
-              refresh_token: data.session.refresh_token
-            },
-            lastActive: Date.now()
-          };
-          setSavedAccounts(prev => {
-            const filtered = prev.filter(a => a.email.toLowerCase() !== acc.email.toLowerCase());
-            const nextList = [acc, ...filtered];
-            try {
-              localStorage.setItem('pubg_saved_accounts', JSON.stringify(nextList));
-            } catch {}
-            return nextList;
-          });
-        }
-        if (pendingCloudSync) {
-          await syncMatchToCloud(data.user, playgroundSession);
+        const { data, error } = await withPromiseTimeout(
+          supabase.auth.signInWithPassword({
+            email: cleanEmail,
+            password: authPassword
+          }),
+          15000,
+          'Pelayan Supabase lambat membalas. Cuba sebentar lagi.'
+        );
+
+        if (error) {
+          showToast('Log masuk gagal: ' + error.message);
+        } else {
+          await persistSignedInSession(data);
         }
       }
+    } catch (err) {
+      showToast('Log masuk gagal: ' + (err?.message || 'Ralat rangkaian'));
+    } finally {
+      setAuthLoading(false);
     }
-    setAuthLoading(false);
   };
 
   const handleSwitchAccount = async (targetAccount) => {
@@ -5647,6 +5678,7 @@ export default function App() {
       });
     }, 150);
 
+    const { executePosterOcrExtraction } = await import('./components/ScrimDataHubView');
     const res = await executePosterOcrExtraction({
       selectedFile,
       supabase,
@@ -8231,36 +8263,38 @@ export default function App() {
       {/* STANDALONE PORTAL TOURNAMENT SHELL (Separate from main Scrim Hub nav) */}
       {['register', 'status', 'portal-tournament'].includes(activeTab) && (
         <div className="relative z-10 flex-1 w-full">
-          <PortalTournamentView
-            supabase={supabase}
-            scrims={scrims}
-            currentUser={currentUser}
-            authGateNode={renderAuthPortalBody({
-              idPrefix: 'portal-auth',
-              headingId: 'portal-auth-heading',
-              subtitleDefault: 'Log masuk atau daftar akaun untuk menghantar pendaftaran & resit pasukan.'
-            })}
-            uploadMediaToSupabase={uploadMediaToSupabase}
-            showToast={showToast}
-            portalSection={portalSection}
-            onChangePortalSection={(nextSection) => {
-              setPortalSection(nextSection);
-              if (nextSection === 'register' || nextSection === 'status') {
-                navigateToTab(nextSection);
-              }
-            }}
-            onExitPortal={() => navigateToTab('playground')}
-            canManageRegistrations={Boolean(currentUser && isApprovedPortalAdmin)}
-            isMasterAdmin={isMasterAdmin}
-            portalApprovalRecord={portalApprovalRecord}
-            onRequestPortalAccess={handleRequestPortalAccess}
-            authorizedScrims={portalAuthorizedScrims}
-            onAutoSeedSession={handleAutoSeedSession}
-            onSavePortalTournament={handleSavePortalTournament}
-            onTogglePortalRegistration={handleTogglePortalRegistration}
-            onOpenPortalQuickScore={handleOpenPortalQuickScore}
-            renderQuickScorer={() => renderQuickScorerWorkspace()}
-          />
+          <React.Suspense fallback={<div className="min-h-screen bg-black" />}>
+            <PortalTournamentView
+              supabase={supabase}
+              scrims={scrims}
+              currentUser={currentUser}
+              authGateNode={renderAuthPortalBody({
+                idPrefix: 'portal-auth',
+                headingId: 'portal-auth-heading',
+                subtitleDefault: 'Log masuk atau daftar akaun untuk menghantar pendaftaran & resit pasukan.'
+              })}
+              uploadMediaToSupabase={uploadMediaToSupabase}
+              showToast={showToast}
+              portalSection={portalSection}
+              onChangePortalSection={(nextSection) => {
+                setPortalSection(nextSection);
+                if (nextSection === 'register' || nextSection === 'status') {
+                  navigateToTab(nextSection);
+                }
+              }}
+              onExitPortal={() => navigateToTab('playground')}
+              canManageRegistrations={Boolean(currentUser && isApprovedPortalAdmin)}
+              isMasterAdmin={isMasterAdmin}
+              portalApprovalRecord={portalApprovalRecord}
+              onRequestPortalAccess={handleRequestPortalAccess}
+              authorizedScrims={portalAuthorizedScrims}
+              onAutoSeedSession={handleAutoSeedSession}
+              onSavePortalTournament={handleSavePortalTournament}
+              onTogglePortalRegistration={handleTogglePortalRegistration}
+              onOpenPortalQuickScore={handleOpenPortalQuickScore}
+              renderQuickScorer={() => renderQuickScorerWorkspace()}
+            />
+          </React.Suspense>
         </div>
       )}
 
@@ -12946,23 +12980,25 @@ export default function App() {
               })}
             </div>
           ) : (
-            <ScrimDataHubView
-              navigateToTab={navigateToTab}
-              onBack={handleNavigateBackTab}
-              onActiveOverlayChange={setOcrOverlayCount}
-              closeOverlayRef={closeOcrOverlayRef}
-              supabase={supabase}
-              currentUser={currentUser}
-              profileName={activeOrganizationName || profileName}
-              scrims={scrims}
-              setScrims={setScrims}
-              knownTeams={allManageableTeams}
-              showToast={showToast}
-              ocrJob={ocrJob}
-              setOcrJob={setOcrJob}
-              onStartBackgroundScan={startBackgroundOcrScan}
-              onResetOcrJob={resetOcrJob}
-            />
+            <React.Suspense fallback={<div className="min-h-[40vh]" />}>
+              <ScrimDataHubView
+                navigateToTab={navigateToTab}
+                onBack={handleNavigateBackTab}
+                onActiveOverlayChange={setOcrOverlayCount}
+                closeOverlayRef={closeOcrOverlayRef}
+                supabase={supabase}
+                currentUser={currentUser}
+                profileName={activeOrganizationName || profileName}
+                scrims={scrims}
+                setScrims={setScrims}
+                knownTeams={allManageableTeams}
+                showToast={showToast}
+                ocrJob={ocrJob}
+                setOcrJob={setOcrJob}
+                onStartBackgroundScan={startBackgroundOcrScan}
+                onResetOcrJob={resetOcrJob}
+              />
+            </React.Suspense>
           )
         )}
 
@@ -14865,14 +14901,16 @@ export default function App() {
 
             {/* View A: Crop Logo OR Merge Teams OR Edit Team Form */}
             {editingTeam && logoCropSource ? (
-              <TeamLogoCropper
-                key={logoCropSource}
-                imageSrc={logoCropSource}
-                teamName={editingTeam.name}
-                isSubmitting={isUploadingTeamLogo}
-                onCancel={() => setLogoCropSource(null)}
-                onConfirm={handleConfirmLogoCrop}
-              />
+              <React.Suspense fallback={<div className="py-12 text-center text-xs text-zinc-400">Memuatkan cropper...</div>}>
+                <TeamLogoCropper
+                  key={logoCropSource}
+                  imageSrc={logoCropSource}
+                  teamName={editingTeam.name}
+                  isSubmitting={isUploadingTeamLogo}
+                  onCancel={() => setLogoCropSource(null)}
+                  onConfirm={handleConfirmLogoCrop}
+                />
+              </React.Suspense>
             ) : mergeTeamDraft ? (
               <div className="space-y-4 overflow-y-auto pr-0.5 flex-1 overscroll-contain">
                 <div className="flex items-center justify-between">
