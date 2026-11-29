@@ -60,6 +60,7 @@ import {
   Crop,
   MoreVertical,
   GitMerge,
+  Layers,
   Image as ImageIcon
 } from 'lucide-react';
 import { supabase } from './supabaseClient';
@@ -8294,7 +8295,8 @@ export default function App() {
 
           const toolItems = [
             { id: 'scorer', label: 'Quick Scorer', Icon: Edit3, active: activeTab === 'scorer' },
-            { id: 'scrim-data', label: 'Imbas Keputusan', Icon: currentUser ? Upload : Lock, active: activeTab === 'scrim-data' }
+            { id: 'scrim-data', label: 'Imbas Keputusan', Icon: currentUser ? Upload : Lock, active: activeTab === 'scrim-data' },
+            { id: 'overlay-studio', label: 'Overlay Studio OBS', Icon: Layers, active: activeTab === 'overlay-studio' }
           ];
 
           const otherItems = [
