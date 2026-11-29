@@ -1502,12 +1502,123 @@ const INGAME_STANDINGS_ROW_CY = [
   925.3, 960.9, 995.6, 1032.2,
 ];
 
+const standingsMotionTracker = new WeakMap();
+const RANK_FX_DURATION_MS = 2600;
+const RANK_SLIDE_DURATION_MS = 460;
+
+/**
+ * Track live ranking and score transitions per canvas so rows animate and glow
+ * whenever points or rank positions update mid-match.
+ */
+function getStandingsMotionState(ctx, sorted) {
+  const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const key = ctx?.canvas;
+  if (!key) return { fx: new Map(), now };
+
+  const curOrder = new Map();
+  const curPts = new Map();
+  for (let i = 0; i < sorted.length; i++) {
+    curOrder.set(sorted[i].id, i);
+    curPts.set(sorted[i].id, sorted[i].totalPts);
+  }
+
+  let state = standingsMotionTracker.get(key);
+  if (!state) {
+    state = { prevOrder: curOrder, prevPts: curPts, fx: new Map() };
+    standingsMotionTracker.set(key, state);
+    return { fx: state.fx, now };
+  }
+
+  let hasChange = state.prevOrder.size !== curOrder.size;
+  if (!hasChange) {
+    for (const [id, idx] of curOrder.entries()) {
+      if (state.prevOrder.get(id) !== idx || state.prevPts.get(id) !== curPts.get(id)) {
+        hasChange = true;
+        break;
+      }
+    }
+  }
+
+  if (hasChange) {
+    for (let toIdx = 0; toIdx < sorted.length; toIdx++) {
+      const row = sorted[toIdx];
+      const fromIdx = state.prevOrder.get(row.id) ?? toIdx;
+      const oldPts = state.prevPts.get(row.id) ?? row.totalPts;
+      const rankDelta = fromIdx - toIdx;
+      const ptsDelta = row.totalPts - oldPts;
+      if (rankDelta !== 0 || ptsDelta !== 0) {
+        state.fx.set(row.id, { fromIdx, toIdx, rankDelta, ptsDelta, changedAt: now });
+      }
+    }
+    state.prevOrder = curOrder;
+    state.prevPts = curPts;
+  }
+
+  for (const [id, entry] of state.fx.entries()) {
+    if (now - entry.changedAt > RANK_FX_DURATION_MS) {
+      state.fx.delete(id);
+    }
+  }
+
+  return { fx: state.fx, now };
+}
+
+function drawRankChangeGlow(ctx, x, y, w, h, radius, motion, now) {
+  if (!motion) return;
+  const elapsed = now - motion.changedAt;
+  if (elapsed < 0 || elapsed > RANK_FX_DURATION_MS) return;
+
+  const fadeIn = clamp(elapsed / 120);
+  const fadeOut = clamp(1 - Math.max(0, elapsed - 420) / (RANK_FX_DURATION_MS - 420));
+  const env = fadeIn * fadeOut;
+  if (env <= 0.01) return;
+
+  const isUp = motion.rankDelta > 0;
+  const isDown = motion.rankDelta < 0;
+  const fillRgb = isUp ? '215, 255, 0' : isDown ? '251, 113, 133' : '250, 204, 21';
+  const beamRgb = isUp ? '255, 255, 220' : isDown ? '255, 205, 215' : '255, 245, 185';
+  const barColor = isUp ? '#D7FF00' : isDown ? '#FB7185' : '#FACC15';
+
+  ctx.save();
+  if (radius > 0) {
+    drawRoundedRect(ctx, x, y, w, h, radius);
+  } else {
+    ctx.beginPath();
+    ctx.rect(x, y, w, h);
+  }
+  ctx.clip();
+
+  // Soft outer/background glow pulse
+  ctx.fillStyle = `rgba(${fillRgb}, ${(isUp ? 0.36 : isDown ? 0.2 : 0.26) * env})`;
+  ctx.fillRect(x, y, w, h);
+
+  // Travelling cahaya sweep (2 passes over first 1.7s)
+  if (elapsed < 1700) {
+    const cycle = (elapsed % 850) / 850;
+    const beamW = Math.max(44, w * 0.42);
+    const sweepX = x - beamW + cycle * (w + beamW * 2);
+    const grad = ctx.createLinearGradient(sweepX, y, sweepX + beamW, y);
+    grad.addColorStop(0, `rgba(${beamRgb}, 0)`);
+    grad.addColorStop(0.5, `rgba(${beamRgb}, ${(isUp ? 0.72 : 0.42) * env})`);
+    grad.addColorStop(1, `rgba(${beamRgb}, 0)`);
+    ctx.fillStyle = grad;
+    ctx.fillRect(x, y, w, h);
+  }
+
+  // Left luminous edge bar
+  ctx.fillStyle = barColor;
+  ctx.globalAlpha = clamp(env * 1.15);
+  ctx.fillRect(x, y, 4, h);
+  ctx.restore();
+}
+
 /**
  * Render live editable team names, points (#1-#18 sidebar), and match badge
  * aligned cleanly over the DIY ESPORTS In Game Standings frame.
  */
 export function renderInGameStandingsHud(ctx, config, src = {}) {
   const sorted = computeStandingsSorted(config?.standings).slice(0, 18);
+  const { fx, now } = getStandingsMotionState(ctx, sorted);
   const matchText = String(config?.standings?.matchLabel || 'Match 1 / 5').trim();
   const cx = STAGE_WIDTH * (clamp(src?.xPct ?? 50, 4, 96) / 100);
   const cy = STAGE_HEIGHT * (clamp(src?.yPct ?? 50, 4, 96) / 100);
@@ -1520,23 +1631,44 @@ export function renderInGameStandingsHud(ctx, config, src = {}) {
   ctx.scale(scale, scale);
   ctx.translate(-STAGE_WIDTH / 2, -STAGE_HEIGHT / 2);
 
-  ctx.fillStyle = '#FFFFFF';
-  ctx.textBaseline = 'middle';
+  // Clip animated rows cleanly inside sidebar data band
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(1722, 412, 198, 638);
+  ctx.clip();
 
   for (let i = 0; i < Math.min(INGAME_STANDINGS_ROW_CY.length, sorted.length); i++) {
     const row = sorted[i];
-    const ry = INGAME_STANDINGS_ROW_CY[i];
+    const motion = fx.get(row.id);
+    const targetY = INGAME_STANDINGS_ROW_CY[i];
+    let ry = targetY;
 
+    if (motion) {
+      const slideT = clamp((now - motion.changedAt) / RANK_SLIDE_DURATION_MS);
+      if (slideT < 1 && motion.fromIdx !== i) {
+        const fromIdx = Math.max(0, Math.min(INGAME_STANDINGS_ROW_CY.length - 1, motion.fromIdx));
+        const fromY = INGAME_STANDINGS_ROW_CY[fromIdx];
+        ry = fromY + (targetY - fromY) * easeOutCubic(slideT);
+      }
+      drawRankChangeGlow(ctx, 1723, ry - 16, 197, 32, 0, motion, now);
+    }
+
+    const isClimber = motion && motion.rankDelta > 0 && now - motion.changedAt < 1800;
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = isClimber ? '#F7FEE7' : '#FFFFFF';
     ctx.font = '800 17px "Geist", system-ui, sans-serif';
     ctx.textAlign = 'left';
     ctx.fillText(String(row.teamName || '').toUpperCase(), 1732, ry, 118);
 
+    ctx.fillStyle = isClimber ? '#D7FF00' : '#FFFFFF';
     ctx.font = '800 18px "Geist Mono", monospace';
     ctx.textAlign = 'center';
     ctx.fillText(String(row.totalPts), 1888, ry, 48);
   }
+  ctx.restore();
 
   if (matchText) {
+    ctx.fillStyle = '#FFFFFF';
     ctx.font = '900 34px "Geist", system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -1758,6 +1890,7 @@ export function renderActiveScene(ctx, config, scene, timeMs) {
 
     case 'standings': {
       const sorted = computeStandingsSorted(config?.standings).slice(0, 16);
+      const { fx, now } = getStandingsMotionState(ctx, sorted);
       const boardW = 1540;
       const boardH = 740;
       const bx = (STAGE_WIDTH - boardW) / 2;
@@ -1827,7 +1960,18 @@ export function renderActiveScene(ctx, config, scene, timeMs) {
         const slice = sorted.slice(c * 8, c * 8 + 8);
         slice.forEach((row, rIdx) => {
           const overallRank = c * 8 + rIdx + 1;
-          const ry = startY + 28 + rIdx * (rowH + gapY);
+          const targetRy = startY + 28 + rIdx * (rowH + gapY);
+          const motion = fx.get(row.id);
+          let ry = targetRy;
+          if (motion) {
+            const slideT = clamp((now - motion.changedAt) / RANK_SLIDE_DURATION_MS);
+            if (slideT < 1 && Math.floor(motion.fromIdx / 8) === c && motion.fromIdx < 16) {
+              const fromLocal = motion.fromIdx % 8;
+              const fromRy = startY + 28 + fromLocal * (rowH + gapY);
+              ry = fromRy + (targetRy - fromRy) * easeOutCubic(slideT);
+            }
+          }
+
           const isTop1 = overallRank === 1;
           drawRoundedRect(ctx, colX, ry, colW, rowH, 12);
           ctx.fillStyle = isTop1 ? 'rgba(250, 204, 21, 0.14)' : 'rgba(255, 255, 255, 0.03)';
@@ -1835,6 +1979,10 @@ export function renderActiveScene(ctx, config, scene, timeMs) {
           ctx.lineWidth = 1;
           ctx.strokeStyle = isTop1 ? accent : 'rgba(255, 255, 255, 0.08)';
           ctx.stroke();
+
+          if (motion) {
+            drawRankChangeGlow(ctx, colX, ry, colW, rowH, 12, motion, now);
+          }
 
           ctx.fillStyle = isTop1 ? accent : overallRank <= 3 ? '#FFFFFF' : '#A1A1AA';
           ctx.font = '800 20px "Geist Mono", monospace';
@@ -1845,6 +1993,18 @@ export function renderActiveScene(ctx, config, scene, timeMs) {
           ctx.font = '800 21px "Geist", system-ui, sans-serif';
           const name = row.teamName.toUpperCase().slice(0, 18);
           ctx.fillText(name, colX + 66, ry + rowH / 2 + 1);
+
+          if (motion && motion.rankDelta !== 0 && now - motion.changedAt < RANK_FX_DURATION_MS) {
+            const nameW = ctx.measureText(name).width;
+            const up = motion.rankDelta > 0;
+            ctx.fillStyle = up ? '#D7FF00' : '#FB7185';
+            ctx.font = '800 13px "Geist Mono", monospace';
+            ctx.fillText(
+              `${up ? '▲' : '▼'}${Math.abs(motion.rankDelta)}`,
+              Math.min(colX + colW - 258, colX + 76 + nameW),
+              ry + rowH / 2 + 1
+            );
+          }
 
           ctx.font = '700 18px "Geist Mono", monospace';
           ctx.textAlign = 'right';
@@ -1857,7 +2017,12 @@ export function renderActiveScene(ctx, config, scene, timeMs) {
           ctx.fillStyle = '#D4D4D8';
           ctx.fillText(String(row.kills), colX + colW - 76, ry + rowH / 2 + 1);
 
-          ctx.fillStyle = isTop1 ? accent : '#FFFFFF';
+          ctx.fillStyle =
+            motion && motion.rankDelta > 0 && now - motion.changedAt < 1800
+              ? '#D7FF00'
+              : isTop1
+              ? accent
+              : '#FFFFFF';
           ctx.font = '900 22px "Geist Mono", monospace';
           ctx.fillText(String(row.totalPts), colX + colW - 18, ry + rowH / 2 + 1);
         });

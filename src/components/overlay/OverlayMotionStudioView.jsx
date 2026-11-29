@@ -36,6 +36,7 @@ import {
 import OverlayStage from './OverlayStage';
 import {
   ELEMENT_BOXES,
+  computeStandingsSorted,
   fileToOptimizedDataUrl,
 } from './overlayEngine';
 import {
@@ -171,6 +172,7 @@ export default function OverlayMotionStudioView() {
   const [dragOverId, setDragOverId] = useState(null);
   const [uploadError, setUploadError] = useState(null);
   const [videoUploading, setVideoUploading] = useState(false);
+  const [standingsSearch, setStandingsSearch] = useState('');
 
   // Export panel local states
   const [obsLayer, setObsLayer] = useState('all');
@@ -3367,132 +3369,197 @@ export default function OverlayMotionStudioView() {
                       </button>
                     )}
                   </div>
+                  <input
+                    type="search"
+                    value={standingsSearch}
+                    onChange={(e) => setStandingsSearch(e.target.value)}
+                    placeholder="Cari nama pasukan pantas…"
+                    aria-label="Cari pasukan dalam Standings Live"
+                    className={inputClass}
+                  />
                 </div>
               );
             })()}
 
-            <div className="rounded-xl bg-[#0A0A0C] border border-white/[0.10] overflow-hidden">
-              <div className="grid grid-cols-[1fr_56px_88px_58px_28px] gap-1.5 px-3 py-2 border-b border-white/[0.08] text-[10px] font-mono uppercase tracking-wider text-zinc-500">
-                <span>Pasukan</span>
-                <span className="text-center">Rank</span>
-                <span className="text-center">Kills</span>
-                <span className="text-center">PTS</span>
-                <span />
-              </div>
+            {(() => {
+              const allRows = config.standings?.rows || [];
+              const liveSorted = computeStandingsSorted(config.standings);
+              const liveRankById = new Map(liveSorted.map((item, idx) => [item.id, idx + 1]));
+              const q = standingsSearch.trim().toLowerCase();
+              const filteredRows = q
+                ? allRows.filter((r) => String(r.teamName || '').toLowerCase().includes(q))
+                : allRows;
 
-              <div className="divide-y divide-white/[0.06]">
-                {(config.standings?.rows || []).map((row) => {
-                  const rankNum = row.rank === '' || row.rank === null ? 0 : Number(row.rank);
-                  const placePts = getPlacementPoints(rankNum);
-                  const kills = Math.max(0, Number(row.kills) || 0);
-                  const bonusPts = Number(row.bonusPts) || 0;
-                  const total = placePts + kills + bonusPts;
-                  return (
-                    <div
-                      key={row.id}
-                      className="grid grid-cols-[1fr_56px_88px_58px_28px] gap-1.5 px-2.5 py-2 items-center"
-                    >
-                      <input
-                        type="text"
-                        value={row.teamName}
-                        maxLength={22}
-                        aria-label={`Nama pasukan ${row.slot}`}
-                        onChange={(e) =>
-                          updateStandingsRow(
-                            row.id,
-                            { teamName: e.target.value },
-                            { immediateRemote: false }
-                          )
-                        }
-                        className="w-full px-2 py-1.5 bg-[#070709] border border-white/[0.10] rounded-md text-xs font-semibold text-white focus:outline-none focus:border-[#D7FF00]"
-                      />
-
-                      <div className="relative">
-                        <input
-                          type="number"
-                          min={1}
-                          max={25}
-                          placeholder="—"
-                          value={row.rank ?? ''}
-                          aria-label={`Ranking ${row.teamName}`}
-                          onChange={(e) => {
-                            const val = e.target.value === '' ? '' : Math.max(1, Math.min(25, Number(e.target.value)));
-                            updateStandingsRow(row.id, { rank: val });
-                          }}
-                          className="w-full px-1.5 py-1.5 bg-[#070709] border border-white/[0.10] rounded-md text-xs font-mono font-bold text-center text-white focus:outline-none focus:border-[#D7FF00]"
-                        />
-                        {placePts > 0 && (
-                          <span className="block text-[9px] font-mono text-center text-emerald-400 leading-tight mt-0.5">
-                            +{placePts}p
-                          </span>
-                        )}
+              return (
+                <>
+                  <div className="rounded-xl bg-[#0A0A0C] border border-white/[0.10] divide-y divide-white/[0.07] overflow-hidden">
+                    {filteredRows.length === 0 ? (
+                      <div className="py-6 px-3 text-center text-xs text-zinc-500">
+                        Tiada pasukan sepadan dengan &ldquo;{standingsSearch}&rdquo;.
                       </div>
+                    ) : (
+                      filteredRows.map((row) => {
+                        const rankNum =
+                          row.rank === '' || row.rank === null ? 0 : Number(row.rank);
+                        const placePts = getPlacementPoints(rankNum);
+                        const kills = Math.max(0, Number(row.kills) || 0);
+                        const bonusPts = Number(row.bonusPts) || 0;
+                        const total = placePts + kills + bonusPts;
+                        const liveRank = liveRankById.get(row.id) || row.slot;
+                        const isWWCD = rankNum === 1;
 
-                      <div className="flex items-center bg-[#070709] border border-white/[0.10] rounded-md overflow-hidden">
-                        <button
-                          type="button"
-                          aria-label={`Kurangkan kill ${row.teamName}`}
-                          onClick={() =>
-                            updateStandingsRow(row.id, { kills: Math.max(0, kills - 1) })
-                          }
-                          className="px-1.5 py-1.5 text-zinc-400 hover:text-white hover:bg-white/[0.06] cursor-pointer"
-                        >
-                          <Minus className="w-3 h-3" />
-                        </button>
-                        <input
-                          type="number"
-                          min={0}
-                          max={999}
-                          value={kills}
-                          aria-label={`Bilangan kill ${row.teamName}`}
-                          onChange={(e) =>
-                            updateStandingsRow(row.id, {
-                              kills: Math.max(0, Math.min(999, Number(e.target.value) || 0)),
-                            })
-                          }
-                          className="w-full bg-transparent text-xs font-mono font-bold text-center text-white focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
-                        />
-                        <button
-                          type="button"
-                          aria-label={`Tambah kill ${row.teamName}`}
-                          onClick={() => updateStandingsRow(row.id, { kills: kills + 1 })}
-                          className="px-1.5 py-1.5 text-zinc-400 hover:text-[#D7FF00] hover:bg-white/[0.06] cursor-pointer"
-                        >
-                          <Plus className="w-3 h-3" />
-                        </button>
-                      </div>
+                        return (
+                          <div
+                            key={row.id}
+                            className={`p-2.5 space-y-2 transition-colors ${
+                              isWWCD ? 'bg-[#D7FF00]/[0.06]' : 'hover:bg-white/[0.02]'
+                            }`}
+                          >
+                            {/* Top Row: Live Rank + Full Team Name + Delete */}
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                title={`Kedudukan Live semasa: #${liveRank}`}
+                                className={`px-1.5 py-1 rounded text-[11px] font-mono font-black tabular-nums shrink-0 min-w-[32px] text-center ${
+                                  liveRank === 1
+                                    ? 'bg-[#D7FF00] text-zinc-950'
+                                    : liveRank <= 3
+                                    ? 'bg-white/15 text-white'
+                                    : 'bg-[#141418] text-zinc-400'
+                                }`}
+                              >
+                                #{liveRank}
+                              </span>
+                              <input
+                                type="text"
+                                value={row.teamName}
+                                maxLength={24}
+                                aria-label={`Nama pasukan ${row.slot}`}
+                                onChange={(e) =>
+                                  updateStandingsRow(
+                                    row.id,
+                                    { teamName: e.target.value },
+                                    { immediateRemote: false }
+                                  )
+                                }
+                                className="flex-1 min-w-0 px-2 py-1 bg-[#141418] border border-white/[0.10] focus:border-[#D7FF00] rounded-md text-xs font-semibold text-white focus:outline-none"
+                              />
+                              <button
+                                type="button"
+                                aria-label={`Buang ${row.teamName}`}
+                                disabled={allRows.length <= 1}
+                                onClick={() => removeStandingsTeam(row.id)}
+                                className="p-1.5 text-zinc-500 hover:text-rose-400 disabled:opacity-25 cursor-pointer shrink-0"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
 
-                      <input
-                        type="number"
-                        min={0}
-                        max={999}
-                        value={total}
-                        aria-label={`Jumlah PTS ${row.teamName}`}
-                        onChange={(e) => {
-                          const targetTotal = Math.max(0, Math.min(999, Number(e.target.value) || 0));
-                          updateStandingsRow(
-                            row.id,
-                            { bonusPts: targetTotal - (placePts + kills) },
-                            { immediateRemote: false }
-                          );
-                        }}
-                        className="w-full px-1.5 py-1.5 bg-[#070709] border border-white/[0.10] rounded-md text-xs font-mono font-black text-center tabular-nums text-[#FACC15] focus:outline-none focus:border-[#D7FF00] [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
-                      />
+                            {/* Bottom Row: Placement Select + Kills Stepper + WWCD + Direct PTS */}
+                            <div className="grid grid-cols-[72px_1fr_58px_56px] gap-1.5 items-center">
+                              <select
+                                value={row.rank ?? ''}
+                                aria-label={`Placement ${row.teamName}`}
+                                onChange={(e) => {
+                                  const val =
+                                    e.target.value === '' ? '' : Number(e.target.value);
+                                  updateStandingsRow(row.id, { rank: val });
+                                }}
+                                className="w-full px-1.5 py-1.5 bg-[#070709] border border-white/[0.10] focus:border-[#D7FF00] rounded-md text-xs font-mono font-bold text-center text-white focus:outline-none cursor-pointer"
+                              >
+                                <option value="">Place --</option>
+                                {Array.from({ length: Math.max(18, allRows.length) }, (_, i) => i + 1).map(
+                                  (num) => {
+                                    const pp = getPlacementPoints(num);
+                                    return (
+                                      <option key={num} value={num}>
+                                        #{num}{pp > 0 ? ` (+${pp})` : ''}
+                                      </option>
+                                    );
+                                  }
+                                )}
+                              </select>
 
-                      <button
-                        type="button"
-                        aria-label={`Buang ${row.teamName}`}
-                        disabled={(config.standings?.rows || []).length <= 1}
-                        onClick={() => removeStandingsTeam(row.id)}
-                        className="p-1 text-zinc-500 hover:text-rose-400 disabled:opacity-25 cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
+                              <div className="flex items-center bg-[#070709] border border-white/[0.10] rounded-md overflow-hidden">
+                                <button
+                                  type="button"
+                                  aria-label={`Kurangkan kill ${row.teamName}`}
+                                  onClick={() =>
+                                    updateStandingsRow(row.id, { kills: Math.max(0, kills - 1) })
+                                  }
+                                  className="px-2 py-1.5 text-zinc-400 hover:text-white hover:bg-white/[0.08] cursor-pointer active:scale-95"
+                                >
+                                  <Minus className="w-3 h-3" />
+                                </button>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={999}
+                                  value={kills}
+                                  aria-label={`Bilangan kill ${row.teamName}`}
+                                  onChange={(e) =>
+                                    updateStandingsRow(row.id, {
+                                      kills: Math.max(0, Math.min(999, Number(e.target.value) || 0)),
+                                    })
+                                  }
+                                  className="w-full bg-transparent text-xs font-mono font-bold text-center text-white focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
+                                />
+                                <button
+                                  type="button"
+                                  aria-label={`Tambah kill ${row.teamName}`}
+                                  onClick={() => updateStandingsRow(row.id, { kills: kills + 1 })}
+                                  className="px-2 py-1.5 text-zinc-400 hover:text-[#D7FF00] hover:bg-white/[0.08] cursor-pointer active:scale-95"
+                                >
+                                  <Plus className="w-3 h-3" />
+                                </button>
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateStandingsRow(row.id, { rank: isWWCD ? '' : 1 })
+                                }
+                                className={`py-1.5 px-1.5 rounded-md text-[10px] font-black uppercase tracking-wider transition cursor-pointer active:scale-95 ${
+                                  isWWCD
+                                    ? 'bg-[#D7FF00] text-zinc-950'
+                                    : 'bg-zinc-800 text-zinc-400 hover:bg-zinc-700 hover:text-zinc-200'
+                                }`}
+                              >
+                                {isWWCD ? 'WWCD' : 'Normal'}
+                              </button>
+
+                              <input
+                                type="number"
+                                min={0}
+                                max={999}
+                                value={total}
+                                title="Jumlah PTS (boleh taip terus atau kira auto Rank + Kill)"
+                                aria-label={`Jumlah PTS ${row.teamName}`}
+                                onChange={(e) => {
+                                  const targetTotal = Math.max(
+                                    0,
+                                    Math.min(999, Number(e.target.value) || 0)
+                                  );
+                                  updateStandingsRow(
+                                    row.id,
+                                    { bonusPts: targetTotal - (placePts + kills) },
+                                    { immediateRemote: false }
+                                  );
+                                }}
+                                className="w-full px-1 py-1.5 bg-[#070709] border border-white/[0.12] focus:border-[#D7FF00] rounded-md text-xs font-mono font-black text-center tabular-nums text-[#FACC15] focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
+                              />
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                  <div className="flex items-center justify-between text-[10px] text-zinc-500 font-mono px-1">
+                    <span>PMGC: WWCD=10p • Elim=1p</span>
+                    <span>Auto-sort &amp; cahaya realtime</span>
+                  </div>
+                </>
+              );
+            })()}
           </div>
 
           {/* TAB 1: SPONSORS */}
