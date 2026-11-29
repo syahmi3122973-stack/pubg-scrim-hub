@@ -68,6 +68,7 @@ import {
   saveStoredConfig,
   saveUserPresets,
   sendRemoteSyncMessage,
+  uploadOverlayVideoToStorage,
 } from './sync';
 import { exportOverlayWebm, getSupportedWebmMimeType } from './webmExporter';
 
@@ -162,6 +163,7 @@ export default function OverlayMotionStudioView() {
   // Sponsor panel local states
   const [dragOverId, setDragOverId] = useState(null);
   const [uploadError, setUploadError] = useState(null);
+  const [videoUploading, setVideoUploading] = useState(false);
 
   // Export panel local states
   const [obsLayer, setObsLayer] = useState('all');
@@ -190,6 +192,7 @@ export default function OverlayMotionStudioView() {
   const abortRef = useRef(null);
   const frameUploadInputRef = useRef(null);
   const imageUploadInputRef = useRef(null);
+  const videoUploadInputRef = useRef(null);
   const addSourceMenuRef = useRef(null);
 
   useEffect(() => {
@@ -761,7 +764,14 @@ export default function OverlayMotionStudioView() {
         scale: 1,
         opacity: 1,
       });
-      updateActiveSceneSources((prev) => (isFrame ? [...prev, newSrc] : [newSrc, ...prev]));
+      updateActiveSceneSources((prev) => {
+        if (!isFrame) return [newSrc, ...prev];
+        const firstVideoIdx = prev.findIndex((s) => s?.type === 'video');
+        if (firstVideoIdx === -1) return [...prev, newSrc];
+        const next = [...prev];
+        next.splice(firstVideoIdx, 0, newSrc);
+        return next;
+      });
       focusSourceById(newSrc.id, null);
     } catch {
       setUploadError('Gagal memproses fail imej.');
@@ -783,6 +793,76 @@ export default function OverlayMotionStudioView() {
     } catch {
       setUploadError('Gagal membaca imej ganti.');
     }
+  };
+
+  const resolveVideoFile = async (file) => {
+    setVideoUploading(true);
+    try {
+      return await uploadOverlayVideoToStorage(file, roomId);
+    } catch (err) {
+      if (err?.code === 'AUTH_REQUIRED') {
+        setUploadError(
+          'Mod pratonton tempatan: log masuk ScrimHub untuk sinkron MP4 terus ke OBS (atau tampal URL .mp4).'
+        );
+        return { url: URL.createObjectURL(file), localOnly: true };
+      }
+      throw err;
+    } finally {
+      setVideoUploading(false);
+    }
+  };
+
+  const handleUploadVideoSource = async (file) => {
+    setUploadError(null);
+    setAddSourceMenuOpen(false);
+    if (!file) return;
+    try {
+      const { url } = await resolveVideoFile(file);
+      const cleanName = file.name.replace(/\.[^.]+$/, '').slice(0, 24) || 'Video Latar';
+      const newSrc = normalizeSceneSource({
+        id: `src-video-${Date.now()}`,
+        type: 'video',
+        name: `Video · ${cleanName}`,
+        visible: true,
+        videoUrl: url,
+        isFrame: true,
+        baseW: 1920,
+        baseH: 1080,
+        xPct: 50,
+        yPct: 50,
+        scale: 1,
+        opacity: 1,
+        loop: true,
+        muted: true,
+      });
+      // Append video to bottom of stack so it renders behind transparent frame layers
+      updateActiveSceneSources((prev) => [...prev, newSrc]);
+      focusSourceById(newSrc.id, null);
+    } catch (err) {
+      setUploadError(err?.message || 'Gagal memuat naik fail video MP4/WebM.');
+    }
+  };
+
+  const handleReplaceSourceVideo = async (sourceId, file) => {
+    setUploadError(null);
+    if (!file) return;
+    try {
+      const { url } = await resolveVideoFile(file);
+      handleUpdateSource(sourceId, { videoUrl: url });
+    } catch (err) {
+      setUploadError(err?.message || 'Gagal mengganti fail video.');
+    }
+  };
+
+  const sendSourceToBack = (sourceId) => {
+    updateActiveSceneSources((prev) => {
+      const idx = prev.findIndex((s) => s.id === sourceId);
+      if (idx < 0 || idx === prev.length - 1) return prev;
+      const copy = [...prev];
+      const [item] = copy.splice(idx, 1);
+      copy.push(item);
+      return copy;
+    });
   };
 
   const moveActiveSceneSource = (sourceId, delta) => {
@@ -1620,12 +1700,23 @@ export default function OverlayMotionStudioView() {
                       e.target.value = '';
                     }}
                   />
+                  <input
+                    ref={videoUploadInputRef}
+                    type="file"
+                    accept="video/mp4,video/webm"
+                    hidden
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) handleUploadVideoSource(f);
+                      e.target.value = '';
+                    }}
+                  />
 
                   {addSourceMenuOpen && (
                     <div
                       role="menu"
                       aria-label="Tambah Source ke Scene Ini"
-                      className="absolute right-0 bottom-full mb-1.5 w-60 max-h-[300px] overflow-y-auto rounded-xl bg-[#141418] border border-white/[0.16] shadow-[0_18px_48px_rgba(0,0,0,0.85)] p-1.5 z-[80] space-y-0.5"
+                      className="absolute right-0 bottom-full mb-1.5 w-60 max-h-[320px] overflow-y-auto rounded-xl bg-[#141418] border border-white/[0.16] shadow-[0_18px_48px_rgba(0,0,0,0.85)] p-1.5 z-[80] space-y-0.5"
                     >
                       <div className="px-2 py-1 text-[10px] font-mono uppercase tracking-wider text-zinc-500">
                         Tambah Source ke Scene Ini
@@ -1641,6 +1732,18 @@ export default function OverlayMotionStudioView() {
                       >
                         <ImagePlus className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
                         <span>Imej / Frame Scene (16:9)</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setAddSourceMenuOpen(false);
+                          videoUploadInputRef.current?.click();
+                        }}
+                        className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs text-zinc-200 hover:bg-white/[0.08] cursor-pointer"
+                      >
+                        <Film className="w-3.5 h-3.5 text-purple-400 shrink-0" />
+                        <span>Video Latar (MP4 / WebM)</span>
                       </button>
                       <button
                         type="button"
@@ -1743,7 +1846,10 @@ export default function OverlayMotionStudioView() {
                     const isOverBottom =
                       dragOverSource?.id === src.id && dragOverSource.position === 'below';
                     const scaleLabel =
-                      src.type === 'image' || src.type === 'text' || src.type === 'standings'
+                      src.type === 'image' ||
+                      src.type === 'video' ||
+                      src.type === 'text' ||
+                      src.type === 'standings'
                         ? `${Math.round((src.scale ?? 1) * 100)}%`
                         : null;
 
@@ -1803,6 +1909,8 @@ export default function OverlayMotionStudioView() {
                                 alt=""
                                 className="w-5 h-5 rounded object-contain bg-black/50 border border-white/10 shrink-0"
                               />
+                            ) : src.type === 'video' ? (
+                              <Film className="w-3.5 h-3.5 text-purple-400 shrink-0" />
                             ) : src.type === 'text' ? (
                               <Type className="w-3.5 h-3.5 text-sky-400 shrink-0" />
                             ) : src.type === 'standings' ? (
@@ -2068,6 +2176,26 @@ export default function OverlayMotionStudioView() {
             hidden={activeTab !== 'properties'}
             className="p-4 overflow-y-auto flex-1 space-y-3"
           >
+            {videoUploading && (
+              <div className="rounded-lg bg-purple-500/15 border border-purple-500/35 px-3 py-2 text-xs text-purple-200 flex items-center justify-between gap-2">
+                <span>Memuat naik video MP4/WebM ke awan OBS…</span>
+              </div>
+            )}
+            {uploadError && (
+              <div
+                role="alert"
+                className="rounded-lg bg-rose-500/15 border border-rose-500/35 px-3 py-2 text-xs text-rose-200 flex items-center justify-between gap-2"
+              >
+                <span>{uploadError}</span>
+                <button
+                  type="button"
+                  onClick={() => setUploadError(null)}
+                  className="text-rose-300 hover:text-white shrink-0 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
             <div className="rounded-xl bg-[#070709] border border-white/[0.10] p-2.5 flex items-center justify-between gap-2">
               <div className="min-w-0">
                 <div className="text-[10px] font-mono uppercase tracking-wider text-zinc-500">
@@ -2301,6 +2429,14 @@ export default function OverlayMotionStudioView() {
                   </button>
                   <button
                     type="button"
+                    onClick={() => videoUploadInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#141418] border border-purple-500/40 hover:border-purple-400 text-xs font-semibold text-purple-200 cursor-pointer"
+                  >
+                    <Film className="w-3.5 h-3.5 text-purple-400" />
+                    Upload Video MP4
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => imageUploadInputRef.current?.click()}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#D7FF00] text-zinc-950 text-xs font-bold cursor-pointer"
                   >
@@ -2309,11 +2445,16 @@ export default function OverlayMotionStudioView() {
                   </button>
                 </div>
               </div>
-            ) : selectedSourceObj.type === 'image' ? (
+            ) : selectedSourceObj.type === 'image' || selectedSourceObj.type === 'video' ? (
+              (() => {
+                const isVideoSource = selectedSourceObj.type === 'video';
+                return (
               <div className="rounded-xl bg-[#0A0A0C] border border-white/[0.10] p-3.5 space-y-3">
                 <div className="flex items-center gap-2.5">
                   <div className="w-11 h-11 rounded-lg bg-[#070709] border border-white/[0.12] flex items-center justify-center overflow-hidden shrink-0">
-                    {selectedSourceObj.dataUrl ? (
+                    {isVideoSource ? (
+                      <Film className="w-5 h-5 text-purple-400" />
+                    ) : selectedSourceObj.dataUrl ? (
                       <img
                         src={selectedSourceObj.dataUrl}
                         alt={selectedSourceObj.name}
@@ -2367,6 +2508,13 @@ export default function OverlayMotionStudioView() {
                   </button>
                   <button
                     type="button"
+                    onClick={() => sendSourceToBack(selectedSourceObj.id)}
+                    className="px-2.5 py-1 rounded-md bg-[#141418] border border-white/[0.10] hover:border-white/[0.24] text-[11px] font-semibold text-zinc-200 cursor-pointer"
+                  >
+                    Hantar Belakang
+                  </button>
+                  <button
+                    type="button"
                     onClick={() =>
                       handleUpdateSource(selectedSourceObj.id, {
                         scale: 1,
@@ -2380,6 +2528,56 @@ export default function OverlayMotionStudioView() {
                     Reset 100%
                   </button>
                 </div>
+
+                {isVideoSource && (
+                  <div className="space-y-2 rounded-lg bg-[#070709] border border-white/[0.08] p-2.5">
+                    <div>
+                      <label className="block text-[10px] font-mono uppercase text-zinc-500 mb-1">
+                        URL Video (.mp4 / .webm)
+                      </label>
+                      <input
+                        type="url"
+                        value={
+                          selectedSourceObj.videoUrl &&
+                          !selectedSourceObj.videoUrl.startsWith('blob:')
+                            ? selectedSourceObj.videoUrl
+                            : ''
+                        }
+                        placeholder="https://...mp4 (automatik diisi bila upload)"
+                        onChange={(e) =>
+                          handleUpdateSource(selectedSourceObj.id, {
+                            videoUrl: e.target.value.trim() || null,
+                          })
+                        }
+                        className={inputClass}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-2 text-xs text-zinc-300">
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={selectedSourceObj.loop !== false}
+                          onChange={(e) =>
+                            handleUpdateSource(selectedSourceObj.id, { loop: e.target.checked })
+                          }
+                          className="accent-[#D7FF00] cursor-pointer"
+                        />
+                        Loop Berulang
+                      </label>
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={selectedSourceObj.isFrame !== false}
+                          onChange={(e) =>
+                            handleUpdateSource(selectedSourceObj.id, { isFrame: e.target.checked })
+                          }
+                          className="accent-[#D7FF00] cursor-pointer"
+                        />
+                        Isi Penuh 16:9
+                      </label>
+                    </div>
+                  </div>
+                )}
 
                 <div>
                   <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
@@ -2480,15 +2678,29 @@ export default function OverlayMotionStudioView() {
 
                 <div className="flex items-center gap-1.5 pt-2 border-t border-white/[0.06]">
                   <label className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#141418] border border-white/[0.10] hover:border-white/[0.24] text-xs font-medium text-zinc-200 cursor-pointer">
-                    <ImagePlus className="w-3.5 h-3.5 text-[#D7FF00]" />
-                    Ganti Imej
+                    {isVideoSource ? (
+                      <Film className="w-3.5 h-3.5 text-purple-400" />
+                    ) : (
+                      <ImagePlus className="w-3.5 h-3.5 text-[#D7FF00]" />
+                    )}
+                    {isVideoSource ? 'Ganti Video MP4' : 'Ganti Imej'}
                     <input
                       type="file"
-                      accept="image/png,image/svg+xml,image/webp,image/jpeg"
+                      accept={
+                        isVideoSource
+                          ? 'video/mp4,video/webm'
+                          : 'image/png,image/svg+xml,image/webp,image/jpeg'
+                      }
                       hidden
                       onChange={(e) => {
                         const f = e.target.files?.[0];
-                        if (f) handleReplaceSourceImage(selectedSourceObj.id, f);
+                        if (f) {
+                          if (isVideoSource) {
+                            handleReplaceSourceVideo(selectedSourceObj.id, f);
+                          } else {
+                            handleReplaceSourceImage(selectedSourceObj.id, f);
+                          }
+                        }
                         e.target.value = '';
                       }}
                     />
@@ -2503,6 +2715,8 @@ export default function OverlayMotionStudioView() {
                   </button>
                 </div>
               </div>
+                );
+              })()
             ) : selectedSourceObj.type === 'text' ? (
               <div className="rounded-xl bg-[#0A0A0C] border border-white/[0.10] p-3.5 space-y-3">
                 <div>

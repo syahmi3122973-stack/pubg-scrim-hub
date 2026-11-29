@@ -190,6 +190,71 @@ export async function preloadOverlayImages(urls) {
   );
 }
 
+const videoCache = new Map();
+const failedVideos = new Set();
+
+export function getCachedVideo(videoUrl, opts = {}) {
+  if (!videoUrl || failedVideos.has(videoUrl)) return null;
+  let video = videoCache.get(videoUrl);
+  if (!video) {
+    video = document.createElement('video');
+    video.playsInline = true;
+    video.preload = 'auto';
+    video.loop = opts.loop !== false;
+    video.muted = opts.muted !== false;
+    if (!/^data:|^blob:/i.test(videoUrl)) {
+      video.crossOrigin = 'anonymous';
+    }
+    video.addEventListener('canplay', () => {
+      if (!opts.paused) {
+        video.play().catch(() => {});
+      }
+    });
+    video.onerror = () => {
+      // Retry once without CORS header for third-party hosts lacking Access-Control-Allow-Origin
+      if (video.crossOrigin) {
+        video.removeAttribute('crossorigin');
+        video.crossOrigin = null;
+        video.src = videoUrl;
+        video.load();
+        return;
+      }
+      failedVideos.add(videoUrl);
+      videoCache.delete(videoUrl);
+    };
+    video.src = videoUrl;
+    videoCache.set(videoUrl, video);
+  }
+
+  video.loop = opts.loop !== false;
+  video.muted = opts.muted !== false;
+  if (opts.paused) {
+    if (!video.paused) video.pause();
+  } else if (video.readyState >= 2 && video.paused) {
+    video.play().catch(() => {});
+  }
+
+  return video.readyState >= 2 && video.videoWidth > 0 ? video : null;
+}
+
+export function syncVideoPlayback(sources = [], loopPaused = false) {
+  const activeUrls = new Set();
+  for (const src of sources) {
+    if (src?.type !== 'video' || !src.videoUrl || src.visible === false) continue;
+    activeUrls.add(src.videoUrl);
+    getCachedVideo(src.videoUrl, {
+      loop: src.loop !== false,
+      muted: src.muted !== false,
+      paused: loopPaused,
+    });
+  }
+  for (const [url, video] of videoCache.entries()) {
+    if (!activeUrls.has(url) && !video.paused) {
+      video.pause();
+    }
+  }
+}
+
 export async function fileToOptimizedDataUrl(file, maxDim = 512) {
   if (file.type === 'image/svg+xml') {
     const text = await file.text();
@@ -450,6 +515,27 @@ export function renderSourceLayer(ctx, config, src, timeMs, previewSponsorId = n
         const dw = img.naturalWidth * ratio;
         const dh = img.naturalHeight * ratio;
         ctx.drawImage(img, rect.cx - dw / 2, rect.cy - dh / 2, dw, dh);
+      }
+      ctx.restore();
+      return;
+    }
+
+    case 'video': {
+      const video = getCachedVideo(src.videoUrl || src.dataUrl, {
+        loop: src.loop !== false,
+        muted: src.muted !== false,
+      });
+      if (!video) return;
+      const rect = getImageSourceRect(src);
+      ctx.save();
+      ctx.globalAlpha = rect.opacity;
+      if (src.isFrame !== false) {
+        ctx.drawImage(video, rect.cx - rect.halfW, rect.cy - rect.halfH, rect.w, rect.h);
+      } else {
+        const ratio = Math.min(rect.w / (video.videoWidth || 1), rect.h / (video.videoHeight || 1));
+        const dw = video.videoWidth * ratio;
+        const dh = video.videoHeight * ratio;
+        ctx.drawImage(video, rect.cx - dw / 2, rect.cy - dh / 2, dw, dh);
       }
       ctx.restore();
       return;

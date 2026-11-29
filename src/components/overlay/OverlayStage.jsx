@@ -18,6 +18,7 @@ import {
   renderLayerOnStage,
   renderSourceLayer,
   renderStingerFrame,
+  syncVideoPlayback,
 } from './overlayEngine';
 
 function clamp(n, min, max) {
@@ -91,13 +92,18 @@ export default function OverlayStage({
   }, [config?.stinger?.emblemDataUrl]);
 
   useEffect(() => {
+    const allSources = [];
     (config?.scenes || []).forEach((sc) => {
       if (sc?.imageDataUrl) getCachedImage(sc.imageDataUrl);
       (sc?.sources || []).forEach((src) => {
         if (src?.dataUrl) getCachedImage(src.dataUrl);
+        if (sc.id === (activeSceneId || config?.activeSceneId)) {
+          allSources.push(src);
+        }
       });
     });
-  }, [config?.scenes]);
+    syncVideoPlayback(allSources, !isObs && loopPaused);
+  }, [config?.scenes, config?.activeSceneId, activeSceneId, loopPaused, isObs]);
 
   useEffect(() => {
     if (stingerRunKey !== lastStingerKeyRef.current) {
@@ -252,6 +258,21 @@ export default function OverlayStage({
           minS: 0.08,
           maxS: 4.5,
           accent: src.isFrame ? '#38BDF8' : '#D7FF00',
+          zOrder,
+        });
+        return;
+      }
+
+      if (src.type === 'video' && allowAll && typeof onUpdateSource === 'function') {
+        items.push({
+          key: src.id,
+          sourceId: src.id,
+          sourceType: 'video',
+          label: src.name || 'Video MP4',
+          box: getImageSourceRect(src),
+          minS: 0.08,
+          maxS: 4.5,
+          accent: '#A855F7',
           zOrder,
         });
         return;

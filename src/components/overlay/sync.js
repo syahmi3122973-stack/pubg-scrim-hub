@@ -231,8 +231,10 @@ function fromBase64Url(b64) {
 
 function keepTransportUrl(url, maxInlineLen) {
   if (!url) return null;
-  if (!String(url).startsWith('data:')) return url;
-  return url.length <= maxInlineLen ? url : null;
+  const s = String(url);
+  if (s.startsWith('blob:')) return null;
+  if (!s.startsWith('data:')) return url;
+  return s.length <= maxInlineLen ? url : null;
 }
 
 export function buildCompactConfigForTransport(config, maxInlineLen = 4000) {
@@ -242,11 +244,11 @@ export function buildCompactConfigForTransport(config, maxInlineLen = 4000) {
       ...sc,
       imageDataUrl: sc.imageDataUrl === null ? null : keepTransportUrl(sc.imageDataUrl, maxInlineLen),
       sources: Array.isArray(sc.sources)
-        ? sc.sources.map((src) =>
-            src?.dataUrl
-              ? { ...src, dataUrl: keepTransportUrl(src.dataUrl, maxInlineLen) }
-              : src
-          )
+        ? sc.sources.map((src) => ({
+            ...src,
+            ...(src?.dataUrl ? { dataUrl: keepTransportUrl(src.dataUrl, maxInlineLen) } : {}),
+            ...(src?.videoUrl ? { videoUrl: keepTransportUrl(src.videoUrl, maxInlineLen) } : {}),
+          }))
         : [],
     })),
     sponsors: (config.sponsors || []).map((s) => ({
@@ -260,6 +262,46 @@ export function buildCompactConfigForTransport(config, maxInlineLen = 4000) {
         PRESETS.tournament.stinger.emblemDataUrl,
     },
   };
+}
+
+/**
+ * Upload an MP4/WebM overlay background video to public Supabase Storage ('scrim-assets')
+ * so both Studio and OBS Browser Source stream it without exceeding DB/localStorage limits.
+ */
+export async function uploadOverlayVideoToStorage(file, roomId = 'shared') {
+  if (!file) throw new Error('Tiada fail video dipilih.');
+  const extMatch = String(file.name || '').toLowerCase().match(/\.([a-z0-9]+)$/);
+  const ext = extMatch ? extMatch[1] : file.type === 'video/webm' ? 'webm' : 'mp4';
+  if (ext !== 'mp4' && ext !== 'webm') {
+    throw new Error('Format video mestilah .MP4 atau .WebM.');
+  }
+  const sizeMb = file.size / (1024 * 1024);
+  if (sizeMb > 45) {
+    throw new Error('Saiz fail video melebihi had 45MB. Sila kecilkan atau guna pautan URL terus.');
+  }
+
+  const { data: sessionData } = await supabase.auth.getSession();
+  if (!sessionData?.session?.user) {
+    const err = new Error(
+      'Log masuk ScrimHub dulu untuk simpan video ke awan OBS (atau tampal URL .mp4 terus).'
+    );
+    err.code = 'AUTH_REQUIRED';
+    throw err;
+  }
+
+  const safeRoom = String(roomId || 'shared').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'shared';
+  const rand = Math.random().toString(36).slice(2, 8);
+  const path = `overlay-videos/${safeRoom}/${Date.now()}_${rand}.${ext}`;
+  const contentType = file.type || (ext === 'webm' ? 'video/webm' : 'video/mp4');
+
+  const { error: uploadError } = await supabase.storage
+    .from('scrim-assets')
+    .upload(path, file, { contentType, upsert: false });
+
+  if (uploadError) throw uploadError;
+
+  const { data } = supabase.storage.from('scrim-assets').getPublicUrl(path);
+  return { url: data.publicUrl, localOnly: false };
 }
 
 export function buildObsUrl(

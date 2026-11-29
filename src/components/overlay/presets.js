@@ -90,6 +90,21 @@ export function normalizeSceneSource(src, idx = 0) {
       opacity: clampNum(src?.opacity, 0.05, 1, 1),
     };
   }
+  if (type === 'video') {
+    return {
+      ...base,
+      videoUrl: src?.videoUrl || src?.dataUrl || null,
+      isFrame: src?.isFrame !== false,
+      baseW: clampNum(src?.baseW, 32, 3840, 1920),
+      baseH: clampNum(src?.baseH, 32, 2160, 1080),
+      xPct: clampNum(src?.xPct, -50, 150, 50),
+      yPct: clampNum(src?.yPct, -50, 150, 50),
+      scale: clampNum(src?.scale, 0.05, 5, 1),
+      opacity: clampNum(src?.opacity, 0.05, 1, 1),
+      loop: src?.loop !== false,
+      muted: src?.muted !== false,
+    };
+  }
   if (type === 'text') {
     return {
       ...base,
