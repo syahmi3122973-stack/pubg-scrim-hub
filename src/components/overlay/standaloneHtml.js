@@ -512,7 +512,39 @@ function renderTarget(ctx, config, timeMs) {
   const emblemAlpha = clamp(emblemIn * emblemOut);
   const emblemScale = 0.9 + 0.1 * easeOutCubic(emblemIn) - 0.06 * exitT;
 
-  if (stinger.style === 'matrix-wipe') {
+  if (stinger.style === 'pmgc-diy') {
+    const slant = 210, midX = 960, pri = stinger.primaryColor || '#FACC15', bg = stinger.secondaryColor || '#070709';
+    const panel = (x1, x2, col) => {
+      ctx.fillStyle = col; ctx.beginPath();
+      ctx.moveTo(x1 + slant, 0); ctx.lineTo(x2 + slant, 0);
+      ctx.lineTo(x2 - slant, 1080); ctx.lineTo(x1 - slant, 1080); ctx.closePath(); ctx.fill();
+    };
+    ctx.save();
+    if (progress <= exitStart) {
+      [[0,'#7C3AED',150],[0.035,'#22C55E',120],[0.065,'#FFFFFF',44],[0.085,pri,96]].forEach(([d,col,sp]) => {
+        const rt = easeOutExpo(clamp((progress - d) / Math.max(0.14, enterEnd - d)));
+        if (rt <= 0.001) return;
+        const reach = rt * (midX + slant + sp);
+        panel(-slant - sp, -slant - sp + reach, col);
+        panel(1920 + slant + sp - reach, 1920 + slant + sp, col);
+      });
+      const pt = easeOutExpo(clamp((progress - 0.095) / Math.max(0.14, enterEnd - 0.095)));
+      if (pt > 0.001) {
+        const pr = pt * (midX + slant + 16);
+        panel(-slant - 120, -slant + pr, bg);
+        panel(1920 + slant - pr, 1920 + slant + 120, '#0B0D12');
+      }
+      if (progress >= enterEnd) { ctx.fillStyle = bg; ctx.fillRect(0, 0, 1920, 1080); }
+    } else {
+      const sh = exitT * (midX + slant + 420), le = midX - sh, re = midX + sh;
+      panel(-slant - 500, le, bg); panel(re, 1920 + slant + 500, '#0B0D12');
+      [[0,22,'#FFFFFF'],[18,52,pri],[64,34,'#22C55E'],[92,28,'#7C3AED']].forEach(([o,w,col]) => {
+        panel(le - o - w, le - o, col); panel(re + o, re + o + w, col);
+      });
+    }
+    ctx.restore();
+    drawCenterCrest(ctx, stinger, emblemScale, emblemAlpha);
+  } else if (stinger.style === 'matrix-wipe') {
     const skew = 180, halfW = 960 + skew, slide = enterT * (1 - exitT);
     ctx.save();
     const lx = -halfW + slide * halfW;

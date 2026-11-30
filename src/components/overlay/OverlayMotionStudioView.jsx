@@ -91,6 +91,11 @@ const TABS = [
 
 const STINGER_STYLES = [
   {
+    value: 'pmgc-diy',
+    name: 'PMGC Kinetic DIY',
+    desc: 'Animasi bilah pepenjuru split ala PMGC dengan halftone & warna DIY Esports',
+  },
+  {
     value: 'matrix-wipe',
     name: 'Matrix Grid Wipe',
     desc: 'Panel obsidian dengan grid ScrimHub & pinggir Electric Lime',

@@ -421,6 +421,16 @@ export const DIY_ESPORTS_PRESET_ID = 'preset-diy-esports';
 export function createDiyEsportsProfilePreset() {
   const cfg = structuredClone(PRESETS.tournament);
   cfg.eventTitle = 'DIY ESPORTS // GRAND FINALS';
+  cfg.stinger = {
+    ...cfg.stinger,
+    style: 'pmgc-diy',
+    durationMs: 1350,
+    cutPointRatio: 0.48,
+    primaryColor: '#FACC15',
+    secondaryColor: '#070709',
+    brandSubtitle: 'DO IT YOURSELF',
+    emblemDataUrl: diyStingerLogo,
+  };
   cfg.standings = {
     matchLabel: 'Match 1 / 5',
     rows: Array.from({ length: 18 }, (_, idx) => ({

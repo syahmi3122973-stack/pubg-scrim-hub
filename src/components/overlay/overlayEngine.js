@@ -1263,6 +1263,182 @@ function drawCenterCrest(ctx, stinger, scale, alpha) {
   ctx.restore();
 }
 
+let diyHalftonePatternCache = null;
+
+function getDiyHalftonePattern(ctx) {
+  if (diyHalftonePatternCache) return diyHalftonePatternCache;
+  if (typeof document === 'undefined') return null;
+  const tile = document.createElement('canvas');
+  tile.width = 24;
+  tile.height = 24;
+  const tctx = tile.getContext('2d');
+  if (!tctx) return null;
+  tctx.fillStyle = 'rgba(250, 204, 21, 0.11)';
+  tctx.beginPath();
+  tctx.arc(6, 6, 2.2, 0, Math.PI * 2);
+  tctx.arc(18, 18, 2.2, 0, Math.PI * 2);
+  tctx.fill();
+  tctx.fillStyle = 'rgba(34, 197, 94, 0.08)';
+  tctx.beginPath();
+  tctx.arc(18, 6, 1.5, 0, Math.PI * 2);
+  tctx.arc(6, 18, 1.5, 0, Math.PI * 2);
+  tctx.fill();
+  diyHalftonePatternCache = ctx.createPattern(tile, 'repeat');
+  return diyHalftonePatternCache;
+}
+
+function drawSlantedHalfPanel(ctx, xStart, xEnd, slantPx, color) {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(xStart + slantPx, 0);
+  ctx.lineTo(xEnd + slantPx, 0);
+  ctx.lineTo(xEnd - slantPx, STAGE_HEIGHT);
+  ctx.lineTo(xStart - slantPx, STAGE_HEIGHT);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function renderPmgcDiyStinger(ctx, stinger, progress, enterEnd, exitStart, exitT, emblemAlpha) {
+  const primary = stinger.primaryColor || '#FACC15';
+  const baseBg = stinger.secondaryColor || '#070709';
+  const accentGreen = '#22C55E';
+  const accentPurple = '#7C3AED';
+  const slant = 210;
+  const midX = STAGE_WIDTH / 2;
+  const pattern = getDiyHalftonePattern(ctx);
+
+  ctx.save();
+
+  if (progress <= exitStart) {
+    // Phase 1: Twin PMGC diagonal kinetic ribbons & obsidian plates slamming inward
+    const ribbons = [
+      { delay: 0.0, color: accentPurple, span: 150 },
+      { delay: 0.035, color: accentGreen, span: 120 },
+      { delay: 0.065, color: '#FFFFFF', span: 44 },
+      { delay: 0.085, color: primary, span: 96 },
+    ];
+    for (const r of ribbons) {
+      const rt = easeOutExpo(clamp((progress - r.delay) / Math.max(0.14, enterEnd - r.delay)));
+      if (rt <= 0.001) continue;
+      const reach = rt * (midX + slant + r.span);
+      drawSlantedHalfPanel(ctx, -slant - r.span, -slant - r.span + reach, slant, r.color);
+      drawSlantedHalfPanel(ctx, STAGE_WIDTH + slant + r.span - reach, STAGE_WIDTH + slant + r.span, slant, r.color);
+    }
+
+    const plateT = easeOutExpo(clamp((progress - 0.095) / Math.max(0.14, enterEnd - 0.095)));
+    const plateReach = plateT * (midX + slant + 16);
+    if (plateT > 0.001) {
+      drawSlantedHalfPanel(ctx, -slant - 120, -slant + plateReach, slant, baseBg);
+      drawSlantedHalfPanel(ctx, STAGE_WIDTH + slant - plateReach, STAGE_WIDTH + slant + 120, slant, '#0B0D12');
+    }
+
+    if (progress >= enterEnd) {
+      ctx.fillStyle = baseBg;
+      ctx.fillRect(0, 0, STAGE_WIDTH, STAGE_HEIGHT);
+    }
+
+    // Center white flash seam right at closure impact
+    if (progress > enterEnd * 0.72 && progress < exitStart) {
+      const impact = clamp(1 - Math.abs(progress - enterEnd) / 0.06);
+      if (impact > 0.01) {
+        ctx.save();
+        ctx.globalAlpha = impact * 0.78;
+        drawSlantedHalfPanel(ctx, midX - 28 * impact, midX + 28 * impact, slant, '#FFFFFF');
+        ctx.restore();
+      }
+    }
+  } else {
+    // Phase 3: Reverse diagonal split-open reveal with trailing DIY Esports brand blades
+    const splitShift = exitT * (midX + slant + 420);
+    const leftEdge = midX - splitShift;
+    const rightEdge = midX + splitShift;
+
+    // Outer backing obsidian panels parting away from center seam
+    drawSlantedHalfPanel(ctx, -slant - 500, leftEdge, slant, baseBg);
+    drawSlantedHalfPanel(ctx, rightEdge, STAGE_WIDTH + slant + 500, slant, '#0B0D12');
+
+    // Trailing diagonal kinetic brand ribbons on the parting edges
+    const trail = [
+      { offset: 0, width: 22, color: '#FFFFFF' },
+      { offset: 18, width: 52, color: primary },
+      { offset: 64, width: 34, color: accentGreen },
+      { offset: 92, width: 28, color: accentPurple },
+    ];
+    for (const tr of trail) {
+      drawSlantedHalfPanel(ctx, leftEdge - tr.offset - tr.width, leftEdge - tr.offset, slant, tr.color);
+      drawSlantedHalfPanel(ctx, rightEdge + tr.offset, rightEdge + tr.offset + tr.width, slant, tr.color);
+    }
+  }
+
+  // Signature DIY Esports halftone texture & corner diagonal stripes over active matte plates
+  const plateVisibleAlpha =
+    progress < enterEnd
+      ? clamp((progress - 0.14) / Math.max(0.1, enterEnd - 0.14))
+      : clamp(1 - exitT * 1.15);
+
+  if (plateVisibleAlpha > 0.02) {
+    ctx.save();
+    ctx.globalAlpha = plateVisibleAlpha;
+    if (pattern) {
+      ctx.fillStyle = pattern;
+      if (progress <= exitStart) {
+        ctx.fillRect(0, 0, STAGE_WIDTH, STAGE_HEIGHT);
+      } else {
+        const splitShift = exitT * (midX + slant + 420);
+        drawSlantedHalfPanel(ctx, -slant - 500, midX - splitShift, slant, pattern);
+        drawSlantedHalfPanel(ctx, midX + splitShift, STAGE_WIDTH + slant + 500, slant, pattern);
+      }
+    }
+
+    // Corner kinetic speed accents (top-left Yellow/Green + bottom-right Violet/Yellow)
+    if (progress <= exitStart + 0.08) {
+      const cornerAlpha = plateVisibleAlpha * (progress > exitStart ? clamp(1 - (progress - exitStart) / 0.08) : 1);
+      ctx.save();
+      ctx.globalAlpha = cornerAlpha;
+      drawSlantedHalfPanel(ctx, -180, 120, 140, primary);
+      drawSlantedHalfPanel(ctx, 110, 175, 140, accentGreen);
+      drawSlantedHalfPanel(ctx, STAGE_WIDTH - 175, STAGE_WIDTH - 110, 140, accentPurple);
+      drawSlantedHalfPanel(ctx, STAGE_WIDTH - 120, STAGE_WIDTH + 180, 140, primary);
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  // Hero DIY Logo Crest with PMGC kinetic overshoot, flanking bars & light glint
+  if (emblemAlpha > 0.01) {
+    const heroIn = clamp((progress - enterEnd * 0.48) / Math.max(0.12, enterEnd * 0.52));
+    const slamEase = easeOutExpo(heroIn);
+    const heroScale = progress <= exitStart ? 1.32 - 0.32 * slamEase : 1 - 0.12 * exitT;
+    const heroSkew = progress <= exitStart ? -0.14 * (1 - slamEase) : 0.18 * exitT;
+
+    // Flanking horizontal PMGC speed bars
+    const barSpread = 290 + slamEase * 120 + exitT * 260;
+    const barW = 190 * (1 - exitT * 0.7);
+    ctx.save();
+    ctx.globalAlpha = emblemAlpha * 0.9;
+    ctx.fillStyle = primary;
+    drawSkewedBlock(ctx, midX - barSpread - barW, STAGE_HEIGHT / 2 - 22, barW, 10, 18);
+    ctx.fill();
+    drawSkewedBlock(ctx, midX + barSpread, STAGE_HEIGHT / 2 + 12, barW, 10, 18);
+    ctx.fill();
+    ctx.fillStyle = accentGreen;
+    drawSkewedBlock(ctx, midX - barSpread - barW * 0.65, STAGE_HEIGHT / 2 - 4, barW * 0.65, 5, 10);
+    ctx.fill();
+    drawSkewedBlock(ctx, midX + barSpread, STAGE_HEIGHT / 2 - 2, barW * 0.65, 5, 10);
+    ctx.fill();
+    ctx.restore();
+
+    ctx.save();
+    ctx.translate(midX, STAGE_HEIGHT / 2);
+    ctx.transform(1, 0, heroSkew, 1, 0, 0);
+    ctx.translate(-midX, -STAGE_HEIGHT / 2);
+    drawCenterCrest(ctx, stinger, heroScale, emblemAlpha);
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
+
 export function renderStingerFrame(ctx, stinger, t) {
   const progress = clamp(t);
   if (progress <= 0 || progress >= 1) return;
@@ -1281,6 +1457,10 @@ export function renderStingerFrame(ctx, stinger, t) {
   const emblemScale = 0.9 + 0.1 * easeOutCubic(emblemIn) - 0.06 * exitT;
 
   switch (stinger.style) {
+    case 'pmgc-diy': {
+      renderPmgcDiyStinger(ctx, stinger, progress, enterEnd, exitStart, exitT, emblemAlpha);
+      break;
+    }
     case 'matrix-wipe': {
       const skew = 180;
       const halfW = STAGE_WIDTH / 2 + skew;
