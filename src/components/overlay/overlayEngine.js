@@ -1752,9 +1752,9 @@ const STANDINGS_MATCH_COLS = [
     rowW: 470,
     statX: 222,
     statW: 276,
-    rankX: 58,
+    rankX: 55.5,
     teamX: 150,
-    statCols: [319.5, 372.5, 423, 475.5],
+    statCols: [319.5, 373.5, 427, 475.5],
   },
   {
     clipX: 519,
@@ -1763,9 +1763,9 @@ const STANDINGS_MATCH_COLS = [
     rowW: 471,
     statX: 717,
     statW: 276,
-    rankX: 553,
+    rankX: 550.5,
     teamX: 646,
-    statCols: [814.5, 867.5, 918, 970.5],
+    statCols: [814.5, 868.5, 921.5, 970.5],
   },
 ];
 
