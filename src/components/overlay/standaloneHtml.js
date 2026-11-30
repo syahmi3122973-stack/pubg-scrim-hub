@@ -512,7 +512,35 @@ function renderTarget(ctx, config, timeMs) {
   const emblemAlpha = clamp(emblemIn * emblemOut);
   const emblemScale = 0.9 + 0.1 * easeOutCubic(emblemIn) - 0.06 * exitT;
 
-  if (stinger.style === 'pmgc-diy') {
+  if (stinger.style === 'waze-wave') {
+    const pri = stinger.primaryColor || '#FACC15', pad = 420, span = 1920 + pad * 2, phase = progress * 5.6;
+    const traceEdge = (baseX, ph, amp, rev) => {
+      const pts = [];
+      for (let i = 0; i <= 20; i++) {
+        const f = i / 20, y = -40 + 1160 * f;
+        const rp = Math.sin(f * Math.PI * 2.2 + ph) * amp + Math.cos(f * Math.PI * 4.1 - ph * 1.3) * amp * 0.4 + Math.sin(f * Math.PI) * amp * 0.5;
+        pts.push([baseX + rp, y]);
+      }
+      const o = rev ? pts.reverse() : pts;
+      if (!rev) ctx.moveTo(o[0][0], o[0][1]); else ctx.lineTo(o[0][0], o[0][1]);
+      for (let i = 0; i < o.length - 1; i++) ctx.quadraticCurveTo(o[i][0], o[i][1], (o[i][0] + o[i+1][0]) / 2, (o[i][1] + o[i+1][1]) / 2);
+      ctx.lineTo(o[o.length - 1][0], o[o.length - 1][1]);
+    };
+    const ease = (x) => 1 - Math.pow(1 - x, 3);
+    const layers = [[0,0.14,'#3B0764',195,0],[0.04,0.10,'#5B21B6',210,1.1],[0.08,0.06,'#22C55E',185,2.3],[0.12,0.025,pri,175,3.5],[0.16,0,'#1E1B4B',165,4.6]];
+    ctx.save();
+    layers.forEach(([d, ed, col, amp, ph]) => {
+      const lIn = ease(clamp((progress - d) / Math.max(0.16, enterEnd - d)));
+      const lOut = progress > exitStart + ed ? Math.pow(clamp((progress - exitStart - ed) / Math.max(0.14, 1 - exitStart - ed)), 3) : 0;
+      if (lIn <= 0.001 || lOut >= 0.999) return;
+      ctx.fillStyle = col; ctx.beginPath();
+      traceEdge(-pad + lIn * span, phase + ph, amp, false);
+      traceEdge(-pad + lOut * span, phase + ph + 1.4, amp * 0.9, true);
+      ctx.closePath(); ctx.fill();
+    });
+    ctx.restore();
+    drawCenterCrest(ctx, stinger, emblemScale, emblemAlpha);
+  } else if (stinger.style === 'pmgc-diy') {
     const slant = 210, midX = 960, pri = stinger.primaryColor || '#FACC15', bg = stinger.secondaryColor || '#070709';
     const panel = (x1, x2, col) => {
       ctx.fillStyle = col; ctx.beginPath();

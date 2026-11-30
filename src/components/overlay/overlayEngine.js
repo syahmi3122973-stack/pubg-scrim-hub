@@ -1439,6 +1439,200 @@ function renderPmgcDiyStinger(ctx, stinger, progress, enterEnd, exitStart, exitT
   ctx.restore();
 }
 
+function traceOrganicWaveEdge(ctx, baseX, phase, amp, yStart, yEnd, reverse = false, steps = 24) {
+  const pts = [];
+  for (let i = 0; i <= steps; i++) {
+    const f = i / steps;
+    const y = yStart + (yEnd - yStart) * f;
+    const ripple =
+      Math.sin(f * Math.PI * 2.2 + phase) * amp +
+      Math.cos(f * Math.PI * 4.1 - phase * 1.3) * (amp * 0.4) +
+      Math.sin(f * Math.PI) * (amp * 0.5);
+    pts.push([baseX + ripple, y]);
+  }
+  const ordered = reverse ? pts.reverse() : pts;
+  if (!reverse) {
+    ctx.moveTo(ordered[0][0], ordered[0][1]);
+  } else {
+    ctx.lineTo(ordered[0][0], ordered[0][1]);
+  }
+  for (let i = 0; i < ordered.length - 1; i++) {
+    const [x0, y0] = ordered[i];
+    const [x1, y1] = ordered[i + 1];
+    ctx.quadraticCurveTo(x0, y0, (x0 + x1) / 2, (y0 + y1) / 2);
+  }
+  const last = ordered[ordered.length - 1];
+  ctx.lineTo(last[0], last[1]);
+}
+
+function drawOrganicWaveBand(ctx, trailX, leadX, phase, amp, fillStyle) {
+  if (leadX - trailX <= 1) return;
+  ctx.fillStyle = fillStyle;
+  ctx.beginPath();
+  traceOrganicWaveEdge(ctx, leadX, phase, amp, -40, STAGE_HEIGHT + 40, false);
+  traceOrganicWaveEdge(ctx, trailX, phase + 1.4, amp * 0.9, -40, STAGE_HEIGHT + 40, true);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function drawWazeSwirlRibbons(ctx, progress, primary, alpha) {
+  if (alpha <= 0.01) return;
+  const cx = STAGE_WIDTH / 2;
+  const cy = STAGE_HEIGHT / 2;
+  const rot = progress * 1.45;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.translate(cx, cy);
+  ctx.rotate(rot);
+
+  const arms = [
+    { angle: 0, color: '#6D28D9', width: 220, reach: 1280 },
+    { angle: Math.PI * 0.55, color: '#22C55E', width: 170, reach: 1240 },
+    { angle: Math.PI * 1.05, color: primary, width: 155, reach: 1220 },
+    { angle: Math.PI * 1.55, color: '#4338CA', width: 210, reach: 1260 },
+  ];
+  for (const arm of arms) {
+    ctx.save();
+    ctx.rotate(arm.angle);
+    const waveOffset = Math.sin(progress * Math.PI * 3 + arm.angle) * 140;
+    const grad = ctx.createLinearGradient(0, -arm.width, arm.reach, arm.width);
+    grad.addColorStop(0, 'rgba(0,0,0,0)');
+    grad.addColorStop(0.28, arm.color);
+    grad.addColorStop(1, arm.color);
+    ctx.strokeStyle = grad;
+    ctx.lineCap = 'round';
+    ctx.lineWidth = arm.width;
+    ctx.beginPath();
+    ctx.moveTo(-40, 0);
+    ctx.bezierCurveTo(
+      arm.reach * 0.28,
+      -260 + waveOffset,
+      arm.reach * 0.68,
+      280 - waveOffset,
+      arm.reach,
+      -90 + waveOffset * 0.5
+    );
+    ctx.stroke();
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+function renderWazeWaveStinger(ctx, stinger, progress, enterEnd, exitStart, exitT, emblemAlpha) {
+  const primary = stinger.primaryColor || '#FACC15';
+  const swirlPhase = progress * 5.6;
+  const pad = 420;
+  const span = STAGE_WIDTH + pad * 2;
+  const layers = [
+    { delay: 0.0, exitDelay: 0.14, color: '#3B0764', amp: 195, phase: 0.0 },
+    { delay: 0.04, exitDelay: 0.1, color: '#5B21B6', amp: 210, phase: 1.1 },
+    { delay: 0.08, exitDelay: 0.06, color: '#22C55E', amp: 185, phase: 2.3 },
+    { delay: 0.12, exitDelay: 0.025, color: primary, amp: 175, phase: 3.5 },
+    { delay: 0.16, exitDelay: 0.0, color: '#1E1B4B', amp: 165, phase: 4.6 },
+  ];
+
+  ctx.save();
+
+  const mainAlpha =
+    progress < enterEnd
+      ? clamp(progress / 0.12)
+      : progress > exitStart
+      ? clamp(1 - Math.max(0, exitT - 0.8) / 0.2)
+      : 1;
+
+  for (const l of layers) {
+    const lIn = easeOutCubic(clamp((progress - l.delay) / Math.max(0.16, enterEnd - l.delay)));
+    const lOut =
+      progress > exitStart + l.exitDelay
+        ? easeInExpo(
+            clamp((progress - exitStart - l.exitDelay) / Math.max(0.14, 1 - exitStart - l.exitDelay))
+          )
+        : 0;
+    if (lIn <= 0.001 || lOut >= 0.999) continue;
+
+    const leadX = -pad + lIn * span;
+    const trailX = -pad + lOut * span;
+    drawOrganicWaveBand(ctx, trailX, leadX, swirlPhase + l.phase, l.amp, l.color);
+  }
+
+  // Flowing Waze-style curved vortex ribbons & DIY halftone dot layer clipped to active wave body
+  const innermost = layers[layers.length - 1];
+  const coreIn = easeOutCubic(
+    clamp((progress - innermost.delay) / Math.max(0.16, enterEnd - innermost.delay))
+  );
+  const coreOut =
+    progress > exitStart
+      ? easeInExpo(clamp((progress - exitStart) / Math.max(0.14, 1 - exitStart)))
+      : 0;
+
+  if (coreIn > 0.05 && coreOut < 0.95) {
+    ctx.save();
+    ctx.beginPath();
+    traceOrganicWaveEdge(
+      ctx,
+      -pad + coreIn * span,
+      swirlPhase + innermost.phase,
+      innermost.amp,
+      -40,
+      STAGE_HEIGHT + 40,
+      false
+    );
+    traceOrganicWaveEdge(
+      ctx,
+      -pad + coreOut * span,
+      swirlPhase + innermost.phase + 1.4,
+      innermost.amp * 0.9,
+      -40,
+      STAGE_HEIGHT + 40,
+      true
+    );
+    ctx.closePath();
+    ctx.clip();
+
+    const swirlAlpha = mainAlpha * clamp(coreIn * 1.15) * clamp(1 - coreOut * 1.1);
+    drawWazeSwirlRibbons(ctx, progress, primary, swirlAlpha * 0.92);
+
+    // Signature DIY Esports halftone texture overlay across the swirling liquid gradient
+    const pattern = getDiyHalftonePattern(ctx);
+    if (pattern) {
+      ctx.save();
+      ctx.globalAlpha = swirlAlpha * 0.9;
+      ctx.fillStyle = pattern;
+      ctx.fillRect(0, 0, STAGE_WIDTH, STAGE_HEIGHT);
+      ctx.restore();
+    }
+
+    // Soft radial vignette center pocket so DIY logo stays crisp & readable
+    const vig = ctx.createRadialGradient(
+      STAGE_WIDTH / 2,
+      STAGE_HEIGHT / 2,
+      40,
+      STAGE_WIDTH / 2,
+      STAGE_HEIGHT / 2,
+      540
+    );
+    vig.addColorStop(0, 'rgba(12, 10, 28, 0.76)');
+    vig.addColorStop(0.58, 'rgba(18, 12, 42, 0.36)');
+    vig.addColorStop(1, 'rgba(12, 10, 28, 0)');
+    ctx.fillStyle = vig;
+    ctx.fillRect(0, 0, STAGE_WIDTH, STAGE_HEIGHT);
+
+    ctx.restore();
+  }
+
+  // Smooth liquid crest scale & gentle wave float for hero DIY logo
+  if (emblemAlpha > 0.01) {
+    const floatY = Math.sin(progress * Math.PI * 3.5) * 10;
+    const waveScale = 0.86 + 0.14 * easeOutCubic(clamp(progress / Math.max(0.2, enterEnd))) - 0.08 * exitT;
+    ctx.save();
+    ctx.translate(0, floatY);
+    drawCenterCrest(ctx, stinger, waveScale, emblemAlpha);
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
+
 export function renderStingerFrame(ctx, stinger, t) {
   const progress = clamp(t);
   if (progress <= 0 || progress >= 1) return;
@@ -1457,6 +1651,11 @@ export function renderStingerFrame(ctx, stinger, t) {
   const emblemScale = 0.9 + 0.1 * easeOutCubic(emblemIn) - 0.06 * exitT;
 
   switch (stinger.style) {
+    case 'waze-wave': {
+      renderWazeWaveStinger(ctx, stinger, progress, enterEnd, exitStart, exitT, emblemAlpha);
+      break;
+    }
+
     case 'pmgc-diy': {
       renderPmgcDiyStinger(ctx, stinger, progress, enterEnd, exitStart, exitT, emblemAlpha);
       break;

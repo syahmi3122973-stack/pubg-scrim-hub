@@ -96,6 +96,11 @@ const STINGER_STYLES = [
     desc: 'Animasi bilah pepenjuru split ala PMGC dengan halftone & warna DIY Esports',
   },
   {
+    value: 'waze-wave',
+    name: 'Ombak Waze Halftone',
+    desc: 'Gelombang cecair melengkung ungu, hijau & kuning halftone mengalir lembut',
+  },
+  {
     value: 'matrix-wipe',
     name: 'Matrix Grid Wipe',
     desc: 'Panel obsidian dengan grid ScrimHub & pinggir Electric Lime',
