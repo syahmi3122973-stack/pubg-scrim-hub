@@ -2151,8 +2151,8 @@ export function renderEliminatedNotification(ctx, notice, elapsedMs, durationMs 
     const uiScale = drawW / badgeSet.baseCanvas.width;
     const headerX = -drawW / 2 + 248 * uiScale;
     const headerY = -drawH / 2 + 48 * uiScale;
-    const outProgress = clamp((elapsedMs - swapStart) / 340);
-    const inProgress = clamp((elapsedMs - (swapStart + 260)) / 420);
+    const outProgress = clamp((elapsedMs - swapStart) / 300);
+    const inProgress = clamp((elapsedMs - (swapStart + 320)) / 380);
 
     ctx.shadowColor = 'transparent';
     ctx.save();

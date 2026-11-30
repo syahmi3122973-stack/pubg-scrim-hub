@@ -4,7 +4,7 @@ export const diyStingerLogo = '/overlay/diy-stinger-logo.png';
 export const defaultStartingSoonImage = '/overlay/starting-soon-bg.png';
 export const diyIngameStandingsFrame = '/overlay/diy-ingame-standings-frame.png';
 export const diyStandingsMatchFrame = '/overlay/diy-standings-match-frame.png';
-export const diyEliminatedBanner = '/overlay/diy-eliminated-banner.png';
+export const diyEliminatedBanner = '/overlay/diy-eliminated-banner-v2.png';
 
 export const PLACEMENT_POINTS_TABLE = {
   1: 10,

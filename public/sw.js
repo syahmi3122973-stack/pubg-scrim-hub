@@ -1,4 +1,4 @@
-const CACHE_NAME = 'scrimhub-shell-v1';
+const CACHE_NAME = 'scrimhub-shell-v2';
 const APP_SHELL_URLS = [
   '/',
   '/manifest.webmanifest',
@@ -41,7 +41,7 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   // Only cache same-origin static assets & shell; never intercept Supabase/external APIs, version checks, or live OBS views
   if (url.origin !== self.location.origin) return;
-  if (url.pathname === '/version.json' || url.searchParams.get('obs') === '1') return;
+  if (url.pathname === '/version.json' || url.pathname.startsWith('/overlay/') || url.searchParams.get('obs') === '1') return;
 
   if (request.mode === 'navigate') {
     event.respondWith(
