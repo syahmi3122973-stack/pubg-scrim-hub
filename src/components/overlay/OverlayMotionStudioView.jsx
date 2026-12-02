@@ -92,6 +92,35 @@ import { exportOverlayWebm, getSupportedWebmMimeType } from './webmExporter';
 
 const CURRENT_BUILD_ID = typeof __APP_BUILD_ID__ !== 'undefined' ? __APP_BUILD_ID__ : null;
 
+function isNewerBuildId(candidate, current) {
+  if (!candidate || !current || candidate === current) return false;
+  const candTs = parseInt(String(candidate), 36);
+  const currTs = parseInt(String(current), 36);
+  if (!Number.isFinite(candTs) || !Number.isFinite(currTs)) return false;
+  return candTs > currTs;
+}
+
+function safeObsReloadOnce(targetBuildId) {
+  if (typeof window === 'undefined' || !targetBuildId) return;
+  try {
+    const guardKey = 'scrimhub_obs_reload_guard_v1';
+    const raw = window.sessionStorage.getItem(guardKey);
+    if (raw) {
+      const prev = JSON.parse(raw);
+      if (prev?.buildId === targetBuildId || Date.now() - (Number(prev?.at) || 0) < 60000) {
+        return;
+      }
+    }
+    window.sessionStorage.setItem(
+      guardKey,
+      JSON.stringify({ buildId: targetBuildId, at: Date.now() })
+    );
+  } catch {
+    // Ignore storage errors in restricted embedded browser contexts
+  }
+  window.location.reload();
+}
+
 const TABS = [
   { id: 'properties', label: 'Properties', Icon: Sliders },
   { id: 'standings', label: 'Standings', Icon: Trophy },
@@ -262,8 +291,8 @@ export default function OverlayMotionStudioView() {
         const res = await fetch(`/version.json?t=${Date.now()}`, { cache: 'no-store' });
         if (!res.ok) return;
         const data = await res.json();
-        if (active && data?.buildId && data.buildId !== CURRENT_BUILD_ID) {
-          window.location.reload();
+        if (active && isNewerBuildId(data?.buildId, CURRENT_BUILD_ID)) {
+          safeObsReloadOnce(data.buildId);
         }
       } catch {
         // Ignore network check glitches
@@ -325,14 +354,8 @@ export default function OverlayMotionStudioView() {
 
     const applyIncomingMsg = (msg) => {
       if (!msg || !msg.type) return;
-      if (
-        route.isObs &&
-        msg.buildId &&
-        CURRENT_BUILD_ID &&
-        msg.buildId !== CURRENT_BUILD_ID
-      ) {
-        window.location.reload();
-        return;
+      if (route.isObs && isNewerBuildId(msg.buildId, CURRENT_BUILD_ID)) {
+        safeObsReloadOnce(msg.buildId);
       }
       if (msg.type === 'REQUEST_STATE' && !route.isObs) {
         const syncMsg = {
