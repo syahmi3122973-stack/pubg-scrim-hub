@@ -1848,16 +1848,49 @@ export function renderStingerFrame(ctx, stinger, t) {
 
 export function computeStandingsSorted(standings) {
   const rows = Array.isArray(standings?.rows) ? standings.rows : [];
+  const matches =
+    Array.isArray(standings?.matches) && standings.matches.length > 0 ? standings.matches : null;
+  const activeIdx = matches
+    ? Math.max(0, Math.min(matches.length - 1, Math.floor(Number(standings?.activeMatchIdx) || 0)))
+    : 0;
+
   return rows
     .map((r, idx) => {
-      const rankNum = r?.rank === '' || r?.rank === null || r?.rank === undefined ? 0 : Number(r.rank);
-      const kills = Math.max(0, Number(r?.kills) || 0);
-      const bonusPts = Number(r?.bonusPts) || 0;
-      const placePts = getPlacementPoints(rankNum);
-      const wwcd = rankNum === 1 ? 1 : 0;
+      const id = r?.id || `row-${idx + 1}`;
+      let rankNum = r?.rank === '' || r?.rank === null || r?.rank === undefined ? 0 : Number(r.rank);
+      let kills = 0;
+      let bonusPts = 0;
+      let placePts = 0;
+      let wwcd = 0;
+      let eliminated = Boolean(r?.eliminated);
+
+      if (matches) {
+        const activeScore = matches[activeIdx]?.scores?.[id];
+        const activeRankRaw = activeScore?.rank;
+        rankNum =
+          activeRankRaw === '' || activeRankRaw === null || activeRankRaw === undefined
+            ? 0
+            : Number(activeRankRaw);
+        eliminated = Boolean(activeScore?.eliminated);
+        for (let m = 0; m < matches.length; m++) {
+          const ms = matches[m]?.scores?.[id];
+          if (!ms) continue;
+          const mRank = ms.rank === '' || ms.rank === null || ms.rank === undefined ? 0 : Number(ms.rank);
+          kills += Math.max(0, Number(ms.kills) || 0);
+          bonusPts += Number(ms.bonusPts) || 0;
+          placePts += getPlacementPoints(mRank);
+          if (mRank === 1) wwcd += 1;
+        }
+      } else {
+        kills = Math.max(0, Number(r?.kills) || 0);
+        bonusPts = Number(r?.bonusPts) || 0;
+        placePts = getPlacementPoints(rankNum);
+        wwcd = rankNum === 1 ? 1 : 0;
+      }
+
       const totalPts = placePts + kills + bonusPts;
       return {
-        id: r?.id || `row-${idx + 1}`,
+        id,
         slot: Number(r?.slot) || idx + 1,
         teamName: String(r?.teamName || `SQUAD ${idx + 1}`),
         rank: rankNum,
@@ -1866,7 +1899,7 @@ export function computeStandingsSorted(standings) {
         kills,
         bonusPts,
         totalPts,
-        eliminated: Boolean(r?.eliminated),
+        eliminated,
       };
     })
     .sort((a, b) => {

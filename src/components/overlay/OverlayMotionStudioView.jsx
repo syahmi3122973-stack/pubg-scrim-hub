@@ -40,6 +40,7 @@ import {
   fileToOptimizedDataUrl,
 } from './overlayEngine';
 import {
+  OVERLAY_MAP_OPTIONS,
   PRESETS,
   SCENE_KIND_OPTIONS,
   createDefaultSceneLoop,
@@ -48,6 +49,7 @@ import {
   mergeCloudPresetLists,
   normalizeOverlayConfig,
   normalizeSceneSource,
+  normalizeStandingsMatches,
   resolveConfigForScene,
 } from './presets';
 import {
@@ -1069,15 +1071,98 @@ export default function OverlayMotionStudioView() {
     });
   };
 
-  const updateStandingsRow = (rowId, patch, { immediateRemote = true } = {}) => {
+  const getStandingsMatchState = (standingsObj) => {
+    const rows = standingsObj?.rows || [];
+    const matches = normalizeStandingsMatches(standingsObj, rows);
+    const activeIdx = Math.max(0, Math.min(5, Math.floor(Number(standingsObj?.activeMatchIdx) || 0)));
+    return { matches, activeIdx };
+  };
+
+  const selectStandingsMatch = (nextIdx) => {
+    const idx = Math.max(0, Math.min(5, nextIdx));
+    const { matches } = getStandingsMatchState(config.standings);
+    const targetScores = matches[idx]?.scores || {};
+    const curLabel = String(config.standings?.matchLabel || '').trim();
+    const nextLabel =
+      !curLabel || /^match\s+\d+\s*\/\s*\d+$/i.test(curLabel)
+        ? `Match ${idx + 1} / ${matches.length}`
+        : curLabel;
+
+    setElimNotice(null);
+    updateConfig({
+      ...config,
+      standings: {
+        ...config.standings,
+        activeMatchIdx: idx,
+        matchLabel: nextLabel,
+        lastElimNotice: null,
+        matches,
+        rows: (config.standings?.rows || []).map((row) => ({
+          id: row.id,
+          slot: row.slot,
+          teamName: row.teamName,
+          ...(targetScores[row.id] || { rank: '', kills: 0, bonusPts: 0, eliminated: false }),
+        })),
+      },
+    });
+  };
+
+  const updateStandingsMatchMap = (nextMap) => {
+    const { matches, activeIdx } = getStandingsMatchState(config.standings);
+    const nextMatches = matches.map((m, i) => (i === activeIdx ? { ...m, map: nextMap } : m));
+    updateConfig({
+      ...config,
+      standings: {
+        ...config.standings,
+        activeMatchIdx: activeIdx,
+        matches: nextMatches,
+      },
+    });
+  };
+
+  const updateStandingsRow = (
+    rowId,
+    patch,
+    { immediateRemote = true, extraStandingsPatch = null } = {}
+  ) => {
+    const { matches, activeIdx } = getStandingsMatchState(config.standings);
+    const hasScorePatch =
+      'rank' in patch || 'kills' in patch || 'bonusPts' in patch || 'eliminated' in patch;
+    const nextRows = (config.standings?.rows || []).map((row) =>
+      row.id === rowId ? { ...row, ...patch } : row
+    );
+    let nextMatches = matches;
+    if (hasScorePatch) {
+      const updatedRow = nextRows.find((r) => r.id === rowId);
+      if (updatedRow) {
+        nextMatches = matches.map((m, i) =>
+          i === activeIdx
+            ? {
+                ...m,
+                scores: {
+                  ...(m.scores || {}),
+                  [rowId]: {
+                    rank: updatedRow.rank ?? '',
+                    kills: Math.max(0, Number(updatedRow.kills) || 0),
+                    bonusPts: Number(updatedRow.bonusPts) || 0,
+                    eliminated: Boolean(updatedRow.eliminated),
+                  },
+                },
+              }
+            : m
+        );
+      }
+    }
+
     updateConfig(
       {
         ...config,
         standings: {
           ...config.standings,
-          rows: (config.standings?.rows || []).map((row) =>
-            row.id === rowId ? { ...row, ...patch } : row
-          ),
+          activeMatchIdx: activeIdx,
+          matches: nextMatches,
+          rows: nextRows,
+          ...(extraStandingsPatch || {}),
         },
       },
       { immediateRemote }
@@ -1110,10 +1195,18 @@ export default function OverlayMotionStudioView() {
   const removeStandingsTeam = (rowId) => {
     const rows = config.standings?.rows || [];
     if (rows.length <= 1) return;
+    const { matches, activeIdx } = getStandingsMatchState(config.standings);
+    const nextMatches = matches.map((m) => {
+      if (!m?.scores?.[rowId]) return m;
+      const { [rowId]: _removed, ...restScores } = m.scores;
+      return { ...m, scores: restScores };
+    });
     updateConfig({
       ...config,
       standings: {
         ...config.standings,
+        activeMatchIdx: activeIdx,
+        matches: nextMatches,
         rows: rows.filter((r) => r.id !== rowId),
       },
     });
@@ -1141,11 +1234,14 @@ export default function OverlayMotionStudioView() {
 
   const resetStandingsScores = () => {
     setElimNotice(null);
+    const { matches, activeIdx } = getStandingsMatchState(config.standings);
     updateConfig({
       ...config,
       standings: {
         ...config.standings,
+        activeMatchIdx: activeIdx,
         lastElimNotice: null,
+        matches: matches.map((m) => ({ ...m, scores: {} })),
         rows: (config.standings?.rows || []).map((r) => ({
           ...r,
           rank: '',
@@ -3429,27 +3525,97 @@ export default function OverlayMotionStudioView() {
                     s.kind === 'in-game-standings' ||
                     /in\s*game\s*standings/i.test(s.name || '')
                 ) || null;
+              const { matches: standingsMatches, activeIdx: activeMatchIdx } =
+                getStandingsMatchState(config.standings);
+              const activeMapName = standingsMatches[activeMatchIdx]?.map || 'Erangel';
+
               return (
-                <div className="space-y-2">
-                  <div>
-                    <label className="block text-[11px] text-zinc-400 mb-1">
-                      Label Match (cth: Match 1 / 5)
-                    </label>
-                    <input
-                      type="text"
-                      value={config.standings?.matchLabel || ''}
-                      maxLength={32}
-                      onChange={(e) =>
-                        updateConfig(
-                          {
-                            ...config,
-                            standings: { ...config.standings, matchLabel: e.target.value },
-                          },
-                          { immediateRemote: false }
-                        )
-                      }
-                      className={inputClass}
-                    />
+                <div className="space-y-2.5">
+                  {/* Match 1 - 6 Quick Score Bar */}
+                  <div className="p-1.5 rounded-xl bg-[#0A0A0C] border border-white/[0.10] grid grid-cols-3 gap-1">
+                    {standingsMatches.map((m, mIdx) => {
+                      const isSelected = activeMatchIdx === mIdx;
+                      const scoreVals = Object.values(m.scores || {});
+                      const hasSaved = scoreVals.some(
+                        (sc) =>
+                          Number(sc?.kills) > 0 ||
+                          Number(sc?.bonusPts) !== 0 ||
+                          (sc?.rank !== '' && sc?.rank !== null && sc?.rank !== undefined) ||
+                          Boolean(sc?.eliminated)
+                      );
+                      return (
+                        <button
+                          key={m.matchNo || mIdx + 1}
+                          type="button"
+                          onClick={() => selectStandingsMatch(mIdx)}
+                          className={`py-1.5 px-2 rounded-lg transition flex flex-col items-center justify-center gap-0.5 cursor-pointer border ${
+                            isSelected
+                              ? 'bg-[#1D2014] border-[#D7FF00]/50 text-[#D7FF00]'
+                              : 'bg-[#141418] border-white/[0.06] text-zinc-400 hover:text-white hover:border-white/[0.18]'
+                          }`}
+                        >
+                          <div className="flex items-center gap-1">
+                            <span className="text-[11px] font-black leading-none">
+                              Match {mIdx + 1}
+                            </span>
+                            {hasSaved && (
+                              <span
+                                className="w-1.5 h-1.5 rounded-full bg-[#D7FF00]"
+                                title="Markah diisi"
+                              />
+                            )}
+                          </div>
+                          <span
+                            className={`text-[9px] font-mono uppercase font-bold leading-none px-1.5 py-0.5 rounded ${
+                              isSelected ? 'bg-[#D7FF00]/15 text-[#D7FF00]' : 'text-zinc-500'
+                            }`}
+                          >
+                            {m.map || 'Erangel'}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Map Selector for active Match + Label Match */}
+                  <div className="grid grid-cols-[120px_1fr] gap-1.5">
+                    <div>
+                      <label className="block text-[10px] text-zinc-400 mb-1">
+                        Map (M{activeMatchIdx + 1})
+                      </label>
+                      <select
+                        value={activeMapName}
+                        aria-label={`Pilih Map Match ${activeMatchIdx + 1}`}
+                        onChange={(e) => updateStandingsMatchMap(e.target.value)}
+                        className={inputClass}
+                      >
+                        {OVERLAY_MAP_OPTIONS.map((mp) => (
+                          <option key={mp} value={mp} className="bg-zinc-950 text-white">
+                            {mp}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-zinc-400 mb-1">
+                        Label Match (cth: Match 1 / 6)
+                      </label>
+                      <input
+                        type="text"
+                        value={config.standings?.matchLabel || ''}
+                        maxLength={32}
+                        onChange={(e) =>
+                          updateConfig(
+                            {
+                              ...config,
+                              standings: { ...config.standings, matchLabel: e.target.value },
+                            },
+                            { immediateRemote: false }
+                          )
+                        }
+                        className={inputClass}
+                      />
+                    </div>
                   </div>
                   <div className="grid grid-cols-2 gap-1.5">
                     {standingsMatchScene && (
@@ -3499,6 +3665,9 @@ export default function OverlayMotionStudioView() {
               const allRows = config.standings?.rows || [];
               const liveSorted = computeStandingsSorted(config.standings);
               const liveRankById = new Map(liveSorted.map((item, idx) => [item.id, idx + 1]));
+              const overallTotalById = new Map(
+                liveSorted.map((item) => [item.id, item.totalPts])
+              );
               const q = standingsSearch.trim().toLowerCase();
               const filteredRows = q
                 ? allRows.filter((r) => String(r.teamName || '').toLowerCase().includes(q))
@@ -3519,6 +3688,7 @@ export default function OverlayMotionStudioView() {
                         const kills = Math.max(0, Number(row.kills) || 0);
                         const bonusPts = Number(row.bonusPts) || 0;
                         const total = placePts + kills + bonusPts;
+                        const overallTotal = overallTotalById.get(row.id) ?? total;
                         const liveRank = liveRankById.get(row.id) || row.slot;
                         const isWWCD = rankNum === 1;
                         const isEliminated = Boolean(row.eliminated);
@@ -3534,7 +3704,7 @@ export default function OverlayMotionStudioView() {
                                 : 'hover:bg-white/[0.02]'
                             }`}
                           >
-                            {/* Top Row: Live Rank + Full Team Name + Delete */}
+                            {/* Top Row: Live Rank + Full Team Name + Overall Sum + Delete */}
                             <div className="flex items-center gap-1.5">
                               <span
                                 title={`Kedudukan Live semasa: #${liveRank}`}
@@ -3566,6 +3736,14 @@ export default function OverlayMotionStudioView() {
                                   isEliminated ? 'text-zinc-400 line-through' : 'text-white'
                                 }`}
                               />
+                              {overallTotal !== total && (
+                                <span
+                                  title="Jumlah keseluruhan semua Match 1–6"
+                                  className="px-1.5 py-0.5 rounded bg-white/[0.06] text-[10px] font-mono font-bold text-zinc-300 tabular-nums shrink-0"
+                                >
+                                  Σ{overallTotal}
+                                </span>
+                              )}
                               <button
                                 type="button"
                                 aria-label={`Buang ${row.teamName}`}
@@ -3668,16 +3846,11 @@ export default function OverlayMotionStudioView() {
                                   }
                                   const elimRank = rankNum > 0 ? rankNum : liveRank;
                                   const notice = triggerEliminatedNotice(row, elimRank);
-                                  updateConfig({
-                                    ...config,
-                                    standings: {
-                                      ...config.standings,
-                                      lastElimNotice: notice,
-                                      rows: (config.standings?.rows || []).map((r) =>
-                                        r.id === row.id ? { ...r, eliminated: true } : r
-                                      ),
-                                    },
-                                  });
+                                  updateStandingsRow(
+                                    row.id,
+                                    { eliminated: true },
+                                    { extraStandingsPatch: { lastElimNotice: notice } }
+                                  );
                                 }}
                                 className={`py-1.5 px-1 rounded-md text-[10px] font-black uppercase tracking-wider transition cursor-pointer active:scale-95 ${
                                   isEliminated

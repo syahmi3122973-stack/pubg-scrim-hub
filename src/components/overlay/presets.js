@@ -6,6 +6,16 @@ export const diyIngameStandingsFrame = '/overlay/diy-ingame-standings-frame.png'
 export const diyStandingsMatchFrame = '/overlay/diy-standings-match-frame-v2.png';
 export const diyEliminatedBanner = '/overlay/diy-eliminated-banner-v2.png';
 
+export const OVERLAY_STANDINGS_DEFAULT_MAPS = [
+  'Erangel',
+  'Erangel',
+  'Miramar',
+  'Miramar',
+  'Rondo',
+  'Sanhok',
+];
+export const OVERLAY_MAP_OPTIONS = ['Erangel', 'Miramar', 'Rondo', 'Sanhok', 'Vikendi'];
+
 export const PLACEMENT_POINTS_TABLE = {
   1: 10,
   2: 6,
@@ -252,6 +262,39 @@ export function createDefaultScenes() {
   ];
 }
 
+function normalizeMatchScore(raw) {
+  return {
+    rank: raw?.rank === '' || raw?.rank === null || raw?.rank === undefined ? '' : Number(raw.rank),
+    kills: Math.max(0, Number(raw?.kills) || 0),
+    bonusPts: Number(raw?.bonusPts) || 0,
+    eliminated: Boolean(raw?.eliminated),
+  };
+}
+
+export function normalizeStandingsMatches(rawStandings, rows) {
+  const rawMatches = Array.isArray(rawStandings?.matches) ? rawStandings.matches : null;
+  return Array.from({ length: 6 }, (_, mIdx) => {
+    const srcMatch = rawMatches?.[mIdx];
+    const map = String(srcMatch?.map || OVERLAY_STANDINGS_DEFAULT_MAPS[mIdx] || 'Erangel');
+    const scores = {};
+    if (srcMatch?.scores && typeof srcMatch.scores === 'object') {
+      for (const [id, val] of Object.entries(srcMatch.scores)) {
+        if (val && typeof val === 'object') scores[id] = normalizeMatchScore(val);
+      }
+    } else if (!rawMatches && mIdx === 0 && Array.isArray(rows)) {
+      // Seed Match 1 from legacy flat standings rows so existing scores carry over cleanly
+      for (const r of rows) {
+        if (!r?.id) continue;
+        const sc = normalizeMatchScore(r);
+        if (sc.rank !== '' || sc.kills > 0 || sc.bonusPts !== 0 || sc.eliminated) {
+          scores[r.id] = sc;
+        }
+      }
+    }
+    return { matchNo: mIdx + 1, map, scores };
+  });
+}
+
 export function createDefaultStandings() {
   const sampleTeams = [
     { name: 'RY.KHOR ESPORTS', rank: 1, kills: 12 },
@@ -264,20 +307,24 @@ export function createDefaultStandings() {
     { name: 'CRATE HUNTERS', rank: 8, kills: 3 },
   ];
 
+  const rows = Array.from({ length: 18 }, (_, idx) => {
+    const sample = sampleTeams[idx];
+    return {
+      id: `st-slot-${idx + 1}`,
+      slot: idx + 1,
+      teamName: sample ? sample.name : `SQUAD ${idx + 1}`,
+      rank: sample ? sample.rank : idx + 1,
+      kills: sample ? sample.kills : 0,
+      bonusPts: 0,
+      eliminated: false,
+    };
+  });
+
   return {
-    matchLabel: 'MATCH 1 • ERANGEL',
-    rows: Array.from({ length: 18 }, (_, idx) => {
-      const sample = sampleTeams[idx];
-      return {
-        id: `st-slot-${idx + 1}`,
-        slot: idx + 1,
-        teamName: sample ? sample.name : `SQUAD ${idx + 1}`,
-        rank: sample ? sample.rank : idx + 1,
-        kills: sample ? sample.kills : 0,
-        bonusPts: 0,
-        eliminated: false,
-      };
-    }),
+    matchLabel: 'Match 1 / 6',
+    activeMatchIdx: 0,
+    matches: normalizeStandingsMatches(null, rows),
+    rows,
   };
 }
 
@@ -370,22 +417,30 @@ export function normalizeOverlayConfig(raw) {
       ? raw.activeSceneId
       : scenes[0].id;
 
-  const standings =
-    raw.standings && Array.isArray(raw.standings.rows) && raw.standings.rows.length > 0
-      ? {
-          matchLabel: String(raw.standings.matchLabel || 'MATCH 1 • ERANGEL'),
-          ...(raw.standings.lastElimNotice ? { lastElimNotice: raw.standings.lastElimNotice } : {}),
-          rows: raw.standings.rows.map((r, i) => ({
-            id: r?.id || `st-slot-${i + 1}`,
-            slot: Number(r?.slot) || i + 1,
-            teamName: String(r?.teamName || `SQUAD ${i + 1}`),
-            rank: r?.rank === '' || r?.rank === null || r?.rank === undefined ? '' : Number(r.rank),
-            kills: Math.max(0, Number(r?.kills) || 0),
-            bonusPts: Number(r?.bonusPts) || 0,
-            eliminated: Boolean(r?.eliminated),
-          })),
-        }
-      : createDefaultStandings();
+  let standings;
+  if (raw.standings && Array.isArray(raw.standings.rows) && raw.standings.rows.length > 0) {
+    const baseRows = raw.standings.rows.map((r, i) => ({
+      id: r?.id || `st-slot-${i + 1}`,
+      slot: Number(r?.slot) || i + 1,
+      teamName: String(r?.teamName || `SQUAD ${i + 1}`),
+      ...normalizeMatchScore(r),
+    }));
+    const matches = normalizeStandingsMatches(raw.standings, baseRows);
+    const activeMatchIdx = Math.max(0, Math.min(5, Math.floor(Number(raw.standings.activeMatchIdx) || 0)));
+    const activeScores = matches[activeMatchIdx]?.scores || {};
+    standings = {
+      matchLabel: String(raw.standings.matchLabel || `Match ${activeMatchIdx + 1} / 6`),
+      activeMatchIdx,
+      matches,
+      ...(raw.standings.lastElimNotice ? { lastElimNotice: raw.standings.lastElimNotice } : {}),
+      rows: baseRows.map((r) => ({
+        ...r,
+        ...(activeScores[r.id] || { rank: '', kills: 0, bonusPts: 0, eliminated: false }),
+      })),
+    };
+  } else {
+    standings = createDefaultStandings();
+  }
 
   const mergedLoop = {
     ...base.loop,
@@ -431,17 +486,20 @@ export function createDiyEsportsProfilePreset() {
     brandSubtitle: 'DO IT YOURSELF',
     emblemDataUrl: diyStingerLogo,
   };
+  const diyRows = Array.from({ length: 18 }, (_, idx) => ({
+    id: `st-diy-${idx + 1}`,
+    slot: idx + 1,
+    teamName: idx === 0 ? 'DIY REVENANT' : `DIY SQUAD ${idx + 1}`,
+    rank: '',
+    kills: 0,
+    bonusPts: Math.max(0, 89 - idx * 4),
+    eliminated: false,
+  }));
   cfg.standings = {
-    matchLabel: 'Match 1 / 5',
-    rows: Array.from({ length: 18 }, (_, idx) => ({
-      id: `st-diy-${idx + 1}`,
-      slot: idx + 1,
-      teamName: idx === 0 ? 'DIY REVENANT' : `DIY SQUAD ${idx + 1}`,
-      rank: '',
-      kills: 0,
-      bonusPts: Math.max(0, 89 - idx * 4),
-      eliminated: false,
-    })),
+    matchLabel: 'Match 1 / 6',
+    activeMatchIdx: 0,
+    matches: normalizeStandingsMatches(null, diyRows),
+    rows: diyRows,
   };
 
   const inGameStandingsScene = {
