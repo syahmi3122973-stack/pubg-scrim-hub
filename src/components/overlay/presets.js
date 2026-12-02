@@ -5,6 +5,14 @@ export const defaultStartingSoonImage = '/overlay/starting-soon-bg.png';
 export const diyIngameStandingsFrame = '/overlay/diy-ingame-standings-frame.png';
 export const diyStandingsMatchFrame = '/overlay/diy-standings-match-frame-v2.png';
 export const diyEliminatedBanner = '/overlay/diy-eliminated-banner-v2.png';
+const LEGACY_WAZE_MP4_RE =
+  /\/scrim-assets\/overlay-videos\/diy_t3y39uyt\/(?:1795996451616_e27sld|1795993680220_5v4mrx|1795998009461_34er74|1795994397908_l12qdc|1795993718718_ponvw8|1795973972128_ue2xy0|1795974087317_6lr0j1)\.mp4$/i;
+const LEGACY_STATIC_PRESET_IMAGES = new Set([
+  'src-img-1795939921033',
+  'src-img-1795939953746',
+  'src-img-1795973966994',
+  'src-img-1795974080355',
+]);
 
 export const ELIM_ANIM_PRESETS = [
   { id: 'pmgc-slam', label: 'PMGC Split Slam', desc: 'Kilat putih kiri-kanan + potong serong' },
@@ -98,9 +106,16 @@ export function normalizeSceneSource(src, idx = 0) {
     visible: src?.visible !== false,
   };
   if (type === 'image') {
+    const rawDataUrl = src?.dataUrl || null;
+    const dataUrl =
+      rawDataUrl &&
+      rawDataUrl.startsWith('data:') &&
+      LEGACY_STATIC_PRESET_IMAGES.has(id)
+        ? `/overlay/presets/${id}.webp`
+        : rawDataUrl;
     return {
       ...base,
-      dataUrl: src?.dataUrl || null,
+      dataUrl,
       isFrame: Boolean(src?.isFrame),
       baseW: clampNum(src?.baseW, 32, 3840, src?.isFrame ? 1920 : 380),
       baseH: clampNum(src?.baseH, 32, 2160, src?.isFrame ? 1080 : 380),
@@ -111,9 +126,14 @@ export function normalizeSceneSource(src, idx = 0) {
     };
   }
   if (type === 'video') {
+    const rawVideoUrl = src?.videoUrl || src?.dataUrl || null;
+    const videoUrl =
+      rawVideoUrl && LEGACY_WAZE_MP4_RE.test(rawVideoUrl)
+        ? '/overlay/diy-waze-loop.mp4'
+        : rawVideoUrl;
     return {
       ...base,
-      videoUrl: src?.videoUrl || src?.dataUrl || null,
+      videoUrl,
       isFrame: src?.isFrame !== false,
       baseW: clampNum(src?.baseW, 32, 3840, 1920),
       baseH: clampNum(src?.baseH, 32, 2160, 1080),
@@ -665,7 +685,10 @@ export function mergeCloudPresetLists(...lists) {
       }
       const prev = byId.get(item.id);
       if (!prev || (Number(item.updatedAt) || 0) >= (Number(prev.updatedAt) || 0)) {
-        byId.set(item.id, item);
+        byId.set(item.id, {
+          ...item,
+          config: normalizeOverlayConfig(item.config),
+        });
       }
     }
   }

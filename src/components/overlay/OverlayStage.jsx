@@ -105,12 +105,16 @@ export default function OverlayStage({
   }, [config?.stinger?.emblemDataUrl]);
 
   useEffect(() => {
+    const targetSceneId = activeSceneId || config?.activeSceneId;
     const allSources = [];
     (config?.scenes || []).forEach((sc) => {
+      const isTarget = sc.id === targetSceneId;
+      // In OBS mode, only preload assets for the active/locked scene to avoid unnecessary egress
+      if (isObs && !isTarget) return;
       if (sc?.imageDataUrl) getCachedImage(sc.imageDataUrl);
       (sc?.sources || []).forEach((src) => {
-        if (src?.dataUrl) getCachedImage(src.dataUrl);
-        if (sc.id === (activeSceneId || config?.activeSceneId)) {
+        if (src?.dataUrl && src?.visible !== false) getCachedImage(src.dataUrl);
+        if (isTarget) {
           allSources.push(src);
         }
       });
