@@ -2321,6 +2321,115 @@ export function getElimNotificationRect(src = null) {
   return { cx, cy, halfW: w / 2, halfH: h / 2, w, h, scale, opacity };
 }
 
+/**
+ * Generate a pixel-accurate 718x214 transparent PNG template guide
+ * showing exact text safe zones (Eliminated/X ELIMS, #Rank, Team Name)
+ * so graphic designers can align custom banners in Photoshop/Figma/Canva.
+ */
+export function buildElimBannerGuideDataUrl() {
+  if (typeof document === 'undefined') return null;
+  const w = 718;
+  const h = 214;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  const drawGuideContent = (includeRefSilhouette) => {
+    ctx.clearRect(0, 0, w, h);
+
+    // Optional faint silhouette of default banner for shape/slant reference
+    if (includeRefSilhouette) {
+      const refImg = getCachedImage(diyEliminatedBanner);
+      if (refImg && refImg.naturalWidth > 0) {
+        ctx.save();
+        ctx.globalAlpha = 0.24;
+        ctx.drawImage(refImg, 0, 0, w, h);
+        ctx.restore();
+      }
+    }
+
+    // Outer 718x214 artboard border
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([6, 4]);
+    ctx.strokeRect(1, 1, w - 2, h - 2);
+    ctx.restore();
+
+    const drawZone = (x, y, zw, zh, stroke, fill, tag) => {
+      ctx.save();
+      ctx.fillStyle = fill;
+      ctx.fillRect(x, y, zw, zh);
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 4]);
+      ctx.strokeRect(x, y, zw, zh);
+      ctx.setLineDash([]);
+
+      ctx.font = '700 10px "Geist Mono", monospace';
+      const tw = ctx.measureText(tag).width + 10;
+      const tagY = Math.max(3, y - 15);
+      ctx.fillStyle = stroke;
+      ctx.fillRect(x, tagY, tw, 14);
+      ctx.fillStyle = '#070709';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(tag, x + 5, tagY + 7.5);
+      ctx.restore();
+    };
+
+    // Zone 1: Status header ("Eliminated" / "6 ELIMS") centered at (248, 48), maxW 360
+    drawZone(68, 18, 360, 60, '#D7FF00', 'rgba(215, 255, 0, 0.14)', '1. STATUS: Eliminated / X ELIMS');
+    // Zone 2: #Rank centered at (142, 149), maxW 128
+    drawZone(78, 111, 128, 76, '#38BDF8', 'rgba(56, 189, 248, 0.14)', '2. #RANK');
+    // Zone 3: Team Name centered at (504, 126), maxW 325 (1-line or 2-line)
+    drawZone(342, 75, 325, 102, '#FB7185', 'rgba(251, 113, 133, 0.14)', '3. NAMA TEAM (1-2 BARIS)');
+
+    // Render exact engine sample texts with crisp light outline so legible on any background
+    const drawOutlinedText = (text, font, x, y, maxW) => {
+      ctx.save();
+      ctx.font = font;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+      ctx.lineJoin = 'round';
+      ctx.strokeText(text, x, y, maxW);
+      ctx.fillStyle = '#070709';
+      ctx.fillText(text, x, y, maxW);
+      ctx.restore();
+    };
+
+    drawOutlinedText('Eliminated', 'italic 900 58px "Geist", system-ui, sans-serif', 248, 48, 360);
+    drawOutlinedText('#8', 'italic 900 70px "Geist", system-ui, sans-serif', 142, 149, 128);
+    drawOutlinedText('DIY', 'italic 900 43px "Geist", system-ui, sans-serif', 504, 101, 325);
+    drawOutlinedText('REVENANT', 'italic 900 43px "Geist", system-ui, sans-serif', 504, 149, 325);
+
+    // Artboard dimension footer badge
+    ctx.save();
+    ctx.font = '700 11px "Geist Mono", monospace';
+    const meta = 'TEMPLATE 718x214 PX (EXPORT PNG TRANSPARENT · SOROK LAYER INI)';
+    const mw = ctx.measureText(meta).width + 14;
+    ctx.fillStyle = 'rgba(7, 7, 9, 0.85)';
+    ctx.fillRect(w - mw - 6, h - 22, mw, 17);
+    ctx.fillStyle = '#E4E4E7';
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(meta, w - 13, h - 13.5);
+    ctx.restore();
+  };
+
+  try {
+    drawGuideContent(true);
+    return canvas.toDataURL('image/png');
+  } catch {
+    drawGuideContent(false);
+    return canvas.toDataURL('image/png');
+  }
+}
+
 function getEliminatedBadgeSet(bannerImg, notice, bannerKey = '') {
   if (typeof document === 'undefined') return null;
   const killsCount = Math.max(0, Number(notice?.kills) || 0);

@@ -6,6 +6,7 @@ import {
   Bell,
   Check,
   Copy,
+  Download,
   ExternalLink,
   Eye,
   EyeOff,
@@ -38,6 +39,7 @@ import {
 import OverlayStage from './OverlayStage';
 import {
   ELEMENT_BOXES,
+  buildElimBannerGuideDataUrl,
   computeStandingsSorted,
   fileToOptimizedDataUrl,
 } from './overlayEngine';
@@ -3171,11 +3173,11 @@ export default function OverlayMotionStudioView() {
                   </div>
                 </div>
 
-                {/* Upload Design Banner Custom */}
-                <div className="rounded-lg bg-[#121216] border border-white/[0.08] p-2.5 space-y-2">
+                {/* Upload Design Banner Custom + Guide Template */}
+                <div className="rounded-lg bg-[#121216] border border-white/[0.08] p-2.5 space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] font-medium text-zinc-300">
-                      Design Banner (PNG / WebP)
+                      Design Banner (718×214 PNG)
                     </span>
                     {selectedSourceObj.dataUrl &&
                       selectedSourceObj.dataUrl !== diyEliminatedBanner && (
@@ -3192,15 +3194,50 @@ export default function OverlayMotionStudioView() {
                         </button>
                       )}
                   </div>
-                  <div className="flex items-center gap-2.5">
+
+                  {/* Mini Visual Guide showing exact text slot positions over current banner */}
+                  <div
+                    className="relative w-full aspect-[718/214] rounded-lg overflow-hidden bg-[#070709] border border-white/[0.10]"
+                    title="Kedudukan zon teks kekal di atas banner 718×214"
+                  >
                     <img
                       src={selectedSourceObj.dataUrl || diyEliminatedBanner}
                       alt="Banner Eliminated"
-                      className="h-11 w-28 object-contain rounded bg-black/50 border border-white/10 p-1 shrink-0"
+                      className="w-full h-full object-fill"
                     />
-                    <label className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.10] text-xs font-semibold text-zinc-100 transition cursor-pointer">
-                      <Upload className="w-3.5 h-3.5 text-[#D7FF00]" />
-                      Upload Design
+                    {/* Zone 1: Eliminated / X ELIMS (68..428, 18..78) */}
+                    <div
+                      className="absolute border border-dashed border-[#D7FF00] bg-[#D7FF00]/15 flex items-center justify-center pointer-events-none"
+                      style={{ left: '9.5%', top: '8.4%', width: '50.1%', height: '28%' }}
+                    >
+                      <span className="text-[8px] font-mono font-bold text-[#D7FF00] bg-black/80 px-1 rounded leading-tight">
+                        Eliminated / ELIMS
+                      </span>
+                    </div>
+                    {/* Zone 2: #Rank (78..206, 111..187) */}
+                    <div
+                      className="absolute border border-dashed border-sky-400 bg-sky-400/15 flex items-center justify-center pointer-events-none"
+                      style={{ left: '10.9%', top: '51.9%', width: '17.8%', height: '35.5%' }}
+                    >
+                      <span className="text-[8px] font-mono font-bold text-sky-300 bg-black/80 px-1 rounded leading-tight">
+                        #8
+                      </span>
+                    </div>
+                    {/* Zone 3: Nama Team (342..667, 75..177) */}
+                    <div
+                      className="absolute border border-dashed border-rose-400 bg-rose-400/15 flex items-center justify-center pointer-events-none"
+                      style={{ left: '47.6%', top: '35%', width: '45.3%', height: '47.7%' }}
+                    >
+                      <span className="text-[8px] font-mono font-bold text-rose-300 bg-black/80 px-1 rounded leading-tight">
+                        NAMA TEAM
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.10] text-xs font-semibold text-zinc-100 transition cursor-pointer">
+                      <Upload className="w-3.5 h-3.5 text-[#D7FF00] shrink-0" />
+                      <span>Upload Design</span>
                       <input
                         type="file"
                         accept="image/png,image/webp,image/jpeg,image/svg+xml"
@@ -3212,12 +3249,29 @@ export default function OverlayMotionStudioView() {
                         }}
                       />
                     </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const dataUrl = buildElimBannerGuideDataUrl();
+                        if (!dataUrl) return;
+                        const a = document.createElement('a');
+                        a.href = dataUrl;
+                        a.download = 'elim-banner-guide-718x214.png';
+                        document.body.appendChild(a);
+                        a.click();
+                        document.body.removeChild(a);
+                      }}
+                      title="Muat turun fail PNG transparent 718×214 dengan zon posisi teks untuk designer"
+                      className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg bg-[#D7FF00]/10 hover:bg-[#D7FF00]/20 border border-[#D7FF00]/35 text-xs font-semibold text-[#D7FF00] transition cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5 shrink-0" />
+                      <span>Guide PNG</span>
+                    </button>
                   </div>
                   <p className="text-[10px] leading-relaxed text-zinc-400">
-                    Nisbah rujukan <span className="font-mono text-zinc-300">718×214</span>. Posisi
-                    teks kekal: <span className="text-zinc-200">Eliminated / X ELIMS</span> (kiri
-                    atas), <span className="text-zinc-200">#Rank</span> (kiri bawah),{' '}
-                    <span className="text-zinc-200">Nama Team</span> (kanan).
+                    Bagi fail <span className="font-mono text-zinc-300">Guide PNG (718×214)</span>{' '}
+                    kepada designer — susun design ikut 3 kotak zon teks, sorok layer guide &amp;
+                    export PNG transparent.
                   </p>
                 </div>
 
