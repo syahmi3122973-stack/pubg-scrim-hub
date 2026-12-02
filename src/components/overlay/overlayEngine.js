@@ -1,4 +1,4 @@
-import { diyEliminatedBanner, getPlacementPoints } from './presets';
+import { diyEliminatedBanner, diyIngameStandingsFrame, getPlacementPoints } from './presets';
 
 export const STAGE_WIDTH = 1920;
 export const STAGE_HEIGHT = 1080;
@@ -2138,6 +2138,170 @@ export function renderInGameStandingsHud(ctx, config, src = {}) {
   ctx.restore();
 
   ctx.restore();
+}
+
+/**
+ * Generate a pixel-accurate 1920x1080 transparent PNG template guide
+ * for the In-Game Side Ranking (#1-#18) sidebar so graphic designers can
+ * align custom frames in Photoshop/Figma/Canva.
+ */
+export function buildSideRankingGuideDataUrl() {
+  if (typeof document === 'undefined') return null;
+  const w = STAGE_WIDTH;
+  const h = STAGE_HEIGHT;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  const drawGuideContent = (includeRefSilhouette) => {
+    ctx.clearRect(0, 0, w, h);
+
+    if (includeRefSilhouette) {
+      const refImg = getCachedImage(diyIngameStandingsFrame);
+      if (refImg && refImg.naturalWidth > 0) {
+        ctx.save();
+        ctx.globalAlpha = 0.24;
+        ctx.drawImage(refImg, 0, 0, w, h);
+        ctx.restore();
+      }
+    }
+
+    // Outer 1920x1080 artboard frame
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([10, 6]);
+    ctx.strokeRect(1, 1, w - 2, h - 2);
+    ctx.restore();
+
+    const drawZone = (x, y, zw, zh, stroke, fill, tag, tagInside = false) => {
+      ctx.save();
+      ctx.fillStyle = fill;
+      ctx.fillRect(x, y, zw, zh);
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 4]);
+      ctx.strokeRect(x, y, zw, zh);
+      ctx.setLineDash([]);
+
+      if (tag) {
+        ctx.font = '700 12px "Geist Mono", monospace';
+        const tw = ctx.measureText(tag).width + 12;
+        const tagY = tagInside ? y + 6 : Math.max(4, y - 20);
+        ctx.fillStyle = stroke;
+        ctx.fillRect(x, tagY, tw, 18);
+        ctx.fillStyle = '#070709';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(tag, x + 6, tagY + 9.5);
+      }
+      ctx.restore();
+    };
+
+    // Header zone above #1-#18 rows
+    drawZone(1654, 318, 265, 95, '#FACC15', 'rgba(250, 204, 21, 0.10)', 'HEADER / LOGO', true);
+
+    // 3 exact live-data column zones across rows #1-#18 (y: 414..1050)
+    drawZone(1654, 414, 68, 636, '#D7FF00', 'rgba(215, 255, 0, 0.12)', 'RANK');
+    drawZone(1726, 414, 128, 636, '#38BDF8', 'rgba(56, 189, 248, 0.12)', 'NAMA TEAM');
+    drawZone(1858, 414, 60, 636, '#FB7185', 'rgba(251, 113, 133, 0.12)', 'PTS');
+
+    // Exact 18 row dividers & live text preview at INGAME_STANDINGS_ROW_CY
+    ctx.save();
+    for (let i = 0; i < INGAME_STANDINGS_ROW_CY.length; i++) {
+      const ry = INGAME_STANDINGS_ROW_CY[i];
+      const topBound =
+        i === 0 ? 414 : (INGAME_STANDINGS_ROW_CY[i - 1] + INGAME_STANDINGS_ROW_CY[i]) / 2;
+
+      if (i > 0) {
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(1654, topBound);
+        ctx.lineTo(1919, topBound);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      const drawOutlined = (text, font, align, x, y, maxW, fill) => {
+        ctx.font = font;
+        ctx.textAlign = align;
+        ctx.textBaseline = 'middle';
+        ctx.lineWidth = 3.5;
+        ctx.strokeStyle = 'rgba(7, 7, 9, 0.92)';
+        ctx.lineJoin = 'round';
+        ctx.strokeText(text, x, y, maxW);
+        ctx.fillStyle = fill;
+        ctx.fillText(text, x, y, maxW);
+      };
+
+      drawOutlined(`#${i + 1}`, '800 16px "Geist Mono", monospace', 'center', 1688, ry, 58, '#D7FF00');
+      drawOutlined(
+        i === 0 ? 'DIY REVENANT' : `DIY SQUAD ${i + 1}`,
+        '800 17px "Geist", system-ui, sans-serif',
+        'left',
+        1732,
+        ry,
+        118,
+        '#FFFFFF'
+      );
+      drawOutlined(
+        String(Math.max(12, 90 - i * 4)),
+        '800 18px "Geist Mono", monospace',
+        'center',
+        1888,
+        ry,
+        48,
+        '#FFFFFF'
+      );
+    }
+    ctx.restore();
+
+    // Spec card on the left side (never overlaps sidebar)
+    const cx = 1090;
+    const cy = 414;
+    const cw = 524;
+    const ch = 264;
+    ctx.save();
+    drawRoundedRect(ctx, cx, cy, cw, ch, 16);
+    ctx.fillStyle = 'rgba(9, 9, 12, 0.90)';
+    ctx.fill();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = 'rgba(215, 255, 0, 0.55)';
+    ctx.stroke();
+
+    ctx.fillStyle = '#D7FF00';
+    ctx.font = '800 18px "Geist Mono", monospace';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillText('TEMPLATE SIDE RANKING · 1920×1080 PX', cx + 22, cy + 20);
+
+    const lines = [
+      { color: '#E4E4E7', text: '• Zon 18 Baris: X 1654–1920 | Y 414–1050 (~35.4px / baris)' },
+      { color: '#D7FF00', text: '• RANK (#1–#18): X 1654–1722 (lukis dalam design frame)' },
+      { color: '#38BDF8', text: '• NAMA TEAM (Live): X 1732, Kiri, Max lebar 118px' },
+      { color: '#FB7185', text: '• PTS (Live): X 1888, Tengah, Max lebar 48px' },
+      { color: '#FACC15', text: '• HEADER / LOGO: Di atas Y 414 (cth. Y 318–413)' },
+      { color: '#A1A1AA', text: '• Sorok layer guide ini sebelum export PNG transparent' },
+    ];
+    ctx.font = '600 14px "Geist", system-ui, sans-serif';
+    lines.forEach((ln, idx) => {
+      ctx.fillStyle = ln.color;
+      ctx.fillText(ln.text, cx + 22, cy + 60 + idx * 31);
+    });
+    ctx.restore();
+  };
+
+  try {
+    drawGuideContent(true);
+    return canvas.toDataURL('image/png');
+  } catch {
+    drawGuideContent(false);
+    return canvas.toDataURL('image/png');
+  }
 }
 
 const STANDINGS_MATCH_SCALE = STAGE_WIDTH / 1024; // 1.875

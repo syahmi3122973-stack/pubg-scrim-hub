@@ -40,6 +40,7 @@ import OverlayStage from './OverlayStage';
 import {
   ELEMENT_BOXES,
   buildElimBannerGuideDataUrl,
+  buildSideRankingGuideDataUrl,
   computeStandingsSorted,
   fileToOptimizedDataUrl,
 } from './overlayEngine';
@@ -50,6 +51,7 @@ import {
   SCENE_KIND_OPTIONS,
   createDefaultSceneLoop,
   diyEliminatedBanner,
+  diyIngameStandingsFrame,
   diyStingerLogo,
   getPlacementPoints,
   mergeCloudPresetLists,
@@ -3566,6 +3568,166 @@ export default function OverlayMotionStudioView() {
                     />
                   </div>
                 </div>
+
+                {selectedSourceObj.type === 'ingame-standings' &&
+                  (() => {
+                    const linkedFrameSrc =
+                      activeSources.find((s) => s.id === 'src-frame-ingame-standings') ||
+                      activeSources.find((s) => s.type === 'image' && s.isFrame) ||
+                      null;
+                    const framePreviewUrl = linkedFrameSrc?.dataUrl || diyIngameStandingsFrame;
+                    const isCustomFrame =
+                      linkedFrameSrc?.dataUrl &&
+                      linkedFrameSrc.dataUrl !== diyIngameStandingsFrame;
+                    return (
+                      <div className="rounded-lg bg-[#121216] border border-white/[0.08] p-2.5 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-medium text-zinc-300">
+                            Design Frame Side Ranking (1920×1080)
+                          </span>
+                          {isCustomFrame && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleUpdateSource(linkedFrameSrc.id, {
+                                  dataUrl: diyIngameStandingsFrame,
+                                })
+                              }
+                              className="text-[10px] font-semibold text-zinc-400 hover:text-white cursor-pointer"
+                            >
+                              Reset Asal
+                            </button>
+                          )}
+                        </div>
+
+                        {/* Cropped visual mini-guide showing right sidebar 3 columns (#1-#18) */}
+                        <div className="flex items-stretch gap-2.5">
+                          <div
+                            className="relative w-[96px] shrink-0 aspect-[267/740] rounded-lg overflow-hidden bg-[#070709] border border-white/[0.10]"
+                            title="Zon kolum Side Ranking (#1–#18): RANK, NAMA TEAM, PTS"
+                          >
+                            <img
+                              src={framePreviewUrl}
+                              alt="Frame Side Ranking"
+                              className="absolute max-w-none pointer-events-none"
+                              style={{
+                                width: '719.1%',
+                                height: '146%',
+                                right: 0,
+                                top: '-43%',
+                              }}
+                            />
+                            {/* Header zone (y: 318..413 of 318..1058) */}
+                            <div
+                              className="absolute border border-dashed border-amber-400/80 bg-amber-400/10 flex items-center justify-center pointer-events-none"
+                              style={{ left: '0.5%', top: '0%', width: '99%', height: '12.8%' }}
+                            >
+                              <span className="text-[7px] font-mono font-bold text-amber-300 bg-black/80 px-1 rounded">
+                                HEADER
+                              </span>
+                            </div>
+                            {/* RANK col */}
+                            <div
+                              className="absolute border border-dashed border-[#D7FF00] bg-[#D7FF00]/12 flex items-center justify-center pointer-events-none"
+                              style={{ left: '0.5%', top: '13%', width: '25.5%', height: '86%' }}
+                            >
+                              <span className="text-[7px] font-mono font-bold text-[#D7FF00] bg-black/80 px-0.5 rounded -rotate-90 whitespace-nowrap">
+                                #1–#18
+                              </span>
+                            </div>
+                            {/* TEAM col */}
+                            <div
+                              className="absolute border border-dashed border-sky-400 bg-sky-400/12 flex items-center justify-center pointer-events-none"
+                              style={{ left: '27%', top: '13%', width: '48%', height: '86%' }}
+                            >
+                              <span className="text-[7px] font-mono font-bold text-sky-300 bg-black/80 px-0.5 rounded -rotate-90 whitespace-nowrap">
+                                NAMA TEAM
+                              </span>
+                            </div>
+                            {/* PTS col */}
+                            <div
+                              className="absolute border border-dashed border-rose-400 bg-rose-400/12 flex items-center justify-center pointer-events-none"
+                              style={{ left: '76%', top: '13%', width: '23%', height: '86%' }}
+                            >
+                              <span className="text-[7px] font-mono font-bold text-rose-300 bg-black/80 px-0.5 rounded -rotate-90 whitespace-nowrap">
+                                PTS
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="flex-1 flex flex-col justify-between gap-2 min-w-0">
+                            <div className="space-y-1 text-[10px] leading-relaxed text-zinc-400">
+                              <div className="flex items-center gap-1.5">
+                                <span className="w-2 h-2 rounded-sm bg-[#D7FF00] shrink-0" />
+                                <span>
+                                  <strong className="text-zinc-200">RANK</strong>: #1–#18 dalam
+                                  design
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-1.5">
+                                <span className="w-2 h-2 rounded-sm bg-sky-400 shrink-0" />
+                                <span>
+                                  <strong className="text-zinc-200">TEAM</strong>: Teks live (kiri)
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-1.5">
+                                <span className="w-2 h-2 rounded-sm bg-rose-400 shrink-0" />
+                                <span>
+                                  <strong className="text-zinc-200">PTS</strong>: Mata live (tengah)
+                                </span>
+                              </div>
+                              <p className="text-zinc-500 pt-1">
+                                18 baris pada kanvas{' '}
+                                <span className="font-mono text-zinc-300">1920×1080</span> PNG
+                                transparent.
+                              </p>
+                            </div>
+
+                            <div className="space-y-1.5">
+                              <label className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.10] text-xs font-semibold text-zinc-100 transition cursor-pointer">
+                                <Upload className="w-3.5 h-3.5 text-[#D7FF00] shrink-0" />
+                                <span>Upload Frame</span>
+                                <input
+                                  type="file"
+                                  accept="image/png,image/webp,image/jpeg,image/svg+xml"
+                                  className="sr-only"
+                                  onChange={(e) => {
+                                    const file = e.target.files?.[0];
+                                    if (file) {
+                                      if (linkedFrameSrc) {
+                                        handleReplaceSourceImage(linkedFrameSrc.id, file);
+                                      } else {
+                                        handleUploadImageSource(file, true);
+                                      }
+                                    }
+                                    e.target.value = '';
+                                  }}
+                                />
+                              </label>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const dataUrl = buildSideRankingGuideDataUrl();
+                                  if (!dataUrl) return;
+                                  const a = document.createElement('a');
+                                  a.href = dataUrl;
+                                  a.download = 'side-ranking-guide-1920x1080.png';
+                                  document.body.appendChild(a);
+                                  a.click();
+                                  document.body.removeChild(a);
+                                }}
+                                title="Muat turun fail PNG transparent 1920×1080 dengan 18 baris & zon kolum untuk designer"
+                                className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg bg-[#D7FF00]/10 hover:bg-[#D7FF00]/20 border border-[#D7FF00]/35 text-xs font-semibold text-[#D7FF00] transition cursor-pointer"
+                              >
+                                <Download className="w-3.5 h-3.5 shrink-0" />
+                                <span>Guide PNG (1920×1080)</span>
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
               </div>
             ) : selectedSourceObj.type === 'corner' ? (
               <div className="rounded-xl bg-[#0A0A0C] border border-white/[0.10] p-3.5 space-y-3">
