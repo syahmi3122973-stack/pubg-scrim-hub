@@ -1763,7 +1763,7 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
-    if (!currentUser || isMasterAdmin) {
+    if (activeTab === 'overlay-studio' || !currentUser || isMasterAdmin) {
       setPortalApprovalRecord(null);
       return undefined;
     }
@@ -1789,7 +1789,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [currentUser, isMasterAdmin]);
+  }, [activeTab, currentUser, isMasterAdmin]);
 
   const [isTeamManagerModalOpen, setIsTeamManagerModalOpen] = useState(false);
   const [editingTeam, setEditingTeam] = useState(null);
@@ -2059,6 +2059,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (activeTab === 'overlay-studio') return undefined;
     const channel = supabase
       .channel('public-scrims-live')
       .on(
@@ -2109,7 +2110,7 @@ export default function App() {
       document.removeEventListener('visibilitychange', onVisibleOrFocused);
       supabase.removeChannel(channel);
     };
-  }, [refreshScrimsFromCloud, refreshProfilesFromCloud]);
+  }, [activeTab, refreshScrimsFromCloud, refreshProfilesFromCloud]);
 
   useEffect(() => {
     if (activeTab === 'history' || activeTab === 'leaderboard') {
@@ -2119,38 +2120,19 @@ export default function App() {
     }
   }, [activeTab, refreshScrimsFromCloud, refreshProfilesFromCloud]);
 
+  const hasBootedScrimHubCloudRef = useRef(false);
+
   useEffect(() => {
     if (typeof window !== 'undefined' && window.location.hash.includes('type=recovery')) {
       setIsPasswordRecoveryModalOpen(true);
     }
 
+    const isObsMode =
+      typeof window !== 'undefined' &&
+      window.location.pathname.startsWith('/overlay-studio') &&
+      new URLSearchParams(window.location.search).get('obs') === '1';
+
     let isMounted = true;
-    let localSavedScrims = [];
-    try {
-      const rawTeams = localStorage.getItem('pubg_hub_custom_teams');
-      if (rawTeams) {
-        const parsedTeams = JSON.parse(rawTeams);
-        if (Array.isArray(parsedTeams) && parsedTeams.length > 0) {
-          setTeams(parsedTeams);
-        }
-      }
-    } catch {}
-    try {
-      const rawLocal = localStorage.getItem('pubg_hub_saved_scrims');
-      if (rawLocal) {
-        const parsedLocal = JSON.parse(rawLocal);
-        if (Array.isArray(parsedLocal) && parsedLocal.length > 0) {
-          localSavedScrims = parsedLocal;
-          const cachedSorted = sortScrimsNewest(parsedLocal);
-          setScrims(cachedSorted);
-          setSelectedScrimId((prevId) => prevId || cachedSorted[0].id);
-          setAdminSelectedScrimId((prevId) => prevId || cachedSorted[0].id);
-          setIsDataLoading(false);
-        }
-      }
-    } catch (e) {
-      console.warn('Failed to read local saved scrims:', e);
-    }
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       if (!isMounted) return;
@@ -2163,7 +2145,9 @@ export default function App() {
       } else if (event === 'SIGNED_IN' && u) {
         setIsAuthModalOpen(false);
         setIsForgotPasswordMode(false);
-        refreshProfilesFromCloud();
+        if (window.location.pathname.startsWith('/overlay-studio') === false) {
+          refreshProfilesFromCloud();
+        }
       }
       if (!u || event === 'SIGNED_OUT') {
         setProfileName('');
@@ -2181,7 +2165,11 @@ export default function App() {
       }
     });
 
-    async function initApp() {
+    async function initAuthSession() {
+      if (isObsMode) {
+        if (isMounted) setIsAuthChecking(false);
+        return;
+      }
       try {
         const { data: { session } } = await withPromiseTimeout(
           supabase.auth.getSession(),
@@ -2223,7 +2211,48 @@ export default function App() {
       } finally {
         if (isMounted) setIsAuthChecking(false);
       }
+    }
 
+    initAuthSession();
+    return () => {
+      isMounted = false;
+      subscription.unsubscribe();
+    };
+  }, [refreshProfilesFromCloud]);
+
+  useEffect(() => {
+    if (activeTab === 'overlay-studio' || hasBootedScrimHubCloudRef.current) return undefined;
+    hasBootedScrimHubCloudRef.current = true;
+
+    let isMounted = true;
+    let localSavedScrims = [];
+    try {
+      const rawTeams = localStorage.getItem('pubg_hub_custom_teams');
+      if (rawTeams) {
+        const parsedTeams = JSON.parse(rawTeams);
+        if (Array.isArray(parsedTeams) && parsedTeams.length > 0) {
+          setTeams(parsedTeams);
+        }
+      }
+    } catch {}
+    try {
+      const rawLocal = localStorage.getItem('pubg_hub_saved_scrims');
+      if (rawLocal) {
+        const parsedLocal = JSON.parse(rawLocal);
+        if (Array.isArray(parsedLocal) && parsedLocal.length > 0) {
+          localSavedScrims = parsedLocal;
+          const cachedSorted = sortScrimsNewest(parsedLocal);
+          setScrims(cachedSorted);
+          setSelectedScrimId((prevId) => prevId || cachedSorted[0].id);
+          setAdminSelectedScrimId((prevId) => prevId || cachedSorted[0].id);
+          setIsDataLoading(false);
+        }
+      }
+    } catch (e) {
+      console.warn('Failed to read local saved scrims:', e);
+    }
+
+    async function loadScrimHubCloudData() {
       try {
         const [teamsRes, scrimsRes, postsRes, profilesRes] = await withPromiseTimeout(
           Promise.allSettled([
@@ -2308,12 +2337,11 @@ export default function App() {
       }
     }
 
-    initApp();
+    loadScrimHubCloudData();
     return () => {
       isMounted = false;
-      subscription.unsubscribe();
     };
-  }, [refreshProfilesFromCloud]);
+  }, [activeTab]);
 
   const persistSignedInSession = async (data) => {
     if (!data?.user) return;

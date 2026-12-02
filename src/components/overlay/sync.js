@@ -314,6 +314,22 @@ export function buildCompactConfigForTransport(config, maxInlineLen = 4000) {
   };
 }
 
+async function hashBlobKey(blobOrFile) {
+  try {
+    if (typeof crypto !== 'undefined' && crypto.subtle && typeof blobOrFile?.arrayBuffer === 'function') {
+      const buf = await blobOrFile.arrayBuffer();
+      const digest = await crypto.subtle.digest('SHA-256', buf);
+      return Array.from(new Uint8Array(digest))
+        .slice(0, 10)
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+    }
+  } catch {
+    // Fallback to timestamp key when subtle crypto is unavailable
+  }
+  return `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
 async function uploadAssetToStorage(folder, fileOrBlob, ext, contentType, roomId = 'shared', requireAuth = true) {
   const { data: sessionData } = await supabase.auth.getSession();
   if (!sessionData?.session?.user) {
@@ -328,14 +344,20 @@ async function uploadAssetToStorage(folder, fileOrBlob, ext, contentType, roomId
   }
 
   const safeRoom = String(roomId || 'shared').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'shared';
-  const rand = Math.random().toString(36).slice(2, 8);
-  const path = `${folder}/${safeRoom}/${Date.now()}_${rand}.${ext}`;
+  const fileKey = await hashBlobKey(fileOrBlob);
+  const path = `${folder}/${safeRoom}/${fileKey}.${ext}`;
 
   const { error: uploadError } = await supabase.storage
     .from('scrim-assets')
     .upload(path, fileOrBlob, { contentType, cacheControl: '31536000', upsert: false });
 
-  if (uploadError) throw uploadError;
+  if (
+    uploadError &&
+    uploadError.statusCode !== '409' &&
+    !/already exists|duplicate/i.test(String(uploadError.message || ''))
+  ) {
+    throw uploadError;
+  }
 
   const { data } = supabase.storage.from('scrim-assets').getPublicUrl(path);
   return data.publicUrl;
