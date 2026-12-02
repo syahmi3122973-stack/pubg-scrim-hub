@@ -3,6 +3,7 @@ import {
   ArrowDown,
   ArrowLeft,
   ArrowUp,
+  Bell,
   Check,
   Copy,
   ExternalLink,
@@ -29,6 +30,7 @@ import {
   Trash2,
   Trophy,
   Type,
+  Undo2,
   Upload,
   X,
   Zap,
@@ -40,10 +42,12 @@ import {
   fileToOptimizedDataUrl,
 } from './overlayEngine';
 import {
+  ELIM_ANIM_PRESETS,
   OVERLAY_MAP_OPTIONS,
   PRESETS,
   SCENE_KIND_OPTIONS,
   createDefaultSceneLoop,
+  diyEliminatedBanner,
   diyStingerLogo,
   getPlacementPoints,
   mergeCloudPresetLists,
@@ -187,6 +191,7 @@ export default function OverlayMotionStudioView() {
   const [videoUploading, setVideoUploading] = useState(false);
   const [standingsSearch, setStandingsSearch] = useState('');
   const [elimNotice, setElimNotice] = useState(null);
+  const [undoCount, setUndoCount] = useState(0);
 
   // Export panel local states
   const [obsLayer, setObsLayer] = useState('all');
@@ -212,6 +217,8 @@ export default function OverlayMotionStudioView() {
   const hasPendingDbSaveRef = useRef(false);
   const lastSavedJsonRef = useRef('');
   const latestConfigRef = useRef(config);
+  const undoStackRef = useRef([]);
+  const lastUndoPushAtRef = useRef(0);
   const userPresetsRef = useRef(userPresets);
   const tabRefs = useRef([]);
   const abortRef = useRef(null);
@@ -504,7 +511,23 @@ export default function OverlayMotionStudioView() {
   }, [roomId, route.isObs, route.lockedSceneId, route.roomId, flushConfigToDb]);
 
   const updateConfig = useCallback(
-    (next, { immediateRemote = true } = {}) => {
+    (next, { immediateRemote = true, recordHistory = true } = {}) => {
+      if (recordHistory && latestConfigRef.current && next !== latestConfigRef.current) {
+        const nowTs = Date.now();
+        const isRapidDrag =
+          !immediateRemote &&
+          undoStackRef.current.length > 0 &&
+          nowTs - lastUndoPushAtRef.current < 700;
+        if (!isRapidDrag) {
+          undoStackRef.current.push(structuredClone(latestConfigRef.current));
+          if (undoStackRef.current.length > 35) {
+            undoStackRef.current.shift();
+          }
+          setUndoCount(undoStackRef.current.length);
+        }
+        lastUndoPushAtRef.current = nowTs;
+      }
+
       latestConfigRef.current = next;
       setConfig(next);
       const saved = saveStoredConfig(next);
@@ -554,6 +577,16 @@ export default function OverlayMotionStudioView() {
     [flushConfigToDb]
   );
 
+  const handleUndo = useCallback(() => {
+    if (undoStackRef.current.length === 0) return;
+    const prevCfg = undoStackRef.current.pop();
+    setUndoCount(undoStackRef.current.length);
+    lastUndoPushAtRef.current = 0;
+    if (prevCfg) {
+      updateConfig(prevCfg, { immediateRemote: true, recordHistory: false });
+    }
+  }, [updateConfig]);
+
   const triggerStinger = useCallback(() => {
     setStingerRunKey((k) => k + 1);
     const msg = {
@@ -587,15 +620,19 @@ export default function OverlayMotionStudioView() {
         setSavingPreset(false);
         return;
       }
-      if (e.code !== 'Space') return;
       const tag = e.target?.tagName;
-      if (
+      const isTextInput =
         e.target?.isContentEditable ||
         tag === 'INPUT' ||
         tag === 'TEXTAREA' ||
-        tag === 'SELECT' ||
-        tag === 'BUTTON'
-      ) {
+        tag === 'SELECT';
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && !isTextInput) {
+        e.preventDefault();
+        handleUndo();
+        return;
+      }
+      if (e.code !== 'Space') return;
+      if (isTextInput || tag === 'BUTTON') {
         return;
       }
       e.preventDefault();
@@ -603,7 +640,7 @@ export default function OverlayMotionStudioView() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [route.isObs, triggerStinger]);
+  }, [route.isObs, triggerStinger, handleUndo]);
 
   useEffect(() => {
     if (!addSourceMenuOpen) return undefined;
@@ -826,6 +863,7 @@ export default function OverlayMotionStudioView() {
     const widgetLabels = {
       text: 'Teks / Tajuk',
       'match-label': 'Label Match Live',
+      'elim-notification': 'Notifikasi Eliminated',
       'logo-loop': 'Kotak Logo Sponsor',
       corner: 'Corner Badge',
       ticker: 'Ticker Bar',
@@ -836,6 +874,7 @@ export default function OverlayMotionStudioView() {
     };
     const isSingleWidget =
       type === 'match-label' ||
+      type === 'elim-notification' ||
       type === 'logo-loop' ||
       type === 'corner' ||
       type === 'ticker' ||
@@ -907,10 +946,18 @@ export default function OverlayMotionStudioView() {
       return;
     }
     const target = activeSources.find((s) => s.id === sourceId);
+    const isElimBanner = target?.type === 'elim-notification';
     const isFrame = Boolean(target?.isFrame);
     try {
-      const rawDataUrl = await fileToOptimizedDataUrl(file, isFrame ? 1400 : 640);
+      const rawDataUrl = await fileToOptimizedDataUrl(
+        file,
+        isFrame ? 1400 : isElimBanner ? 960 : 640
+      );
       const dataUrl = await persistOverlayImageUrl(rawDataUrl, roomId);
+      if (isElimBanner) {
+        handleUpdateSource(sourceId, { dataUrl });
+        return;
+      }
       const dims = isFrame ? { baseW: 1920, baseH: 1080 } : await measureDataUrlBox(dataUrl, 380);
       handleUpdateSource(sourceId, { dataUrl, baseW: dims.baseW, baseH: dims.baseH });
     } catch {
@@ -1656,6 +1703,22 @@ export default function OverlayMotionStudioView() {
         <div className="flex items-center gap-2">
           <button
             type="button"
+            onClick={handleUndo}
+            disabled={undoCount === 0}
+            title="Undo perubahan terakhir (Ctrl+Z)"
+            aria-label="Undo perubahan terakhir"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-white/[0.12] hover:border-[#D7FF00]/50 bg-white/[0.02] hover:bg-white/[0.06] disabled:opacity-35 disabled:hover:border-white/[0.12] disabled:hover:bg-white/[0.02] text-xs font-medium text-zinc-200 transition cursor-pointer disabled:cursor-not-allowed"
+          >
+            <Undo2 className="w-3.5 h-3.5" />
+            <span>Undo</span>
+            {undoCount > 0 && (
+              <span className="font-mono text-[10px] text-zinc-400 tabular-nums">
+                {undoCount}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
             onClick={handleCopyPhoneUrl}
             title="Salin pautan Studio untuk buka & edit dari Phone secara Cloud Realtime"
             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-white/[0.12] hover:border-[#D7FF00]/60 bg-white/[0.02] hover:bg-white/[0.05] text-xs font-medium text-zinc-200 transition cursor-pointer"
@@ -2047,6 +2110,15 @@ export default function OverlayMotionStudioView() {
                         <Type className="w-3.5 h-3.5 text-[#D7FF00] shrink-0" />
                         <span>Label Match Live (Match 1/6)</span>
                       </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => handleAddSourceType('elim-notification')}
+                        className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs text-zinc-200 hover:bg-white/[0.08] cursor-pointer"
+                      >
+                        <Bell className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                        <span>Notifikasi Eliminated</span>
+                      </button>
                       <div className="my-1 border-t border-white/[0.08]" />
                       <button
                         type="button"
@@ -2148,6 +2220,8 @@ export default function OverlayMotionStudioView() {
                       src.type === 'image' ||
                       src.type === 'video' ||
                       src.type === 'text' ||
+                      src.type === 'match-label' ||
+                      src.type === 'elim-notification' ||
                       src.type === 'standings'
                         ? `${Math.round((src.scale ?? 1) * 100)}%`
                         : null;
@@ -2216,6 +2290,8 @@ export default function OverlayMotionStudioView() {
                                   src.type === 'match-label' ? 'text-[#D7FF00]' : 'text-sky-400'
                                 }`}
                               />
+                            ) : src.type === 'elim-notification' ? (
+                              <Bell className="w-3.5 h-3.5 text-rose-400 shrink-0" />
                             ) : src.type === 'standings' ||
                               src.type === 'ingame-standings' ||
                               src.type === 'standings-frame-hud' ? (
@@ -3027,6 +3103,248 @@ export default function OverlayMotionStudioView() {
               </div>
                 );
               })()
+            ) : selectedSourceObj.type === 'elim-notification' ? (
+              <div className="rounded-xl bg-[#0A0A0C] border border-white/[0.10] p-3.5 space-y-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <span className="block text-xs font-bold text-white truncate">
+                      Notifikasi Eliminated
+                    </span>
+                    <span className="block text-[11px] text-zinc-400">
+                      Pratonton panduan aktif di Stage semasa layer dipilih
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      triggerEliminatedNotice(
+                        { id: 'preview-elim', slot: 8, teamName: 'DIY REVENANT', kills: 6 },
+                        8
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-400 text-white text-[11px] font-bold transition cursor-pointer shrink-0"
+                  >
+                    <Play className="w-3 h-3" />
+                    Uji Animasi
+                  </button>
+                </div>
+
+                {/* Preset Animasi */}
+                <div>
+                  <span className="block text-[11px] font-medium text-zinc-400 mb-1.5">
+                    Preset Animasi
+                  </span>
+                  <div className="space-y-1.5">
+                    {ELIM_ANIM_PRESETS.map((preset) => {
+                      const active = (selectedSourceObj.animPreset || 'pmgc-slam') === preset.id;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => {
+                            handleUpdateSource(selectedSourceObj.id, { animPreset: preset.id });
+                            triggerEliminatedNotice(
+                              { id: 'preview-elim', slot: 8, teamName: 'DIY REVENANT', kills: 6 },
+                              8
+                            );
+                          }}
+                          className={`w-full text-left px-2.5 py-2 rounded-lg border transition cursor-pointer ${
+                            active
+                              ? 'bg-[#D7FF00]/12 border-[#D7FF00]/60 text-white'
+                              : 'bg-[#121216] border-white/[0.08] hover:border-white/[0.18] text-zinc-300'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold">{preset.label}</span>
+                            {active && (
+                              <span className="text-[10px] font-mono font-bold text-[#D7FF00]">
+                                AKTIF
+                              </span>
+                            )}
+                          </div>
+                          <span className="block text-[10px] text-zinc-400 mt-0.5">
+                            {preset.desc}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Upload Design Banner Custom */}
+                <div className="rounded-lg bg-[#121216] border border-white/[0.08] p-2.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium text-zinc-300">
+                      Design Banner (PNG / WebP)
+                    </span>
+                    {selectedSourceObj.dataUrl &&
+                      selectedSourceObj.dataUrl !== diyEliminatedBanner && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleUpdateSource(selectedSourceObj.id, {
+                              dataUrl: diyEliminatedBanner,
+                            })
+                          }
+                          className="text-[10px] font-semibold text-zinc-400 hover:text-white cursor-pointer"
+                        >
+                          Reset Asal
+                        </button>
+                      )}
+                  </div>
+                  <div className="flex items-center gap-2.5">
+                    <img
+                      src={selectedSourceObj.dataUrl || diyEliminatedBanner}
+                      alt="Banner Eliminated"
+                      className="h-11 w-28 object-contain rounded bg-black/50 border border-white/10 p-1 shrink-0"
+                    />
+                    <label className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.10] text-xs font-semibold text-zinc-100 transition cursor-pointer">
+                      <Upload className="w-3.5 h-3.5 text-[#D7FF00]" />
+                      Upload Design
+                      <input
+                        type="file"
+                        accept="image/png,image/webp,image/jpeg,image/svg+xml"
+                        className="sr-only"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (file) handleReplaceSourceImage(selectedSourceObj.id, file);
+                          e.target.value = '';
+                        }}
+                      />
+                    </label>
+                  </div>
+                  <p className="text-[10px] leading-relaxed text-zinc-400">
+                    Nisbah rujukan <span className="font-mono text-zinc-300">718×214</span>. Posisi
+                    teks kekal: <span className="text-zinc-200">Eliminated / X ELIMS</span> (kiri
+                    atas), <span className="text-zinc-200">#Rank</span> (kiri bawah),{' '}
+                    <span className="text-zinc-200">Nama Team</span> (kanan).
+                  </p>
+                </div>
+
+                {/* Transform Controls */}
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
+                      <span>Saiz</span>
+                      <span className="font-mono tabular-nums">
+                        {Math.round((selectedSourceObj.scale ?? 1) * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.35}
+                      max={2.5}
+                      step={0.05}
+                      value={selectedSourceObj.scale ?? 1}
+                      onChange={(e) =>
+                        handleUpdateSource(
+                          selectedSourceObj.id,
+                          { scale: Number(e.target.value) },
+                          { immediateRemote: false }
+                        )
+                      }
+                      className="w-full accent-[#D7FF00]"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
+                      <span>Opacity</span>
+                      <span className="font-mono tabular-nums">
+                        {Math.round((selectedSourceObj.opacity ?? 1) * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.1}
+                      max={1}
+                      step={0.05}
+                      value={selectedSourceObj.opacity ?? 1}
+                      onChange={(e) =>
+                        handleUpdateSource(
+                          selectedSourceObj.id,
+                          { opacity: Number(e.target.value) },
+                          { immediateRemote: false }
+                        )
+                      }
+                      className="w-full accent-[#D7FF00]"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
+                      <span>Posisi X</span>
+                      <span className="font-mono tabular-nums">
+                        {Math.round((selectedSourceObj.xPct ?? 50) * 10) / 10}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={4}
+                      max={96}
+                      step={0.5}
+                      value={selectedSourceObj.xPct ?? 50}
+                      onChange={(e) =>
+                        handleUpdateSource(
+                          selectedSourceObj.id,
+                          { xPct: Number(e.target.value) },
+                          { immediateRemote: false }
+                        )
+                      }
+                      className="w-full accent-[#D7FF00]"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
+                      <span>Posisi Y</span>
+                      <span className="font-mono tabular-nums">
+                        {Math.round((selectedSourceObj.yPct ?? 11.3) * 10) / 10}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={4}
+                      max={96}
+                      step={0.5}
+                      value={selectedSourceObj.yPct ?? 11.3}
+                      onChange={(e) =>
+                        handleUpdateSource(
+                          selectedSourceObj.id,
+                          { yPct: Number(e.target.value) },
+                          { immediateRemote: false }
+                        )
+                      }
+                      className="w-full accent-[#D7FF00]"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between pt-2 border-t border-white/[0.06]">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleUpdateSource(selectedSourceObj.id, {
+                        xPct: 50,
+                        yPct: 11.3,
+                        scale: 1,
+                        opacity: 1,
+                      })
+                    }
+                    className="px-2.5 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 text-xs font-medium cursor-pointer"
+                  >
+                    Tengah Atas (Default)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => removeActiveSceneSource(selectedSourceObj.id)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-500/10 border border-rose-500/25 text-rose-300 text-xs font-semibold cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Padam
+                  </button>
+                </div>
+              </div>
             ) : selectedSourceObj.type === 'text' || selectedSourceObj.type === 'match-label' ? (
               <div className="rounded-xl bg-[#0A0A0C] border border-white/[0.10] p-3.5 space-y-3">
                 {selectedSourceObj.type === 'match-label' ? (

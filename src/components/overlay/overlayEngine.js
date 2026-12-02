@@ -2311,11 +2311,21 @@ function buildElimVariantCanvas(baseCanvas, headerLabel) {
   return canvas;
 }
 
-function getEliminatedBadgeSet(bannerImg, notice) {
+export function getElimNotificationRect(src = null) {
+  const scale = clamp(src?.scale ?? 1, 0.35, 2.5);
+  const w = 540 * scale;
+  const h = 540 * (214 / 718) * scale;
+  const cx = STAGE_WIDTH * (clamp(src?.xPct ?? 50, 4, 96) / 100);
+  const cy = STAGE_HEIGHT * (clamp(src?.yPct ?? 11.3, 4, 96) / 100);
+  const opacity = clamp(src?.opacity ?? 1, 0.1, 1);
+  return { cx, cy, halfW: w / 2, halfH: h / 2, w, h, scale, opacity };
+}
+
+function getEliminatedBadgeSet(bannerImg, notice, bannerKey = '') {
   if (typeof document === 'undefined') return null;
   const killsCount = Math.max(0, Number(notice?.kills) || 0);
   const killsLabel = `${killsCount} ELIM${killsCount === 1 ? '' : 'S'}`;
-  const key = `${notice.teamName || ''}|${notice.rank || ''}|${killsLabel}|${bannerImg ? '1' : '0'}`;
+  const key = `${notice.teamName || ''}|${notice.rank || ''}|${killsLabel}|${bannerKey}|${bannerImg ? '1' : '0'}`;
   if (elimBadgeCache && elimBadgeCache.key === key) {
     return elimBadgeCache;
   }
@@ -2375,17 +2385,53 @@ function drawSkewedBlock(ctx, x, y, w, h, skewPx) {
 }
 
 /**
- * Draw the 6-second PMGC-style kinetic Eliminated banner at top-center:
- * 1) Split white-flash slam entry + hold with "Eliminated"
- * 2) Smooth fade/slide morph from "Eliminated" into team kill count ("X ELIMS")
- * 3) Hold kill count + diagonal shear-slice collapse exit.
+ * Draw a crisp static alignment preview of the Eliminated banner in Studio
+ * when the user selects the layer to reposition, resize, or check custom uploads.
  */
-export function renderEliminatedNotification(ctx, notice, elapsedMs, durationMs = 6000) {
-  if (!notice || elapsedMs < 0 || elapsedMs > durationMs) return;
-  const bannerImg = getCachedImage(diyEliminatedBanner);
-  const badgeSet = getEliminatedBadgeSet(bannerImg, notice);
+export function renderElimNotificationGuide(ctx, src, sampleNotice = null) {
+  const notice = sampleNotice || { rank: 8, teamName: 'DIY REVENANT', kills: 6 };
+  const bannerUrl = src?.dataUrl || diyEliminatedBanner;
+  const bannerImg = getCachedImage(bannerUrl);
+  const badgeSet = getEliminatedBadgeSet(bannerImg, notice, bannerUrl);
   if (!badgeSet) return;
 
+  const rect = getElimNotificationRect(src);
+  const drawW = 540;
+  const drawH = drawW * (214 / 718);
+
+  ctx.save();
+  ctx.globalAlpha = rect.opacity;
+  ctx.translate(rect.cx, rect.cy);
+  ctx.scale(rect.scale, rect.scale);
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.72)';
+  ctx.shadowBlur = 24;
+  ctx.shadowOffsetY = 8;
+  ctx.drawImage(badgeSet.elimCanvas, -drawW / 2, -drawH / 2, drawW, drawH);
+  ctx.restore();
+}
+
+/**
+ * Draw the 6-second kinetic Eliminated banner with selectable animation presets:
+ * - pmgc-slam (default): split white-flash slam entry + diagonal shear-slice exit
+ * - slide-drop: smooth vertical broadcast drop-in + lift-out
+ * - kinetic-pop: elastic scale pop-in + zoom-out exit
+ * All presets share the exact fixed text slot layout (Eliminated -> X ELIMS, #rank, TEAM NAME).
+ */
+export function renderEliminatedNotification(
+  ctx,
+  notice,
+  elapsedMs,
+  durationMs = 6000,
+  src = null
+) {
+  if (!notice || elapsedMs < 0 || elapsedMs > durationMs) return;
+  const bannerUrl = src?.dataUrl || diyEliminatedBanner;
+  const bannerImg = getCachedImage(bannerUrl);
+  const badgeSet = getEliminatedBadgeSet(bannerImg, notice, bannerUrl);
+  if (!badgeSet) return;
+
+  const rect = getElimNotificationRect(src);
+  const preset = src?.animPreset || 'pmgc-slam';
   const enterMs = 580;
   const exitMs = 540;
   const exitStart = Math.max(enterMs, durationMs - exitMs);
@@ -2393,14 +2439,74 @@ export function renderEliminatedNotification(ctx, notice, elapsedMs, durationMs 
   const swapEnd = 3350;
   const drawW = 540;
   const drawH = drawW * (214 / 718);
-  const cx = STAGE_WIDTH / 2;
-  const cy = 122;
 
   ctx.save();
-  ctx.translate(cx, cy);
+  ctx.globalAlpha *= rect.opacity;
+  ctx.translate(rect.cx, rect.cy);
+  ctx.scale(rect.scale, rect.scale);
 
-  // PHASE 1: PMGC Split-Blade White-Flash Slam Entry (0..580ms)
+  // PHASE 1: Preset Entry (0..580ms)
   if (elapsedMs < enterMs) {
+    if (preset === 'slide-drop') {
+      const t = clamp(elapsedMs / enterMs);
+      const e = easeOutExpo(t);
+      const dy = -(1 - e) * 118;
+      const alpha = easeOutCubic(clamp(t / 0.55));
+      ctx.save();
+      ctx.globalAlpha *= alpha;
+      ctx.translate(0, dy);
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.72)';
+      ctx.shadowBlur = 26;
+      ctx.shadowOffsetY = 8;
+      const flashOpacity = t < 0.55 ? (1 - t / 0.55) * 0.42 : 0;
+      drawBadgeWithCompositeTint(
+        ctx,
+        badgeSet.elimCanvas,
+        drawW,
+        drawH,
+        flashOpacity > 0.01
+          ? (fctx, fw, fh) => {
+              fctx.fillStyle = `rgba(255, 255, 240, ${flashOpacity})`;
+              fctx.fillRect(0, 0, fw, fh);
+            }
+          : null
+      );
+      ctx.restore();
+      ctx.restore();
+      return;
+    }
+
+    if (preset === 'kinetic-pop') {
+      const t = clamp(elapsedMs / enterMs);
+      const e = easeOutExpo(t);
+      const overshoot = Math.sin(clamp(t * 1.15) * Math.PI) * 0.12 * (1 - t);
+      const s = 0.52 + 0.48 * e + overshoot;
+      const alpha = easeOutCubic(clamp(t / 0.45));
+      ctx.save();
+      ctx.globalAlpha *= alpha;
+      ctx.scale(s, s);
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.75)';
+      ctx.shadowBlur = 28;
+      ctx.shadowOffsetY = 8;
+      const flashOpacity = t < 0.6 ? (1 - t / 0.6) * 0.68 : 0;
+      drawBadgeWithCompositeTint(
+        ctx,
+        badgeSet.elimCanvas,
+        drawW,
+        drawH,
+        flashOpacity > 0.01
+          ? (fctx, fw, fh) => {
+              fctx.fillStyle = `rgba(215, 255, 0, ${flashOpacity * 0.6})`;
+              fctx.fillRect(0, 0, fw, fh);
+            }
+          : null
+      );
+      ctx.restore();
+      ctx.restore();
+      return;
+    }
+
+    // Default: PMGC Split-Blade White-Flash Slam Entry
     // Stage 1a: Outer skewed white flash blocks slam inward (0..260ms)
     if (elapsedMs < 320) {
       const f = clamp(elapsedMs / 260);
@@ -2410,7 +2516,7 @@ export function renderEliminatedNotification(ctx, notice, elapsedMs, durationMs 
       const blockAlpha = elapsedMs < 140 ? easeOutCubic(elapsedMs / 140) : clamp(1 - (elapsedMs - 140) / 180);
 
       ctx.save();
-      ctx.globalAlpha = blockAlpha * 0.92;
+      ctx.globalAlpha *= blockAlpha * 0.92;
       ctx.fillStyle = '#FFFFFF';
       drawSkewedBlock(ctx, -drawW / 2 - spread, -drawH / 2 + 12, blockW, drawH * 0.56, 26);
       ctx.fill();
@@ -2430,7 +2536,7 @@ export function renderEliminatedNotification(ctx, notice, elapsedMs, durationMs 
         const echoAlpha = (1 - bt / 0.78) * 0.34;
         for (const dir of [-1, 1]) {
           ctx.save();
-          ctx.globalAlpha = echoAlpha;
+          ctx.globalAlpha *= echoAlpha;
           ctx.transform(sx * 1.05, 0, skew, 1, dir * (1 - e) * 46, 0);
           ctx.drawImage(badgeSet.elimCanvas, -drawW / 2, -drawH / 2, drawW, drawH);
           ctx.restore();
@@ -2467,10 +2573,36 @@ export function renderEliminatedNotification(ctx, notice, elapsedMs, durationMs 
     return;
   }
 
-  // PHASE 4: PMGC Diagonal Shear-Slice Collapse Exit (5460..6000ms)
+  // PHASE 4: Preset Exit (5460..6000ms)
   if (elapsedMs > exitStart) {
     const t = clamp((elapsedMs - exitStart) / exitMs);
     const e = easeInExpo(t);
+
+    if (preset === 'slide-drop') {
+      const dy = -e * 110;
+      const alpha = clamp(1 - t * 1.15);
+      ctx.save();
+      ctx.globalAlpha *= alpha;
+      ctx.translate(0, dy);
+      ctx.drawImage(badgeSet.killsCanvas, -drawW / 2, -drawH / 2, drawW, drawH);
+      ctx.restore();
+      ctx.restore();
+      return;
+    }
+
+    if (preset === 'kinetic-pop') {
+      const s = Math.max(0.08, 1 - 0.42 * e);
+      const alpha = clamp(1 - t * 1.2);
+      ctx.save();
+      ctx.globalAlpha *= alpha;
+      ctx.scale(s, s);
+      ctx.drawImage(badgeSet.killsCanvas, -drawW / 2, -drawH / 2, drawW, drawH);
+      ctx.restore();
+      ctx.restore();
+      return;
+    }
+
+    // Default: PMGC Diagonal Shear-Slice Collapse Exit
     const shear = -0.78 * e;
     const sx = Math.max(0.02, 1 - 0.88 * e);
     const sy = Math.max(0.08, 1 - 0.82 * Math.max(0, t - 0.35) / 0.65);
@@ -2478,12 +2610,12 @@ export function renderEliminatedNotification(ctx, notice, elapsedMs, durationMs 
     const alpha = clamp(1 - Math.max(0, t - 0.55) / 0.45);
 
     ctx.save();
-    ctx.globalAlpha = alpha;
+    ctx.globalAlpha *= alpha;
     ctx.transform(sx, 0, shear, sy, slideX, 0);
 
     if (t > 0.12 && t < 0.88) {
       ctx.save();
-      ctx.globalAlpha = alpha * 0.45;
+      ctx.globalAlpha *= 0.45;
       ctx.fillStyle = '#09090C';
       drawSkewedBlock(ctx, -drawW / 2 - 36, -drawH / 2 + 8, drawW * 0.7, drawH * 0.85, 32);
       ctx.fill();
@@ -2571,7 +2703,7 @@ export function renderEliminatedNotification(ctx, notice, elapsedMs, durationMs 
     if (outProgress < 1) {
       const eOut = easeOutCubic(outProgress);
       ctx.save();
-      ctx.globalAlpha = 1 - eOut;
+      ctx.globalAlpha *= 1 - eOut;
       ctx.translate(-eOut * 10, -eOut * 14);
       drawElimHeaderText(ctx, 'Eliminated', scaledX, scaledY, 360);
       ctx.restore();
@@ -2581,7 +2713,7 @@ export function renderEliminatedNotification(ctx, notice, elapsedMs, durationMs 
       const eIn = easeOutCubic(inProgress);
       const pop = 1 + 0.08 * (1 - eIn);
       ctx.save();
-      ctx.globalAlpha = eIn;
+      ctx.globalAlpha *= eIn;
       ctx.translate(scaledX, scaledY + (1 - eIn) * 16);
       ctx.scale(pop, pop);
       drawElimHeaderText(ctx, badgeSet.killsLabel, 0, 0, 360);

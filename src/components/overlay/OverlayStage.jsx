@@ -8,6 +8,7 @@ import {
   getActiveSponsors,
   getCachedImage,
   getCornerStageRect,
+  getElimNotificationRect,
   getImageSourceRect,
   getLogoTransformBox,
   getPodiumStageRect,
@@ -15,6 +16,7 @@ import {
   getStandingsSourceRect,
   getTextSourceRect,
   getTickerStageRect,
+  renderElimNotificationGuide,
   renderEliminatedNotification,
   renderLayerOnStage,
   renderSourceLayer,
@@ -59,6 +61,7 @@ export default function OverlayStage({
   const showSafeZonesRef = useRef(showSafeZones);
   const layerRef = useRef(layer);
   const activeSceneIdRef = useRef(activeSceneId);
+  const selectedLayerKeyRef = useRef(selectedLayerKey);
   const previewSponsorIdRef = useRef(previewSponsorId);
   const onActiveSponsorChangeRef = useRef(onActiveSponsorChange);
   const onStingerActiveChangeRef = useRef(onStingerActiveChange);
@@ -72,6 +75,7 @@ export default function OverlayStage({
     showSafeZonesRef.current = showSafeZones;
     layerRef.current = layer;
     activeSceneIdRef.current = activeSceneId;
+    selectedLayerKeyRef.current = selectedLayerKey;
     previewSponsorIdRef.current = previewSponsorId;
     onActiveSponsorChangeRef.current = onActiveSponsorChange;
     onStingerActiveChangeRef.current = onStingerActiveChange;
@@ -205,19 +209,34 @@ export default function OverlayStage({
           notice: incomingNotice,
         };
       }
+      const elimSrc = Array.isArray(activeScene?.sources)
+        ? activeScene.sources.find((s) => s?.type === 'elim-notification')
+        : null;
       const isInGameStandingsScene =
         activeScene?.id === 'in-game-standings' ||
         (Array.isArray(activeScene?.sources) &&
           activeScene.sources.some((s) => s?.type === 'ingame-standings' && s?.visible !== false));
+      const canShowElim = elimSrc
+        ? elimSrc.visible !== false
+        : !activeScene?.elimNotificationSeeded && isInGameStandingsScene;
 
       if (
-        isInGameStandingsScene &&
-        (activeLayer === 'all' || activeLayer === 'scene' || activeLayer === 'loop') &&
-        activeElimRef.current.notice
+        canShowElim &&
+        (activeLayer === 'all' || activeLayer === 'scene' || activeLayer === 'loop')
       ) {
-        const elimElapsed = now - activeElimRef.current.startPerf;
-        if (elimElapsed < 6000) {
-          renderEliminatedNotification(ctx, activeElimRef.current.notice, elimElapsed, 6000);
+        const elimElapsed = activeElimRef.current.notice
+          ? now - activeElimRef.current.startPerf
+          : Infinity;
+        if (activeElimRef.current.notice && elimElapsed < 6000) {
+          renderEliminatedNotification(
+            ctx,
+            activeElimRef.current.notice,
+            elimElapsed,
+            6000,
+            elimSrc
+          );
+        } else if (!isObs && elimSrc && selectedLayerKeyRef.current === elimSrc.id) {
+          renderElimNotificationGuide(ctx, elimSrc);
         }
       }
 
@@ -334,6 +353,26 @@ export default function OverlayStage({
           maxS: 4.0,
           accent: isMatchLabel ? '#D7FF00' : '#38BDF8',
           zOrder,
+        });
+        return;
+      }
+
+      if (
+        src.type === 'elim-notification' &&
+        selectedLayerKey === src.id &&
+        allowAll &&
+        typeof onUpdateSource === 'function'
+      ) {
+        items.push({
+          key: src.id,
+          sourceId: src.id,
+          sourceType: 'elim-notification',
+          label: src.name || 'Notifikasi Eliminated',
+          box: getElimNotificationRect(src),
+          minS: 0.35,
+          maxS: 2.5,
+          accent: '#F43F5E',
+          zOrder: zOrder + 50,
         });
         return;
       }
@@ -466,6 +505,7 @@ export default function OverlayStage({
     layer,
     config,
     activeSceneId,
+    selectedLayerKey,
     previewSponsorId,
     onUpdateLoopTransform,
     onUpdateSponsorTransform,
@@ -498,8 +538,10 @@ export default function OverlayStage({
         if (mode === 'move') {
           const dxPct = ((ev.clientX - startX) / rect.width) * 100;
           const dyPct = ((ev.clientY - startY) / rect.height) * 100;
-          const nextX = clamp(Math.round((origX + dxPct) * 10) / 10, -25, 125);
-          const nextY = clamp(Math.round((origY + dyPct) * 10) / 10, -25, 125);
+          const boundMin = item.sourceType === 'elim-notification' ? 4 : -25;
+          const boundMax = item.sourceType === 'elim-notification' ? 96 : 125;
+          const nextX = clamp(Math.round((origX + dxPct) * 10) / 10, boundMin, boundMax);
+          const nextY = clamp(Math.round((origY + dyPct) * 10) / 10, boundMin, boundMax);
           onUpdateSource(item.sourceId, { xPct: nextX, yPct: nextY }, { immediateRemote: false });
         } else {
           const curDist = Math.max(10, Math.hypot(ev.clientX - centerPxX, ev.clientY - centerPxY));

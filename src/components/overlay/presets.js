@@ -6,6 +6,12 @@ export const diyIngameStandingsFrame = '/overlay/diy-ingame-standings-frame.png'
 export const diyStandingsMatchFrame = '/overlay/diy-standings-match-frame-v2.png';
 export const diyEliminatedBanner = '/overlay/diy-eliminated-banner-v2.png';
 
+export const ELIM_ANIM_PRESETS = [
+  { id: 'pmgc-slam', label: 'PMGC Split Slam', desc: 'Kilat putih kiri-kanan + potong serong' },
+  { id: 'slide-drop', label: 'Broadcast Drop', desc: 'Turun licin dari atas + naik keluar' },
+  { id: 'kinetic-pop', label: 'Kinetic Pop', desc: 'Lonjakan skala elastik + kilat neon' },
+];
+
 export const OVERLAY_STANDINGS_DEFAULT_MAPS = [
   'Erangel',
   'Erangel',
@@ -149,6 +155,20 @@ export function normalizeSceneSource(src, idx = 0) {
       xPct: clampNum(src?.xPct, 4, 96, 50),
       yPct: clampNum(src?.yPct, 4, 96, 50),
       scale: clampNum(src?.scale, 0.25, 2, 1),
+      opacity: clampNum(src?.opacity, 0.1, 1, 1),
+    };
+  }
+  if (type === 'elim-notification') {
+    const animPreset = ELIM_ANIM_PRESETS.some((p) => p.id === src?.animPreset)
+      ? src.animPreset
+      : 'pmgc-slam';
+    return {
+      ...base,
+      dataUrl: src?.dataUrl || diyEliminatedBanner,
+      animPreset,
+      xPct: clampNum(src?.xPct, 4, 96, 50),
+      yPct: clampNum(src?.yPct, 4, 96, 11.3),
+      scale: clampNum(src?.scale, 0.35, 2.5, 1),
       opacity: clampNum(src?.opacity, 0.1, 1, 1),
     };
   }
@@ -421,9 +441,27 @@ export function normalizeOverlayConfig(raw) {
       );
     }
 
+    const shouldSeedElimNotice =
+      !sc?.elimNotificationSeeded &&
+      (sc?.id === 'in-game-standings' || sources.some((s) => s?.type === 'ingame-standings')) &&
+      !sources.some((s) => s?.type === 'elim-notification');
+    if (shouldSeedElimNotice) {
+      sources.unshift(
+        normalizeSceneSource({
+          id: 'src-elim-notification',
+          type: 'elim-notification',
+          name: 'Notifikasi Eliminated',
+          visible: true,
+        })
+      );
+    }
+
     return {
       ...sc,
       ...(shouldSeedMatchLabel || sc?.matchLabelSeeded ? { matchLabelSeeded: true } : {}),
+      ...(shouldSeedElimNotice || sc?.elimNotificationSeeded
+        ? { elimNotificationSeeded: true }
+        : {}),
       loop: sceneLoop,
       sponsorTransforms: sceneSponsorTx || {},
       sources,
@@ -525,9 +563,16 @@ export function createDiyEsportsProfilePreset() {
     kind: 'in-game-standings',
     subtitle: 'GRAND FINALS • LIVE STANDINGS',
     matchLabelSeeded: true,
+    elimNotificationSeeded: true,
     loop: createDefaultSceneLoop(),
     sponsorTransforms: {},
     sources: [
+      normalizeSceneSource({
+        id: 'src-elim-notification',
+        type: 'elim-notification',
+        name: 'Notifikasi Eliminated',
+        visible: true,
+      }),
       normalizeSceneSource({
         id: 'src-match-label-live',
         type: 'match-label',
