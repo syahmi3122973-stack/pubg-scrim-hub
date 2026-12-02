@@ -123,10 +123,10 @@ export function getImageSourceRect(src) {
   return { cx, cy, w, h, halfW: w / 2, halfH: h / 2, scale, opacity: clamp(src?.opacity ?? 1, 0.05, 1) };
 }
 
-export function getTextSourceRect(src) {
+export function getTextSourceRect(src, fallbackText = 'TEKS SIARAN') {
   const scale = clamp(src?.scale ?? 1, 0.25, 4);
   const fontSize = clamp(src?.fontSize ?? 52, 14, 180);
-  const text = String(src?.text || 'TEKS SIARAN');
+  const text = String(src?.text || fallbackText);
   const fontPx = fontSize * scale;
   const padX = src?.bgEnabled !== false ? 36 * scale : 16 * scale;
   const padY = src?.bgEnabled !== false ? 18 * scale : 10 * scale;
@@ -541,9 +541,14 @@ export function renderSourceLayer(ctx, config, src, timeMs, previewSponsorId = n
       return;
     }
 
-    case 'text': {
-      const rect = getTextSourceRect(src);
-      const text = String(src.text || 'TEKS SIARAN');
+    case 'text':
+    case 'match-label': {
+      const text =
+        src.type === 'match-label'
+          ? String(config?.standings?.matchLabel || '').trim()
+          : String(src.text || 'TEKS SIARAN');
+      if (!text) return;
+      const rect = getTextSourceRect(src, text);
       ctx.save();
       ctx.globalAlpha = rect.opacity;
       ctx.font = `900 ${Math.round(rect.fontPx)}px "Geist", system-ui, sans-serif`;
@@ -2047,13 +2052,12 @@ function drawRankChangeGlow(ctx, x, y, w, h, radius, motion, now) {
 }
 
 /**
- * Render live editable team names, points (#1-#18 sidebar), and match badge
+ * Render live editable team names and points (#1-#18 sidebar)
  * aligned cleanly over the DIY ESPORTS In Game Standings frame.
  */
 export function renderInGameStandingsHud(ctx, config, src = {}) {
   const sorted = computeStandingsSorted(config?.standings).slice(0, 18);
   const { fx, now } = getStandingsMotionState(ctx, sorted);
-  const matchText = String(config?.standings?.matchLabel || 'Match 1 / 5').trim();
   const cx = STAGE_WIDTH * (clamp(src?.xPct ?? 50, 4, 96) / 100);
   const cy = STAGE_HEIGHT * (clamp(src?.yPct ?? 50, 4, 96) / 100);
   const scale = clamp(src?.scale ?? 1, 0.25, 2);
@@ -2132,14 +2136,6 @@ export function renderInGameStandingsHud(ctx, config, src = {}) {
     ctx.fillText(String(row.totalPts), 1888, ry, 48);
   }
   ctx.restore();
-
-  if (matchText) {
-    ctx.fillStyle = '#FFFFFF';
-    ctx.font = '900 34px "Geist", system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(matchText, 358, 1050, 240);
-  }
 
   ctx.restore();
 }

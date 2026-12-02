@@ -315,16 +315,24 @@ export default function OverlayStage({
         return;
       }
 
-      if (src.type === 'text' && allowAll && typeof onUpdateSource === 'function') {
+      if (
+        (src.type === 'text' || src.type === 'match-label') &&
+        allowAll &&
+        typeof onUpdateSource === 'function'
+      ) {
+        const isMatchLabel = src.type === 'match-label';
         items.push({
           key: src.id,
           sourceId: src.id,
-          sourceType: 'text',
-          label: src.name || 'Teks',
-          box: getTextSourceRect(src),
+          sourceType: src.type,
+          label: src.name || (isMatchLabel ? 'Label Match' : 'Teks'),
+          box: getTextSourceRect(
+            src,
+            isMatchLabel ? config?.standings?.matchLabel || 'Match 1 / 6' : 'TEKS SIARAN'
+          ),
           minS: 0.25,
           maxS: 4.0,
-          accent: '#38BDF8',
+          accent: isMatchLabel ? '#D7FF00' : '#38BDF8',
           zOrder,
         });
         return;

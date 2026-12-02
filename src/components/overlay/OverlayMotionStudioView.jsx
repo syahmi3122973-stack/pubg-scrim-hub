@@ -825,6 +825,7 @@ export default function OverlayMotionStudioView() {
     setAddSourceMenuOpen(false);
     const widgetLabels = {
       text: 'Teks / Tajuk',
+      'match-label': 'Label Match Live',
       'logo-loop': 'Kotak Logo Sponsor',
       corner: 'Corner Badge',
       ticker: 'Ticker Bar',
@@ -834,6 +835,7 @@ export default function OverlayMotionStudioView() {
       'standings-frame-hud': 'Teks Live · Standings Match',
     };
     const isSingleWidget =
+      type === 'match-label' ||
       type === 'logo-loop' ||
       type === 'corner' ||
       type === 'ticker' ||
@@ -2036,6 +2038,15 @@ export default function OverlayMotionStudioView() {
                         <Type className="w-3.5 h-3.5 text-sky-400 shrink-0" />
                         <span>Teks / Tajuk Siaran</span>
                       </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => handleAddSourceType('match-label')}
+                        className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs text-zinc-200 hover:bg-white/[0.08] cursor-pointer"
+                      >
+                        <Type className="w-3.5 h-3.5 text-[#D7FF00] shrink-0" />
+                        <span>Label Match Live (Match 1/6)</span>
+                      </button>
                       <div className="my-1 border-t border-white/[0.08]" />
                       <button
                         type="button"
@@ -2199,8 +2210,12 @@ export default function OverlayMotionStudioView() {
                               />
                             ) : src.type === 'video' ? (
                               <Film className="w-3.5 h-3.5 text-purple-400 shrink-0" />
-                            ) : src.type === 'text' ? (
-                              <Type className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                            ) : src.type === 'text' || src.type === 'match-label' ? (
+                              <Type
+                                className={`w-3.5 h-3.5 shrink-0 ${
+                                  src.type === 'match-label' ? 'text-[#D7FF00]' : 'text-sky-400'
+                                }`}
+                              />
                             ) : src.type === 'standings' ||
                               src.type === 'ingame-standings' ||
                               src.type === 'standings-frame-hud' ? (
@@ -3012,23 +3027,41 @@ export default function OverlayMotionStudioView() {
               </div>
                 );
               })()
-            ) : selectedSourceObj.type === 'text' ? (
+            ) : selectedSourceObj.type === 'text' || selectedSourceObj.type === 'match-label' ? (
               <div className="rounded-xl bg-[#0A0A0C] border border-white/[0.10] p-3.5 space-y-3">
-                <div>
-                  <label className="block text-[11px] text-zinc-400 mb-1">Teks Siaran</label>
-                  <input
-                    type="text"
-                    value={selectedSourceObj.text || ''}
-                    maxLength={80}
-                    onChange={(e) =>
-                      handleUpdateSource(selectedSourceObj.id, {
-                        text: e.target.value,
-                        name: e.target.value.slice(0, 22) || 'Teks',
-                      })
-                    }
-                    className={inputClass}
-                  />
-                </div>
+                {selectedSourceObj.type === 'match-label' ? (
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="block text-[11px] text-zinc-400">Label Match Live</span>
+                      <span className="block text-sm font-bold text-white truncate">
+                        {config.standings?.matchLabel || 'Match 1 / 6'}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('standings')}
+                      className="px-2.5 py-1 rounded bg-[#D7FF00] text-zinc-950 text-[11px] font-bold cursor-pointer shrink-0"
+                    >
+                      Edit Match →
+                    </button>
+                  </div>
+                ) : (
+                  <div>
+                    <label className="block text-[11px] text-zinc-400 mb-1">Teks Siaran</label>
+                    <input
+                      type="text"
+                      value={selectedSourceObj.text || ''}
+                      maxLength={80}
+                      onChange={(e) =>
+                        handleUpdateSource(selectedSourceObj.id, {
+                          text: e.target.value,
+                          name: e.target.value.slice(0, 22) || 'Teks',
+                        })
+                      }
+                      className={inputClass}
+                    />
+                  </div>
+                )}
 
                 <div className="grid grid-cols-2 gap-3">
                   <div>

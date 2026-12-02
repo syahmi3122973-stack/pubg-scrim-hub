@@ -119,16 +119,17 @@ export function normalizeSceneSource(src, idx = 0) {
       muted: src?.muted !== false,
     };
   }
-  if (type === 'text') {
+  if (type === 'text' || type === 'match-label') {
+    const isMatchLabel = type === 'match-label';
     return {
       ...base,
-      text: String(src?.text ?? 'TEKS SIARAN'),
-      fontSize: clampNum(src?.fontSize, 14, 180, 52),
+      ...(isMatchLabel ? {} : { text: String(src?.text ?? 'TEKS SIARAN') }),
+      fontSize: clampNum(src?.fontSize, 14, 180, isMatchLabel ? 34 : 52),
       color: String(src?.color || '#FFFFFF'),
-      bgEnabled: src?.bgEnabled !== false,
+      bgEnabled: isMatchLabel ? Boolean(src?.bgEnabled) : src?.bgEnabled !== false,
       bgColor: String(src?.bgColor || '#0A0A0C'),
-      xPct: clampNum(src?.xPct, 2, 98, 50),
-      yPct: clampNum(src?.yPct, 2, 98, 16),
+      xPct: clampNum(src?.xPct, 2, 98, isMatchLabel ? 18.6 : 50),
+      yPct: clampNum(src?.yPct, 2, 98, isMatchLabel ? 97.2 : 16),
       scale: clampNum(src?.scale, 0.25, 4, 1),
       opacity: clampNum(src?.opacity, 0.05, 1, 1),
     };
@@ -405,8 +406,24 @@ export function normalizeOverlayConfig(raw) {
       }
     }
 
+    const shouldSeedMatchLabel =
+      !sc?.matchLabelSeeded &&
+      sources.some((s) => s?.type === 'ingame-standings') &&
+      !sources.some((s) => s?.type === 'match-label');
+    if (shouldSeedMatchLabel) {
+      sources.unshift(
+        normalizeSceneSource({
+          id: 'src-match-label-live',
+          type: 'match-label',
+          name: 'Label Match Live',
+          visible: true,
+        })
+      );
+    }
+
     return {
       ...sc,
+      ...(shouldSeedMatchLabel || sc?.matchLabelSeeded ? { matchLabelSeeded: true } : {}),
       loop: sceneLoop,
       sponsorTransforms: sceneSponsorTx || {},
       sources,
@@ -507,9 +524,16 @@ export function createDiyEsportsProfilePreset() {
     name: 'In Game Standings',
     kind: 'in-game-standings',
     subtitle: 'GRAND FINALS • LIVE STANDINGS',
+    matchLabelSeeded: true,
     loop: createDefaultSceneLoop(),
     sponsorTransforms: {},
     sources: [
+      normalizeSceneSource({
+        id: 'src-match-label-live',
+        type: 'match-label',
+        name: 'Label Match Live',
+        visible: true,
+      }),
       normalizeSceneSource({
         id: 'src-ingame-standings-live',
         type: 'ingame-standings',
