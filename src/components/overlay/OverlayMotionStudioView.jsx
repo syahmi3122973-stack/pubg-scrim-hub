@@ -307,6 +307,7 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
   const hasHydratedRef = useRef(false);
   const lastRemoteBroadcastAtRef = useRef(0);
   const lastLocalEditAtRef = useRef(0);
+  const retryHydrateRef = useRef(null);
   const lastSavedJsonRef = useRef('');
   const latestConfigRef = useRef(config);
   const undoStackRef = useRef([]);
@@ -488,7 +489,8 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
       );
 
     let lastHydrateAt = 0;
-    const hydrateFromDb = async ({ pushLocalIfEmpty = false } = {}) => {
+    let hydrateRetryTimer = null;
+    const hydrateFromDb = async ({ pushLocalIfEmpty = false, allowRetry = true } = {}) => {
       if (route.roomId && !route.isObs && !isStandingsOnly) {
         persistSyncRoomId(route.roomId);
       }
@@ -502,29 +504,41 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
       ]);
       if (cancelled) return;
 
+      const fetchError = row?._fetchError || null;
+      const validRow = fetchError ? null : row;
+
       if (route.isObs) {
-        if (row?.config?.sponsors && lastRemoteBroadcastAtRef.current < hydrateStartedAt) {
+        if (validRow?.config?.sponsors && lastRemoteBroadcastAtRef.current < hydrateStartedAt) {
           applyIncomingMsg({
             type: 'CONFIG_UPDATE',
-            payload: row.config,
+            payload: validRow.config,
             source: 'db',
           });
         } else {
-          setDbSyncState({ status: 'synced', error: null });
+          setDbSyncState(
+            fetchError ? { status: 'error', error: fetchError } : { status: 'synced', error: null }
+          );
         }
         hasHydratedRef.current = true;
         return;
       }
 
       if (isStandingsOnly) {
-        const dbCfg = row?.config?.sponsors ? normalizeOverlayConfig(row.config) : null;
+        const dbCfg = validRow?.config?.sponsors ? normalizeOverlayConfig(validRow.config) : null;
         if (dbCfg && !hasPendingDbSaveRef.current && lastRemoteBroadcastAtRef.current < hydrateStartedAt) {
           latestConfigRef.current = dbCfg;
           lastSavedJsonRef.current = JSON.stringify(dbCfg);
           setConfig(dbCfg);
           setDbSyncState({ status: 'synced', error: null });
         } else if (!dbCfg) {
-          setDbSyncState({ status: 'error', error: 'Bilik Standings tidak dijumpai' });
+          const errLabel = fetchError || `Bilik ${roomId} tidak dijumpai`;
+          setDbSyncState({ status: 'error', error: errLabel });
+          if (allowRetry && !hydrateRetryTimer) {
+            hydrateRetryTimer = setTimeout(() => {
+              hydrateRetryTimer = null;
+              if (!cancelled) hydrateFromDb({ pushLocalIfEmpty: false, allowRetry: false });
+            }, 1800);
+          }
         } else {
           setDbSyncState({ status: 'synced', error: null });
         }
@@ -535,7 +549,7 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
 
       const mergedPresets = mergeCloudPresetLists(
         cloudPresets,
-        row?.presets || [],
+        validRow?.presets || [],
         userPresetsRef.current
       );
       saveUserPresets(mergedPresets);
@@ -547,7 +561,7 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
 
       const localCfg = latestConfigRef.current;
       const localCount = countSources(localCfg);
-      const dbCfg = row?.config?.sponsors ? normalizeOverlayConfig(row.config) : null;
+      const dbCfg = validRow?.config?.sponsors ? normalizeOverlayConfig(validRow.config) : null;
       const dbCount = countSources(dbCfg);
 
       if (
@@ -561,14 +575,17 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
         setConfig(dbCfg);
         saveStoredConfig(dbCfg);
         setDbSyncState({ status: 'synced', error: null });
-      } else if (pushLocalIfEmpty && !dbCfg) {
+      } else if (pushLocalIfEmpty && !dbCfg && !fetchError) {
         await flushConfigToDb(localCfg, mergedPresets);
+      } else if (fetchError && !hasHydratedRef.current) {
+        setDbSyncState({ status: 'error', error: fetchError });
       } else {
         setDbSyncState({ status: 'synced', error: null });
       }
       hasHydratedRef.current = true;
     };
 
+    retryHydrateRef.current = () => hydrateFromDb({ pushLocalIfEmpty: false, allowRetry: false });
     hydrateFromDb({ pushLocalIfEmpty: !isStandingsOnly });
 
     const channel = createSyncChannel();
@@ -652,6 +669,8 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
 
     return () => {
       cancelled = true;
+      retryHydrateRef.current = null;
+      if (hydrateRetryTimer) clearTimeout(hydrateRetryTimer);
       if (remoteTimerRef.current) clearTimeout(remoteTimerRef.current);
       if (dbTimerRef.current) clearTimeout(dbTimerRef.current);
       channel?.removeEventListener('message', handleMsg);
@@ -2267,10 +2286,25 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
             <span className="text-[13px] font-bold tracking-tight text-white truncate">
               Standings Admin
             </span>
-            <span
-              className={`inline-flex items-center gap-1.5 text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full border shrink-0 ${
+            <button
+              type="button"
+              onClick={() => {
+                if (hasPendingDbSaveRef.current || dbSyncState.status === 'error') {
+                  if (lastLocalEditAtRef.current > 0 && latestConfigRef.current) {
+                    flushConfigToDb(latestConfigRef.current);
+                  } else {
+                    retryHydrateRef.current?.();
+                  }
+                }
+              }}
+              title={
                 dbSyncState.status === 'error'
-                  ? 'border-rose-500/40 bg-rose-500/15 text-rose-300'
+                  ? `Ralat DB: ${dbSyncState.error || 'Gagal capai pelayan'} (Tekan untuk cuba semula)`
+                  : `Room ${roomId} • Realtime DB aktif`
+              }
+              className={`inline-flex items-center gap-1.5 text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full border shrink-0 transition cursor-pointer ${
+                dbSyncState.status === 'error'
+                  ? 'border-rose-500/40 bg-rose-500/15 text-rose-300 hover:bg-rose-500/25'
                   : dbSyncState.status === 'syncing'
                   ? 'border-amber-500/35 bg-amber-500/10 text-amber-300'
                   : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
@@ -2290,7 +2324,7 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
                 : dbSyncState.status === 'syncing'
                 ? 'Sync DB…'
                 : `Live · ${roomId}`}
-            </span>
+            </button>
           </div>
 
           <button
@@ -2310,6 +2344,26 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
         </header>
 
         <main className="flex-1 w-full max-w-xl mx-auto p-3 sm:p-5 space-y-3">
+          {dbSyncState.status === 'error' && (
+            <div className="rounded-xl bg-rose-500/12 border border-rose-500/35 px-3 py-2 flex items-center justify-between gap-2 text-xs text-rose-200">
+              <span className="truncate">
+                Sync DB tergendala{dbSyncState.error ? `: ${dbSyncState.error}` : ''}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  if (lastLocalEditAtRef.current > 0 && latestConfigRef.current) {
+                    flushConfigToDb(latestConfigRef.current);
+                  } else {
+                    retryHydrateRef.current?.();
+                  }
+                }}
+                className="px-2.5 py-1 rounded-md bg-rose-500 hover:bg-rose-400 text-white text-[11px] font-bold shrink-0 cursor-pointer"
+              >
+                Cuba Semula
+              </button>
+            </div>
+          )}
           {!standingsReady ? (
             <div className="py-16 flex items-center justify-center">
               <div className="inline-flex items-center gap-2.5 text-xs font-mono text-zinc-400">

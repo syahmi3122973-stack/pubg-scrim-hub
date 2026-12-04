@@ -1,4 +1,4 @@
-import { supabase } from '../../supabaseClient';
+import { supabase, supabaseAnonKey, supabaseUrl } from '../../supabaseClient';
 import {
   mergeCloudPresetLists,
   normalizeOverlayConfig,
@@ -114,22 +114,80 @@ export function postSyncMessage(channel, msg) {
   }
 }
 
+async function fetchOverlayRoomAnonRest(roomId, cols) {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 5000) : null;
+  try {
+    const res = await fetch(
+      `${supabaseUrl}/rest/v1/overlay_rooms?room_id=eq.${encodeURIComponent(roomId)}&select=${encodeURIComponent(cols)}`,
+      {
+        headers: {
+          apikey: supabaseAnonKey,
+          Authorization: `Bearer ${supabaseAnonKey}`,
+          Accept: 'application/vnd.pgrst.object+json',
+        },
+        signal: controller?.signal,
+      }
+    );
+    if (res.status === 406) return { data: null, error: null };
+    if (!res.ok) return { data: null, error: `HTTP ${res.status}` };
+    const data = await res.json();
+    return { data, error: null };
+  } catch (err) {
+    return { data: null, error: err?.message || 'Ralat rangkaian' };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function upsertOverlayRoomAnonRest(row) {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 5000) : null;
+  try {
+    const res = await fetch(`${supabaseUrl}/rest/v1/overlay_rooms?on_conflict=room_id`, {
+      method: 'POST',
+      headers: {
+        apikey: supabaseAnonKey,
+        Authorization: `Bearer ${supabaseAnonKey}`,
+        'Content-Type': 'application/json',
+        Prefer: 'resolution=merge-duplicates,return=minimal',
+      },
+      body: JSON.stringify(row),
+      signal: controller?.signal,
+    });
+    if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Ralat sambungan DB' };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 /**
  * Fetch persisted overlay room config (and optionally presets) from Supabase Postgres.
  */
 export async function fetchOverlayRoomFromDb(roomId, { includePresets = true } = {}) {
   if (!supabase || !roomId) return null;
+  const cols = includePresets ? 'config,presets,updated_at' : 'config,updated_at';
   try {
-    const cols = includePresets ? 'config, presets, updated_at' : 'config, updated_at';
     const { data, error } = await supabase
       .from('overlay_rooms')
       .select(cols)
       .eq('room_id', roomId)
       .maybeSingle();
-    if (error || !data) return null;
-    return data;
-  } catch {
+    if (!error && data) return data;
+    // Fallback to clean anon REST fetch in case cached JWT expired or mobile auth lock stalled
+    const restRes = await fetchOverlayRoomAnonRest(roomId, cols);
+    if (restRes.data) return restRes.data;
+    if (restRes.error || error) {
+      return { _fetchError: restRes.error || error?.message || 'Gagal capai DB' };
+    }
     return null;
+  } catch (err) {
+    const restRes = await fetchOverlayRoomAnonRest(roomId, cols);
+    if (restRes.data) return restRes.data;
+    return { _fetchError: restRes.error || err?.message || 'Ralat sambungan DB' };
   }
 }
 
@@ -141,25 +199,34 @@ export async function saveOverlayRoomToDb(roomId, config, presets = undefined) {
   if (!supabase || !roomId || !config) {
     return { ok: false, error: 'Supabase tidak tersedia' };
   }
+  const nowIso = new Date().toISOString();
+  const row = {
+    room_id: roomId,
+    config,
+    updated_at: nowIso,
+  };
+  if (Array.isArray(presets)) {
+    row.presets = presets;
+  }
   try {
-    const nowIso = new Date().toISOString();
-    const row = {
-      room_id: roomId,
-      config,
-      updated_at: nowIso,
-    };
-    if (Array.isArray(presets)) {
-      row.presets = presets;
-    }
     const { error } = await supabase
       .from('overlay_rooms')
       .upsert(row, { onConflict: 'room_id' });
-    if (error) {
-      return { ok: false, error: error.message || 'Ralat simpan DB' };
+    if (!error) {
+      return { ok: true, savedAt: Date.now(), updatedAt: nowIso };
     }
-    return { ok: true, savedAt: Date.now(), updatedAt: nowIso };
+    // Retry once cleanly with anon key if browser holds a stale/expired JWT
+    const fallback = await upsertOverlayRoomAnonRest(row);
+    if (fallback.ok) {
+      return { ok: true, savedAt: Date.now(), updatedAt: nowIso };
+    }
+    return { ok: false, error: error.message || fallback.error || 'Ralat simpan DB' };
   } catch (err) {
-    return { ok: false, error: err?.message || 'Ralat sambungan DB' };
+    const fallback = await upsertOverlayRoomAnonRest(row);
+    if (fallback.ok) {
+      return { ok: true, savedAt: Date.now(), updatedAt: nowIso };
+    }
+    return { ok: false, error: fallback.error || err?.message || 'Ralat sambungan DB' };
   }
 }
 
