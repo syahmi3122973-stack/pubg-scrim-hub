@@ -198,6 +198,12 @@ export function buildPhoneStudioUrl(roomId, baseOrigin = PRODUCTION_ORIGIN) {
   return url.toString();
 }
 
+export function buildStandingsAdminUrl(roomId, baseOrigin = PRODUCTION_ORIGIN) {
+  const url = new URL('/overlay-standings', baseOrigin || window.location.origin);
+  if (roomId) url.searchParams.set('room', roomId);
+  return url.toString();
+}
+
 export function createRemoteSyncChannel(
   roomId,
   onMessage,

@@ -18,6 +18,7 @@ import {
   ImagePlus,
   Layers,
   Link2,
+  Lock,
   Minus,
   Pause,
   Play,
@@ -71,6 +72,7 @@ import {
   PRODUCTION_ORIGIN,
   buildObsUrl,
   buildPhoneStudioUrl,
+  buildStandingsAdminUrl,
   createRemoteSyncChannel,
   createSyncChannel,
   fetchCloudProfilesFromDb,
@@ -179,9 +181,19 @@ function triggerBlobDownload(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 3000);
 }
 
-export default function OverlayMotionStudioView({ ownerEmail = null }) {
+export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'studio' }) {
   const route = useMemo(() => parseObsRouteParams(), []);
-  const roomId = useMemo(() => route.roomId || getOrCreateSyncRoomId(ownerEmail), [route.roomId, ownerEmail]);
+  const isStandingsOnly = !route.isObs && mode === 'standings';
+  const isOwnerAdmin = Boolean(
+    ownerEmail && String(ownerEmail).trim().toLowerCase() === 'syahmi3122973@gmail.com'
+  );
+  const roomId = useMemo(() => {
+    if (isStandingsOnly) {
+      return route.roomId || (isOwnerAdmin ? getOrCreateSyncRoomId(ownerEmail) : null);
+    }
+    return route.roomId || getOrCreateSyncRoomId(ownerEmail);
+  }, [isStandingsOnly, route.roomId, isOwnerAdmin, ownerEmail]);
+  const [standingsReady, setStandingsReady] = useState(!isStandingsOnly);
   const [config, setConfig] = useState(route.initialConfig);
   const [activeTab, setActiveTab] = useState('properties');
   const [inspectorFocus, setInspectorFocus] = useState('source');
@@ -211,6 +223,7 @@ export default function OverlayMotionStudioView({ ownerEmail = null }) {
   const [activeSponsorIdx, setActiveSponsorIdx] = useState(0);
   const [copiedTopUrl, setCopiedTopUrl] = useState(false);
   const [copiedPhoneUrl, setCopiedPhoneUrl] = useState(false);
+  const [copiedStandingsUrl, setCopiedStandingsUrl] = useState(false);
   const [copiedSceneId, setCopiedSceneId] = useState(null);
 
   // Scene switcher local states
@@ -352,6 +365,7 @@ export default function OverlayMotionStudioView({ ownerEmail = null }) {
   }, [route.isObs, flushConfigToDb]);
 
   useEffect(() => {
+    if (!roomId) return undefined;
     let cancelled = false;
 
     const applyIncomingMsg = (msg) => {
@@ -381,11 +395,13 @@ export default function OverlayMotionStudioView({ ownerEmail = null }) {
         }
         latestConfigRef.current = normalized;
         setConfig(normalized);
-        if (!route.isObs && msg.source !== 'storage') {
+        if (!route.isObs && !isStandingsOnly && msg.source !== 'storage') {
           saveStoredConfig(normalized);
           lastSavedJsonRef.current = JSON.stringify(normalized);
+        } else if (isStandingsOnly) {
+          lastSavedJsonRef.current = JSON.stringify(normalized);
         }
-        if (route.isObs) {
+        if (route.isObs || isStandingsOnly) {
           setDbSyncState({ status: 'synced', error: null });
         }
       } else if (msg.type === 'TRIGGER_STINGER') {
@@ -409,15 +425,16 @@ export default function OverlayMotionStudioView({ ownerEmail = null }) {
 
     let lastHydrateAt = 0;
     const hydrateFromDb = async ({ pushLocalIfEmpty = false } = {}) => {
-      if (route.roomId && !route.isObs) {
+      if (route.roomId && !route.isObs && !isStandingsOnly) {
         persistSyncRoomId(route.roomId);
       }
 
       const hydrateStartedAt = Date.now();
       lastHydrateAt = hydrateStartedAt;
+      const shouldIncludePresets = !route.isObs && !isStandingsOnly;
       const [row, cloudPresets] = await Promise.all([
-        fetchOverlayRoomFromDb(roomId, { includePresets: !route.isObs }),
-        route.isObs ? Promise.resolve([]) : fetchCloudProfilesFromDb(),
+        fetchOverlayRoomFromDb(roomId, { includePresets: shouldIncludePresets }),
+        shouldIncludePresets ? fetchCloudProfilesFromDb() : Promise.resolve([]),
       ]);
       if (cancelled) return;
 
@@ -432,6 +449,23 @@ export default function OverlayMotionStudioView({ ownerEmail = null }) {
           setDbSyncState({ status: 'synced', error: null });
         }
         hasHydratedRef.current = true;
+        return;
+      }
+
+      if (isStandingsOnly) {
+        const dbCfg = row?.config?.sponsors ? normalizeOverlayConfig(row.config) : null;
+        if (dbCfg && !hasPendingDbSaveRef.current && lastRemoteBroadcastAtRef.current < hydrateStartedAt) {
+          latestConfigRef.current = dbCfg;
+          lastSavedJsonRef.current = JSON.stringify(dbCfg);
+          setConfig(dbCfg);
+          setDbSyncState({ status: 'synced', error: null });
+        } else if (!dbCfg) {
+          setDbSyncState({ status: 'error', error: 'Bilik Standings tidak dijumpai' });
+        } else {
+          setDbSyncState({ status: 'synced', error: null });
+        }
+        hasHydratedRef.current = true;
+        setStandingsReady(true);
         return;
       }
 
@@ -471,7 +505,7 @@ export default function OverlayMotionStudioView({ ownerEmail = null }) {
       hasHydratedRef.current = true;
     };
 
-    hydrateFromDb({ pushLocalIfEmpty: true });
+    hydrateFromDb({ pushLocalIfEmpty: !isStandingsOnly });
 
     const channel = createSyncChannel();
     channelRef.current = channel;
@@ -495,20 +529,21 @@ export default function OverlayMotionStudioView({ ownerEmail = null }) {
           });
         }
       },
-      { includePresets: !route.isObs }
+      { includePresets: !route.isObs && !isStandingsOnly }
     );
     remoteChannelRef.current = remoteChannel;
 
-    const cloudProfilesChannel = !route.isObs
-      ? createRemoteSyncChannel(CLOUD_PROFILES_ROOM_ID, (msg) => {
-          if (Array.isArray(msg?.presets) && msg.presets.length > 0) {
-            const merged = mergeCloudPresetLists(msg.presets, userPresetsRef.current);
-            saveUserPresets(merged);
-            userPresetsRef.current = merged;
-            setUserPresets(merged);
-          }
-        })
-      : null;
+    const cloudProfilesChannel =
+      !route.isObs && !isStandingsOnly
+        ? createRemoteSyncChannel(CLOUD_PROFILES_ROOM_ID, (msg) => {
+            if (Array.isArray(msg?.presets) && msg.presets.length > 0) {
+              const merged = mergeCloudPresetLists(msg.presets, userPresetsRef.current);
+              saveUserPresets(merged);
+              userPresetsRef.current = merged;
+              setUserPresets(merged);
+            }
+          })
+        : null;
 
     const ensureConnectedAndSync = () => {
       if (cancelled) return;
@@ -529,6 +564,7 @@ export default function OverlayMotionStudioView({ ownerEmail = null }) {
     document.addEventListener('visibilitychange', ensureConnectedAndSync);
 
     const handleStorage = (ev) => {
+      if (isStandingsOnly) return;
       if (ev.key === OVERLAY_STORAGE_KEY && ev.newValue) {
         try {
           const parsed = JSON.parse(ev.newValue);
@@ -558,7 +594,7 @@ export default function OverlayMotionStudioView({ ownerEmail = null }) {
       document.removeEventListener('visibilitychange', ensureConnectedAndSync);
       window.removeEventListener('storage', handleStorage);
     };
-  }, [roomId, route.isObs, route.lockedSceneId, route.roomId, flushConfigToDb]);
+  }, [roomId, route.isObs, route.lockedSceneId, route.roomId, isStandingsOnly, flushConfigToDb]);
 
   const updateConfig = useCallback(
     (next, { immediateRemote = true, recordHistory = true } = {}) => {
@@ -580,12 +616,16 @@ export default function OverlayMotionStudioView({ ownerEmail = null }) {
 
       latestConfigRef.current = next;
       setConfig(next);
-      const saved = saveStoredConfig(next);
-      setSaveState({
-        ok: Boolean(saved?.ok),
-        savedAt: saved?.savedAt || Date.now(),
-        error: saved?.error || null,
-      });
+      if (!isStandingsOnly) {
+        const saved = saveStoredConfig(next);
+        setSaveState({
+          ok: Boolean(saved?.ok),
+          savedAt: saved?.savedAt || Date.now(),
+          error: saved?.error || null,
+        });
+      } else {
+        setSaveState({ ok: true, savedAt: Date.now(), error: null });
+      }
       const msg = {
         type: 'CONFIG_UPDATE',
         payload: next,
@@ -630,7 +670,7 @@ export default function OverlayMotionStudioView({ ownerEmail = null }) {
         }
       }
     },
-    [flushConfigToDb]
+    [flushConfigToDb, isStandingsOnly]
   );
 
   const handleUndo = useCallback(() => {
@@ -687,6 +727,7 @@ export default function OverlayMotionStudioView({ ownerEmail = null }) {
         handleUndo();
         return;
       }
+      if (isStandingsOnly) return;
       if (e.code !== 'Space') return;
       if (isTextInput || tag === 'BUTTON') {
         return;
@@ -696,7 +737,7 @@ export default function OverlayMotionStudioView({ ownerEmail = null }) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [route.isObs, triggerStinger, handleUndo]);
+  }, [route.isObs, isStandingsOnly, triggerStinger, handleUndo]);
 
   useEffect(() => {
     if (!addSourceMenuOpen) return undefined;
@@ -1410,6 +1451,16 @@ export default function OverlayMotionStudioView({ ownerEmail = null }) {
     }
   };
 
+  const handleCopyStandingsAdminUrl = async () => {
+    try {
+      await navigator.clipboard.writeText(buildStandingsAdminUrl(roomId, obsOrigin));
+      setCopiedStandingsUrl(true);
+      setTimeout(() => setCopiedStandingsUrl(false), 1800);
+    } catch {
+      // Ignore clipboard failures
+    }
+  };
+
   const handleCopyObsUrl = async () => {
     try {
       await navigator.clipboard.writeText(obsUrl);
@@ -1640,6 +1691,554 @@ export default function OverlayMotionStudioView({ ownerEmail = null }) {
 
   const inputClass =
     'w-full bg-[#070709] border border-white/[0.10] hover:border-white/[0.20] focus:border-[#D7FF00] focus:outline-none rounded-lg px-2.5 py-1.5 text-sm text-zinc-100 transition';
+
+  const renderStandingsPanel = ({ allowSceneSwitch = true } = {}) => {
+    const standingsMatchScene = allowSceneSwitch
+      ? (config.scenes || []).find((s) => s.id === 'standings' || s.kind === 'standings') || null
+      : null;
+    const inGameStandingsScene = allowSceneSwitch
+      ? (config.scenes || []).find(
+          (s) =>
+            s.id === 'in-game-standings' ||
+            s.kind === 'in-game-standings' ||
+            /in\s*game\s*standings/i.test(s.name || '')
+        ) || null
+      : null;
+    const { matches: standingsMatches, activeIdx: activeMatchIdx } = getStandingsMatchState(
+      config.standings
+    );
+    const activeMapName = standingsMatches[activeMatchIdx]?.map || 'Erangel';
+
+    const allRows = config.standings?.rows || [];
+    const liveSorted = computeStandingsSorted(config.standings);
+    const liveRankById = new Map(liveSorted.map((item, idx) => [item.id, idx + 1]));
+    const overallTotalById = new Map(liveSorted.map((item) => [item.id, item.totalPts]));
+    const q = standingsSearch.trim().toLowerCase();
+    const filteredRows = q
+      ? allRows.filter((r) => String(r.teamName || '').toLowerCase().includes(q))
+      : allRows;
+
+    return (
+      <>
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-bold text-white tracking-tight">
+              Standings Match Live
+            </h2>
+            <p className="text-xs text-zinc-400">
+              {allowSceneSwitch
+                ? 'Edit sekali untuk kemas kini serentak scene Standings Match & In Game Standings.'
+                : 'Kemas kini markah, kill, placement & ELIM terus ke Live OBS.'}
+            </p>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={resetStandingsScores}
+              className="px-2.5 py-1.5 rounded-lg bg-[#141418] border border-white/[0.10] hover:border-white/[0.24] text-xs font-semibold text-zinc-300 cursor-pointer"
+            >
+              Reset 0
+            </button>
+            <button
+              type="button"
+              onClick={addStandingsTeam}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#D7FF00] hover:bg-[#e5ff47] text-zinc-950 text-xs font-extrabold cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Team
+            </button>
+          </div>
+        </div>
+
+        {allowSceneSwitch && (
+          <button
+            type="button"
+            onClick={handleCopyStandingsAdminUrl}
+            title="Salin pautan halaman khas Standings sahaja untuk admin lain kemas kini point tanpa akses Studio"
+            className="w-full py-2 px-3 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.10] hover:border-[#D7FF00]/50 text-xs font-semibold text-zinc-200 transition cursor-pointer flex items-center justify-between gap-2"
+          >
+            <span className="inline-flex items-center gap-2">
+              {copiedStandingsUrl ? (
+                <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              ) : (
+                <Link2 className="w-3.5 h-3.5 text-[#D7FF00] shrink-0" />
+              )}
+              <span>
+                {copiedStandingsUrl
+                  ? 'Link Standings Admin Disalin!'
+                  : 'Kongsi Link Standings (Admin Sahaja)'}
+              </span>
+            </span>
+            <span className="text-[10px] font-mono text-zinc-400 shrink-0">
+              {copiedStandingsUrl ? 'Disalin' : 'Salin Link'}
+            </span>
+          </button>
+        )}
+
+        <div className="space-y-2.5">
+          {/* Match 1 - 6 Quick Score Bar */}
+          <div className="p-1.5 rounded-xl bg-[#0A0A0C] border border-white/[0.10] grid grid-cols-3 gap-1">
+            {standingsMatches.map((m, mIdx) => {
+              const isSelected = activeMatchIdx === mIdx;
+              const scoreVals = Object.values(m.scores || {});
+              const hasSaved = scoreVals.some(
+                (sc) =>
+                  Number(sc?.kills) > 0 ||
+                  Number(sc?.bonusPts) !== 0 ||
+                  (sc?.rank !== '' && sc?.rank !== null && sc?.rank !== undefined) ||
+                  Boolean(sc?.eliminated)
+              );
+              return (
+                <button
+                  key={m.matchNo || mIdx + 1}
+                  type="button"
+                  onClick={() => selectStandingsMatch(mIdx)}
+                  className={`py-1.5 px-2 rounded-lg transition flex flex-col items-center justify-center gap-0.5 cursor-pointer border ${
+                    isSelected
+                      ? 'bg-[#1D2014] border-[#D7FF00]/50 text-[#D7FF00]'
+                      : 'bg-[#141418] border-white/[0.06] text-zinc-400 hover:text-white hover:border-white/[0.18]'
+                  }`}
+                >
+                  <div className="flex items-center gap-1">
+                    <span className="text-[11px] font-black leading-none">Match {mIdx + 1}</span>
+                    {hasSaved && (
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#D7FF00]" title="Markah diisi" />
+                    )}
+                  </div>
+                  <span
+                    className={`text-[9px] font-mono uppercase font-bold leading-none px-1.5 py-0.5 rounded ${
+                      isSelected ? 'bg-[#D7FF00]/15 text-[#D7FF00]' : 'text-zinc-500'
+                    }`}
+                  >
+                    {m.map || 'Erangel'}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {activeMatchIdx < standingsMatches.length - 1 && (
+            <button
+              type="button"
+              onClick={() => selectStandingsMatch(activeMatchIdx + 1)}
+              className="w-full py-1.5 px-3 rounded-lg bg-[#D7FF00]/10 hover:bg-[#D7FF00]/18 border border-[#D7FF00]/35 text-[11px] font-bold text-[#D7FF00] transition cursor-pointer flex items-center justify-between gap-2"
+            >
+              <span>Match Seterusnya → Match {activeMatchIdx + 2}</span>
+              <span className="text-[10px] font-mono text-zinc-300 font-normal">
+                Carry PTS • Kosong Kill &amp; Place
+              </span>
+            </button>
+          )}
+
+          {/* Map Selector for active Match + Label Match */}
+          <div className="grid grid-cols-[120px_1fr] gap-1.5">
+            <div>
+              <label className="block text-[10px] text-zinc-400 mb-1">
+                Map (M{activeMatchIdx + 1})
+              </label>
+              <select
+                value={activeMapName}
+                aria-label={`Pilih Map Match ${activeMatchIdx + 1}`}
+                onChange={(e) => updateStandingsMatchMap(e.target.value)}
+                className={inputClass}
+              >
+                {OVERLAY_MAP_OPTIONS.map((mp) => (
+                  <option key={mp} value={mp} className="bg-zinc-950 text-white">
+                    {mp}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-[10px] text-zinc-400 mb-1">
+                Label Match (cth: Match 1 / 6)
+              </label>
+              <input
+                type="text"
+                value={config.standings?.matchLabel || ''}
+                maxLength={32}
+                onChange={(e) =>
+                  updateConfig(
+                    {
+                      ...config,
+                      standings: { ...config.standings, matchLabel: e.target.value },
+                    },
+                    { immediateRemote: false }
+                  )
+                }
+                className={inputClass}
+              />
+            </div>
+          </div>
+
+          {allowSceneSwitch && (standingsMatchScene || inGameStandingsScene) && (
+            <div className="grid grid-cols-2 gap-1.5">
+              {standingsMatchScene && (
+                <button
+                  type="button"
+                  onClick={() => selectScene(standingsMatchScene.id)}
+                  className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer truncate ${
+                    config.activeSceneId === standingsMatchScene.id
+                      ? 'bg-emerald-500/15 border border-emerald-500/40 text-emerald-300'
+                      : 'bg-[#141418] border border-white/[0.12] text-zinc-300 hover:border-[#D7FF00]'
+                  }`}
+                >
+                  {config.activeSceneId === standingsMatchScene.id
+                    ? '● Standings Match'
+                    : 'Papar: Standings Match'}
+                </button>
+              )}
+              {inGameStandingsScene && (
+                <button
+                  type="button"
+                  onClick={() => selectScene(inGameStandingsScene.id)}
+                  className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer truncate ${
+                    config.activeSceneId === inGameStandingsScene.id
+                      ? 'bg-emerald-500/15 border border-emerald-500/40 text-emerald-300'
+                      : 'bg-[#141418] border border-white/[0.12] text-zinc-300 hover:border-[#D7FF00]'
+                  }`}
+                >
+                  {config.activeSceneId === inGameStandingsScene.id
+                    ? '● In Game Standings'
+                    : 'Papar: In Game Standings'}
+                </button>
+              )}
+            </div>
+          )}
+
+          <input
+            type="search"
+            value={standingsSearch}
+            onChange={(e) => setStandingsSearch(e.target.value)}
+            placeholder="Cari nama pasukan pantas…"
+            aria-label="Cari pasukan dalam Standings Live"
+            className={inputClass}
+          />
+        </div>
+
+        <div className="rounded-xl bg-[#0A0A0C] border border-white/[0.10] divide-y divide-white/[0.07] overflow-hidden">
+          {filteredRows.length === 0 ? (
+            <div className="py-6 px-3 text-center text-xs text-zinc-500">
+              Tiada pasukan sepadan dengan &ldquo;{standingsSearch}&rdquo;.
+            </div>
+          ) : (
+            filteredRows.map((row) => {
+              const rankNum = row.rank === '' || row.rank === null ? 0 : Number(row.rank);
+              const placePts = getPlacementPoints(rankNum);
+              const kills = Math.max(0, Number(row.kills) || 0);
+              const bonusPts = Number(row.bonusPts) || 0;
+              const total = placePts + kills + bonusPts;
+              const overallTotal = overallTotalById.get(row.id) ?? total;
+              const carryPts = overallTotal - total;
+              const liveRank = liveRankById.get(row.id) || row.slot;
+              const isWWCD = rankNum === 1;
+              const isEliminated = Boolean(row.eliminated);
+
+              return (
+                <div
+                  key={row.id}
+                  className={`p-2.5 space-y-2 transition-colors ${
+                    isEliminated
+                      ? 'bg-black/60 opacity-65'
+                      : isWWCD
+                      ? 'bg-[#D7FF00]/[0.06]'
+                      : 'hover:bg-white/[0.02]'
+                  }`}
+                >
+                  {/* Top Row: Live Rank + Full Team Name + Carry/Match Pill + Delete */}
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      title={`Kedudukan Live semasa: #${liveRank}`}
+                      className={`px-1.5 py-1 rounded text-[11px] font-mono font-black tabular-nums shrink-0 min-w-[32px] text-center ${
+                        isEliminated
+                          ? 'bg-zinc-900 text-zinc-500'
+                          : liveRank === 1
+                          ? 'bg-[#D7FF00] text-zinc-950'
+                          : liveRank <= 3
+                          ? 'bg-white/15 text-white'
+                          : 'bg-[#141418] text-zinc-400'
+                      }`}
+                    >
+                      #{liveRank}
+                    </span>
+                    <input
+                      type="text"
+                      value={row.teamName}
+                      maxLength={24}
+                      aria-label={`Nama pasukan ${row.slot}`}
+                      onChange={(e) =>
+                        updateStandingsRow(
+                          row.id,
+                          { teamName: e.target.value },
+                          { immediateRemote: false }
+                        )
+                      }
+                      className={`flex-1 min-w-0 px-2 py-1 bg-[#141418] border border-white/[0.10] focus:border-[#D7FF00] rounded-md text-xs font-semibold focus:outline-none ${
+                        isEliminated ? 'text-zinc-400 line-through' : 'text-white'
+                      }`}
+                    />
+                    {carryPts !== 0 && (
+                      <span
+                        title={`Carry-on: ${carryPts} PTS • Match ${activeMatchIdx + 1}: ${
+                          total >= 0 ? `+${total}` : total
+                        } PTS`}
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold tabular-nums shrink-0 ${
+                          total > 0
+                            ? 'bg-[#D7FF00]/12 text-[#D7FF00]'
+                            : 'bg-white/[0.06] text-zinc-300'
+                        }`}
+                      >
+                        {total === 0
+                          ? `Bawa ${carryPts}`
+                          : `M${activeMatchIdx + 1} ${total >= 0 ? `+${total}` : total}`}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      aria-label={`Buang ${row.teamName}`}
+                      disabled={allRows.length <= 1}
+                      onClick={() => removeStandingsTeam(row.id)}
+                      className="p-1.5 text-zinc-500 hover:text-rose-400 disabled:opacity-25 cursor-pointer shrink-0"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  {/* Bottom Row: Placement Select + Kills Stepper + WWCD + Eliminated + Direct PTS */}
+                  <div className="grid grid-cols-[64px_1fr_48px_48px_48px] gap-1 items-center">
+                    <select
+                      value={row.rank ?? ''}
+                      aria-label={`Placement ${row.teamName}`}
+                      onChange={(e) => {
+                        const val = e.target.value === '' ? '' : Number(e.target.value);
+                        updateStandingsRow(row.id, { rank: val });
+                      }}
+                      className="w-full px-1 py-1.5 bg-[#070709] border border-white/[0.10] focus:border-[#D7FF00] rounded-md text-[11px] font-mono font-bold text-center text-white focus:outline-none cursor-pointer"
+                    >
+                      <option value="">Place</option>
+                      {Array.from({ length: Math.max(18, allRows.length) }, (_, i) => i + 1).map(
+                        (num) => {
+                          const pp = getPlacementPoints(num);
+                          return (
+                            <option key={num} value={num}>
+                              #{num}{pp > 0 ? ` (+${pp})` : ''}
+                            </option>
+                          );
+                        }
+                      )}
+                    </select>
+
+                    <div className="flex items-center bg-[#070709] border border-white/[0.10] rounded-md overflow-hidden">
+                      <button
+                        type="button"
+                        aria-label={`Kurangkan kill ${row.teamName}`}
+                        onClick={() =>
+                          updateStandingsRow(row.id, { kills: Math.max(0, kills - 1) })
+                        }
+                        className="px-1.5 py-1.5 text-zinc-400 hover:text-white hover:bg-white/[0.08] cursor-pointer active:scale-95"
+                      >
+                        <Minus className="w-3 h-3" />
+                      </button>
+                      <input
+                        type="number"
+                        min={0}
+                        max={999}
+                        value={kills}
+                        aria-label={`Bilangan kill ${row.teamName}`}
+                        onChange={(e) =>
+                          updateStandingsRow(row.id, {
+                            kills: Math.max(0, Math.min(999, Number(e.target.value) || 0)),
+                          })
+                        }
+                        className="w-full bg-transparent text-xs font-mono font-bold text-center text-white focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
+                      />
+                      <button
+                        type="button"
+                        aria-label={`Tambah kill ${row.teamName}`}
+                        onClick={() => updateStandingsRow(row.id, { kills: kills + 1 })}
+                        className="px-1.5 py-1.5 text-zinc-400 hover:text-[#D7FF00] hover:bg-white/[0.08] cursor-pointer active:scale-95"
+                      >
+                        <Plus className="w-3 h-3" />
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      title="Togol WWCD (#1)"
+                      onClick={() =>
+                        updateStandingsRow(row.id, {
+                          rank: isWWCD ? '' : 1,
+                          ...(isWWCD ? {} : { eliminated: false }),
+                        })
+                      }
+                      className={`py-1.5 px-1 rounded-md text-[10px] font-black uppercase tracking-wider transition cursor-pointer active:scale-95 ${
+                        isWWCD
+                          ? 'bg-[#D7FF00] text-zinc-950'
+                          : 'bg-zinc-800 text-zinc-400 hover:bg-zinc-700 hover:text-zinc-200'
+                      }`}
+                    >
+                      WWCD
+                    </button>
+
+                    <button
+                      type="button"
+                      title={
+                        isEliminated
+                          ? 'Klik untuk aktifkan semula pasukan (Alive)'
+                          : 'Klik bila pasukan Eliminated (gelapkan #1-#18 & paparkan notifikasi 5s)'
+                      }
+                      onClick={() => {
+                        if (isEliminated) {
+                          updateStandingsRow(row.id, { eliminated: false });
+                          return;
+                        }
+                        const elimRank = rankNum > 0 ? rankNum : liveRank;
+                        const notice = triggerEliminatedNotice(row, elimRank);
+                        updateStandingsRow(
+                          row.id,
+                          { eliminated: true },
+                          { extraStandingsPatch: { lastElimNotice: notice } }
+                        );
+                      }}
+                      className={`py-1.5 px-1 rounded-md text-[10px] font-black uppercase tracking-wider transition cursor-pointer active:scale-95 ${
+                        isEliminated
+                          ? 'bg-zinc-900 border border-white/[0.12] text-zinc-400 hover:text-emerald-300 hover:border-emerald-500/40'
+                          : 'bg-rose-500/20 border border-rose-500/50 text-rose-300 hover:bg-rose-500/35'
+                      }`}
+                    >
+                      {isEliminated ? 'OUT' : 'ELIM'}
+                    </button>
+
+                    <input
+                      type="number"
+                      min={0}
+                      max={999}
+                      value={overallTotal}
+                      title={`Jumlah PTS Carry-On (${carryPts ? `Bawa ${carryPts} + ` : ''}Match ${
+                        activeMatchIdx + 1
+                      } ${total})`}
+                      aria-label={`Jumlah PTS ${row.teamName}`}
+                      onChange={(e) => {
+                        const targetTotal = Math.max(
+                          0,
+                          Math.min(999, Number(e.target.value) || 0)
+                        );
+                        updateStandingsRow(
+                          row.id,
+                          { bonusPts: targetTotal - carryPts - (placePts + kills) },
+                          { immediateRemote: false }
+                        );
+                      }}
+                      className={`w-full px-1 py-1.5 bg-[#070709] border border-white/[0.12] focus:border-[#D7FF00] rounded-md text-xs font-mono font-black text-center tabular-nums focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none ${
+                        isEliminated ? 'text-zinc-500' : 'text-[#FACC15]'
+                      }`}
+                    />
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+        <div className="flex items-center justify-between text-[10px] text-zinc-500 font-mono px-1">
+          <span>PMGC: WWCD=10p • Elim=1p</span>
+          <span>PTS auto carry-on • Kill &amp; Place per match</span>
+        </div>
+      </>
+    );
+  };
+
+  // Dedicated standalone Standings Scorer page (/overlay-standings?room=...)
+  if (isStandingsOnly) {
+    if (!roomId) {
+      return (
+        <div className="min-h-screen bg-[#050506] text-zinc-100 flex items-center justify-center p-4">
+          <div className="rounded-3xl bg-[#0A0A0C] border border-white/[0.10] max-w-md w-full p-6 text-center space-y-3">
+            <div className="w-12 h-12 mx-auto rounded-2xl bg-rose-500/12 border border-rose-500/30 flex items-center justify-center text-rose-300">
+              <Lock className="w-5 h-5" />
+            </div>
+            <h1 className="text-base font-black text-white">Pautan Standings Tidak Lengkap</h1>
+            <p className="text-xs text-zinc-400 leading-relaxed">
+              Sila buka pautan Standings Admin penuh yang dikongsi oleh penganjur
+              (mengandungi <span className="font-mono text-zinc-300">?room=...</span>).
+            </p>
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div className="min-h-screen bg-black text-zinc-100 flex flex-col font-sans antialiased selection:bg-[#D7FF00] selection:text-black">
+        <header className="sticky top-0 z-20 bg-[#0A0A0A]/95 backdrop-blur-md border-b border-white/[0.08] px-3 sm:px-4 py-2.5 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <img
+              src="/logo.png"
+              alt="SCRIMHUB"
+              className="w-6 h-6 rounded-md border border-white/10 object-cover shrink-0"
+            />
+            <span className="text-[13px] font-bold tracking-tight text-white truncate">
+              Standings Admin
+            </span>
+            <span
+              className={`inline-flex items-center gap-1.5 text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full border shrink-0 ${
+                dbSyncState.status === 'error'
+                  ? 'border-rose-500/40 bg-rose-500/15 text-rose-300'
+                  : dbSyncState.status === 'syncing'
+                  ? 'border-amber-500/35 bg-amber-500/10 text-amber-300'
+                  : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+              }`}
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  dbSyncState.status === 'error'
+                    ? 'bg-rose-400'
+                    : dbSyncState.status === 'syncing'
+                    ? 'bg-amber-400 animate-pulse'
+                    : 'bg-emerald-400'
+                }`}
+              />
+              {dbSyncState.status === 'error'
+                ? 'Ralat DB'
+                : dbSyncState.status === 'syncing'
+                ? 'Sync DB…'
+                : `Live · ${roomId}`}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleUndo}
+            disabled={undoCount === 0}
+            title="Undo perubahan terakhir (Ctrl+Z)"
+            aria-label="Undo perubahan terakhir"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-white/[0.12] hover:border-[#D7FF00]/50 bg-white/[0.02] hover:bg-white/[0.06] disabled:opacity-35 text-xs font-medium text-zinc-200 transition cursor-pointer disabled:cursor-not-allowed shrink-0"
+          >
+            <Undo2 className="w-3.5 h-3.5" />
+            <span>Undo</span>
+            {undoCount > 0 && (
+              <span className="font-mono text-[10px] text-zinc-400 tabular-nums">{undoCount}</span>
+            )}
+          </button>
+        </header>
+
+        <main className="flex-1 w-full max-w-xl mx-auto p-3 sm:p-5 space-y-3">
+          {!standingsReady ? (
+            <div className="py-16 flex items-center justify-center">
+              <div className="inline-flex items-center gap-2.5 text-xs font-mono text-zinc-400">
+                <progress
+                  aria-label="Memuatkan Standings Live"
+                  className="loading-spinner"
+                  style={{ '--size': '14px', '--thickness': '2px' }}
+                />
+                <span>Memuatkan Standings Live…</span>
+              </div>
+            </div>
+          ) : (
+            renderStandingsPanel({ allowSceneSwitch: false })
+          )}
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen lg:h-screen lg:overflow-hidden bg-black text-zinc-100 flex flex-col font-sans antialiased selection:bg-[#D7FF00] selection:text-black">
@@ -4123,441 +4722,7 @@ export default function OverlayMotionStudioView({ ownerEmail = null }) {
             hidden={activeTab !== 'standings'}
             className="p-4 overflow-y-auto flex-1 space-y-3"
           >
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-bold text-white tracking-tight">
-                  Standings Match Live
-                </h2>
-                <p className="text-xs text-zinc-400">
-                  Edit sekali untuk kemas kini serentak scene <strong>Standings Match</strong> &amp;{' '}
-                  <strong>In Game Standings</strong>.
-                </p>
-              </div>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={resetStandingsScores}
-                  className="px-2.5 py-1.5 rounded-lg bg-[#141418] border border-white/[0.10] hover:border-white/[0.24] text-xs font-semibold text-zinc-300 cursor-pointer"
-                >
-                  Reset 0
-                </button>
-                <button
-                  type="button"
-                  onClick={addStandingsTeam}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#D7FF00] hover:bg-[#e5ff47] text-zinc-950 text-xs font-extrabold cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  Team
-                </button>
-              </div>
-            </div>
-
-            {(() => {
-              const standingsMatchScene =
-                (config.scenes || []).find((s) => s.id === 'standings' || s.kind === 'standings') ||
-                null;
-              const inGameStandingsScene =
-                (config.scenes || []).find(
-                  (s) =>
-                    s.id === 'in-game-standings' ||
-                    s.kind === 'in-game-standings' ||
-                    /in\s*game\s*standings/i.test(s.name || '')
-                ) || null;
-              const { matches: standingsMatches, activeIdx: activeMatchIdx } =
-                getStandingsMatchState(config.standings);
-              const activeMapName = standingsMatches[activeMatchIdx]?.map || 'Erangel';
-
-              return (
-                <div className="space-y-2.5">
-                  {/* Match 1 - 6 Quick Score Bar */}
-                  <div className="p-1.5 rounded-xl bg-[#0A0A0C] border border-white/[0.10] grid grid-cols-3 gap-1">
-                    {standingsMatches.map((m, mIdx) => {
-                      const isSelected = activeMatchIdx === mIdx;
-                      const scoreVals = Object.values(m.scores || {});
-                      const hasSaved = scoreVals.some(
-                        (sc) =>
-                          Number(sc?.kills) > 0 ||
-                          Number(sc?.bonusPts) !== 0 ||
-                          (sc?.rank !== '' && sc?.rank !== null && sc?.rank !== undefined) ||
-                          Boolean(sc?.eliminated)
-                      );
-                      return (
-                        <button
-                          key={m.matchNo || mIdx + 1}
-                          type="button"
-                          onClick={() => selectStandingsMatch(mIdx)}
-                          className={`py-1.5 px-2 rounded-lg transition flex flex-col items-center justify-center gap-0.5 cursor-pointer border ${
-                            isSelected
-                              ? 'bg-[#1D2014] border-[#D7FF00]/50 text-[#D7FF00]'
-                              : 'bg-[#141418] border-white/[0.06] text-zinc-400 hover:text-white hover:border-white/[0.18]'
-                          }`}
-                        >
-                          <div className="flex items-center gap-1">
-                            <span className="text-[11px] font-black leading-none">
-                              Match {mIdx + 1}
-                            </span>
-                            {hasSaved && (
-                              <span
-                                className="w-1.5 h-1.5 rounded-full bg-[#D7FF00]"
-                                title="Markah diisi"
-                              />
-                            )}
-                          </div>
-                          <span
-                            className={`text-[9px] font-mono uppercase font-bold leading-none px-1.5 py-0.5 rounded ${
-                              isSelected ? 'bg-[#D7FF00]/15 text-[#D7FF00]' : 'text-zinc-500'
-                            }`}
-                          >
-                            {m.map || 'Erangel'}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {activeMatchIdx < standingsMatches.length - 1 && (
-                    <button
-                      type="button"
-                      onClick={() => selectStandingsMatch(activeMatchIdx + 1)}
-                      className="w-full py-1.5 px-3 rounded-lg bg-[#D7FF00]/10 hover:bg-[#D7FF00]/18 border border-[#D7FF00]/35 text-[11px] font-bold text-[#D7FF00] transition cursor-pointer flex items-center justify-between gap-2"
-                    >
-                      <span>Match Seterusnya → Match {activeMatchIdx + 2}</span>
-                      <span className="text-[10px] font-mono text-zinc-300 font-normal">
-                        Carry PTS • Kosong Kill &amp; Place
-                      </span>
-                    </button>
-                  )}
-
-                  {/* Map Selector for active Match + Label Match */}
-                  <div className="grid grid-cols-[120px_1fr] gap-1.5">
-                    <div>
-                      <label className="block text-[10px] text-zinc-400 mb-1">
-                        Map (M{activeMatchIdx + 1})
-                      </label>
-                      <select
-                        value={activeMapName}
-                        aria-label={`Pilih Map Match ${activeMatchIdx + 1}`}
-                        onChange={(e) => updateStandingsMatchMap(e.target.value)}
-                        className={inputClass}
-                      >
-                        {OVERLAY_MAP_OPTIONS.map((mp) => (
-                          <option key={mp} value={mp} className="bg-zinc-950 text-white">
-                            {mp}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-[10px] text-zinc-400 mb-1">
-                        Label Match (cth: Match 1 / 6)
-                      </label>
-                      <input
-                        type="text"
-                        value={config.standings?.matchLabel || ''}
-                        maxLength={32}
-                        onChange={(e) =>
-                          updateConfig(
-                            {
-                              ...config,
-                              standings: { ...config.standings, matchLabel: e.target.value },
-                            },
-                            { immediateRemote: false }
-                          )
-                        }
-                        className={inputClass}
-                      />
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {standingsMatchScene && (
-                      <button
-                        type="button"
-                        onClick={() => selectScene(standingsMatchScene.id)}
-                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer truncate ${
-                          config.activeSceneId === standingsMatchScene.id
-                            ? 'bg-emerald-500/15 border border-emerald-500/40 text-emerald-300'
-                            : 'bg-[#141418] border border-white/[0.12] text-zinc-300 hover:border-[#D7FF00]'
-                        }`}
-                      >
-                        {config.activeSceneId === standingsMatchScene.id
-                          ? '● Standings Match'
-                          : 'Papar: Standings Match'}
-                      </button>
-                    )}
-                    {inGameStandingsScene && (
-                      <button
-                        type="button"
-                        onClick={() => selectScene(inGameStandingsScene.id)}
-                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer truncate ${
-                          config.activeSceneId === inGameStandingsScene.id
-                            ? 'bg-emerald-500/15 border border-emerald-500/40 text-emerald-300'
-                            : 'bg-[#141418] border border-white/[0.12] text-zinc-300 hover:border-[#D7FF00]'
-                        }`}
-                      >
-                        {config.activeSceneId === inGameStandingsScene.id
-                          ? '● In Game Standings'
-                          : 'Papar: In Game Standings'}
-                      </button>
-                    )}
-                  </div>
-                  <input
-                    type="search"
-                    value={standingsSearch}
-                    onChange={(e) => setStandingsSearch(e.target.value)}
-                    placeholder="Cari nama pasukan pantas…"
-                    aria-label="Cari pasukan dalam Standings Live"
-                    className={inputClass}
-                  />
-                </div>
-              );
-            })()}
-
-            {(() => {
-              const allRows = config.standings?.rows || [];
-              const liveSorted = computeStandingsSorted(config.standings);
-              const liveRankById = new Map(liveSorted.map((item, idx) => [item.id, idx + 1]));
-              const overallTotalById = new Map(
-                liveSorted.map((item) => [item.id, item.totalPts])
-              );
-              const q = standingsSearch.trim().toLowerCase();
-              const filteredRows = q
-                ? allRows.filter((r) => String(r.teamName || '').toLowerCase().includes(q))
-                : allRows;
-
-              return (
-                <>
-                  <div className="rounded-xl bg-[#0A0A0C] border border-white/[0.10] divide-y divide-white/[0.07] overflow-hidden">
-                    {filteredRows.length === 0 ? (
-                      <div className="py-6 px-3 text-center text-xs text-zinc-500">
-                        Tiada pasukan sepadan dengan &ldquo;{standingsSearch}&rdquo;.
-                      </div>
-                    ) : (
-                      filteredRows.map((row) => {
-                        const rankNum =
-                          row.rank === '' || row.rank === null ? 0 : Number(row.rank);
-                        const placePts = getPlacementPoints(rankNum);
-                        const kills = Math.max(0, Number(row.kills) || 0);
-                        const bonusPts = Number(row.bonusPts) || 0;
-                        const total = placePts + kills + bonusPts;
-                        const overallTotal = overallTotalById.get(row.id) ?? total;
-                        const carryPts = overallTotal - total;
-                        const liveRank = liveRankById.get(row.id) || row.slot;
-                        const isWWCD = rankNum === 1;
-                        const isEliminated = Boolean(row.eliminated);
-
-                        return (
-                          <div
-                            key={row.id}
-                            className={`p-2.5 space-y-2 transition-colors ${
-                              isEliminated
-                                ? 'bg-black/60 opacity-65'
-                                : isWWCD
-                                ? 'bg-[#D7FF00]/[0.06]'
-                                : 'hover:bg-white/[0.02]'
-                            }`}
-                          >
-                            {/* Top Row: Live Rank + Full Team Name + Overall Sum + Delete */}
-                            <div className="flex items-center gap-1.5">
-                              <span
-                                title={`Kedudukan Live semasa: #${liveRank}`}
-                                className={`px-1.5 py-1 rounded text-[11px] font-mono font-black tabular-nums shrink-0 min-w-[32px] text-center ${
-                                  isEliminated
-                                    ? 'bg-zinc-900 text-zinc-500'
-                                    : liveRank === 1
-                                    ? 'bg-[#D7FF00] text-zinc-950'
-                                    : liveRank <= 3
-                                    ? 'bg-white/15 text-white'
-                                    : 'bg-[#141418] text-zinc-400'
-                                }`}
-                              >
-                                #{liveRank}
-                              </span>
-                              <input
-                                type="text"
-                                value={row.teamName}
-                                maxLength={24}
-                                aria-label={`Nama pasukan ${row.slot}`}
-                                onChange={(e) =>
-                                  updateStandingsRow(
-                                    row.id,
-                                    { teamName: e.target.value },
-                                    { immediateRemote: false }
-                                  )
-                                }
-                                className={`flex-1 min-w-0 px-2 py-1 bg-[#141418] border border-white/[0.10] focus:border-[#D7FF00] rounded-md text-xs font-semibold focus:outline-none ${
-                                  isEliminated ? 'text-zinc-400 line-through' : 'text-white'
-                                }`}
-                              />
-                              {carryPts !== 0 && (
-                                <span
-                                  title={`Carry-on: ${carryPts} PTS • Match ${activeMatchIdx + 1}: ${
-                                    total >= 0 ? `+${total}` : total
-                                  } PTS`}
-                                  className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold tabular-nums shrink-0 ${
-                                    total > 0
-                                      ? 'bg-[#D7FF00]/12 text-[#D7FF00]'
-                                      : 'bg-white/[0.06] text-zinc-300'
-                                  }`}
-                                >
-                                  {total === 0
-                                    ? `Bawa ${carryPts}`
-                                    : `M${activeMatchIdx + 1} ${total >= 0 ? `+${total}` : total}`}
-                                </span>
-                              )}
-                              <button
-                                type="button"
-                                aria-label={`Buang ${row.teamName}`}
-                                disabled={allRows.length <= 1}
-                                onClick={() => removeStandingsTeam(row.id)}
-                                className="p-1.5 text-zinc-500 hover:text-rose-400 disabled:opacity-25 cursor-pointer shrink-0"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-
-                            {/* Bottom Row: Placement Select + Kills Stepper + WWCD + Eliminated + Direct PTS */}
-                            <div className="grid grid-cols-[64px_1fr_48px_48px_48px] gap-1 items-center">
-                              <select
-                                value={row.rank ?? ''}
-                                aria-label={`Placement ${row.teamName}`}
-                                onChange={(e) => {
-                                  const val =
-                                    e.target.value === '' ? '' : Number(e.target.value);
-                                  updateStandingsRow(row.id, { rank: val });
-                                }}
-                                className="w-full px-1 py-1.5 bg-[#070709] border border-white/[0.10] focus:border-[#D7FF00] rounded-md text-[11px] font-mono font-bold text-center text-white focus:outline-none cursor-pointer"
-                              >
-                                <option value="">Place</option>
-                                {Array.from({ length: Math.max(18, allRows.length) }, (_, i) => i + 1).map(
-                                  (num) => {
-                                    const pp = getPlacementPoints(num);
-                                    return (
-                                      <option key={num} value={num}>
-                                        #{num}{pp > 0 ? ` (+${pp})` : ''}
-                                      </option>
-                                    );
-                                  }
-                                )}
-                              </select>
-
-                              <div className="flex items-center bg-[#070709] border border-white/[0.10] rounded-md overflow-hidden">
-                                <button
-                                  type="button"
-                                  aria-label={`Kurangkan kill ${row.teamName}`}
-                                  onClick={() =>
-                                    updateStandingsRow(row.id, { kills: Math.max(0, kills - 1) })
-                                  }
-                                  className="px-1.5 py-1.5 text-zinc-400 hover:text-white hover:bg-white/[0.08] cursor-pointer active:scale-95"
-                                >
-                                  <Minus className="w-3 h-3" />
-                                </button>
-                                <input
-                                  type="number"
-                                  min={0}
-                                  max={999}
-                                  value={kills}
-                                  aria-label={`Bilangan kill ${row.teamName}`}
-                                  onChange={(e) =>
-                                    updateStandingsRow(row.id, {
-                                      kills: Math.max(0, Math.min(999, Number(e.target.value) || 0)),
-                                    })
-                                  }
-                                  className="w-full bg-transparent text-xs font-mono font-bold text-center text-white focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
-                                />
-                                <button
-                                  type="button"
-                                  aria-label={`Tambah kill ${row.teamName}`}
-                                  onClick={() => updateStandingsRow(row.id, { kills: kills + 1 })}
-                                  className="px-1.5 py-1.5 text-zinc-400 hover:text-[#D7FF00] hover:bg-white/[0.08] cursor-pointer active:scale-95"
-                                >
-                                  <Plus className="w-3 h-3" />
-                                </button>
-                              </div>
-
-                              <button
-                                type="button"
-                                title="Togol WWCD (#1)"
-                                onClick={() =>
-                                  updateStandingsRow(row.id, {
-                                    rank: isWWCD ? '' : 1,
-                                    ...(isWWCD ? {} : { eliminated: false }),
-                                  })
-                                }
-                                className={`py-1.5 px-1 rounded-md text-[10px] font-black uppercase tracking-wider transition cursor-pointer active:scale-95 ${
-                                  isWWCD
-                                    ? 'bg-[#D7FF00] text-zinc-950'
-                                    : 'bg-zinc-800 text-zinc-400 hover:bg-zinc-700 hover:text-zinc-200'
-                                }`}
-                              >
-                                WWCD
-                              </button>
-
-                              <button
-                                type="button"
-                                title={
-                                  isEliminated
-                                    ? 'Klik untuk aktifkan semula pasukan (Alive)'
-                                    : 'Klik bila pasukan Eliminated (gelapkan #1-#18 & paparkan notifikasi 5s)'
-                                }
-                                onClick={() => {
-                                  if (isEliminated) {
-                                    updateStandingsRow(row.id, { eliminated: false });
-                                    return;
-                                  }
-                                  const elimRank = rankNum > 0 ? rankNum : liveRank;
-                                  const notice = triggerEliminatedNotice(row, elimRank);
-                                  updateStandingsRow(
-                                    row.id,
-                                    { eliminated: true },
-                                    { extraStandingsPatch: { lastElimNotice: notice } }
-                                  );
-                                }}
-                                className={`py-1.5 px-1 rounded-md text-[10px] font-black uppercase tracking-wider transition cursor-pointer active:scale-95 ${
-                                  isEliminated
-                                    ? 'bg-zinc-900 border border-white/[0.12] text-zinc-400 hover:text-emerald-300 hover:border-emerald-500/40'
-                                    : 'bg-rose-500/20 border border-rose-500/50 text-rose-300 hover:bg-rose-500/35'
-                                }`}
-                              >
-                                {isEliminated ? 'OUT' : 'ELIM'}
-                              </button>
-
-                              <input
-                                type="number"
-                                min={0}
-                                max={999}
-                                value={overallTotal}
-                                title={`Jumlah PTS Carry-On (${carryPts ? `Bawa ${carryPts} + ` : ''}Match ${
-                                  activeMatchIdx + 1
-                                } ${total})`}
-                                aria-label={`Jumlah PTS ${row.teamName}`}
-                                onChange={(e) => {
-                                  const targetTotal = Math.max(
-                                    0,
-                                    Math.min(999, Number(e.target.value) || 0)
-                                  );
-                                  updateStandingsRow(
-                                    row.id,
-                                    { bonusPts: targetTotal - carryPts - (placePts + kills) },
-                                    { immediateRemote: false }
-                                  );
-                                }}
-                                className={`w-full px-1 py-1.5 bg-[#070709] border border-white/[0.12] focus:border-[#D7FF00] rounded-md text-xs font-mono font-black text-center tabular-nums focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none ${
-                                  isEliminated ? 'text-zinc-500' : 'text-[#FACC15]'
-                                }`}
-                              />
-                            </div>
-                          </div>
-                        );
-                      })
-                    )}
-                  </div>
-                  <div className="flex items-center justify-between text-[10px] text-zinc-500 font-mono px-1">
-                    <span>PMGC: WWCD=10p • Elim=1p</span>
-                    <span>PTS auto carry-on • Kill &amp; Place per match</span>
-                  </div>
-                </>
-              );
-            })()}
+            {renderStandingsPanel({ allowSceneSwitch: true })}
           </div>
 
           {/* TAB 1: SPONSORS */}
