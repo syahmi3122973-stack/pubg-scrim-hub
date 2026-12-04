@@ -1185,12 +1185,31 @@ export default function OverlayMotionStudioView({ ownerEmail = null }) {
 
   const selectStandingsMatch = (nextIdx) => {
     const idx = Math.max(0, Math.min(5, nextIdx));
-    const { matches } = getStandingsMatchState(config.standings);
-    const targetScores = matches[idx]?.scores || {};
+    const { matches, activeIdx: prevActiveIdx } = getStandingsMatchState(config.standings);
+    const currentRows = config.standings?.rows || [];
+    const syncedMatches = matches.map((m, i) => {
+      if (i !== prevActiveIdx) return m;
+      const nextScores = { ...(m.scores || {}) };
+      for (const r of currentRows) {
+        if (!r?.id) continue;
+        nextScores[r.id] = {
+          rank: r.rank ?? '',
+          kills: Math.max(0, Number(r.kills) || 0),
+          bonusPts: Number(r.bonusPts) || 0,
+          eliminated: Boolean(r.eliminated),
+        };
+      }
+      return { ...m, scores: nextScores };
+    });
+
+    const targetScores = syncedMatches[idx]?.scores || {};
     const curLabel = String(config.standings?.matchLabel || '').trim();
+    const hasSpacedSlash = /\s\/\s/.test(curLabel);
     const nextLabel =
       !curLabel || /^match\s+\d+\s*\/\s*\d+$/i.test(curLabel)
-        ? `Match ${idx + 1} / ${matches.length}`
+        ? hasSpacedSlash
+          ? `Match ${idx + 1} / ${syncedMatches.length}`
+          : `Match ${idx + 1}/${syncedMatches.length}`
         : curLabel;
 
     setElimNotice(null);
@@ -1201,8 +1220,8 @@ export default function OverlayMotionStudioView({ ownerEmail = null }) {
         activeMatchIdx: idx,
         matchLabel: nextLabel,
         lastElimNotice: null,
-        matches,
-        rows: (config.standings?.rows || []).map((row) => ({
+        matches: syncedMatches,
+        rows: currentRows.map((row) => ({
           id: row.id,
           slot: row.slot,
           teamName: row.teamName,
@@ -4196,6 +4215,19 @@ export default function OverlayMotionStudioView({ ownerEmail = null }) {
                     })}
                   </div>
 
+                  {activeMatchIdx < standingsMatches.length - 1 && (
+                    <button
+                      type="button"
+                      onClick={() => selectStandingsMatch(activeMatchIdx + 1)}
+                      className="w-full py-1.5 px-3 rounded-lg bg-[#D7FF00]/10 hover:bg-[#D7FF00]/18 border border-[#D7FF00]/35 text-[11px] font-bold text-[#D7FF00] transition cursor-pointer flex items-center justify-between gap-2"
+                    >
+                      <span>Match Seterusnya → Match {activeMatchIdx + 2}</span>
+                      <span className="text-[10px] font-mono text-zinc-300 font-normal">
+                        Carry PTS • Kosong Kill &amp; Place
+                      </span>
+                    </button>
+                  )}
+
                   {/* Map Selector for active Match + Label Match */}
                   <div className="grid grid-cols-[120px_1fr] gap-1.5">
                     <div>
@@ -4308,6 +4340,7 @@ export default function OverlayMotionStudioView({ ownerEmail = null }) {
                         const bonusPts = Number(row.bonusPts) || 0;
                         const total = placePts + kills + bonusPts;
                         const overallTotal = overallTotalById.get(row.id) ?? total;
+                        const carryPts = overallTotal - total;
                         const liveRank = liveRankById.get(row.id) || row.slot;
                         const isWWCD = rankNum === 1;
                         const isEliminated = Boolean(row.eliminated);
@@ -4355,12 +4388,20 @@ export default function OverlayMotionStudioView({ ownerEmail = null }) {
                                   isEliminated ? 'text-zinc-400 line-through' : 'text-white'
                                 }`}
                               />
-                              {overallTotal !== total && (
+                              {carryPts !== 0 && (
                                 <span
-                                  title="Jumlah keseluruhan semua Match 1–6"
-                                  className="px-1.5 py-0.5 rounded bg-white/[0.06] text-[10px] font-mono font-bold text-zinc-300 tabular-nums shrink-0"
+                                  title={`Carry-on: ${carryPts} PTS • Match ${activeMatchIdx + 1}: ${
+                                    total >= 0 ? `+${total}` : total
+                                  } PTS`}
+                                  className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold tabular-nums shrink-0 ${
+                                    total > 0
+                                      ? 'bg-[#D7FF00]/12 text-[#D7FF00]'
+                                      : 'bg-white/[0.06] text-zinc-300'
+                                  }`}
                                 >
-                                  Σ{overallTotal}
+                                  {total === 0
+                                    ? `Bawa ${carryPts}`
+                                    : `M${activeMatchIdx + 1} ${total >= 0 ? `+${total}` : total}`}
                                 </span>
                               )}
                               <button
@@ -4484,8 +4525,10 @@ export default function OverlayMotionStudioView({ ownerEmail = null }) {
                                 type="number"
                                 min={0}
                                 max={999}
-                                value={total}
-                                title="Jumlah PTS (boleh taip terus atau kira auto Rank + Kill)"
+                                value={overallTotal}
+                                title={`Jumlah PTS Carry-On (${carryPts ? `Bawa ${carryPts} + ` : ''}Match ${
+                                  activeMatchIdx + 1
+                                } ${total})`}
                                 aria-label={`Jumlah PTS ${row.teamName}`}
                                 onChange={(e) => {
                                   const targetTotal = Math.max(
@@ -4494,7 +4537,7 @@ export default function OverlayMotionStudioView({ ownerEmail = null }) {
                                   );
                                   updateStandingsRow(
                                     row.id,
-                                    { bonusPts: targetTotal - (placePts + kills) },
+                                    { bonusPts: targetTotal - carryPts - (placePts + kills) },
                                     { immediateRemote: false }
                                   );
                                 }}
@@ -4510,7 +4553,7 @@ export default function OverlayMotionStudioView({ ownerEmail = null }) {
                   </div>
                   <div className="flex items-center justify-between text-[10px] text-zinc-500 font-mono px-1">
                     <span>PMGC: WWCD=10p • Elim=1p</span>
-                    <span>Auto-sort &amp; cahaya realtime</span>
+                    <span>PTS auto carry-on • Kill &amp; Place per match</span>
                   </div>
                 </>
               );
