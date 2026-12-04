@@ -181,6 +181,49 @@ function triggerBlobDownload(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 3000);
 }
 
+function DraftNumberInput({ value, min = 0, max = 999, onCommit, className = '', ...rest }) {
+  const [focused, setFocused] = useState(false);
+  const [draft, setDraft] = useState(String(value ?? 0));
+
+  return (
+    <input
+      {...rest}
+      type="number"
+      min={min}
+      max={max}
+      value={focused ? draft : String(value ?? 0)}
+      onFocus={(e) => {
+        setFocused(true);
+        setDraft(String(value ?? 0));
+        rest.onFocus?.(e);
+      }}
+      onChange={(e) => {
+        const raw = e.target.value;
+        setDraft(raw);
+        if (raw === '' || raw === '-') return;
+        const parsed = Number(raw);
+        if (Number.isFinite(parsed)) {
+          onCommit(Math.max(min, Math.min(max, Math.trunc(parsed))));
+        }
+      }}
+      onBlur={(e) => {
+        setFocused(false);
+        const parsed = Number(draft);
+        const finalVal =
+          draft.trim() === '' || !Number.isFinite(parsed)
+            ? min
+            : Math.max(min, Math.min(max, Math.trunc(parsed)));
+        setDraft(String(finalVal));
+        if (finalVal !== Number(value)) {
+          onCommit(finalVal);
+        }
+        rest.onBlur?.(e);
+      }}
+      className={className}
+    />
+  );
+}
+
 export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'studio' }) {
   const route = useMemo(() => parseObsRouteParams(), []);
   const isStandingsOnly = !route.isObs && mode === 'standings';
@@ -263,6 +306,7 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
   const hasPendingDbSaveRef = useRef(false);
   const hasHydratedRef = useRef(false);
   const lastRemoteBroadcastAtRef = useRef(0);
+  const lastLocalEditAtRef = useRef(0);
   const lastSavedJsonRef = useRef('');
   const latestConfigRef = useRef(config);
   const undoStackRef = useRef([]);
@@ -327,15 +371,20 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
         clearTimeout(dbTimerRef.current);
         dbTimerRef.current = null;
       }
-      hasPendingDbSaveRef.current = false;
       const hashPayload = JSON.stringify(presetsArg ? [cfg, presetsArg] : cfg);
       if (hashPayload === lastSavedJsonRef.current) {
+        if (latestConfigRef.current === cfg) {
+          hasPendingDbSaveRef.current = false;
+        }
         setDbSyncState({ status: 'synced', error: null });
         return;
       }
       const res = await saveOverlayRoomToDb(roomId, cfg, presetsArg);
       if (res.ok) {
         lastSavedJsonRef.current = hashPayload;
+      }
+      if (latestConfigRef.current === cfg) {
+        hasPendingDbSaveRef.current = false;
       }
       setDbSyncState(
         res.ok
@@ -386,6 +435,14 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
         return;
       }
       if (msg.type === 'CONFIG_UPDATE' && msg.payload && msg.payload.sponsors) {
+        // Ignore Postgres Changes self-echo or stale DB snapshots while user is actively editing
+        if (
+          !route.isObs &&
+          msg.source === 'db' &&
+          (hasPendingDbSaveRef.current || Date.now() - lastLocalEditAtRef.current < 4500)
+        ) {
+          return;
+        }
         if (msg.source !== 'db') {
           lastRemoteBroadcastAtRef.current = Date.now();
         }
@@ -393,13 +450,20 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
         if (route.isObs && route.lockedSceneId) {
           normalized.activeSceneId = route.lockedSceneId;
         }
+        const nextJson = JSON.stringify(normalized);
+        if (nextJson === JSON.stringify(latestConfigRef.current)) {
+          if (route.isObs || isStandingsOnly) {
+            setDbSyncState({ status: 'synced', error: null });
+          }
+          return;
+        }
         latestConfigRef.current = normalized;
         setConfig(normalized);
         if (!route.isObs && !isStandingsOnly && msg.source !== 'storage') {
           saveStoredConfig(normalized);
-          lastSavedJsonRef.current = JSON.stringify(normalized);
+          lastSavedJsonRef.current = nextJson;
         } else if (isStandingsOnly) {
-          lastSavedJsonRef.current = JSON.stringify(normalized);
+          lastSavedJsonRef.current = nextJson;
         }
         if (route.isObs || isStandingsOnly) {
           setDbSyncState({ status: 'synced', error: null });
@@ -556,7 +620,11 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
         if (Date.now() - lastHydrateAt > 3000) {
           hydrateFromDb();
         }
-      } else if (!hasPendingDbSaveRef.current && Date.now() - lastHydrateAt > 8000) {
+      } else if (
+        !hasPendingDbSaveRef.current &&
+        Date.now() - lastLocalEditAtRef.current > 4500 &&
+        Date.now() - lastHydrateAt > 8000
+      ) {
         hydrateFromDb({ pushLocalIfEmpty: false });
       }
     };
@@ -597,15 +665,21 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
   }, [roomId, route.isObs, route.lockedSceneId, route.roomId, isStandingsOnly, flushConfigToDb]);
 
   const updateConfig = useCallback(
-    (next, { immediateRemote = true, recordHistory = true } = {}) => {
-      if (recordHistory && latestConfigRef.current && next !== latestConfigRef.current) {
+    (nextOrUpdater, { immediateRemote = true, recordHistory = true } = {}) => {
+      const prevCfg = latestConfigRef.current;
+      const next = typeof nextOrUpdater === 'function' ? nextOrUpdater(prevCfg) : nextOrUpdater;
+      if (!next) return;
+
+      lastLocalEditAtRef.current = Date.now();
+
+      if (recordHistory && prevCfg && next !== prevCfg) {
         const nowTs = Date.now();
         const isRapidDrag =
           !immediateRemote &&
           undoStackRef.current.length > 0 &&
           nowTs - lastUndoPushAtRef.current < 700;
         if (!isRapidDrag) {
-          undoStackRef.current.push(structuredClone(latestConfigRef.current));
+          undoStackRef.current.push(structuredClone(prevCfg));
           if (undoStackRef.current.length > 35) {
             undoStackRef.current.shift();
           }
@@ -658,16 +732,21 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
         }
         scheduleDbPersist(sent);
       } else {
+        scheduleDbPersist(true);
         remoteTimerRef.current = setTimeout(() => {
-          const sent = sendRemoteSyncMessage(remoteChannelRef.current, msg);
+          const sent = sendRemoteSyncMessage(remoteChannelRef.current, {
+            type: 'CONFIG_UPDATE',
+            payload: latestConfigRef.current,
+            buildId: CURRENT_BUILD_ID,
+            timestamp: Date.now(),
+          });
           if (!sent && (remoteChannelRef.current?.state === 'closed' || remoteChannelRef.current?.state === 'errored')) {
             remoteChannelRef.current.subscribe();
           }
-          scheduleDbPersist(sent);
+          if (!sent) {
+            scheduleDbPersist(false);
+          }
         }, 90);
-        if (!dbTimerRef.current) {
-          scheduleDbPersist(true);
-        }
       }
     },
     [flushConfigToDb, isStandingsOnly]
@@ -1290,45 +1369,48 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
     patch,
     { immediateRemote = true, extraStandingsPatch = null } = {}
   ) => {
-    const { matches, activeIdx } = getStandingsMatchState(config.standings);
-    const hasScorePatch =
-      'rank' in patch || 'kills' in patch || 'bonusPts' in patch || 'eliminated' in patch;
-    const nextRows = (config.standings?.rows || []).map((row) =>
-      row.id === rowId ? { ...row, ...patch } : row
-    );
-    let nextMatches = matches;
-    if (hasScorePatch) {
-      const updatedRow = nextRows.find((r) => r.id === rowId);
-      if (updatedRow) {
-        nextMatches = matches.map((m, i) =>
-          i === activeIdx
-            ? {
-                ...m,
-                scores: {
-                  ...(m.scores || {}),
-                  [rowId]: {
-                    rank: updatedRow.rank ?? '',
-                    kills: Math.max(0, Number(updatedRow.kills) || 0),
-                    bonusPts: Number(updatedRow.bonusPts) || 0,
-                    eliminated: Boolean(updatedRow.eliminated),
-                  },
-                },
-              }
-            : m
-        );
-      }
-    }
-
     updateConfig(
-      {
-        ...config,
-        standings: {
-          ...config.standings,
-          activeMatchIdx: activeIdx,
-          matches: nextMatches,
-          rows: nextRows,
-          ...(extraStandingsPatch || {}),
-        },
+      (cur) => {
+        const base = cur || config;
+        const { matches, activeIdx } = getStandingsMatchState(base.standings);
+        const hasScorePatch =
+          'rank' in patch || 'kills' in patch || 'bonusPts' in patch || 'eliminated' in patch;
+        const nextRows = (base.standings?.rows || []).map((row) =>
+          row.id === rowId ? { ...row, ...patch } : row
+        );
+        let nextMatches = matches;
+        if (hasScorePatch) {
+          const updatedRow = nextRows.find((r) => r.id === rowId);
+          if (updatedRow) {
+            nextMatches = matches.map((m, i) =>
+              i === activeIdx
+                ? {
+                    ...m,
+                    scores: {
+                      ...(m.scores || {}),
+                      [rowId]: {
+                        rank: updatedRow.rank ?? '',
+                        kills: Math.max(0, Number(updatedRow.kills) || 0),
+                        bonusPts: Number(updatedRow.bonusPts) || 0,
+                        eliminated: Boolean(updatedRow.eliminated),
+                      },
+                    },
+                  }
+                : m
+            );
+          }
+        }
+
+        return {
+          ...base,
+          standings: {
+            ...base.standings,
+            activeMatchIdx: activeIdx,
+            matches: nextMatches,
+            rows: nextRows,
+            ...(extraStandingsPatch || {}),
+          },
+        };
       },
       { immediateRemote }
     );
@@ -1861,15 +1943,16 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
                 type="text"
                 value={config.standings?.matchLabel || ''}
                 maxLength={32}
-                onChange={(e) =>
+                onChange={(e) => {
+                  const val = e.target.value;
                   updateConfig(
-                    {
-                      ...config,
-                      standings: { ...config.standings, matchLabel: e.target.value },
-                    },
+                    (cur) => ({
+                      ...(cur || config),
+                      standings: { ...(cur || config).standings, matchLabel: val },
+                    }),
                     { immediateRemote: false }
-                  )
-                }
+                  );
+                }}
                 className={inputClass}
               />
             </div>
@@ -2053,16 +2136,13 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
                       >
                         <Minus className="w-3 h-3" />
                       </button>
-                      <input
-                        type="number"
+                      <DraftNumberInput
                         min={0}
                         max={999}
                         value={kills}
                         aria-label={`Bilangan kill ${row.teamName}`}
-                        onChange={(e) =>
-                          updateStandingsRow(row.id, {
-                            kills: Math.max(0, Math.min(999, Number(e.target.value) || 0)),
-                          })
+                        onCommit={(nextKills) =>
+                          updateStandingsRow(row.id, { kills: nextKills })
                         }
                         className="w-full bg-transparent text-xs font-mono font-bold text-center text-white focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
                       />
@@ -2123,8 +2203,7 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
                       {isEliminated ? 'OUT' : 'ELIM'}
                     </button>
 
-                    <input
-                      type="number"
+                    <DraftNumberInput
                       min={0}
                       max={999}
                       value={overallTotal}
@@ -2132,17 +2211,13 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
                         activeMatchIdx + 1
                       } ${total})`}
                       aria-label={`Jumlah PTS ${row.teamName}`}
-                      onChange={(e) => {
-                        const targetTotal = Math.max(
-                          0,
-                          Math.min(999, Number(e.target.value) || 0)
-                        );
+                      onCommit={(targetTotal) =>
                         updateStandingsRow(
                           row.id,
                           { bonusPts: targetTotal - carryPts - (placePts + kills) },
                           { immediateRemote: false }
-                        );
-                      }}
+                        )
+                      }
                       className={`w-full px-1 py-1.5 bg-[#070709] border border-white/[0.12] focus:border-[#D7FF00] rounded-md text-xs font-mono font-black text-center tabular-nums focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none ${
                         isEliminated ? 'text-zinc-500' : 'text-[#FACC15]'
                       }`}
