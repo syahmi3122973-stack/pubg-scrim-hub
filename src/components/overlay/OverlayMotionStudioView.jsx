@@ -1336,7 +1336,8 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
 
   const addStandingsTeam = () => {
     const rows = config.standings?.rows || [];
-    const nextNum = rows.length + 1;
+    const maxSlot = rows.reduce((mx, r, idx) => Math.max(mx, Number(r?.slot) || idx + 1), 0);
+    const nextNum = maxSlot + 1;
     updateConfig({
       ...config,
       standings: {
@@ -1710,13 +1711,16 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
     const activeMapName = standingsMatches[activeMatchIdx]?.map || 'Erangel';
 
     const allRows = config.standings?.rows || [];
+    const slotSortedRows = [...allRows]
+      .map((row, idx) => ({ row, slotNum: Number(row?.slot) || idx + 1 }))
+      .sort((a, b) => a.slotNum - b.slotNum);
     const liveSorted = computeStandingsSorted(config.standings);
     const liveRankById = new Map(liveSorted.map((item, idx) => [item.id, idx + 1]));
     const overallTotalById = new Map(liveSorted.map((item) => [item.id, item.totalPts]));
     const q = standingsSearch.trim().toLowerCase();
     const filteredRows = q
-      ? allRows.filter((r) => String(r.teamName || '').toLowerCase().includes(q))
-      : allRows;
+      ? slotSortedRows.filter(({ row }) => String(row.teamName || '').toLowerCase().includes(q))
+      : slotSortedRows;
 
     return (
       <>
@@ -1922,7 +1926,7 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
               Tiada pasukan sepadan dengan &ldquo;{standingsSearch}&rdquo;.
             </div>
           ) : (
-            filteredRows.map((row) => {
+            filteredRows.map(({ row, slotNum }) => {
               const rankNum = row.rank === '' || row.rank === null ? 0 : Number(row.rank);
               const placePts = getPlacementPoints(rankNum);
               const kills = Math.max(0, Number(row.kills) || 0);
@@ -1930,7 +1934,7 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
               const total = placePts + kills + bonusPts;
               const overallTotal = overallTotalById.get(row.id) ?? total;
               const carryPts = overallTotal - total;
-              const liveRank = liveRankById.get(row.id) || row.slot;
+              const liveRank = liveRankById.get(row.id) || slotNum;
               const isWWCD = rankNum === 1;
               const isEliminated = Boolean(row.eliminated);
 
@@ -1945,27 +1949,23 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
                       : 'hover:bg-white/[0.02]'
                   }`}
                 >
-                  {/* Top Row: Live Rank + Full Team Name + Carry/Match Pill + Delete */}
+                  {/* Top Row: Fixed Slot (#1-#18) + Full Team Name + Live Rank + Carry Pill + Delete */}
                   <div className="flex items-center gap-1.5">
                     <span
-                      title={`Kedudukan Live semasa: #${liveRank}`}
-                      className={`px-1.5 py-1 rounded text-[11px] font-mono font-black tabular-nums shrink-0 min-w-[32px] text-center ${
+                      title={`Slot #${slotNum} • Ranking Live: #${liveRank}`}
+                      className={`px-1.5 py-1 rounded text-[11px] font-mono font-black tabular-nums shrink-0 min-w-[32px] text-center border ${
                         isEliminated
-                          ? 'bg-zinc-900 text-zinc-500'
-                          : liveRank === 1
-                          ? 'bg-[#D7FF00] text-zinc-950'
-                          : liveRank <= 3
-                          ? 'bg-white/15 text-white'
-                          : 'bg-[#141418] text-zinc-400'
+                          ? 'bg-zinc-900 border-white/[0.06] text-zinc-500'
+                          : 'bg-[#141418] border-white/[0.10] text-zinc-200'
                       }`}
                     >
-                      #{liveRank}
+                      #{slotNum}
                     </span>
                     <input
                       type="text"
                       value={row.teamName}
                       maxLength={24}
-                      aria-label={`Nama pasukan ${row.slot}`}
+                      aria-label={`Nama pasukan slot ${slotNum}`}
                       onChange={(e) =>
                         updateStandingsRow(
                           row.id,
@@ -1977,6 +1977,20 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
                         isEliminated ? 'text-zinc-400 line-through' : 'text-white'
                       }`}
                     />
+                    <span
+                      title={`Kedudukan Ranking Live semasa: #${liveRank}`}
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold tabular-nums shrink-0 ${
+                        isEliminated
+                          ? 'bg-zinc-900 text-zinc-500'
+                          : liveRank === 1
+                          ? 'bg-[#D7FF00] text-zinc-950 font-black'
+                          : liveRank <= 3
+                          ? 'bg-white/15 text-white'
+                          : 'bg-white/[0.05] text-zinc-400'
+                      }`}
+                    >
+                      R#{liveRank}
+                    </span>
                     {carryPts !== 0 && (
                       <span
                         title={`Carry-on: ${carryPts} PTS • Match ${activeMatchIdx + 1}: ${
