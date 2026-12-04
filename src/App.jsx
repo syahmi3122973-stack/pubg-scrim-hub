@@ -1758,6 +1758,11 @@ export default function App() {
     return currentUser.email.trim().toLowerCase() === MASTER_ADMIN_EMAIL;
   }, [currentUser]);
 
+  const canAccessOverlayStudio = useMemo(() => {
+    if (!currentUser || !currentUser.email) return false;
+    return currentUser.email.trim().toLowerCase() === 'syahmi3122973@gmail.com';
+  }, [currentUser]);
+
   const [portalApprovalRecord, setPortalApprovalRecord] = useState(null);
   const isApprovedPortalAdmin = Boolean(isMasterAdmin || portalApprovalRecord?.status === 'approved');
 
@@ -6734,6 +6739,9 @@ export default function App() {
   const navigateToTab = useCallback((tab, options = {}) => {
     const { sourceCardId = null, sourceEl = null } = options;
     const normalizedNext = tab === 'home' ? 'playground' : tab;
+    if (normalizedNext === 'overlay-studio' && !canAccessOverlayStudio) {
+      return;
+    }
     const normalizedCurrent = activeTabRef.current === 'home' ? 'playground' : activeTabRef.current;
     setIsQuickCreateModalOpen(false);
     setIsSessionPickerOpen(false);
@@ -6847,7 +6855,7 @@ export default function App() {
     lastExpandedTeamCardRef.current = null;
     applyTabNavigation();
     window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
-  }, [clearMorphTimers, measureElementMorphRect]);
+  }, [clearMorphTimers, measureElementMorphRect, canAccessOverlayStudio]);
 
   const handleNavigateBackTab = useCallback(() => {
     setActiveHeaderInfo(null);
@@ -8181,6 +8189,79 @@ export default function App() {
   );
 
   if (activeTab === 'overlay-studio') {
+    const isObsOverlayRoute =
+      typeof window !== 'undefined' &&
+      window.location.pathname.replace(/\/+$/, '').toLowerCase() === '/overlay-studio' &&
+      new URLSearchParams(window.location.search).get('obs') === '1';
+
+    if (!isObsOverlayRoute && isAuthChecking) {
+      return (
+        <div className="min-h-screen bg-[#050506] text-zinc-300 flex items-center justify-center p-6">
+          <div className="inline-flex items-center gap-2.5 text-xs font-mono text-zinc-400">
+            <progress
+              aria-label="Menyemak akses"
+              className="loading-spinner"
+              style={{ '--size': '14px', '--thickness': '2px' }}
+            />
+            <span>Menyemak akses Overlay Studio…</span>
+          </div>
+        </div>
+      );
+    }
+
+    if (!isObsOverlayRoute && !canAccessOverlayStudio) {
+      return (
+        <div className="min-h-screen bg-[#050506] text-zinc-100 flex items-center justify-center p-4">
+          <div className="glass-modal rounded-3xl max-w-md w-full p-6 sm:p-7 space-y-5 border border-white/[0.10]">
+            <div className="flex flex-col items-center text-center gap-3">
+              <div className="w-12 h-12 rounded-2xl bg-[#D7FF00]/12 border border-[#D7FF00]/30 flex items-center justify-center text-[#D7FF00]">
+                <Lock className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <h1 className="text-lg font-black tracking-tight text-white">
+                  Akses Overlay Studio Terhad
+                </h1>
+                <p className="text-xs text-zinc-400 leading-relaxed">
+                  Overlay Studio OBS hanya dibuka untuk akaun pentadbir buat masa sekarang.
+                </p>
+              </div>
+              {currentUser?.email && (
+                <div className="px-3 py-1.5 rounded-full bg-white/[0.04] border border-white/[0.08] text-[11px] font-mono text-zinc-300">
+                  Log masuk semasa: {currentUser.email}
+                </div>
+              )}
+            </div>
+
+            {!currentUser &&
+              renderAuthPortalBody({
+                idPrefix: 'overlay-gate-auth',
+                headingId: 'overlay-gate-auth-heading',
+                subtitleDefault: 'Log masuk dengan akaun pentadbir untuk buka Overlay Studio.',
+              })}
+
+            <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+              {currentUser && (
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="min-h-[44px] px-4 py-2 rounded-xl bg-[#D7FF00] hover:bg-[#e5ff47] text-zinc-950 text-xs font-bold transition cursor-pointer"
+                >
+                  Log Keluar &amp; Tukar Akaun
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => navigateToTab('playground')}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.10] text-zinc-200 text-xs font-semibold transition cursor-pointer"
+              >
+                Kembali ke Home
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
     return (
       <React.Suspense fallback={<div className="min-h-screen bg-black" />}>
         <OverlayMotionStudioView />
@@ -8358,7 +8439,9 @@ export default function App() {
           const toolItems = [
             { id: 'scorer', label: 'Quick Scorer', Icon: Edit3, active: activeTab === 'scorer' },
             { id: 'scrim-data', label: 'Imbas Keputusan', Icon: currentUser ? Upload : Lock, active: activeTab === 'scrim-data' },
-            { id: 'overlay-studio', label: 'Overlay Studio OBS', Icon: Layers, active: activeTab === 'overlay-studio' }
+            ...(canAccessOverlayStudio
+              ? [{ id: 'overlay-studio', label: 'Overlay Studio OBS', Icon: Layers, active: activeTab === 'overlay-studio' }]
+              : [])
           ];
 
           const otherItems = [
@@ -8907,17 +8990,19 @@ export default function App() {
                         <ExternalLink className="w-3.5 h-3.5 shrink-0" />
                         <span>Portal Tournament</span>
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          navigateToTab('overlay-studio');
-                          setIsNavMenuOpen(false);
-                        }}
-                        className="w-full px-4 py-2 text-left hover:bg-white/5 text-[#D7FF00] transition font-bold cursor-pointer flex items-center gap-2"
-                      >
-                        <Video className="w-3.5 h-3.5 shrink-0" />
-                        <span>Overlay Studio OBS</span>
-                      </button>
+                      {canAccessOverlayStudio && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigateToTab('overlay-studio');
+                            setIsNavMenuOpen(false);
+                          }}
+                          className="w-full px-4 py-2 text-left hover:bg-white/5 text-[#D7FF00] transition font-bold cursor-pointer flex items-center gap-2"
+                        >
+                          <Video className="w-3.5 h-3.5 shrink-0" />
+                          <span>Overlay Studio OBS</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => handleOpenGuide(0)}
