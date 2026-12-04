@@ -2150,7 +2150,19 @@ export default function App() {
       } else if (event === 'SIGNED_IN' && u) {
         setIsAuthModalOpen(false);
         setIsForgotPasswordMode(false);
-        if (window.location.pathname.startsWith('/overlay-studio') === false) {
+        let restoredOverlayReturn = false;
+        try {
+          const pendingOverlayUrl = window.localStorage.getItem('scrimhub:post-auth-overlay-url');
+          if (pendingOverlayUrl) {
+            window.localStorage.removeItem('scrimhub:post-auth-overlay-url');
+            if (u.email?.trim().toLowerCase() === 'syahmi3122973@gmail.com' && pendingOverlayUrl.startsWith('/overlay-studio')) {
+              window.history.replaceState({ tab: 'overlay-studio' }, '', pendingOverlayUrl);
+              setActiveTab('overlay-studio');
+              restoredOverlayReturn = true;
+            }
+          }
+        } catch {}
+        if (!restoredOverlayReturn && window.location.pathname.startsWith('/overlay-studio') === false) {
           refreshProfilesFromCloud();
         }
       }
@@ -2409,11 +2421,21 @@ export default function App() {
   const handleGoogleAuth = async () => {
     setIsGoogleAuthLoading(true);
     try {
+      const isOnOverlayStudio =
+        typeof window !== 'undefined' && window.location.pathname.startsWith('/overlay-studio');
+      if (isOnOverlayStudio) {
+        try {
+          window.localStorage.setItem(
+            'scrimhub:post-auth-overlay-url',
+            window.location.pathname + window.location.search
+          );
+        } catch {}
+      }
       const { error } = await withPromiseTimeout(
         supabase.auth.signInWithOAuth({
           provider: 'google',
           options: {
-            redirectTo: window.location.origin
+            redirectTo: isOnOverlayStudio ? window.location.href : window.location.origin
           }
         }),
         12000,
@@ -8210,6 +8232,12 @@ export default function App() {
     }
 
     if (!isObsOverlayRoute && !canAccessOverlayStudio) {
+      try {
+        const requestedRoom = new URLSearchParams(window.location.search).get('room');
+        if (requestedRoom && /^[a-z0-9_-]{4,32}$/i.test(requestedRoom)) {
+          window.localStorage.setItem('scrimhub:overlay-room-id', requestedRoom);
+        }
+      } catch {}
       return (
         <div className="min-h-screen bg-[#050506] text-zinc-100 flex items-center justify-center p-4">
           <div className="glass-modal rounded-3xl max-w-md w-full p-6 sm:p-7 space-y-5 border border-white/[0.10]">
@@ -8264,7 +8292,7 @@ export default function App() {
 
     return (
       <React.Suspense fallback={<div className="min-h-screen bg-black" />}>
-        <OverlayMotionStudioView />
+        <OverlayMotionStudioView ownerEmail={currentUser?.email || null} />
       </React.Suspense>
     );
   }

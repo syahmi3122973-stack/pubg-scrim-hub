@@ -8,7 +8,8 @@ import {
 export const OVERLAY_STORAGE_KEY = 'scrimhub:overlay-motion:v2';
 const LEGACY_STORAGE_KEY = 'scrimhub:overlay-motion:v1';
 const USER_PRESETS_STORAGE_KEY = 'scrimhub:overlay-user-presets:v1';
-const OVERLAY_ROOM_STORAGE_KEY = 'scrimhub:overlay-room-id';
+export const OVERLAY_ROOM_STORAGE_KEY = 'scrimhub:overlay-room-id';
+export const PRIMARY_ADMIN_ROOM_ID = 'diy_t3y39uyt';
 export const CLOUD_PROFILES_ROOM_ID = 'scrimhub_cloud_profiles';
 export const PRODUCTION_ORIGIN = 'https://scrim.rykhor.my';
 const CHANNEL_NAME = 'scrimhub-overlay-motion-v2';
@@ -22,7 +23,11 @@ export function persistSyncRoomId(roomId) {
   }
 }
 
-export function getOrCreateSyncRoomId() {
+export function getOrCreateSyncRoomId(ownerEmail = null) {
+  if (ownerEmail && String(ownerEmail).trim().toLowerCase() === 'syahmi3122973@gmail.com') {
+    persistSyncRoomId(PRIMARY_ADMIN_ROOM_ID);
+    return PRIMARY_ADMIN_ROOM_ID;
+  }
   try {
     const existing = localStorage.getItem(OVERLAY_ROOM_STORAGE_KEY);
     if (existing && /^[a-z0-9_-]{4,32}$/i.test(existing)) {
@@ -245,6 +250,9 @@ export function createRemoteSyncChannel(
 
 export function sendRemoteSyncMessage(remoteChannel, msg) {
   if (!remoteChannel || !msg) return false;
+  if (remoteChannel.state && remoteChannel.state !== 'joined') {
+    return false;
+  }
   try {
     if (msg.type === 'CONFIG_UPDATE' && msg.payload) {
       // Skip ephemeral broadcast when payload exceeds safe size;

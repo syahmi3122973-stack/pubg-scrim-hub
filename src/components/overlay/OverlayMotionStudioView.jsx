@@ -179,9 +179,9 @@ function triggerBlobDownload(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 3000);
 }
 
-export default function OverlayMotionStudioView() {
+export default function OverlayMotionStudioView({ ownerEmail = null }) {
   const route = useMemo(() => parseObsRouteParams(), []);
-  const roomId = useMemo(() => route.roomId || getOrCreateSyncRoomId(), [route.roomId]);
+  const roomId = useMemo(() => route.roomId || getOrCreateSyncRoomId(ownerEmail), [route.roomId, ownerEmail]);
   const [config, setConfig] = useState(route.initialConfig);
   const [activeTab, setActiveTab] = useState('properties');
   const [inspectorFocus, setInspectorFocus] = useState('source');
@@ -248,6 +248,8 @@ export default function OverlayMotionStudioView() {
   const remoteTimerRef = useRef(null);
   const dbTimerRef = useRef(null);
   const hasPendingDbSaveRef = useRef(false);
+  const hasHydratedRef = useRef(false);
+  const lastRemoteBroadcastAtRef = useRef(0);
   const lastSavedJsonRef = useRef('');
   const latestConfigRef = useRef(config);
   const undoStackRef = useRef([]);
@@ -358,6 +360,7 @@ export default function OverlayMotionStudioView() {
         safeObsReloadOnce(msg.buildId);
       }
       if (msg.type === 'REQUEST_STATE' && !route.isObs) {
+        if (!hasHydratedRef.current) return;
         const syncMsg = {
           type: 'CONFIG_UPDATE',
           payload: latestConfigRef.current,
@@ -369,12 +372,19 @@ export default function OverlayMotionStudioView() {
         return;
       }
       if (msg.type === 'CONFIG_UPDATE' && msg.payload && msg.payload.sponsors) {
+        if (msg.source !== 'db') {
+          lastRemoteBroadcastAtRef.current = Date.now();
+        }
         const normalized = normalizeOverlayConfig(msg.payload);
         if (route.isObs && route.lockedSceneId) {
           normalized.activeSceneId = route.lockedSceneId;
         }
         latestConfigRef.current = normalized;
         setConfig(normalized);
+        if (!route.isObs && msg.source !== 'storage') {
+          saveStoredConfig(normalized);
+          lastSavedJsonRef.current = JSON.stringify(normalized);
+        }
         if (route.isObs) {
           setDbSyncState({ status: 'synced', error: null });
         }
@@ -403,7 +413,8 @@ export default function OverlayMotionStudioView() {
         persistSyncRoomId(route.roomId);
       }
 
-      lastHydrateAt = Date.now();
+      const hydrateStartedAt = Date.now();
+      lastHydrateAt = hydrateStartedAt;
       const [row, cloudPresets] = await Promise.all([
         fetchOverlayRoomFromDb(roomId, { includePresets: !route.isObs }),
         route.isObs ? Promise.resolve([]) : fetchCloudProfilesFromDb(),
@@ -411,7 +422,7 @@ export default function OverlayMotionStudioView() {
       if (cancelled) return;
 
       if (route.isObs) {
-        if (row?.config?.sponsors) {
+        if (row?.config?.sponsors && lastRemoteBroadcastAtRef.current < hydrateStartedAt) {
           applyIncomingMsg({
             type: 'CONFIG_UPDATE',
             payload: row.config,
@@ -420,6 +431,7 @@ export default function OverlayMotionStudioView() {
         } else {
           setDbSyncState({ status: 'synced', error: null });
         }
+        hasHydratedRef.current = true;
         return;
       }
 
@@ -440,17 +452,23 @@ export default function OverlayMotionStudioView() {
       const dbCfg = row?.config?.sponsors ? normalizeOverlayConfig(row.config) : null;
       const dbCount = countSources(dbCfg);
 
-      if (dbCfg && (route.roomId || (dbCount > 0 && localCount === 0))) {
+      if (
+        dbCfg &&
+        !hasPendingDbSaveRef.current &&
+        lastRemoteBroadcastAtRef.current < hydrateStartedAt &&
+        (dbCount > 0 || localCount === 0 || Boolean(route.roomId))
+      ) {
         latestConfigRef.current = dbCfg;
         lastSavedJsonRef.current = JSON.stringify(dbCfg);
         setConfig(dbCfg);
         saveStoredConfig(dbCfg);
         setDbSyncState({ status: 'synced', error: null });
-      } else if (pushLocalIfEmpty || !dbCfg) {
+      } else if (pushLocalIfEmpty && !dbCfg) {
         await flushConfigToDb(localCfg, mergedPresets);
       } else {
         setDbSyncState({ status: 'synced', error: null });
       }
+      hasHydratedRef.current = true;
     };
 
     hydrateFromDb({ pushLocalIfEmpty: true });
@@ -461,13 +479,6 @@ export default function OverlayMotionStudioView() {
     channel?.addEventListener('message', handleMsg);
     if (route.isObs) {
       postSyncMessage(channel, { type: 'REQUEST_STATE', timestamp: Date.now() });
-    } else {
-      postSyncMessage(channel, {
-        type: 'CONFIG_UPDATE',
-        payload: latestConfigRef.current,
-        buildId: CURRENT_BUILD_ID,
-        timestamp: Date.now(),
-      });
     }
 
     const remoteChannel = createRemoteSyncChannel(
@@ -480,13 +491,6 @@ export default function OverlayMotionStudioView() {
           }
           sendRemoteSyncMessage(ch, {
             type: 'REQUEST_STATE',
-            timestamp: Date.now(),
-          });
-        } else {
-          sendRemoteSyncMessage(ch, {
-            type: 'CONFIG_UPDATE',
-            payload: latestConfigRef.current,
-            buildId: CURRENT_BUILD_ID,
             timestamp: Date.now(),
           });
         }
@@ -506,17 +510,34 @@ export default function OverlayMotionStudioView() {
         })
       : null;
 
+    const ensureConnectedAndSync = () => {
+      if (cancelled) return;
+      const ch = remoteChannelRef.current;
+      if (ch && (ch.state === 'closed' || ch.state === 'errored')) {
+        ch.subscribe();
+      }
+      if (document.visibilityState === 'hidden') return;
+      if (route.isObs) {
+        if (Date.now() - lastHydrateAt > 3000) {
+          hydrateFromDb();
+        }
+      } else if (!hasPendingDbSaveRef.current && Date.now() - lastHydrateAt > 8000) {
+        hydrateFromDb({ pushLocalIfEmpty: false });
+      }
+    };
+    window.addEventListener('online', ensureConnectedAndSync);
+    document.addEventListener('visibilitychange', ensureConnectedAndSync);
+
     const handleStorage = (ev) => {
       if (ev.key === OVERLAY_STORAGE_KEY && ev.newValue) {
         try {
           const parsed = JSON.parse(ev.newValue);
           if (parsed?.sponsors) {
-            const normalized = normalizeOverlayConfig(parsed);
-            if (route.isObs && route.lockedSceneId) {
-              normalized.activeSceneId = route.lockedSceneId;
-            }
-            latestConfigRef.current = normalized;
-            setConfig(normalized);
+            applyIncomingMsg({
+              type: 'CONFIG_UPDATE',
+              payload: parsed,
+              source: 'storage',
+            });
           }
         } catch {
           // Ignore malformed storage payload
@@ -533,6 +554,8 @@ export default function OverlayMotionStudioView() {
       channel?.close();
       remoteChannel?.unsubscribe?.();
       cloudProfilesChannel?.unsubscribe?.();
+      window.removeEventListener('online', ensureConnectedAndSync);
+      document.removeEventListener('visibilitychange', ensureConnectedAndSync);
       window.removeEventListener('storage', handleStorage);
     };
   }, [roomId, route.isObs, route.lockedSceneId, route.roomId, flushConfigToDb]);
@@ -590,10 +613,16 @@ export default function OverlayMotionStudioView() {
 
       if (immediateRemote) {
         const sent = sendRemoteSyncMessage(remoteChannelRef.current, msg);
+        if (!sent && (remoteChannelRef.current?.state === 'closed' || remoteChannelRef.current?.state === 'errored')) {
+          remoteChannelRef.current.subscribe();
+        }
         scheduleDbPersist(sent);
       } else {
         remoteTimerRef.current = setTimeout(() => {
           const sent = sendRemoteSyncMessage(remoteChannelRef.current, msg);
+          if (!sent && (remoteChannelRef.current?.state === 'closed' || remoteChannelRef.current?.state === 'errored')) {
+            remoteChannelRef.current.subscribe();
+          }
           scheduleDbPersist(sent);
         }, 90);
         if (!dbTimerRef.current) {
@@ -1624,10 +1653,10 @@ export default function OverlayMotionStudioView() {
               !saveState.ok
                 ? saveState.error || 'Storan browser penuh'
                 : dbSyncState.status === 'error'
-                ? `Autosave lokal aktif, ralat DB: ${dbSyncState.error}`
+                ? `Autosave lokal aktif, ralat DB: ${dbSyncState.error} (Room ${roomId})`
                 : dbSyncState.status === 'syncing'
-                ? 'Menyimpan source ke Realtime Database untuk OBS…'
-                : `Autosave & Realtime DB disinkron (${new Date(saveState.savedAt).toLocaleTimeString()})`
+                ? `Menyimpan source ke Realtime Database (${roomId}) untuk OBS…`
+                : `Room ${roomId} • Autosave & Realtime DB disinkron (${new Date(saveState.savedAt).toLocaleTimeString()})`
             }
             className={`inline-flex items-center gap-1.5 text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full border ${
               !saveState.ok || dbSyncState.status === 'error'
@@ -1652,7 +1681,7 @@ export default function OverlayMotionStudioView() {
               ? 'Ralat DB'
               : dbSyncState.status === 'syncing'
               ? 'Sync DB…'
-              : 'Realtime DB'}
+              : `Live · ${roomId}`}
           </span>
         </div>
 
