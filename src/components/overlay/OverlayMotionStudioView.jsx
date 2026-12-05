@@ -2051,7 +2051,7 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
                       : 'hover:bg-white/[0.02]'
                   }`}
                 >
-                  {/* Top Row: Fixed Slot (#1-#18) + Full Team Name + Live Rank + Carry Pill + Delete */}
+                  {/* Top Row: Fixed Slot (#1-#19) + Full Team Name + Live Rank + Carry Pill + Delete */}
                   <div className="flex items-center gap-1.5">
                     <span
                       title={`Slot #${slotNum} • Ranking Live: #${liveRank}`}
@@ -2132,7 +2132,7 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
                       className="w-full px-1 py-1.5 bg-[#070709] border border-white/[0.10] focus:border-[#D7FF00] rounded-md text-[11px] font-mono font-bold text-center text-white focus:outline-none cursor-pointer"
                     >
                       <option value="">Place</option>
-                      {Array.from({ length: Math.max(18, allRows.length) }, (_, i) => i + 1).map(
+                      {Array.from({ length: Math.max(19, allRows.length) }, (_, i) => i + 1).map(
                         (num) => {
                           const pp = getPlacementPoints(num);
                           return (
@@ -2198,7 +2198,7 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
                       title={
                         isEliminated
                           ? 'Klik untuk aktifkan semula pasukan (Alive)'
-                          : 'Klik bila pasukan Eliminated (gelapkan #1-#18 & paparkan notifikasi 5s)'
+                          : 'Klik bila pasukan Eliminated (gelapkan #1-#19 & paparkan notifikasi 5s)'
                       }
                       onClick={() => {
                         if (isEliminated) {
@@ -4413,11 +4413,11 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
                           )}
                         </div>
 
-                        {/* Cropped visual mini-guide showing right sidebar 3 columns (#1-#18) */}
+                        {/* Cropped visual mini-guide showing right sidebar 3 columns (#1-#19) */}
                         <div className="flex items-stretch gap-2.5">
                           <div
-                            className="relative w-[96px] shrink-0 aspect-[267/740] rounded-lg overflow-hidden bg-[#070709] border border-white/[0.10]"
-                            title="Zon kolum Side Ranking (#1–#18): RANK, NAMA TEAM, PTS"
+                            className="relative w-[96px] shrink-0 aspect-[267/757] rounded-lg overflow-hidden bg-[#070709] border border-white/[0.10]"
+                            title="Zon kolum Side Ranking (#1–#19): RANK, NAMA TEAM, PTS"
                           >
                             <img
                               src={framePreviewUrl}
@@ -4425,15 +4425,15 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
                               className="absolute max-w-none pointer-events-none"
                               style={{
                                 width: '719.1%',
-                                height: '146%',
+                                height: '142.5%',
                                 right: 0,
-                                top: '-43%',
+                                top: '-41%',
                               }}
                             />
-                            {/* Header zone (y: 318..413 of 318..1058) */}
+                            {/* Header zone (y: 313..396 of 313..1070) */}
                             <div
                               className="absolute border border-dashed border-amber-400/80 bg-amber-400/10 flex items-center justify-center pointer-events-none"
-                              style={{ left: '0.5%', top: '0%', width: '99%', height: '12.8%' }}
+                              style={{ left: '0.5%', top: '0%', width: '99%', height: '11%' }}
                             >
                               <span className="text-[7px] font-mono font-bold text-amber-300 bg-black/80 px-1 rounded">
                                 HEADER
@@ -4442,16 +4442,16 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
                             {/* RANK col */}
                             <div
                               className="absolute border border-dashed border-[#D7FF00] bg-[#D7FF00]/12 flex items-center justify-center pointer-events-none"
-                              style={{ left: '0.5%', top: '13%', width: '25.5%', height: '86%' }}
+                              style={{ left: '0.5%', top: '11.2%', width: '25.5%', height: '88%' }}
                             >
                               <span className="text-[7px] font-mono font-bold text-[#D7FF00] bg-black/80 px-0.5 rounded -rotate-90 whitespace-nowrap">
-                                #1–#18
+                                #1–#19
                               </span>
                             </div>
                             {/* TEAM col */}
                             <div
                               className="absolute border border-dashed border-sky-400 bg-sky-400/12 flex items-center justify-center pointer-events-none"
-                              style={{ left: '27%', top: '13%', width: '48%', height: '86%' }}
+                              style={{ left: '27%', top: '11.2%', width: '48%', height: '88%' }}
                             >
                               <span className="text-[7px] font-mono font-bold text-sky-300 bg-black/80 px-0.5 rounded -rotate-90 whitespace-nowrap">
                                 NAMA TEAM
@@ -4460,7 +4460,7 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
                             {/* PTS col */}
                             <div
                               className="absolute border border-dashed border-rose-400 bg-rose-400/12 flex items-center justify-center pointer-events-none"
-                              style={{ left: '76%', top: '13%', width: '23%', height: '86%' }}
+                              style={{ left: '76%', top: '11.2%', width: '23%', height: '88%' }}
                             >
                               <span className="text-[7px] font-mono font-bold text-rose-300 bg-black/80 px-0.5 rounded -rotate-90 whitespace-nowrap">
                                 PTS
@@ -4473,7 +4473,7 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
                               <div className="flex items-center gap-1.5">
                                 <span className="w-2 h-2 rounded-sm bg-[#D7FF00] shrink-0" />
                                 <span>
-                                  <strong className="text-zinc-200">RANK</strong>: #1–#18 dalam
+                                  <strong className="text-zinc-200">RANK</strong>: #1–#19 dalam
                                   design
                                 </span>
                               </div>
@@ -4490,7 +4490,7 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
                                 </span>
                               </div>
                               <p className="text-zinc-500 pt-1">
-                                18 baris pada kanvas{' '}
+                                19 baris pada kanvas{' '}
                                 <span className="font-mono text-zinc-300">1920×1080</span> PNG
                                 transparent.
                               </p>
@@ -4529,7 +4529,7 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
                                   a.click();
                                   document.body.removeChild(a);
                                 }}
-                                title="Muat turun fail PNG transparent 1920×1080 dengan 18 baris & zon kolum untuk designer"
+                                title="Muat turun fail PNG transparent 1920×1080 dengan 19 baris & zon kolum untuk designer"
                                 className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg bg-[#D7FF00]/10 hover:bg-[#D7FF00]/20 border border-[#D7FF00]/35 text-xs font-semibold text-[#D7FF00] transition cursor-pointer"
                               >
                                 <Download className="w-3.5 h-3.5 shrink-0" />

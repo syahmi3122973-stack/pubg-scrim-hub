@@ -2,8 +2,10 @@ const rykhorMediaLogo = '/overlay/rykhor-media.png';
 const bbcCltvLogo = '/overlay/bbc-cltv.png';
 export const diyStingerLogo = '/overlay/diy-stinger-logo.png';
 export const defaultStartingSoonImage = '/overlay/starting-soon-bg.png';
-export const diyIngameStandingsFrame = '/overlay/diy-ingame-standings-frame.png';
-export const diyStandingsMatchFrame = '/overlay/diy-standings-match-frame-v2.png';
+export const diyIngameStandingsFrame = '/overlay/diy-ingame-standings-frame-v2.png';
+export const diyStandingsMatchFrame = '/overlay/diy-standings-match-frame-v3.png';
+const LEGACY_INGAME_FRAME_RE = /\/overlay\/diy-ingame-standings-frame\.png(?:\?.*)?$/i;
+const LEGACY_MATCH_FRAME_RE = /\/overlay\/diy-standings-match-frame(?:-v2)?\.png(?:\?.*)?$/i;
 export const diyEliminatedBanner = '/overlay/diy-eliminated-banner-v2.png';
 const LEGACY_WAZE_MP4_RE =
   /\/scrim-assets\/overlay-videos\/diy_t3y39uyt\/(?:1795996451616_e27sld|1795993680220_5v4mrx|1795998009461_34er74|1795994397908_l12qdc|1795993718718_ponvw8|1795973972128_ue2xy0|1795974087317_6lr0j1)\.mp4$/i;
@@ -107,12 +109,17 @@ export function normalizeSceneSource(src, idx = 0) {
   };
   if (type === 'image') {
     const rawDataUrl = src?.dataUrl || null;
-    const dataUrl =
+    let dataUrl =
       rawDataUrl &&
       rawDataUrl.startsWith('data:') &&
       LEGACY_STATIC_PRESET_IMAGES.has(id)
         ? `/overlay/presets/${id}.webp`
         : rawDataUrl;
+    if (dataUrl && LEGACY_INGAME_FRAME_RE.test(dataUrl)) {
+      dataUrl = diyIngameStandingsFrame;
+    } else if (dataUrl && LEGACY_MATCH_FRAME_RE.test(dataUrl)) {
+      dataUrl = diyStandingsMatchFrame;
+    }
     return {
       ...base,
       dataUrl,
@@ -348,7 +355,7 @@ export function createDefaultStandings() {
     { name: 'CRATE HUNTERS', rank: 8, kills: 3 },
   ];
 
-  const rows = Array.from({ length: 18 }, (_, idx) => {
+  const rows = Array.from({ length: 19 }, (_, idx) => {
     const sample = sampleTeams[idx];
     return {
       id: `st-slot-${idx + 1}`,
@@ -561,10 +568,11 @@ export function createDiyEsportsProfilePreset() {
     brandSubtitle: 'DO IT YOURSELF',
     emblemDataUrl: diyStingerLogo,
   };
-  const diyRows = Array.from({ length: 18 }, (_, idx) => ({
+  const diyRows = Array.from({ length: 19 }, (_, idx) => ({
     id: `st-diy-${idx + 1}`,
     slot: idx + 1,
-    teamName: idx === 0 ? 'DIY REVENANT' : `DIY SQUAD ${idx + 1}`,
+    teamName:
+      idx === 0 ? 'DIY REVENANT' : idx === 18 ? 'SSE x DIY ESPORT' : `DIY SQUAD ${idx + 1}`,
     rank: '',
     kills: 0,
     bonusPts: Math.max(0, 89 - idx * 4),

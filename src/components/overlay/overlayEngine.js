@@ -1919,10 +1919,12 @@ export function computeStandingsSorted(standings) {
     });
 }
 
-// Row center Y coordinates scaled cleanly from 1024x576 to 1920x1080 (x1.875)
+// Row center Y coordinates scaled cleanly from 1024x576 to 1920x1080 (x1.875) for 19 teams
+const INGAME_STANDINGS_TOP_Y = 397;
+const INGAME_STANDINGS_BOT_Y = 1070;
 const INGAME_STANDINGS_ROW_CY = [
-  429.4, 465.9, 501.6, 537.2, 571.9, 607.5, 642.2, 677.8, 713.4, 749.1, 783.8, 819.4, 854.1, 889.7,
-  925.3, 960.9, 995.6, 1032.2,
+  414.8, 450.9, 486.1, 521.3, 556.4, 591.6, 627.2, 662.8, 698, 733.1, 768.3, 803.4, 839.1, 874.7,
+  909.8, 945, 980.2, 1015.3, 1051.4,
 ];
 
 const standingsMotionTracker = new WeakMap();
@@ -2052,11 +2054,11 @@ function drawRankChangeGlow(ctx, x, y, w, h, radius, motion, now) {
 }
 
 /**
- * Render live editable team names and points (#1-#18 sidebar)
+ * Render live editable team names and points (#1-#19 sidebar)
  * aligned cleanly over the DIY ESPORTS In Game Standings frame.
  */
 export function renderInGameStandingsHud(ctx, config, src = {}) {
-  const sorted = computeStandingsSorted(config?.standings).slice(0, 18);
+  const sorted = computeStandingsSorted(config?.standings).slice(0, 19);
   const { fx, now } = getStandingsMotionState(ctx, sorted);
   const cx = STAGE_WIDTH * (clamp(src?.xPct ?? 50, 4, 96) / 100);
   const cy = STAGE_HEIGHT * (clamp(src?.yPct ?? 50, 4, 96) / 100);
@@ -2069,10 +2071,10 @@ export function renderInGameStandingsHud(ctx, config, src = {}) {
   ctx.scale(scale, scale);
   ctx.translate(-STAGE_WIDTH / 2, -STAGE_HEIGHT / 2);
 
-  // Clip animated rows cleanly across full sidebar width (#1-#18 RANK + TEAM + PTS)
+  // Clip animated rows cleanly across full sidebar width (#1-#19 RANK + TEAM + PTS)
   ctx.save();
   ctx.beginPath();
-  ctx.rect(1653, 413, 267, 637);
+  ctx.rect(1652, INGAME_STANDINGS_TOP_Y - 1, 268, INGAME_STANDINGS_BOT_Y - INGAME_STANDINGS_TOP_Y + 2);
   ctx.clip();
 
   for (let i = 0; i < Math.min(INGAME_STANDINGS_ROW_CY.length, sorted.length); i++) {
@@ -2080,10 +2082,12 @@ export function renderInGameStandingsHud(ctx, config, src = {}) {
     const motion = fx.get(row.id);
     const targetY = INGAME_STANDINGS_ROW_CY[i];
     const topBound =
-      i === 0 ? 414 : (INGAME_STANDINGS_ROW_CY[i - 1] + INGAME_STANDINGS_ROW_CY[i]) / 2;
+      i === 0
+        ? INGAME_STANDINGS_TOP_Y
+        : (INGAME_STANDINGS_ROW_CY[i - 1] + INGAME_STANDINGS_ROW_CY[i]) / 2;
     const botBound =
       i === INGAME_STANDINGS_ROW_CY.length - 1
-        ? 1050
+        ? INGAME_STANDINGS_BOT_Y
         : (INGAME_STANDINGS_ROW_CY[i] + INGAME_STANDINGS_ROW_CY[i + 1]) / 2;
     const rowH = botBound - topBound;
     let ry = targetY;
@@ -2100,18 +2104,18 @@ export function renderInGameStandingsHud(ctx, config, src = {}) {
     const rowTop = ry - (targetY - topBound);
 
     if (row.eliminated) {
-      // Darken entire row including the left #1-#18 RANK halftone column just like PMGC
+      // Darken entire row including the left #1-#19 RANK halftone column just like PMGC
       ctx.fillStyle = 'rgba(7, 8, 12, 0.78)';
-      ctx.fillRect(1654, rowTop, 266, rowH);
+      ctx.fillRect(1652, rowTop, 268, rowH);
       if (motion?.justEliminated) {
         const elimFade = clamp(1 - (now - motion.changedAt) / 1400);
         if (elimFade > 0.01) {
           ctx.fillStyle = `rgba(244, 63, 94, ${0.42 * elimFade})`;
-          ctx.fillRect(1654, rowTop, 4, rowH);
+          ctx.fillRect(1652, rowTop, 4, rowH);
         }
       }
     } else if (motion && (motion.rankDelta !== 0 || motion.ptsDelta !== 0)) {
-      drawRankChangeGlow(ctx, 1654, rowTop, 266, rowH, 0, motion, now);
+      drawRankChangeGlow(ctx, 1652, rowTop, 268, rowH, 0, motion, now);
     }
 
     const isClimber =
@@ -2124,7 +2128,7 @@ export function renderInGameStandingsHud(ctx, config, src = {}) {
       : '#FFFFFF';
     ctx.font = '800 17px "Geist", system-ui, sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText(String(row.teamName || '').toUpperCase(), 1732, ry, 118);
+    ctx.fillText(String(row.teamName || '').toUpperCase(), 1728, ry, 124);
 
     ctx.fillStyle = row.eliminated
       ? 'rgba(212, 212, 216, 0.38)'
@@ -2133,7 +2137,7 @@ export function renderInGameStandingsHud(ctx, config, src = {}) {
       : '#FFFFFF';
     ctx.font = '800 18px "Geist Mono", monospace';
     ctx.textAlign = 'center';
-    ctx.fillText(String(row.totalPts), 1888, ry, 48);
+    ctx.fillText(String(row.totalPts), 1884, ry, 48);
   }
   ctx.restore();
 
@@ -2142,7 +2146,7 @@ export function renderInGameStandingsHud(ctx, config, src = {}) {
 
 /**
  * Generate a pixel-accurate 1920x1080 transparent PNG template guide
- * for the In-Game Side Ranking (#1-#18) sidebar so graphic designers can
+ * for the In-Game Side Ranking (#1-#19) sidebar so graphic designers can
  * align custom frames in Photoshop/Figma/Canva.
  */
 export function buildSideRankingGuideDataUrl() {
@@ -2200,27 +2204,30 @@ export function buildSideRankingGuideDataUrl() {
       ctx.restore();
     };
 
-    // Header zone above #1-#18 rows
-    drawZone(1654, 318, 265, 95, '#FACC15', 'rgba(250, 204, 21, 0.10)', 'HEADER / LOGO', true);
+    // Header zone above #1-#19 rows
+    drawZone(1652, 313, 267, 83, '#FACC15', 'rgba(250, 204, 21, 0.10)', 'HEADER / LOGO', true);
 
-    // 3 exact live-data column zones across rows #1-#18 (y: 414..1050)
-    drawZone(1654, 414, 68, 636, '#D7FF00', 'rgba(215, 255, 0, 0.12)', 'RANK');
-    drawZone(1726, 414, 128, 636, '#38BDF8', 'rgba(56, 189, 248, 0.12)', 'NAMA TEAM');
-    drawZone(1858, 414, 60, 636, '#FB7185', 'rgba(251, 113, 133, 0.12)', 'PTS');
+    // 3 exact live-data column zones across rows #1-#19 (y: 397..1070)
+    const rowsH = INGAME_STANDINGS_BOT_Y - INGAME_STANDINGS_TOP_Y;
+    drawZone(1652, INGAME_STANDINGS_TOP_Y, 68, rowsH, '#D7FF00', 'rgba(215, 255, 0, 0.12)', 'RANK');
+    drawZone(1724, INGAME_STANDINGS_TOP_Y, 130, rowsH, '#38BDF8', 'rgba(56, 189, 248, 0.12)', 'NAMA TEAM');
+    drawZone(1858, INGAME_STANDINGS_TOP_Y, 61, rowsH, '#FB7185', 'rgba(251, 113, 133, 0.12)', 'PTS');
 
-    // Exact 18 row dividers & live text preview at INGAME_STANDINGS_ROW_CY
+    // Exact 19 row dividers & live text preview at INGAME_STANDINGS_ROW_CY
     ctx.save();
     for (let i = 0; i < INGAME_STANDINGS_ROW_CY.length; i++) {
       const ry = INGAME_STANDINGS_ROW_CY[i];
       const topBound =
-        i === 0 ? 414 : (INGAME_STANDINGS_ROW_CY[i - 1] + INGAME_STANDINGS_ROW_CY[i]) / 2;
+        i === 0
+          ? INGAME_STANDINGS_TOP_Y
+          : (INGAME_STANDINGS_ROW_CY[i - 1] + INGAME_STANDINGS_ROW_CY[i]) / 2;
 
       if (i > 0) {
         ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
         ctx.lineWidth = 1;
         ctx.setLineDash([4, 4]);
         ctx.beginPath();
-        ctx.moveTo(1654, topBound);
+        ctx.moveTo(1652, topBound);
         ctx.lineTo(1919, topBound);
         ctx.stroke();
         ctx.setLineDash([]);
@@ -2238,21 +2245,21 @@ export function buildSideRankingGuideDataUrl() {
         ctx.fillText(text, x, y, maxW);
       };
 
-      drawOutlined(`#${i + 1}`, '800 16px "Geist Mono", monospace', 'center', 1688, ry, 58, '#D7FF00');
+      drawOutlined(`#${i + 1}`, '800 16px "Geist Mono", monospace', 'center', 1686, ry, 58, '#D7FF00');
       drawOutlined(
-        i === 0 ? 'DIY REVENANT' : `DIY SQUAD ${i + 1}`,
+        i === 0 ? 'DIY REVENANT' : i === 18 ? 'SSE x DIY ESPORT' : `DIY SQUAD ${i + 1}`,
         '800 17px "Geist", system-ui, sans-serif',
         'left',
-        1732,
+        1728,
         ry,
-        118,
+        124,
         '#FFFFFF'
       );
       drawOutlined(
         String(Math.max(12, 90 - i * 4)),
         '800 18px "Geist Mono", monospace',
         'center',
-        1888,
+        1884,
         ry,
         48,
         '#FFFFFF'
@@ -2280,11 +2287,11 @@ export function buildSideRankingGuideDataUrl() {
     ctx.fillText('TEMPLATE SIDE RANKING · 1920×1080 PX', cx + 22, cy + 20);
 
     const lines = [
-      { color: '#E4E4E7', text: '• Zon 18 Baris: X 1654–1920 | Y 414–1050 (~35.4px / baris)' },
-      { color: '#D7FF00', text: '• RANK (#1–#18): X 1654–1722 (lukis dalam design frame)' },
-      { color: '#38BDF8', text: '• NAMA TEAM (Live): X 1732, Kiri, Max lebar 118px' },
-      { color: '#FB7185', text: '• PTS (Live): X 1888, Tengah, Max lebar 48px' },
-      { color: '#FACC15', text: '• HEADER / LOGO: Di atas Y 414 (cth. Y 318–413)' },
+      { color: '#E4E4E7', text: '• Zon 19 Baris: X 1652–1920 | Y 397–1070 (~35.4px / baris)' },
+      { color: '#D7FF00', text: '• RANK (#1–#19): X 1652–1720 (lukis dalam design frame)' },
+      { color: '#38BDF8', text: '• NAMA TEAM (Live): X 1728, Kiri, Max lebar 124px' },
+      { color: '#FB7185', text: '• PTS (Live): X 1884, Tengah, Max lebar 48px' },
+      { color: '#FACC15', text: '• HEADER / LOGO: Di atas Y 397 (cth. Y 313–396)' },
       { color: '#A1A1AA', text: '• Sorok layer guide ini sebelum export PNG transparent' },
     ];
     ctx.font = '600 14px "Geist", system-ui, sans-serif';
@@ -2305,21 +2312,36 @@ export function buildSideRankingGuideDataUrl() {
 }
 
 const STANDINGS_MATCH_SCALE = STAGE_WIDTH / 1024; // 1.875
-const STANDINGS_MATCH_ROWS = [
+const STANDINGS_MATCH_LEFT_ROWS = [
   { y1: 187, y2: 214, cy: 200.5 },
-  { y1: 221, y2: 247, cy: 234 },
+  { y1: 221, y2: 248, cy: 234.5 },
   { y1: 255, y2: 281, cy: 268 },
   { y1: 289, y2: 315, cy: 302 },
   { y1: 323, y2: 349, cy: 336 },
   { y1: 357, y2: 383, cy: 370 },
-  { y1: 390, y2: 416, cy: 403 },
+  { y1: 390, y2: 417, cy: 403.5 },
   { y1: 425, y2: 451, cy: 438 },
-  { y1: 460, y2: 487, cy: 473.5 },
+  { y1: 461, y2: 487, cy: 474 },
+];
+const STANDINGS_MATCH_RIGHT_ROWS = [
+  { y1: 186, y2: 213, cy: 199.5 },
+  { y1: 220, y2: 247, cy: 233.5 },
+  { y1: 254, y2: 280, cy: 267 },
+  { y1: 287, y2: 314, cy: 300.5 },
+  { y1: 322, y2: 348, cy: 335 },
+  { y1: 356, y2: 382, cy: 369 },
+  { y1: 389, y2: 416, cy: 402.5 },
+  { y1: 424, y2: 450, cy: 437 },
+  { y1: 460, y2: 486, cy: 473 },
+  { y1: 495, y2: 521, cy: 508 },
 ];
 const STANDINGS_MATCH_COLS = [
   {
     clipX: 25,
     clipW: 476,
+    clipH: 325,
+    startIdx: 0,
+    rows: STANDINGS_MATCH_LEFT_ROWS,
     rowX1: 29,
     rowW: 470,
     statX: 222,
@@ -2331,6 +2353,9 @@ const STANDINGS_MATCH_COLS = [
   {
     clipX: 519,
     clipW: 476,
+    clipH: 360,
+    startIdx: 9,
+    rows: STANDINGS_MATCH_RIGHT_ROWS,
     rowX1: 523,
     rowW: 471,
     statX: 717,
@@ -2342,11 +2367,11 @@ const STANDINGS_MATCH_COLS = [
 ];
 
 /**
- * Render live #1-#18 Standings Match columns (rank, team, WWCD, rank pts, elims, total pts)
+ * Render live #1-#19 Standings Match columns (rank, team, WWCD, rank pts, elims, total pts)
  * with rank-change motion and glow over the DIY ESPORTS frame.
  */
 export function renderStandingsMatchFrameHud(ctx, config, src = {}) {
-  const sorted = computeStandingsSorted(config?.standings).slice(0, 18);
+  const sorted = computeStandingsSorted(config?.standings).slice(0, 19);
   const { fx, now } = getStandingsMotionState(ctx, sorted);
   const cx = STAGE_WIDTH * (clamp(src?.xPct ?? 50, 4, 96) / 100);
   const cy = STAGE_HEIGHT * (clamp(src?.yPct ?? 50, 4, 96) / 100);
@@ -2362,29 +2387,31 @@ export function renderStandingsMatchFrameHud(ctx, config, src = {}) {
 
   for (let side = 0; side < STANDINGS_MATCH_COLS.length; side++) {
     const col = STANDINGS_MATCH_COLS[side];
+    const colRows = col.rows;
     ctx.save();
     ctx.beginPath();
-    ctx.rect(col.clipX * s, 180 * s, col.clipW * s, 320 * s);
+    ctx.rect(col.clipX * s, 180 * s, col.clipW * s, col.clipH * s);
     ctx.clip();
 
-    for (let rIdx = 0; rIdx < STANDINGS_MATCH_ROWS.length; rIdx++) {
-      const idx = side * 9 + rIdx;
+    for (let rIdx = 0; rIdx < colRows.length; rIdx++) {
+      const idx = col.startIdx + rIdx;
       const row = sorted[idx];
       if (!row) continue;
 
-      const box = STANDINGS_MATCH_ROWS[rIdx];
+      const box = colRows[rIdx];
       const motion = fx.get(row.id);
       let ry1024 = box.cy;
       if (motion) {
         const slideT = clamp((now - motion.changedAt) / RANK_SLIDE_DURATION_MS);
         if (slideT < 1 && motion.fromIdx !== idx) {
-          const sameSide = Math.floor(motion.fromIdx / 9) === side;
+          const fromSide = motion.fromIdx < 9 ? 0 : 1;
+          const sameSide = fromSide === side;
           const fromRowIdx = sameSide
-            ? Math.max(0, Math.min(8, motion.fromIdx % 9))
+            ? Math.max(0, Math.min(colRows.length - 1, motion.fromIdx - col.startIdx))
             : side === 0
-            ? 8
+            ? colRows.length - 1
             : 0;
-          const fromY = STANDINGS_MATCH_ROWS[fromRowIdx].cy;
+          const fromY = colRows[fromRowIdx].cy;
           ry1024 = fromY + (box.cy - fromY) * easeOutCubic(slideT);
         }
       }
@@ -2402,7 +2429,7 @@ export function renderStandingsMatchFrameHud(ctx, config, src = {}) {
       ctx.textBaseline = 'middle';
       ctx.textAlign = 'center';
 
-      // #1-#18 rank label on grey left column
+      // #1-#19 rank label on grey left column
       ctx.fillStyle = isClimber ? '#D7FF00' : '#FFFFFF';
       ctx.font = `italic 900 ${Math.round(17 * s)}px "Geist", system-ui, sans-serif`;
       ctx.fillText(`#${idx + 1}`, col.rankX * s, ry, 52 * s);
