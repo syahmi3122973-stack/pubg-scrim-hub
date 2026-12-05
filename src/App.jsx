@@ -78,6 +78,7 @@ import {
   generateSecureToken,
   validateUploadFile
 } from './utils/security';
+import { uploadHybridMedia } from './utils/mediaStorage';
 
 const MASTER_ADMIN_EMAIL = (import.meta.env.VITE_MASTER_ADMIN_EMAIL || 'syahmi3122973@gmail.com')
   .trim()
@@ -615,20 +616,19 @@ const uploadMediaToSupabase = async (file, folder = 'uploads') => {
   if (!check.ok) {
     throw new Error(check.error);
   }
-  const fileName = `${safeFolder}/${generateSecureToken(`${Date.now()}_`)}.${check.ext}`;
+  const tokenName = generateSecureToken(`${Date.now()}_`);
+  const fileName = `${safeFolder}/${tokenName}.${check.ext}`;
   const resolvedContentType = file.type || (check.ext === 'pdf' ? 'application/pdf' : undefined);
 
-  const { error: uploadError } = await supabase.storage
-    .from('scrim-assets')
-    .upload(fileName, file, { contentType: resolvedContentType, upsert: false });
-
-  if (uploadError) throw uploadError;
-
-  const { data } = supabase.storage
-    .from('scrim-assets')
-    .getPublicUrl(fileName);
-
-  return data.publicUrl;
+  return uploadHybridMedia({
+    fileOrBlob: file,
+    folder: safeFolder,
+    ext: check.ext,
+    contentType: resolvedContentType,
+    keyName: tokenName,
+    accessToken: sessionData.session.access_token,
+    supabasePath: fileName,
+  });
 };
 
 const getScrimOcrPosterUrl = (scrim) => {

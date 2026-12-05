@@ -1,4 +1,5 @@
 import { supabase, supabaseAnonKey, supabaseUrl } from '../../supabaseClient';
+import { uploadHybridMedia } from '../../utils/mediaStorage';
 import {
   mergeCloudPresetLists,
   normalizeOverlayConfig,
@@ -426,22 +427,17 @@ async function uploadAssetToStorage(folder, fileOrBlob, ext, contentType, roomId
 
   const safeRoom = String(roomId || 'shared').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'shared';
   const fileKey = await hashBlobKey(fileOrBlob);
-  const path = `${folder}/${safeRoom}/${fileKey}.${ext}`;
+  const keyName = `${safeRoom}/${fileKey}`;
 
-  const { error: uploadError } = await supabase.storage
-    .from('scrim-assets')
-    .upload(path, fileOrBlob, { contentType, cacheControl: '31536000', upsert: false });
-
-  if (
-    uploadError &&
-    uploadError.statusCode !== '409' &&
-    !/already exists|duplicate/i.test(String(uploadError.message || ''))
-  ) {
-    throw uploadError;
-  }
-
-  const { data } = supabase.storage.from('scrim-assets').getPublicUrl(path);
-  return data.publicUrl;
+  return uploadHybridMedia({
+    fileOrBlob,
+    folder,
+    ext,
+    contentType,
+    keyName,
+    accessToken: sessionData.session.access_token,
+    supabasePath: `${folder}/${keyName}.${ext}`,
+  });
 }
 
 /**
