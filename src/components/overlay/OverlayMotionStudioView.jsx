@@ -497,10 +497,11 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
 
       const hydrateStartedAt = Date.now();
       lastHydrateAt = hydrateStartedAt;
-      const shouldIncludePresets = !route.isObs && !isStandingsOnly;
+      const includeRoomPresets = !route.isObs && !isStandingsOnly && !hasHydratedRef.current;
+      const includeCloudProfiles = includeRoomPresets && userPresetsRef.current.length === 0;
       const [row, cloudPresets] = await Promise.all([
-        fetchOverlayRoomFromDb(roomId, { includePresets: shouldIncludePresets }),
-        shouldIncludePresets ? fetchCloudProfilesFromDb() : Promise.resolve([]),
+        fetchOverlayRoomFromDb(roomId, { includePresets: includeRoomPresets }),
+        includeCloudProfiles ? fetchCloudProfilesFromDb() : Promise.resolve(null),
       ]);
       if (cancelled) return;
 
@@ -547,16 +548,19 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
         return;
       }
 
-      const mergedPresets = mergeCloudPresetLists(
-        cloudPresets,
-        validRow?.presets || [],
-        userPresetsRef.current
-      );
-      saveUserPresets(mergedPresets);
-      userPresetsRef.current = mergedPresets;
-      setUserPresets(mergedPresets);
-      if (mergedPresets.length > cloudPresets.length) {
-        saveCloudProfilesToDb(mergedPresets);
+      if (Array.isArray(cloudPresets) || (Array.isArray(validRow?.presets) && validRow.presets.length > 0)) {
+        const basePresets = Array.isArray(cloudPresets) ? cloudPresets : userPresetsRef.current;
+        const mergedPresets = mergeCloudPresetLists(
+          basePresets,
+          validRow?.presets || [],
+          userPresetsRef.current
+        );
+        saveUserPresets(mergedPresets);
+        userPresetsRef.current = mergedPresets;
+        setUserPresets(mergedPresets);
+        if (Array.isArray(cloudPresets) && mergedPresets.length > cloudPresets.length) {
+          saveCloudProfilesToDb(mergedPresets);
+        }
       }
 
       const localCfg = latestConfigRef.current;
@@ -576,7 +580,7 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
         saveStoredConfig(dbCfg);
         setDbSyncState({ status: 'synced', error: null });
       } else if (pushLocalIfEmpty && !dbCfg && !fetchError) {
-        await flushConfigToDb(localCfg, mergedPresets);
+        await flushConfigToDb(localCfg, userPresetsRef.current);
       } else if (fetchError && !hasHydratedRef.current) {
         setDbSyncState({ status: 'error', error: fetchError });
       } else {
@@ -601,7 +605,7 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
       applyIncomingMsg,
       (ch) => {
         if (route.isObs) {
-          if (Date.now() - lastHydrateAt > 15000) {
+          if (hasHydratedRef.current && Date.now() - lastHydrateAt > 30000) {
             hydrateFromDb();
           }
           sendRemoteSyncMessage(ch, {
@@ -610,7 +614,7 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
           });
         }
       },
-      { includePresets: !route.isObs && !isStandingsOnly }
+      { includePresets: false }
     );
     remoteChannelRef.current = remoteChannel;
 
@@ -629,18 +633,20 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
     const ensureConnectedAndSync = () => {
       if (cancelled) return;
       const ch = remoteChannelRef.current;
+      const isJoined = ch?.state === 'joined';
       if (ch && (ch.state === 'closed' || ch.state === 'errored')) {
         ch.subscribe();
       }
       if (document.visibilityState === 'hidden') return;
+      const minCooldownMs = isJoined ? 30000 : 5000;
       if (route.isObs) {
-        if (Date.now() - lastHydrateAt > 3000) {
+        if (Date.now() - lastHydrateAt > minCooldownMs) {
           hydrateFromDb();
         }
       } else if (
         !hasPendingDbSaveRef.current &&
         Date.now() - lastLocalEditAtRef.current > 4500 &&
-        Date.now() - lastHydrateAt > 8000
+        Date.now() - lastHydrateAt > minCooldownMs
       ) {
         hydrateFromDb({ pushLocalIfEmpty: false });
       }
