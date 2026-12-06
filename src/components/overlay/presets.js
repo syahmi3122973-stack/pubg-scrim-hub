@@ -539,6 +539,9 @@ export function normalizeOverlayConfig(raw) {
       ...(raw.standings.ingameHudVariant
         ? { ingameHudVariant: String(raw.standings.ingameHudVariant).slice(0, 24) }
         : {}),
+      ...(raw.standings.ingameAccentColor
+        ? { ingameAccentColor: String(raw.standings.ingameAccentColor).slice(0, 16) }
+        : {}),
       ...(raw.standings.posterDate
         ? { posterDate: String(raw.standings.posterDate).slice(0, 28) }
         : {}),

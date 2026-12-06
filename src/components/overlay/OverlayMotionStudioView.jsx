@@ -141,6 +141,15 @@ const TABS = [
   { id: 'obs', label: 'Stinger & OBS', Icon: Film },
 ];
 
+const MASTER1_ACCENT_PRESETS = [
+  { label: 'Ungu', hex: '#250B3B' },
+  { label: 'Biru Gelap', hex: '#0F172A' },
+  { label: 'Merah', hex: '#7F1D1D' },
+  { label: 'Hijau', hex: '#064E3B' },
+  { label: 'Emas Gelap', hex: '#78350F' },
+  { label: 'Hitam', hex: '#18181B' },
+];
+
 const STINGER_STYLES = [
   {
     value: 'pmgc-diy',
@@ -2278,6 +2287,55 @@ export default function OverlayMotionStudioView({
     },
   ];
 
+  const renderMaster1AccentColorCard = () => {
+    const curHex = String(config.standings?.ingameAccentColor || '#250B3B').toLowerCase();
+    const setColor = (hex, immediateRemote = true) =>
+      updateConfig(
+        (cur) => ({
+          ...(cur || config),
+          standings: { ...(cur || config).standings, ingameAccentColor: hex },
+        }),
+        { immediateRemote }
+      );
+    return (
+      <div className="rounded-lg bg-[#121216] border border-white/[0.08] p-2.5 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-medium text-zinc-200">
+            Warna Kotak ELM &amp; PTS (Side Ranking)
+          </span>
+          <span className="font-mono text-[10px] uppercase text-zinc-400">
+            {config.standings?.ingameAccentColor || '#250B3B'}
+          </span>
+        </div>
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <input
+            type="color"
+            aria-label="Pilih warna kotak Side Ranking"
+            value={config.standings?.ingameAccentColor || '#250B3B'}
+            onChange={(e) => setColor(e.target.value, false)}
+            className="w-8 h-7 rounded bg-transparent border border-white/15 cursor-pointer shrink-0"
+          />
+          {MASTER1_ACCENT_PRESETS.map((p) => {
+            const active = curHex === p.hex.toLowerCase();
+            return (
+              <button
+                key={p.hex}
+                type="button"
+                title={p.label}
+                aria-label={`Warna ${p.label}`}
+                onClick={() => setColor(p.hex, true)}
+                className={`w-6 h-6 rounded-md border transition cursor-pointer ${
+                  active ? 'border-[#D7FF00] scale-110' : 'border-white/20 hover:border-white/60'
+                }`}
+                style={{ backgroundColor: p.hex }}
+              />
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
+
   const inputClass =
     'w-full bg-[#070709] border border-white/[0.10] hover:border-white/[0.20] focus:border-[#D7FF00] focus:outline-none rounded-lg px-2.5 py-1.5 text-sm text-zinc-100 transition';
 
@@ -4249,6 +4307,11 @@ export default function OverlayMotionStudioView({
                     className={inputClass}
                   />
                 </div>
+                {isDerhakaMaster &&
+                  (activeSceneObj.id === 'in-game-standings' ||
+                    activeSceneObj.kind === 'in-game-standings' ||
+                    activeSources.some((s) => s.type === 'ingame-standings')) &&
+                  renderMaster1AccentColorCard()}
                 <p className="text-[11px] text-zinc-400 leading-relaxed">
                   Untuk masukkan <strong>Frame Scene / Gambar / Logo</strong> buatan sendiri,
                   tekan <strong className="text-[#D7FF00]">+ Source</strong> di dock{' '}
@@ -5182,6 +5245,11 @@ export default function OverlayMotionStudioView({
                 </div>
 
                 {selectedSourceObj.type === 'ingame-standings' &&
+                  isDerhakaMaster &&
+                  renderMaster1AccentColorCard()}
+
+                {selectedSourceObj.type === 'ingame-standings' &&
+                  !isDerhakaMaster &&
                   (() => {
                     const linkedFrameSrc =
                       activeSources.find((s) => s.id === 'src-frame-ingame-standings') ||

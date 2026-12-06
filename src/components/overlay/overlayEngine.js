@@ -2069,6 +2069,8 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
   const cy = STAGE_HEIGHT * (clamp(src?.yPct ?? 50, 4, 96) / 100);
   const scale = clamp(src?.scale ?? 1, 0.25, 2);
   const opacity = clamp(src?.opacity ?? 1, 0.05, 1);
+  const rawAccent = String(config?.standings?.ingameAccentColor || '#250B3B').trim();
+  const accentFill = /^#[0-9a-f]{3,8}$/i.test(rawAccent) ? rawAccent : '#250B3B';
 
   const tblLeft = 1588;
   const tblW = 332;
@@ -2126,8 +2128,8 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
     ctx.fillStyle = '#FFFFFF';
     ctx.fillRect(1652, rowTop, 116, rowH);
 
-    // 3. Indigo ELM & PTS cells (#250B3B)
-    ctx.fillStyle = '#250B3B';
+    // 3. Customizable ELM & PTS box fill (default deep purple #250B3B)
+    ctx.fillStyle = accentFill;
     ctx.fillRect(1768, rowTop, 152, rowH);
 
     // Crisp subtle grid lines
