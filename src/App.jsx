@@ -8215,15 +8215,42 @@ export default function App() {
   if (activeTab === 'overlay-standings') {
     return (
       <React.Suspense fallback={<div className="min-h-screen bg-black" />}>
-        <OverlayMotionStudioView mode="standings" ownerEmail={currentUser?.email || null} />
+        <OverlayMotionStudioView
+          mode="standings"
+          ownerEmail={currentUser?.email || null}
+          ownerUserId={currentUser?.id || null}
+        />
       </React.Suspense>
     );
   }
 
   if (activeTab === 'overlay-studio') {
+    const isObsOverlayRoute =
+      typeof window !== 'undefined' &&
+      window.location.pathname.replace(/\/+$/, '').toLowerCase() === '/overlay-studio' &&
+      new URLSearchParams(window.location.search).get('obs') === '1';
+
+    if (!isObsOverlayRoute && isAuthChecking) {
+      return (
+        <div className="min-h-screen bg-[#050506] text-zinc-300 flex items-center justify-center p-6">
+          <div className="inline-flex items-center gap-2.5 text-xs font-mono text-zinc-400">
+            <progress
+              aria-label="Memuatkan Overlay Studio"
+              className="loading-spinner"
+              style={{ '--size': '14px', '--thickness': '2px' }}
+            />
+            <span>Memuatkan Overlay Studio…</span>
+          </div>
+        </div>
+      );
+    }
+
     return (
       <React.Suspense fallback={<div className="min-h-screen bg-black" />}>
-        <OverlayMotionStudioView ownerEmail={currentUser?.email || null} />
+        <OverlayMotionStudioView
+          ownerEmail={currentUser?.email || null}
+          ownerUserId={currentUser?.id || null}
+        />
       </React.Suspense>
     );
   }

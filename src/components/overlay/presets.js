@@ -321,9 +321,15 @@ function normalizeMatchScore(raw) {
 
 export function normalizeStandingsMatches(rawStandings, rows) {
   const rawMatches = Array.isArray(rawStandings?.matches) ? rawStandings.matches : null;
-  return Array.from({ length: 6 }, (_, mIdx) => {
+  const matchCount =
+    rawMatches && rawMatches.length > 0 ? Math.min(12, Math.max(1, rawMatches.length)) : 6;
+  return Array.from({ length: matchCount }, (_, mIdx) => {
     const srcMatch = rawMatches?.[mIdx];
-    const map = String(srcMatch?.map || OVERLAY_STANDINGS_DEFAULT_MAPS[mIdx] || 'Erangel');
+    const map = String(
+      srcMatch?.map ||
+        OVERLAY_STANDINGS_DEFAULT_MAPS[mIdx % OVERLAY_STANDINGS_DEFAULT_MAPS.length] ||
+        'Erangel'
+    );
     const scores = {};
     if (srcMatch?.scores && typeof srcMatch.scores === 'object') {
       for (const [id, val] of Object.entries(srcMatch.scores)) {
@@ -508,10 +514,15 @@ export function normalizeOverlayConfig(raw) {
       ...normalizeMatchScore(r),
     }));
     const matches = normalizeStandingsMatches(raw.standings, baseRows);
-    const activeMatchIdx = Math.max(0, Math.min(5, Math.floor(Number(raw.standings.activeMatchIdx) || 0)));
+    const activeMatchIdx = Math.max(
+      0,
+      Math.min(matches.length - 1, Math.floor(Number(raw.standings.activeMatchIdx) || 0))
+    );
     const activeScores = matches[activeMatchIdx]?.scores || {};
     standings = {
-      matchLabel: String(raw.standings.matchLabel || `Match ${activeMatchIdx + 1} / 6`),
+      matchLabel: String(
+        raw.standings.matchLabel || `Match ${activeMatchIdx + 1} / ${matches.length}`
+      ),
       activeMatchIdx,
       matches,
       ...(raw.standings.lastElimNotice ? { lastElimNotice: raw.standings.lastElimNotice } : {}),
@@ -682,8 +693,26 @@ export function createDiyEsportsProfilePreset() {
   };
 }
 
-/** Merge cloud, room, local, and built-in DIY ESPORTS presets by id cleanly. */
-export function mergeCloudPresetLists(...lists) {
+export function deriveProfileRoomId(profileId, scopeKey = '') {
+  const seed = `${scopeKey}:${String(profileId || 'default')}`;
+  let h1 = 2166136261;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < seed.length; i++) {
+    const ch = seed.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 16777619);
+    h2 = Math.imul(h2 ^ (ch + i), 2246822519);
+  }
+  return `p_${(h1 >>> 0).toString(36)}${(h2 >>> 0).toString(36)}`.slice(0, 18);
+}
+
+/** Merge cloud, room, local, and optional built-in DIY ESPORTS profiles by id cleanly. */
+export function mergeCloudPresetLists(...args) {
+  const lastArg = args[args.length - 1];
+  const hasOpts = lastArg && !Array.isArray(lastArg) && typeof lastArg === 'object';
+  const lists = hasOpts ? args.slice(0, -1) : args;
+  const includeDefaultDiy = hasOpts ? lastArg.includeDefaultDiy !== false : true;
+  const scopeKey = hasOpts && typeof lastArg.scopeKey === 'string' ? lastArg.scopeKey : '';
+
   const byId = new Map();
   for (const list of lists) {
     if (!Array.isArray(list)) continue;
@@ -693,15 +722,27 @@ export function mergeCloudPresetLists(...lists) {
       }
       const prev = byId.get(item.id);
       if (!prev || (Number(item.updatedAt) || 0) >= (Number(prev.updatedAt) || 0)) {
+        const validRoom =
+          item.roomId && /^[a-z0-9_-]{4,32}$/i.test(String(item.roomId))
+            ? String(item.roomId)
+            : prev?.roomId && /^[a-z0-9_-]{4,32}$/i.test(String(prev.roomId))
+            ? String(prev.roomId)
+            : item.id === DIY_ESPORTS_PRESET_ID
+            ? 'diy_t3y39uyt'
+            : deriveProfileRoomId(item.id, scopeKey);
         byId.set(item.id, {
           ...item,
+          roomId: validRoom,
           config: normalizeOverlayConfig(item.config),
         });
       }
     }
   }
-  if (!byId.has(DIY_ESPORTS_PRESET_ID)) {
-    byId.set(DIY_ESPORTS_PRESET_ID, createDiyEsportsProfilePreset());
+  if (includeDefaultDiy && !byId.has(DIY_ESPORTS_PRESET_ID)) {
+    byId.set(DIY_ESPORTS_PRESET_ID, {
+      ...createDiyEsportsProfilePreset(),
+      roomId: 'diy_t3y39uyt',
+    });
   }
   return Array.from(byId.values()).sort(
     (a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0)

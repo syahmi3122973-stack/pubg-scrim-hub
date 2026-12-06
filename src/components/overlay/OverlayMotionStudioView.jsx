@@ -51,6 +51,7 @@ import {
 import {
   ELIM_ANIM_PRESETS,
   OVERLAY_MAP_OPTIONS,
+  OVERLAY_STANDINGS_DEFAULT_MAPS,
   PRESETS,
   SCENE_KIND_OPTIONS,
   createDefaultSceneLoop,
@@ -70,17 +71,19 @@ import {
   inlineConfigAssets,
 } from './standaloneHtml';
 import {
-  CLOUD_PROFILES_ROOM_ID,
   OVERLAY_STORAGE_KEY,
   PRODUCTION_ORIGIN,
   buildObsUrl,
   buildPhoneStudioUrl,
   buildStandingsAdminUrl,
+  createIsolatedProfileRoomId,
   createRemoteSyncChannel,
   createSyncChannel,
   fetchCloudProfilesFromDb,
   fetchOverlayRoomFromDb,
+  getAccountCloudProfilesRoomId,
   getOrCreateSyncRoomId,
+  isMasterOverlayOwner,
   loadUserPresets,
   parseObsRouteParams,
   persistOverlayImageUrl,
@@ -227,18 +230,36 @@ function DraftNumberInput({ value, min = 0, max = 999, onCommit, className = '',
   );
 }
 
-export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'studio' }) {
+export default function OverlayMotionStudioView({
+  ownerEmail = null,
+  ownerUserId = null,
+  mode = 'studio',
+}) {
   const route = useMemo(() => parseObsRouteParams(), []);
   const isStandingsOnly = !route.isObs && mode === 'standings';
-  const isOwnerAdmin = Boolean(
-    ownerEmail && String(ownerEmail).trim().toLowerCase() === 'syahmi3122973@gmail.com'
-  );
+  const isOwnerAdmin = isMasterOverlayOwner(ownerEmail);
+  const accountScopeKey = String(ownerUserId || '')
+    .replace(/[^a-zA-Z0-9]/g, '')
+    .slice(0, 20);
+  const accountProfilesRoomId = getAccountCloudProfilesRoomId(ownerUserId, ownerEmail);
+  const [selectedProfileRoomId, setSelectedProfileRoomId] = useState(null);
   const roomId = useMemo(() => {
     if (isStandingsOnly) {
-      return route.roomId || (isOwnerAdmin ? getOrCreateSyncRoomId(ownerEmail) : null);
+      return route.roomId || (isOwnerAdmin ? getOrCreateSyncRoomId(ownerEmail, ownerUserId) : null);
     }
-    return route.roomId || getOrCreateSyncRoomId(ownerEmail);
-  }, [isStandingsOnly, route.roomId, isOwnerAdmin, ownerEmail]);
+    if (route.isObs) {
+      return route.roomId || getOrCreateSyncRoomId(ownerEmail, ownerUserId);
+    }
+    return selectedProfileRoomId || route.roomId || getOrCreateSyncRoomId(ownerEmail, ownerUserId);
+  }, [
+    isStandingsOnly,
+    route.isObs,
+    route.roomId,
+    isOwnerAdmin,
+    ownerEmail,
+    ownerUserId,
+    selectedProfileRoomId,
+  ]);
   const [standingsReady, setStandingsReady] = useState(!isStandingsOnly);
   const [config, setConfig] = useState(route.initialConfig);
   const [activeTab, setActiveTab] = useState('properties');
@@ -259,8 +280,9 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
   const [dragOverSource, setDragOverSource] = useState(null);
   const [saveState, setSaveState] = useState({ ok: true, savedAt: Date.now(), error: null });
   const [dbSyncState, setDbSyncState] = useState({ status: 'syncing', error: null });
-  const [userPresets, setUserPresets] = useState(() => loadUserPresets());
+  const [userPresets, setUserPresets] = useState(() => loadUserPresets(ownerUserId, ownerEmail));
   const [selectedPresetId, setSelectedPresetId] = useState('');
+  const [copiedCardLinkKey, setCopiedCardLinkKey] = useState(null);
   const [profileGateOpen, setProfileGateOpen] = useState(() => !route.isObs && mode !== 'standings');
   const [gateHydrating, setGateHydrating] = useState(() => !route.isObs && mode !== 'standings');
   const [savingPreset, setSavingPreset] = useState(false);
@@ -426,8 +448,16 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
   }, [route.isObs, flushConfigToDb]);
 
   useEffect(() => {
+    if (route.isObs || isStandingsOnly) return;
+    const loaded = loadUserPresets(ownerUserId, ownerEmail);
+    userPresetsRef.current = loaded;
+    setUserPresets(loaded);
+  }, [ownerUserId, ownerEmail, route.isObs, isStandingsOnly]);
+
+  useEffect(() => {
     if (!roomId) return undefined;
     let cancelled = false;
+    hasHydratedRef.current = false;
 
     const applyIncomingMsg = (msg) => {
       if (!msg || !msg.type) return;
@@ -512,7 +542,9 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
       const includeCloudProfiles = includeRoomPresets && userPresetsRef.current.length === 0;
       const [row, cloudPresets] = await Promise.all([
         fetchOverlayRoomFromDb(roomId, { includePresets: includeRoomPresets }),
-        includeCloudProfiles ? fetchCloudProfilesFromDb() : Promise.resolve(null),
+        includeCloudProfiles
+          ? fetchCloudProfilesFromDb(ownerUserId, ownerEmail)
+          : Promise.resolve(null),
       ]);
       if (cancelled) return;
 
@@ -564,13 +596,18 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
         const mergedPresets = mergeCloudPresetLists(
           basePresets,
           validRow?.presets || [],
-          userPresetsRef.current
+          userPresetsRef.current,
+          { includeDefaultDiy: isOwnerAdmin, scopeKey: accountScopeKey }
         );
-        saveUserPresets(mergedPresets);
+        saveUserPresets(mergedPresets, ownerUserId, ownerEmail);
         userPresetsRef.current = mergedPresets;
         setUserPresets(mergedPresets);
-        if (Array.isArray(cloudPresets) && mergedPresets.length > cloudPresets.length) {
-          saveCloudProfilesToDb(mergedPresets);
+        if (
+          accountProfilesRoomId &&
+          Array.isArray(cloudPresets) &&
+          mergedPresets.length > cloudPresets.length
+        ) {
+          saveCloudProfilesToDb(mergedPresets, ownerUserId, ownerEmail);
         }
       }
 
@@ -632,11 +669,14 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
     remoteChannelRef.current = remoteChannel;
 
     const cloudProfilesChannel =
-      !route.isObs && !isStandingsOnly
-        ? createRemoteSyncChannel(CLOUD_PROFILES_ROOM_ID, (msg) => {
+      !route.isObs && !isStandingsOnly && accountProfilesRoomId
+        ? createRemoteSyncChannel(accountProfilesRoomId, (msg) => {
             if (Array.isArray(msg?.presets) && msg.presets.length > 0) {
-              const merged = mergeCloudPresetLists(msg.presets, userPresetsRef.current);
-              saveUserPresets(merged);
+              const merged = mergeCloudPresetLists(msg.presets, userPresetsRef.current, {
+                includeDefaultDiy: isOwnerAdmin,
+                scopeKey: accountScopeKey,
+              });
+              saveUserPresets(merged, ownerUserId, ownerEmail);
               userPresetsRef.current = merged;
               setUserPresets(merged);
             }
@@ -700,7 +740,19 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
       document.removeEventListener('visibilitychange', ensureConnectedAndSync);
       window.removeEventListener('storage', handleStorage);
     };
-  }, [roomId, route.isObs, route.lockedSceneId, route.roomId, isStandingsOnly, flushConfigToDb]);
+  }, [
+    roomId,
+    route.isObs,
+    route.lockedSceneId,
+    route.roomId,
+    isStandingsOnly,
+    isOwnerAdmin,
+    ownerUserId,
+    ownerEmail,
+    accountScopeKey,
+    accountProfilesRoomId,
+    flushConfigToDb,
+  ]);
 
   const updateConfig = useCallback(
     (nextOrUpdater, { immediateRemote = true, recordHistory = true } = {}) => {
@@ -927,9 +979,11 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
   };
 
   const handleSelectLivePreset = (presetId) => {
-    hasPickedInitialProfileRef.current = true;
     setSelectedPresetId(presetId);
-    if (!presetId) return;
+    if (!presetId) {
+      hasPickedInitialProfileRef.current = true;
+      return;
+    }
     const found = userPresets.find((p) => p.id === presetId);
     if (!found?.config) return;
     const nextCfg = normalizeOverlayConfig(structuredClone(found.config));
@@ -937,7 +991,20 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
       (nextCfg.scenes || []).find((s) => s.id === nextCfg.activeSceneId) || nextCfg.scenes?.[0];
     setEditingSponsorImgId(null);
     setSelectedSourceId(nextScene?.sources?.[0]?.id || null);
-    updateConfig(nextCfg);
+
+    const targetRoomId = found.roomId || roomId;
+    if (targetRoomId && targetRoomId !== roomId) {
+      // Allow the new room's useEffect([roomId]) to pull fresher live scores if present in DB,
+      // or flush found.config when this profile's room hasn't been created in DB yet.
+      hasPickedInitialProfileRef.current = false;
+      latestConfigRef.current = nextCfg;
+      lastSavedJsonRef.current = '';
+      setConfig(nextCfg);
+      setSelectedProfileRoomId(targetRoomId);
+    } else {
+      hasPickedInitialProfileRef.current = true;
+      updateConfig(nextCfg);
+    }
     setProfileGateOpen(false);
   };
 
@@ -951,14 +1018,16 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
         ? normalizeOverlayConfig(structuredClone(latestConfigRef.current))
         : normalizeOverlayConfig(structuredClone(PRESETS.tournament));
     const id = `preset-${Date.now()}`;
+    const newRoomId = createIsolatedProfileRoomId(ownerUserId);
     const entry = {
       id,
+      roomId: newRoomId,
       name: trimmed.slice(0, 32),
       updatedAt: Date.now(),
       config: structuredClone(baseCfg),
     };
     const nextList = [entry, ...userPresets];
-    const res = saveUserPresets(nextList);
+    const res = saveUserPresets(nextList, ownerUserId, ownerEmail);
     if (!res.ok) {
       setUploadError(res.error || 'Gagal mencipta profile.');
       return;
@@ -971,8 +1040,12 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
     const nextScene =
       (baseCfg.scenes || []).find((s) => s.id === baseCfg.activeSceneId) || baseCfg.scenes?.[0];
     setSelectedSourceId(nextScene?.sources?.[0]?.id || null);
-    updateConfig(baseCfg);
-    saveCloudProfilesToDb(syncedList);
+    latestConfigRef.current = baseCfg;
+    lastSavedJsonRef.current = JSON.stringify(baseCfg);
+    setConfig(baseCfg);
+    setSelectedProfileRoomId(newRoomId);
+    saveOverlayRoomToDb(newRoomId, baseCfg);
+    saveCloudProfilesToDb(syncedList, ownerUserId, ownerEmail);
     setProfileGateOpen(false);
   };
 
@@ -984,8 +1057,13 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
       (p) => p.name.toLowerCase() === trimmed.toLowerCase()
     );
     const id = existingIdx >= 0 ? userPresets[existingIdx].id : `preset-${Date.now()}`;
+    const targetRoomId =
+      existingIdx >= 0
+        ? userPresets[existingIdx].roomId || roomId
+        : createIsolatedProfileRoomId(ownerUserId);
     const entry = {
       id,
+      roomId: targetRoomId,
       name: trimmed.slice(0, 32),
       updatedAt: Date.now(),
       config: structuredClone(latestConfigRef.current),
@@ -994,7 +1072,7 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
       existingIdx >= 0
         ? userPresets.map((p, i) => (i === existingIdx ? entry : p))
         : [entry, ...userPresets];
-    const res = saveUserPresets(nextList);
+    const res = saveUserPresets(nextList, ownerUserId, ownerEmail);
     if (!res.ok) {
       setUploadError(res.error || 'Gagal menyimpan profile.');
       return;
@@ -1004,18 +1082,36 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
     setSelectedPresetId(id);
     setNewPresetName('');
     setSavingPreset(false);
-    flushConfigToDb(latestConfigRef.current, syncedList);
-    saveCloudProfilesToDb(syncedList);
+    if (targetRoomId && targetRoomId !== roomId) {
+      hasPickedInitialProfileRef.current = true;
+      setSelectedProfileRoomId(targetRoomId);
+      saveOverlayRoomToDb(targetRoomId, latestConfigRef.current);
+    } else {
+      flushConfigToDb(latestConfigRef.current);
+    }
+    saveCloudProfilesToDb(syncedList, ownerUserId, ownerEmail);
   };
 
   const handleDeleteUserPreset = (id) => {
     const filtered = userPresets.filter((p) => p.id !== id);
-    const res = saveUserPresets(filtered);
+    const res = saveUserPresets(filtered, ownerUserId, ownerEmail);
     const nextList = res.presets || filtered;
     setUserPresets(nextList);
-    if (selectedPresetId === id) setSelectedPresetId('');
-    flushConfigToDb(latestConfigRef.current, nextList);
-    saveCloudProfilesToDb(nextList);
+    if (selectedPresetId === id) {
+      setSelectedPresetId('');
+      setSelectedProfileRoomId(null);
+    }
+    saveCloudProfilesToDb(nextList, ownerUserId, ownerEmail);
+  };
+
+  const handleCopyProfileCardLink = async (key, url) => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedCardLinkKey(key);
+      setTimeout(() => setCopiedCardLinkKey((cur) => (cur === key ? null : cur)), 1800);
+    } catch {
+      // Ignore clipboard failures
+    }
   };
 
   const updateActiveSceneLoop = (patch, opts = { immediateRemote: true }) => {
@@ -1374,18 +1470,18 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
   const getStandingsMatchState = (standingsObj) => {
     const rows = standingsObj?.rows || [];
     const matches = normalizeStandingsMatches(standingsObj, rows);
-    const activeIdx = Math.max(0, Math.min(5, Math.floor(Number(standingsObj?.activeMatchIdx) || 0)));
+    const activeIdx = Math.max(
+      0,
+      Math.min(matches.length - 1, Math.floor(Number(standingsObj?.activeMatchIdx) || 0))
+    );
     return { matches, activeIdx };
   };
 
-  const selectStandingsMatch = (nextIdx) => {
-    const idx = Math.max(0, Math.min(5, nextIdx));
-    const { matches, activeIdx: prevActiveIdx } = getStandingsMatchState(config.standings);
-    const currentRows = config.standings?.rows || [];
-    const syncedMatches = matches.map((m, i) => {
-      if (i !== prevActiveIdx) return m;
+  const syncRowsIntoMatches = (matches, targetIdx, rows) =>
+    matches.map((m, i) => {
+      if (i !== targetIdx) return m;
       const nextScores = { ...(m.scores || {}) };
-      for (const r of currentRows) {
+      for (const r of rows) {
         if (!r?.id) continue;
         nextScores[r.id] = {
           rank: r.rank ?? '',
@@ -1397,15 +1493,28 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
       return { ...m, scores: nextScores };
     });
 
-    const targetScores = syncedMatches[idx]?.scores || {};
-    const curLabel = String(config.standings?.matchLabel || '').trim();
+  const formatDynamicMatchLabel = (curLabelRaw, activeIdx, totalMatches) => {
+    const curLabel = String(curLabelRaw || '').trim();
     const hasSpacedSlash = /\s\/\s/.test(curLabel);
-    const nextLabel =
-      !curLabel || /^match\s+\d+\s*\/\s*\d+$/i.test(curLabel)
-        ? hasSpacedSlash
-          ? `Match ${idx + 1} / ${syncedMatches.length}`
-          : `Match ${idx + 1}/${syncedMatches.length}`
-        : curLabel;
+    if (!curLabel || /^match\s+\d+\s*\/\s*\d+$/i.test(curLabel)) {
+      return hasSpacedSlash
+        ? `Match ${activeIdx + 1} / ${totalMatches}`
+        : `Match ${activeIdx + 1}/${totalMatches}`;
+    }
+    return curLabel;
+  };
+
+  const selectStandingsMatch = (nextIdx) => {
+    const { matches, activeIdx: prevActiveIdx } = getStandingsMatchState(config.standings);
+    const idx = Math.max(0, Math.min(matches.length - 1, nextIdx));
+    const currentRows = config.standings?.rows || [];
+    const syncedMatches = syncRowsIntoMatches(matches, prevActiveIdx, currentRows);
+    const targetScores = syncedMatches[idx]?.scores || {};
+    const nextLabel = formatDynamicMatchLabel(
+      config.standings?.matchLabel,
+      idx,
+      syncedMatches.length
+    );
 
     setElimNotice(null);
     updateConfig({
@@ -1422,6 +1531,73 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
           teamName: row.teamName,
           ...(targetScores[row.id] || { rank: '', kills: 0, bonusPts: 0, eliminated: false }),
         })),
+      },
+    });
+  };
+
+  const addStandingsMatch = () => {
+    const { matches, activeIdx } = getStandingsMatchState(config.standings);
+    if (matches.length >= 12) return;
+    const currentRows = config.standings?.rows || [];
+    const syncedMatches = syncRowsIntoMatches(matches, activeIdx, currentRows);
+    const nextIdx = syncedMatches.length;
+    const nextMatches = [
+      ...syncedMatches,
+      {
+        matchNo: nextIdx + 1,
+        map:
+          OVERLAY_STANDINGS_DEFAULT_MAPS[nextIdx % OVERLAY_STANDINGS_DEFAULT_MAPS.length] ||
+          'Erangel',
+        scores: {},
+      },
+    ];
+    const nextLabel = formatDynamicMatchLabel(
+      config.standings?.matchLabel,
+      activeIdx,
+      nextMatches.length
+    );
+    updateConfig({
+      ...config,
+      standings: {
+        ...config.standings,
+        activeMatchIdx: activeIdx,
+        matchLabel: nextLabel,
+        matches: nextMatches,
+      },
+    });
+  };
+
+  const removeLastStandingsMatch = () => {
+    const { matches, activeIdx } = getStandingsMatchState(config.standings);
+    if (matches.length <= 1) return;
+    const currentRows = config.standings?.rows || [];
+    const syncedMatches = syncRowsIntoMatches(matches, activeIdx, currentRows);
+    const nextMatches = syncedMatches.slice(0, -1);
+    const nextActiveIdx = Math.min(activeIdx, nextMatches.length - 1);
+    const targetScores = nextMatches[nextActiveIdx]?.scores || {};
+    const nextLabel = formatDynamicMatchLabel(
+      config.standings?.matchLabel,
+      nextActiveIdx,
+      nextMatches.length
+    );
+    if (nextActiveIdx !== activeIdx) setElimNotice(null);
+    updateConfig({
+      ...config,
+      standings: {
+        ...config.standings,
+        activeMatchIdx: nextActiveIdx,
+        matchLabel: nextLabel,
+        ...(nextActiveIdx !== activeIdx ? { lastElimNotice: null } : {}),
+        matches: nextMatches,
+        rows:
+          nextActiveIdx !== activeIdx
+            ? currentRows.map((row) => ({
+                id: row.id,
+                slot: row.slot,
+                teamName: row.teamName,
+                ...(targetScores[row.id] || { rank: '', kills: 0, bonusPts: 0, eliminated: false }),
+              }))
+            : currentRows,
       },
     });
   };
@@ -2043,6 +2219,31 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
                 </button>
               );
             })}
+
+            {/* Dynamic + / - Match (Map) Controls */}
+            <div className="flex items-center gap-1 pl-1 shrink-0">
+              {standingsMatches.length > 1 && (
+                <button
+                  type="button"
+                  onClick={removeLastStandingsMatch}
+                  className="w-8 h-8 rounded-xl bg-zinc-800 hover:bg-rose-500/20 hover:text-rose-400 text-zinc-400 border border-white/10 flex items-center justify-center transition active:scale-90 cursor-pointer"
+                  title="Kurangkan match terakhir"
+                  aria-label="Kurangkan match terakhir"
+                >
+                  <Minus className="w-3.5 h-3.5" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={addStandingsMatch}
+                disabled={standingsMatches.length >= 12}
+                className="h-8 px-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-[#D7FF00] border border-[#D7FF00]/30 font-black text-xs transition flex items-center gap-1 active:scale-95 disabled:opacity-35 cursor-pointer"
+                title="Tambah match baru (maks 12)"
+              >
+                <Plus className="w-3.5 h-3.5 text-[#D7FF00]" />
+                <span>Match</span>
+              </button>
+            </div>
           </div>
 
           {activeMatchIdx < standingsMatches.length - 1 && (
@@ -5945,10 +6146,15 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
                             <div className="text-sm font-black text-white group-hover:text-[#D7FF00] transition truncate">
                               {pr.name}
                             </div>
-                            <div className="text-[11px] font-mono text-zinc-400 mt-0.5 tabular-nums">
+                            <div className="text-[11px] font-mono text-zinc-400 mt-0.5 tabular-nums truncate">
                               {sceneCount} Scene • {teamCount} Team
                               {updatedStr ? ` • ${updatedStr}` : ''}
                             </div>
+                            {pr.roomId && (
+                              <div className="text-[10px] font-mono text-zinc-500 mt-0.5 truncate">
+                                Room: <span className="text-zinc-300">{pr.roomId}</span>
+                              </div>
+                            )}
                           </button>
                           <button
                             type="button"
@@ -5966,13 +6172,48 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => handleSelectLivePreset(pr.id)}
-                          className="w-full min-h-[38px] py-1.5 px-3 rounded-xl bg-white/[0.05] hover:bg-[#D7FF00] hover:text-zinc-950 text-xs font-bold text-zinc-200 transition cursor-pointer flex items-center justify-center"
-                        >
-                          {isActive ? 'Aktif — Sambung Edit →' : 'Pilih Profile Ini →'}
-                        </button>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleSelectLivePreset(pr.id)}
+                            className="flex-1 min-h-[38px] py-1.5 px-3 rounded-xl bg-white/[0.05] hover:bg-[#D7FF00] hover:text-zinc-950 text-xs font-bold text-zinc-200 transition cursor-pointer flex items-center justify-center"
+                          >
+                            {isActive ? 'Aktif — Edit →' : 'Pilih Profile →'}
+                          </button>
+                          {pr.roomId && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleCopyProfileCardLink(
+                                    `obs-${pr.id}`,
+                                    buildObsUrl(pr.config, 'all', obsOrigin, null, pr.roomId)
+                                  )
+                                }
+                                title={`Salin OBS Browser URL untuk ${pr.name} (Room ${pr.roomId})`}
+                                className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.12] border border-white/[0.08] text-[10px] font-mono font-bold text-zinc-300 hover:text-[#D7FF00] transition cursor-pointer shrink-0"
+                              >
+                                {copiedCardLinkKey === `obs-${pr.id}` ? 'OBS ✓' : 'OBS'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleCopyProfileCardLink(
+                                    `st-${pr.id}`,
+                                    buildStandingsAdminUrl(
+                                      pr.roomId,
+                                      typeof window !== 'undefined' ? window.location.origin : PRODUCTION_ORIGIN
+                                    )
+                                  )
+                                }
+                                title={`Salin Link Standings Admin untuk ${pr.name} (Room ${pr.roomId})`}
+                                className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.12] border border-white/[0.08] text-[10px] font-mono font-bold text-zinc-300 hover:text-emerald-300 transition cursor-pointer shrink-0"
+                              >
+                                {copiedCardLinkKey === `st-${pr.id}` ? 'Admin ✓' : 'Admin'}
+                              </button>
+                            </>
+                          )}
+                        </div>
                       </div>
                     );
                   })}

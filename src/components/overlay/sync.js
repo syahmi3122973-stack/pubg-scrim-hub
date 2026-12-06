@@ -15,6 +15,34 @@ export const CLOUD_PROFILES_ROOM_ID = 'scrimhub_cloud_profiles';
 export const PRODUCTION_ORIGIN = 'https://scrim.rykhor.my';
 const CHANNEL_NAME = 'scrimhub-overlay-motion-v2';
 
+export function isMasterOverlayOwner(ownerEmail = null) {
+  return Boolean(ownerEmail && String(ownerEmail).trim().toLowerCase() === 'syahmi3122973@gmail.com');
+}
+
+function cleanUserScope(ownerUserId) {
+  return String(ownerUserId || '')
+    .replace(/[^a-zA-Z0-9]/g, '')
+    .slice(0, 20);
+}
+
+export function getAccountCloudProfilesRoomId(ownerUserId = null, ownerEmail = null) {
+  if (isMasterOverlayOwner(ownerEmail)) return CLOUD_PROFILES_ROOM_ID;
+  const uid = cleanUserScope(ownerUserId);
+  return uid ? `prof_${uid}` : null;
+}
+
+function getUserPresetsStorageKey(ownerUserId = null, ownerEmail = null) {
+  if (isMasterOverlayOwner(ownerEmail)) return USER_PRESETS_STORAGE_KEY;
+  const uid = cleanUserScope(ownerUserId);
+  return uid ? `${USER_PRESETS_STORAGE_KEY}:u:${uid}` : `${USER_PRESETS_STORAGE_KEY}:guest`;
+}
+
+export function createIsolatedProfileRoomId(ownerUserId = null) {
+  const uid = cleanUserScope(ownerUserId).slice(0, 6);
+  const rand = Math.random().toString(36).slice(2, 8);
+  return uid ? `p_${uid}_${rand}` : `p_${Date.now().toString(36).slice(-4)}${rand}`;
+}
+
 export function persistSyncRoomId(roomId) {
   if (!roomId || !/^[a-z0-9_-]{4,32}$/i.test(roomId)) return;
   try {
@@ -24,14 +52,18 @@ export function persistSyncRoomId(roomId) {
   }
 }
 
-export function getOrCreateSyncRoomId(ownerEmail = null) {
-  if (ownerEmail && String(ownerEmail).trim().toLowerCase() === 'syahmi3122973@gmail.com') {
+export function getOrCreateSyncRoomId(ownerEmail = null, ownerUserId = null) {
+  if (isMasterOverlayOwner(ownerEmail)) {
     persistSyncRoomId(PRIMARY_ADMIN_ROOM_ID);
     return PRIMARY_ADMIN_ROOM_ID;
   }
+  const uid = cleanUserScope(ownerUserId);
+  if (uid) {
+    return `u_${uid.slice(0, 14)}`;
+  }
   try {
     const existing = localStorage.getItem(OVERLAY_ROOM_STORAGE_KEY);
-    if (existing && /^[a-z0-9_-]{4,32}$/i.test(existing)) {
+    if (existing && /^[a-z0-9_-]{4,32}$/i.test(existing) && existing !== PRIMARY_ADMIN_ROOM_ID) {
       return existing;
     }
     const generated = `diy_${Math.random().toString(36).slice(2, 10)}`;
@@ -81,23 +113,29 @@ export function saveStoredConfig(config) {
   }
 }
 
-export function loadUserPresets() {
+export function loadUserPresets(ownerUserId = null, ownerEmail = null) {
+  const includeDefaultDiy = isMasterOverlayOwner(ownerEmail);
+  const scopeKey = cleanUserScope(ownerUserId);
+  const key = getUserPresetsStorageKey(ownerUserId, ownerEmail);
   try {
-    const raw = localStorage.getItem(USER_PRESETS_STORAGE_KEY);
+    const raw = localStorage.getItem(key);
     const parsed = raw ? JSON.parse(raw) : [];
-    return mergeCloudPresetLists(parsed);
+    return mergeCloudPresetLists(parsed, { includeDefaultDiy, scopeKey });
   } catch {
-    return mergeCloudPresetLists([]);
+    return mergeCloudPresetLists([], { includeDefaultDiy, scopeKey });
   }
 }
 
-export function saveUserPresets(presets) {
-  const merged = mergeCloudPresetLists(presets);
+export function saveUserPresets(presets, ownerUserId = null, ownerEmail = null) {
+  const includeDefaultDiy = isMasterOverlayOwner(ownerEmail);
+  const scopeKey = cleanUserScope(ownerUserId);
+  const key = getUserPresetsStorageKey(ownerUserId, ownerEmail);
+  const merged = mergeCloudPresetLists(presets, { includeDefaultDiy, scopeKey });
   try {
-    localStorage.setItem(USER_PRESETS_STORAGE_KEY, JSON.stringify(merged));
+    localStorage.setItem(key, JSON.stringify(merged));
     return { ok: true, presets: merged };
   } catch (err) {
-    return { ok: false, error: err?.message || 'Storan preset penuh', presets: merged };
+    return { ok: false, error: err?.message || 'Storan profile penuh', presets: merged };
   }
 }
 
@@ -235,18 +273,27 @@ export async function saveOverlayRoomToDb(roomId, config, presets = undefined) {
  * Subscribe to BOTH Supabase Realtime Postgres Changes (persistent DB source of truth)
  * and Broadcast (instant triggers like stinger & loop pause).
  */
-export async function fetchCloudProfilesFromDb() {
-  const row = await fetchOverlayRoomFromDb(CLOUD_PROFILES_ROOM_ID);
-  return mergeCloudPresetLists(row?.presets || []);
+export async function fetchCloudProfilesFromDb(ownerUserId = null, ownerEmail = null) {
+  const profilesRoom = getAccountCloudProfilesRoomId(ownerUserId, ownerEmail);
+  const includeDefaultDiy = isMasterOverlayOwner(ownerEmail);
+  const scopeKey = cleanUserScope(ownerUserId);
+  if (!profilesRoom) {
+    return mergeCloudPresetLists([], { includeDefaultDiy: false, scopeKey });
+  }
+  const row = await fetchOverlayRoomFromDb(profilesRoom);
+  return mergeCloudPresetLists(row?.presets || [], { includeDefaultDiy, scopeKey });
 }
 
-export async function saveCloudProfilesToDb(presets) {
-  if (!supabase || !Array.isArray(presets)) return { ok: false };
+export async function saveCloudProfilesToDb(presets, ownerUserId = null, ownerEmail = null) {
+  const profilesRoom = getAccountCloudProfilesRoomId(ownerUserId, ownerEmail);
+  const includeDefaultDiy = isMasterOverlayOwner(ownerEmail);
+  const scopeKey = cleanUserScope(ownerUserId);
+  if (!supabase || !profilesRoom || !Array.isArray(presets)) return { ok: false };
   try {
-    const merged = mergeCloudPresetLists(presets);
+    const merged = mergeCloudPresetLists(presets, { includeDefaultDiy, scopeKey });
     const { error } = await supabase.from('overlay_rooms').upsert(
       {
-        room_id: CLOUD_PROFILES_ROOM_ID,
+        room_id: profilesRoom,
         config: {},
         presets: merged,
         updated_at: new Date().toISOString(),
@@ -256,7 +303,7 @@ export async function saveCloudProfilesToDb(presets) {
     if (error) return { ok: false, error: error.message };
     return { ok: true, presets: merged };
   } catch (err) {
-    return { ok: false, error: err?.message || 'Ralat sync profil awan' };
+    return { ok: false, error: err?.message || 'Ralat sync profile awan' };
   }
 }
 
