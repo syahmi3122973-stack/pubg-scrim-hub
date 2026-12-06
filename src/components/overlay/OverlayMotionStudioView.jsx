@@ -261,8 +261,12 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
   const [dbSyncState, setDbSyncState] = useState({ status: 'syncing', error: null });
   const [userPresets, setUserPresets] = useState(() => loadUserPresets());
   const [selectedPresetId, setSelectedPresetId] = useState('');
+  const [profileGateOpen, setProfileGateOpen] = useState(() => !route.isObs && mode !== 'standings');
+  const [gateHydrating, setGateHydrating] = useState(() => !route.isObs && mode !== 'standings');
   const [savingPreset, setSavingPreset] = useState(false);
   const [newPresetName, setNewPresetName] = useState('');
+  const [newProfileGateName, setNewProfileGateName] = useState('');
+  const [newProfileGateBase, setNewProfileGateBase] = useState('blank');
   const [loopPaused, setLoopPaused] = useState(false);
   const [stingerRunKey, setStingerRunKey] = useState(0);
   const [stingerActive, setStingerActive] = useState(false);
@@ -316,6 +320,7 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
   const retryHydrateRef = useRef(null);
   const lastSavedJsonRef = useRef('');
   const latestConfigRef = useRef(config);
+  const hasPickedInitialProfileRef = useRef(false);
   const undoStackRef = useRef([]);
   const lastUndoPushAtRef = useRef(0);
   const userPresetsRef = useRef(userPresets);
@@ -576,6 +581,7 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
 
       if (
         dbCfg &&
+        !hasPickedInitialProfileRef.current &&
         !hasPendingDbSaveRef.current &&
         lastRemoteBroadcastAtRef.current < hydrateStartedAt &&
         (dbCount > 0 || localCount === 0 || Boolean(route.roomId))
@@ -593,6 +599,7 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
         setDbSyncState({ status: 'synced', error: null });
       }
       hasHydratedRef.current = true;
+      setGateHydrating(false);
     };
 
     retryHydrateRef.current = () => hydrateFromDb({ pushLocalIfEmpty: false, allowRetry: false });
@@ -920,6 +927,7 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
   };
 
   const handleSelectLivePreset = (presetId) => {
+    hasPickedInitialProfileRef.current = true;
     setSelectedPresetId(presetId);
     if (!presetId) return;
     const found = userPresets.find((p) => p.id === presetId);
@@ -930,6 +938,42 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
     setEditingSponsorImgId(null);
     setSelectedSourceId(nextScene?.sources?.[0]?.id || null);
     updateConfig(nextCfg);
+    setProfileGateOpen(false);
+  };
+
+  const handleCreateProfileFromGate = (e) => {
+    e?.preventDefault?.();
+    const trimmed = newProfileGateName.trim();
+    if (!trimmed) return;
+    hasPickedInitialProfileRef.current = true;
+    const baseCfg =
+      newProfileGateBase === 'current'
+        ? normalizeOverlayConfig(structuredClone(latestConfigRef.current))
+        : normalizeOverlayConfig(structuredClone(PRESETS.tournament));
+    const id = `preset-${Date.now()}`;
+    const entry = {
+      id,
+      name: trimmed.slice(0, 32),
+      updatedAt: Date.now(),
+      config: structuredClone(baseCfg),
+    };
+    const nextList = [entry, ...userPresets];
+    const res = saveUserPresets(nextList);
+    if (!res.ok) {
+      setUploadError(res.error || 'Gagal mencipta profile.');
+      return;
+    }
+    const syncedList = res.presets || nextList;
+    setUserPresets(syncedList);
+    setSelectedPresetId(id);
+    setNewProfileGateName('');
+    setEditingSponsorImgId(null);
+    const nextScene =
+      (baseCfg.scenes || []).find((s) => s.id === baseCfg.activeSceneId) || baseCfg.scenes?.[0];
+    setSelectedSourceId(nextScene?.sources?.[0]?.id || null);
+    updateConfig(baseCfg);
+    saveCloudProfilesToDb(syncedList);
+    setProfileGateOpen(false);
   };
 
   const handleSaveUserPreset = (e) => {
@@ -952,7 +996,7 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
         : [entry, ...userPresets];
     const res = saveUserPresets(nextList);
     if (!res.ok) {
-      setUploadError(res.error || 'Gagal menyimpan preset.');
+      setUploadError(res.error || 'Gagal menyimpan profile.');
       return;
     }
     const syncedList = res.presets || nextList;
@@ -2682,16 +2726,16 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
           </span>
         </div>
 
-        {/* Live Custom Preset Selector & Save Preset */}
+        {/* Live Profile Selector & Save Profile */}
         <div className="flex items-center gap-1.5 flex-wrap">
           <select
-            aria-label="Pilih Preset Live"
+            aria-label="Pilih Profile Live"
             value={selectedPresetId}
             onChange={(e) => handleSelectLivePreset(e.target.value)}
             className="bg-[#121216] border border-white/[0.12] rounded-lg px-2.5 py-1.5 text-xs font-medium text-zinc-200 focus:outline-none focus:border-[#D7FF00] min-w-[160px] cursor-pointer"
           >
             <option value="">
-              {userPresets.length > 0 ? 'Pilih Preset Live…' : 'Belum ada Preset'}
+              {userPresets.length > 0 ? 'Pilih Profile…' : 'Belum ada Profile'}
             </option>
             {userPresets.map((pr) => (
               <option key={pr.id} value={pr.id}>
@@ -2700,12 +2744,21 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
             ))}
           </select>
 
+          <button
+            type="button"
+            onClick={() => setProfileGateOpen(true)}
+            title="Buka senarai penuh Profile untuk tukar atau cipta baharu"
+            className="px-2.5 py-1.5 rounded-lg border border-white/[0.12] bg-white/[0.03] hover:bg-white/[0.08] text-xs font-medium text-zinc-200 transition cursor-pointer"
+          >
+            Tukar Profile
+          </button>
+
           {selectedPresetId && (
             <button
               type="button"
               onClick={() => handleDeleteUserPreset(selectedPresetId)}
-              title="Padam preset dipilih"
-              aria-label="Padam preset dipilih"
+              title="Padam profile dipilih"
+              aria-label="Padam profile dipilih"
               className="p-1.5 rounded-lg border border-white/[0.10] bg-white/[0.02] hover:bg-rose-500/15 hover:border-rose-500/30 text-zinc-400 hover:text-rose-300 transition cursor-pointer"
             >
               <Trash2 className="w-3.5 h-3.5" />
@@ -2718,7 +2771,7 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
                 type="text"
                 value={newPresetName}
                 onChange={(e) => setNewPresetName(e.target.value)}
-                placeholder="Nama preset…"
+                placeholder="Nama profile…"
                 maxLength={32}
                 autoFocus
                 className="bg-[#121216] border border-[#D7FF00]/60 rounded-lg px-2.5 py-1 text-xs text-white focus:outline-none w-36"
@@ -2748,7 +2801,7 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
               className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#D7FF00]/12 border border-[#D7FF00]/40 hover:bg-[#D7FF00]/20 text-xs font-semibold text-[#D7FF00] transition cursor-pointer"
             >
               <Save className="w-3.5 h-3.5" />
-              Save Preset
+              Save Profile
             </button>
           )}
         </div>
@@ -5786,6 +5839,203 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
           </div>
         </aside>
       </div>
+      {profileGateOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="overlay-profile-gate-title"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md"
+        >
+          <div className="w-full max-w-2xl max-h-[90vh] flex flex-col rounded-3xl bg-[#111115] border border-white/[0.12] shadow-2xl overflow-hidden">
+            {/* Modal Header */}
+            <div className="px-5 py-4 border-b border-white/[0.08] flex items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-2xl bg-[#D7FF00]/12 border border-[#D7FF00]/35 flex items-center justify-center text-[#D7FF00] shrink-0">
+                  <Layers className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <h2
+                    id="overlay-profile-gate-title"
+                    className="text-base sm:text-lg font-black tracking-tight text-white truncate"
+                  >
+                    Pilih Profile Overlay
+                  </h2>
+                  <p className="text-xs text-zinc-400 truncate">
+                    Pilih layout &amp; design overlay sebelum mula menyunting.
+                  </p>
+                </div>
+              </div>
+              <span
+                className={`text-[10px] font-mono px-2.5 py-1 rounded-full border shrink-0 ${
+                  gateHydrating
+                    ? 'border-amber-500/35 bg-amber-500/10 text-amber-300'
+                    : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                }`}
+              >
+                {gateHydrating ? 'Sync Profile…' : `${userPresets.length} Profile`}
+              </span>
+            </div>
+
+            {/* Modal Body */}
+            <div className="p-4 sm:p-5 overflow-y-auto space-y-4">
+              {/* Continue Current Live Room */}
+              <button
+                type="button"
+                onClick={() => {
+                  hasPickedInitialProfileRef.current = true;
+                  setProfileGateOpen(false);
+                }}
+                className="w-full min-h-[56px] p-3.5 rounded-2xl bg-[#16161B] hover:bg-[#1D1D24] border border-white/[0.12] hover:border-[#D7FF00]/60 transition text-left flex items-center justify-between gap-3 cursor-pointer group"
+              >
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex items-center gap-2">
+                    <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
+                    <span className="text-xs sm:text-sm font-black text-white group-hover:text-[#D7FF00] transition truncate">
+                      Teruskan Sesi Live Semasa
+                    </span>
+                    <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/[0.06] text-zinc-400 shrink-0">
+                      {roomId}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-zinc-400 font-mono tabular-nums truncate">
+                    {(config.scenes || []).length} Scene • {(config.standings?.rows || []).length}{' '}
+                    Team • Scene aktif: {activeSceneObj?.name || config.activeSceneId}
+                  </p>
+                </div>
+                <span className="px-3 py-1.5 rounded-xl bg-white/[0.06] group-hover:bg-[#D7FF00] group-hover:text-zinc-950 text-xs font-bold text-zinc-200 transition shrink-0">
+                  Buka →
+                </span>
+              </button>
+
+              {/* Saved Profiles Grid */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                    Profile Tersimpan ({userPresets.length})
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {userPresets.map((pr) => {
+                    const isActive = selectedPresetId === pr.id;
+                    const sceneCount = Array.isArray(pr.config?.scenes) ? pr.config.scenes.length : 0;
+                    const teamCount = Array.isArray(pr.config?.standings?.rows)
+                      ? pr.config.standings.rows.length
+                      : 0;
+                    const updatedStr = pr.updatedAt
+                      ? new Date(pr.updatedAt).toLocaleDateString('ms-MY', {
+                          day: '2-digit',
+                          month: 'short',
+                        })
+                      : '';
+                    return (
+                      <div
+                        key={pr.id}
+                        className={`rounded-2xl border p-3.5 transition flex flex-col justify-between gap-2.5 ${
+                          isActive
+                            ? 'bg-[#D7FF00]/[0.08] border-[#D7FF00]/60'
+                            : 'bg-[#0A0A0D] border-white/[0.08] hover:border-[#D7FF00]/45 hover:bg-[#141419]'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleSelectLivePreset(pr.id)}
+                            className="flex-1 min-w-0 text-left cursor-pointer group"
+                          >
+                            <div className="text-sm font-black text-white group-hover:text-[#D7FF00] transition truncate">
+                              {pr.name}
+                            </div>
+                            <div className="text-[11px] font-mono text-zinc-400 mt-0.5 tabular-nums">
+                              {sceneCount} Scene • {teamCount} Team
+                              {updatedStr ? ` • ${updatedStr}` : ''}
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (
+                                window.confirm(`Padam profile "${pr.name}"?`)
+                              ) {
+                                handleDeleteUserPreset(pr.id);
+                              }
+                            }}
+                            aria-label={`Padam profile ${pr.name}`}
+                            title={`Padam profile ${pr.name}`}
+                            className="p-2 rounded-xl text-zinc-500 hover:text-rose-400 hover:bg-rose-500/10 transition cursor-pointer shrink-0"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleSelectLivePreset(pr.id)}
+                          className="w-full min-h-[38px] py-1.5 px-3 rounded-xl bg-white/[0.05] hover:bg-[#D7FF00] hover:text-zinc-950 text-xs font-bold text-zinc-200 transition cursor-pointer flex items-center justify-center"
+                        >
+                          {isActive ? 'Aktif — Sambung Edit →' : 'Pilih Profile Ini →'}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Create New Profile */}
+              <form
+                onSubmit={handleCreateProfileFromGate}
+                className="rounded-2xl bg-[#0B0B0F] border border-white/[0.08] p-3.5 space-y-2.5"
+              >
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="text-xs font-bold text-white flex items-center gap-1.5">
+                    <Plus className="w-3.5 h-3.5 text-[#D7FF00]" />
+                    Cipta Profile Baharu
+                  </span>
+                  <div className="flex items-center gap-1.5 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => setNewProfileGateBase('blank')}
+                      className={`px-2.5 py-1 rounded-lg border transition cursor-pointer ${
+                        newProfileGateBase === 'blank'
+                          ? 'bg-[#D7FF00]/15 border-[#D7FF00]/50 text-[#D7FF00] font-bold'
+                          : 'bg-white/[0.03] border-white/[0.08] text-zinc-400 hover:text-white'
+                      }`}
+                    >
+                      Layout Asas Kosong
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setNewProfileGateBase('current')}
+                      className={`px-2.5 py-1 rounded-lg border transition cursor-pointer ${
+                        newProfileGateBase === 'current'
+                          ? 'bg-[#D7FF00]/15 border-[#D7FF00]/50 text-[#D7FF00] font-bold'
+                          : 'bg-white/[0.03] border-white/[0.08] text-zinc-400 hover:text-white'
+                      }`}
+                    >
+                      Salin Sesi Semasa
+                    </button>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={newProfileGateName}
+                    onChange={(e) => setNewProfileGateName(e.target.value)}
+                    placeholder="Nama profile baharu (cth: PMGC Grand Finals)…"
+                    maxLength={32}
+                    className="flex-1 min-w-0 bg-[#141418] border border-white/[0.12] focus:border-[#D7FF00] rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!newProfileGateName.trim()}
+                    className="min-h-[38px] px-4 py-2 rounded-xl bg-[#D7FF00] hover:bg-[#e5ff47] disabled:opacity-40 text-zinc-950 text-xs font-black transition cursor-pointer shrink-0"
+                  >
+                    Cipta &amp; Edit
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>
+      )}
       {importWaModal}
     </div>
   );
