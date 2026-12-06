@@ -30,6 +30,7 @@ import {
   Settings,
   ShieldCheck,
   Sliders,
+  Sparkles,
   Trash2,
   Trophy,
   Type,
@@ -39,6 +40,7 @@ import {
   Zap,
 } from 'lucide-react';
 import OverlayStage from './OverlayStage';
+import { parseWhatsAppTeamImport } from '../../utils/waImport';
 import {
   ELEMENT_BOXES,
   buildElimBannerGuideDataUrl,
@@ -280,6 +282,9 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
   const [uploadError, setUploadError] = useState(null);
   const [videoUploading, setVideoUploading] = useState(false);
   const [standingsSearch, setStandingsSearch] = useState('');
+  const [isImportWaModalOpen, setIsImportWaModalOpen] = useState(false);
+  const [importWaText, setImportWaText] = useState('');
+  const [importWaError, setImportWaError] = useState('');
   const [elimNotice, setElimNotice] = useState(null);
   const [undoCount, setUndoCount] = useState(0);
 
@@ -1466,6 +1471,72 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
     });
   };
 
+  const handleParseAndImportStandingsWa = () => {
+    if (!importWaText.trim()) return;
+    const parsed = parseWhatsAppTeamImport(importWaText);
+    if (!parsed.teamCount) {
+      setImportWaError('Tak jumpa nama team dalam teks ni. Pastikan ada senarai pasukan atau nombor slot.');
+      return;
+    }
+
+    const { mode, slotMap, maxSlot } = parsed;
+    const isExplicitRooms = mode === 'EXPLICIT_SLOTS';
+    const currentRows = config.standings?.rows || [];
+    const bySlot = new Map();
+    currentRows.forEach((r, idx) => {
+      const sNum = Number(r?.slot) || idx + 1;
+      bySlot.set(sNum, r);
+    });
+    const targetCount = Math.min(25, Math.max(currentRows.length || 19, maxSlot || 19));
+    const { matches, activeIdx } = getStandingsMatchState(config.standings);
+    const resetIds = new Set();
+
+    const nextRows = Array.from({ length: targetCount }, (_, idx) => {
+      const slotNo = idx + 1;
+      const existing = bySlot.get(slotNo) || currentRows[idx] || null;
+      const rowId = existing?.id || `st-diy-${slotNo}`;
+      const importedName = slotMap.get(slotNo);
+      const nextTeamName = isExplicitRooms
+        ? importedName || ''
+        : importedName || existing?.teamName || `TEAM ${slotNo}`;
+      const shouldResetEmpty = isExplicitRooms && !importedName;
+      if (shouldResetEmpty) resetIds.add(rowId);
+
+      return {
+        id: rowId,
+        slot: slotNo,
+        teamName: nextTeamName.slice(0, 24),
+        rank: shouldResetEmpty ? '' : existing?.rank ?? '',
+        kills: shouldResetEmpty ? 0 : Math.max(0, Number(existing?.kills) || 0),
+        bonusPts: shouldResetEmpty ? 0 : Number(existing?.bonusPts) || 0,
+        eliminated: shouldResetEmpty ? false : Boolean(existing?.eliminated),
+      };
+    });
+
+    const nextMatches =
+      resetIds.size > 0
+        ? matches.map((m) => {
+            if (!m?.scores) return m;
+            const nextScores = { ...m.scores };
+            for (const rid of resetIds) delete nextScores[rid];
+            return { ...m, scores: nextScores };
+          })
+        : matches;
+
+    updateConfig({
+      ...config,
+      standings: {
+        ...config.standings,
+        activeMatchIdx: activeIdx,
+        matches: nextMatches,
+        rows: nextRows,
+      },
+    });
+    setImportWaError('');
+    setImportWaText('');
+    setIsImportWaModalOpen(false);
+  };
+
   const removeStandingsTeam = (rowId) => {
     const rows = config.standings?.rows || [];
     if (rows.length <= 1) return;
@@ -1849,17 +1920,29 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
           </div>
 
           <div className="flex items-center gap-1.5 self-start sm:self-auto flex-wrap shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setImportWaError('');
+                setIsImportWaModalOpen(true);
+              }}
+              title="Paste list team dari WhatsApp / Discord"
+              className="px-2.5 py-1.5 bg-emerald-950 hover:bg-emerald-900 text-emerald-300 rounded-xl text-xs font-medium transition flex items-center gap-1.5 active:scale-95 cursor-pointer"
+            >
+              <Copy className="w-3.5 h-3.5 text-emerald-300" />
+              <span>Import WA</span>
+            </button>
             {allowSceneSwitch && (
               <button
                 type="button"
                 onClick={handleCopyStandingsAdminUrl}
                 title="Salin pautan halaman khas Standings sahaja untuk admin lain kemas kini point tanpa akses Studio"
-                className="px-2.5 py-1.5 bg-emerald-950 hover:bg-emerald-900 text-emerald-300 rounded-xl text-xs font-medium transition flex items-center gap-1.5 active:scale-95 cursor-pointer"
+                className="px-2.5 py-1.5 bg-[#19191E] hover:bg-[#23232A] text-zinc-100 rounded-xl text-xs font-medium transition flex items-center gap-1.5 active:scale-95 cursor-pointer"
               >
                 {copiedStandingsUrl ? (
-                  <Check className="w-3.5 h-3.5 text-emerald-300" />
+                  <Check className="w-3.5 h-3.5 text-emerald-400" />
                 ) : (
-                  <Link2 className="w-3.5 h-3.5 text-emerald-300" />
+                  <Link2 className="w-3.5 h-3.5 text-[#D7FF00]" />
                 )}
                 <span>{copiedStandingsUrl ? 'Disalin!' : 'Link Admin'}</span>
               </button>
@@ -2303,6 +2386,110 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
     );
   };
 
+  const importWaModal = isImportWaModalOpen ? (
+    <div className="fixed inset-0 z-[65] flex items-center justify-center p-4 bg-black/75 backdrop-blur-md">
+      <div
+        className="fixed inset-0"
+        onClick={() => setIsImportWaModalOpen(false)}
+      />
+      <div className="relative w-full max-w-lg rounded-3xl bg-[#111115] border border-white/[0.12] p-5 sm:p-6 space-y-4 z-10 shadow-2xl">
+        <div className="flex items-center justify-between pb-3 border-b border-white/5">
+          <div className="flex items-center gap-2.5">
+            <div className="w-10 h-10 rounded-2xl bg-emerald-500 text-black flex items-center justify-center font-black shadow-sm shrink-0">
+              <Copy className="w-5 h-5 stroke-[2.5]" />
+            </div>
+            <div>
+              <h3 className="text-sm sm:text-base font-black text-white">
+                Import Pasukan (WhatsApp / Teks)
+              </h3>
+              <p className="text-[11px] text-zinc-400">
+                Paste list team dari WhatsApp atau Discord terus ke Live Standings
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setIsImportWaModalOpen(false)}
+            aria-label="Tutup modal Import WA"
+            className="w-8 h-8 rounded-full bg-zinc-900 hover:bg-zinc-800 flex items-center justify-center text-zinc-400 hover:text-white transition cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="space-y-3">
+          <div className="p-3 bg-zinc-900/60 border border-emerald-500/20 rounded-2xl text-[11px] text-emerald-400 space-y-1">
+            <div className="font-bold flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Format Yang Boleh Masuk:</span>
+            </div>
+            <p className="text-zinc-300 leading-relaxed font-mono text-[10px]">
+              1. DIY VITALITY
+              <br />
+              2. DIY REVENANT
+              <br />
+              ...
+              <br />
+              19. SSE x DIY ESPORT
+            </p>
+            <p className="text-[10px] text-zinc-400">
+              Nombor slot (#1–#25) dikekalkan automatik — slot observer yang tiada dibiarkan kosong.
+            </p>
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-bold text-zinc-300 uppercase mb-1">
+              Tampal Senarai Pasukan Di Sini:
+            </label>
+            <textarea
+              rows={6}
+              value={importWaText}
+              onChange={(e) => {
+                setImportWaText(e.target.value);
+                if (importWaError) setImportWaError('');
+              }}
+              placeholder={`1. DIY VITALITY\n2. DIY REVENANT\n3. DIY NORTH\n...\n19. SSE x DIY ESPORT`}
+              className="w-full bg-zinc-900/90 border border-white/10 rounded-2xl p-3 text-xs font-mono text-white placeholder-zinc-500 focus:outline-none focus:border-emerald-500 transition resize-none"
+            />
+            {importWaError && (
+              <p className="mt-1.5 text-xs text-rose-400 font-medium">{importWaError}</p>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between pt-1">
+            <span className="text-[11px] text-zinc-400 font-medium">
+              {importWaText.trim()
+                ? `${importWaText.trim().split(/\r?\n/).filter((l) => l.trim().length > 0).length} baris`
+                : 'Tunggu input...'}
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsImportWaModalOpen(false);
+                  setImportWaText('');
+                  setImportWaError('');
+                }}
+                className="px-3.5 py-2 rounded-xl text-xs font-bold text-zinc-300 hover:bg-zinc-900 border border-white/10 transition cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={handleParseAndImportStandingsWa}
+                disabled={!importWaText.trim()}
+                className="px-4 py-2 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-black font-black rounded-xl text-xs transition shadow-md shadow-emerald-500/20 active:scale-95 flex items-center gap-1.5 cursor-pointer"
+              >
+                <Check className="w-4 h-4 stroke-[3]" />
+                <span>Masuk Ke Slot</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  ) : null;
+
   // Dedicated standalone Standings Scorer page (/overlay-standings?room=...)
   if (isStandingsOnly) {
     if (!roomId) {
@@ -2427,6 +2614,7 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
             renderStandingsPanel({ allowSceneSwitch: false })
           )}
         </main>
+        {importWaModal}
       </div>
     );
   }
@@ -5598,6 +5786,7 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
           </div>
         </aside>
       </div>
+      {importWaModal}
     </div>
   );
 }
