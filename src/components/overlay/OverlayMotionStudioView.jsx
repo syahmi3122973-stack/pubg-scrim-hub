@@ -26,6 +26,7 @@ import {
   Radio,
   RotateCcw,
   Save,
+  Search,
   Settings,
   ShieldCheck,
   Sliders,
@@ -1821,74 +1822,63 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
     const slotSortedRows = [...allRows]
       .map((row, idx) => ({ row, slotNum: Number(row?.slot) || idx + 1 }))
       .sort((a, b) => a.slotNum - b.slotNum);
+    const lastSlotRow = slotSortedRows[slotSortedRows.length - 1]?.row || null;
     const liveSorted = computeStandingsSorted(config.standings);
     const liveRankById = new Map(liveSorted.map((item, idx) => [item.id, idx + 1]));
     const overallTotalById = new Map(liveSorted.map((item) => [item.id, item.totalPts]));
     const q = standingsSearch.trim().toLowerCase();
     const filteredRows = q
-      ? slotSortedRows.filter(({ row }) => String(row.teamName || '').toLowerCase().includes(q))
+      ? slotSortedRows.filter(
+          ({ row, slotNum }) =>
+            String(slotNum).includes(q) || String(row.teamName || '').toLowerCase().includes(q)
+        )
       : slotSortedRows;
 
     return (
-      <>
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <h2 className="text-sm font-bold text-white tracking-tight">
-              Standings Match Live
+      <div className="bg-[#111114] rounded-3xl p-4 sm:p-5 space-y-4 border border-white/[0.06]">
+        {/* Header (Quick Score Style) */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-1">
+          <div className="min-w-0">
+            <h2 className="text-sm sm:text-base font-black text-white">
+              Isi Markah Match
             </h2>
-            <p className="text-xs text-zinc-400">
-              {allowSceneSwitch
-                ? 'Edit sekali untuk kemas kini serentak scene Standings Match & In Game Standings.'
-                : 'Kemas kini markah, kill, placement & ELIM terus ke Live OBS.'}
+            <p className="text-[11px] font-mono tabular-nums text-zinc-400 truncate">
+              Match {activeMatchIdx + 1} of {standingsMatches.length} • {allRows.length} Pasukan • [
+              {config.standings?.matchLabel || `Match ${activeMatchIdx + 1} / ${standingsMatches.length}`}]
             </p>
           </div>
-          <div className="flex items-center gap-1.5 shrink-0">
+
+          <div className="flex items-center gap-1.5 self-start sm:self-auto flex-wrap shrink-0">
+            {allowSceneSwitch && (
+              <button
+                type="button"
+                onClick={handleCopyStandingsAdminUrl}
+                title="Salin pautan halaman khas Standings sahaja untuk admin lain kemas kini point tanpa akses Studio"
+                className="px-2.5 py-1.5 bg-emerald-950 hover:bg-emerald-900 text-emerald-300 rounded-xl text-xs font-medium transition flex items-center gap-1.5 active:scale-95 cursor-pointer"
+              >
+                {copiedStandingsUrl ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-300" />
+                ) : (
+                  <Link2 className="w-3.5 h-3.5 text-emerald-300" />
+                )}
+                <span>{copiedStandingsUrl ? 'Disalin!' : 'Link Admin'}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={resetStandingsScores}
-              className="px-2.5 py-1.5 rounded-lg bg-[#141418] border border-white/[0.10] hover:border-white/[0.24] text-xs font-semibold text-zinc-300 cursor-pointer"
+              className="px-2.5 py-1.5 bg-[#19191E] hover:bg-rose-950 hover:text-rose-300 text-zinc-200 rounded-xl text-xs font-medium transition flex items-center gap-1 cursor-pointer active:scale-95"
+              title="Reset semua markah ke 0"
             >
-              Reset 0
-            </button>
-            <button
-              type="button"
-              onClick={addStandingsTeam}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#D7FF00] hover:bg-[#e5ff47] text-zinc-950 text-xs font-extrabold cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              Team
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Clear</span>
             </button>
           </div>
         </div>
 
-        {allowSceneSwitch && (
-          <button
-            type="button"
-            onClick={handleCopyStandingsAdminUrl}
-            title="Salin pautan halaman khas Standings sahaja untuk admin lain kemas kini point tanpa akses Studio"
-            className="w-full py-2 px-3 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.10] hover:border-[#D7FF00]/50 text-xs font-semibold text-zinc-200 transition cursor-pointer flex items-center justify-between gap-2"
-          >
-            <span className="inline-flex items-center gap-2">
-              {copiedStandingsUrl ? (
-                <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-              ) : (
-                <Link2 className="w-3.5 h-3.5 text-[#D7FF00] shrink-0" />
-              )}
-              <span>
-                {copiedStandingsUrl
-                  ? 'Link Standings Admin Disalin!'
-                  : 'Kongsi Link Standings (Admin Sahaja)'}
-              </span>
-            </span>
-            <span className="text-[10px] font-mono text-zinc-400 shrink-0">
-              {copiedStandingsUrl ? 'Disalin' : 'Salin Link'}
-            </span>
-          </button>
-        )}
-
-        <div className="space-y-2.5">
-          {/* Match 1 - 6 Quick Score Bar */}
-          <div className="p-1.5 rounded-xl bg-[#0A0A0C] border border-white/[0.10] grid grid-cols-3 gap-1">
+        {/* Match 1 - 6 Selector Strip (Exact Quick Score Bar) */}
+        <div className="space-y-2">
+          <div className="p-1 bg-[#16161B] rounded-2xl flex items-center gap-1 overflow-x-auto scroll-smooth no-scrollbar [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {standingsMatches.map((m, mIdx) => {
               const isSelected = activeMatchIdx === mIdx;
               const scoreVals = Object.values(m.scores || {});
@@ -1904,21 +1894,21 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
                   key={m.matchNo || mIdx + 1}
                   type="button"
                   onClick={() => selectStandingsMatch(mIdx)}
-                  className={`py-1.5 px-2 rounded-lg transition flex flex-col items-center justify-center gap-0.5 cursor-pointer border ${
+                  className={`py-1.5 px-3 rounded-xl text-xs font-black transition flex flex-col items-center justify-center gap-0.5 min-w-[72px] sm:flex-1 shrink-0 cursor-pointer ${
                     isSelected
-                      ? 'bg-[#1D2014] border-[#D7FF00]/50 text-[#D7FF00]'
-                      : 'bg-[#141418] border-white/[0.06] text-zinc-400 hover:text-white hover:border-white/[0.18]'
+                      ? 'bg-[#23232A] text-[#D7FF00]'
+                      : 'text-zinc-400 hover:text-white hover:bg-[#1C1C22]'
                   }`}
                 >
                   <div className="flex items-center gap-1">
-                    <span className="text-[11px] font-black leading-none">Match {mIdx + 1}</span>
+                    <span className="text-[11px]">Match {mIdx + 1}</span>
                     {hasSaved && (
                       <span className="w-1.5 h-1.5 rounded-full bg-[#D7FF00]" title="Markah diisi" />
                     )}
                   </div>
                   <span
-                    className={`text-[9px] font-mono uppercase font-bold leading-none px-1.5 py-0.5 rounded ${
-                      isSelected ? 'bg-[#D7FF00]/15 text-[#D7FF00]' : 'text-zinc-500'
+                    className={`text-[9px] font-mono uppercase px-1.5 py-0.2 rounded font-bold ${
+                      isSelected ? 'bg-[#D7FF00]/20 text-[#D7FF00]' : 'text-zinc-500'
                     }`}
                   >
                     {m.map || 'Erangel'}
@@ -1932,7 +1922,7 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
             <button
               type="button"
               onClick={() => selectStandingsMatch(activeMatchIdx + 1)}
-              className="w-full py-1.5 px-3 rounded-lg bg-[#D7FF00]/10 hover:bg-[#D7FF00]/18 border border-[#D7FF00]/35 text-[11px] font-bold text-[#D7FF00] transition cursor-pointer flex items-center justify-between gap-2"
+              className="w-full py-1.5 px-3 rounded-xl bg-[#D7FF00]/10 hover:bg-[#D7FF00]/18 border border-[#D7FF00]/30 text-[11px] font-bold text-[#D7FF00] transition cursor-pointer flex items-center justify-between gap-2"
             >
               <span>Match Seterusnya → Match {activeMatchIdx + 2}</span>
               <span className="text-[10px] font-mono text-zinc-300 font-normal">
@@ -1940,324 +1930,376 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
               </span>
             </button>
           )}
+        </div>
 
-          {/* Map Selector for active Match + Label Match */}
-          <div className="grid grid-cols-[120px_1fr] gap-1.5">
-            <div>
-              <label className="block text-[10px] text-zinc-400 mb-1">
-                Map (M{activeMatchIdx + 1})
-              </label>
-              <select
-                value={activeMapName}
-                aria-label={`Pilih Map Match ${activeMatchIdx + 1}`}
-                onChange={(e) => updateStandingsMatchMap(e.target.value)}
-                className={inputClass}
-              >
-                {OVERLAY_MAP_OPTIONS.map((mp) => (
-                  <option key={mp} value={mp} className="bg-zinc-950 text-white">
-                    {mp}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-[10px] text-zinc-400 mb-1">
-                Label Match (cth: Match 1 / 6)
-              </label>
-              <input
-                type="text"
-                value={config.standings?.matchLabel || ''}
-                maxLength={32}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  updateConfig(
-                    (cur) => ({
-                      ...(cur || config),
-                      standings: { ...(cur || config).standings, matchLabel: val },
-                    }),
-                    { immediateRemote: false }
-                  );
-                }}
-                className={inputClass}
-              />
-            </div>
+        {/* Map Selector + Match Label + Slot Stepper (Quick Score Controls Row) */}
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2">
+          <div className="flex items-center gap-2 bg-zinc-950/70 px-3 py-1.5 rounded-xl shrink-0">
+            <span className="text-[11px] font-bold text-zinc-400">
+              Map (M{activeMatchIdx + 1}):
+            </span>
+            <select
+              value={activeMapName}
+              aria-label={`Pilih Map Match ${activeMatchIdx + 1}`}
+              onChange={(e) => updateStandingsMatchMap(e.target.value)}
+              className="bg-[#19191E] rounded-lg px-2 py-0.5 text-xs font-bold text-white focus:outline-none focus:ring-1 focus:ring-[#D7FF00] transition cursor-pointer"
+            >
+              {OVERLAY_MAP_OPTIONS.map((mp) => (
+                <option key={mp} value={mp} className="bg-zinc-950 text-white">
+                  {mp}
+                </option>
+              ))}
+            </select>
           </div>
 
-          {allowSceneSwitch && (standingsMatchScene || inGameStandingsScene) && (
-            <div className="grid grid-cols-2 gap-1.5">
-              {standingsMatchScene && (
-                <button
-                  type="button"
-                  onClick={() => selectScene(standingsMatchScene.id)}
-                  className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer truncate ${
-                    config.activeSceneId === standingsMatchScene.id
-                      ? 'bg-emerald-500/15 border border-emerald-500/40 text-emerald-300'
-                      : 'bg-[#141418] border border-white/[0.12] text-zinc-300 hover:border-[#D7FF00]'
-                  }`}
-                >
-                  {config.activeSceneId === standingsMatchScene.id
-                    ? '● Standings Match'
-                    : 'Papar: Standings Match'}
-                </button>
-              )}
-              {inGameStandingsScene && (
-                <button
-                  type="button"
-                  onClick={() => selectScene(inGameStandingsScene.id)}
-                  className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer truncate ${
-                    config.activeSceneId === inGameStandingsScene.id
-                      ? 'bg-emerald-500/15 border border-emerald-500/40 text-emerald-300'
-                      : 'bg-[#141418] border border-white/[0.12] text-zinc-300 hover:border-[#D7FF00]'
-                  }`}
-                >
-                  {config.activeSceneId === inGameStandingsScene.id
-                    ? '● In Game Standings'
-                    : 'Papar: In Game Standings'}
-                </button>
-              )}
-            </div>
-          )}
+          <input
+            type="text"
+            value={config.standings?.matchLabel || ''}
+            maxLength={32}
+            aria-label="Label Match"
+            placeholder={`Match ${activeMatchIdx + 1} / ${standingsMatches.length}`}
+            onChange={(e) => {
+              const val = e.target.value;
+              updateConfig(
+                (cur) => ({
+                  ...(cur || config),
+                  standings: { ...(cur || config).standings, matchLabel: val },
+                }),
+                { immediateRemote: false }
+              );
+            }}
+            className="flex-1 min-w-0 bg-[#19191E] rounded-xl px-3 py-1.5 text-xs font-semibold text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-1 focus:ring-[#D7FF00]"
+          />
 
+          <div className="flex items-center justify-between sm:justify-end gap-2 bg-[#16161B] px-3 py-1.5 rounded-xl shrink-0">
+            <span className="text-[11px] font-bold text-zinc-400">Slot:</span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => lastSlotRow && removeStandingsTeam(lastSlotRow.id)}
+                disabled={allRows.length <= 1}
+                className="w-6 h-6 rounded-lg bg-[#23232A] hover:bg-rose-950 hover:text-rose-300 text-zinc-300 flex items-center justify-center font-bold text-xs disabled:opacity-30 transition cursor-pointer"
+                title="Buang slot terakhir"
+              >
+                <Minus className="w-3 h-3" />
+              </button>
+              <span className="font-mono font-black text-xs text-white px-1 tabular-nums">
+                {allRows.length} Slot
+              </span>
+              <button
+                type="button"
+                onClick={addStandingsTeam}
+                disabled={allRows.length >= 25}
+                className="w-6 h-6 rounded-lg bg-[#D7FF00] hover:bg-[#c2e600] text-black flex items-center justify-center font-black text-xs disabled:opacity-30 transition shadow-xs cursor-pointer"
+                title="Tambah slot (maks 25)"
+              >
+                <Plus className="w-3 h-3" />
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {allowSceneSwitch && (standingsMatchScene || inGameStandingsScene) && (
+          <div className="grid grid-cols-2 gap-1.5">
+            {standingsMatchScene && (
+              <button
+                type="button"
+                onClick={() => selectScene(standingsMatchScene.id)}
+                className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold transition cursor-pointer truncate ${
+                  config.activeSceneId === standingsMatchScene.id
+                    ? 'bg-emerald-500/15 border border-emerald-500/40 text-emerald-300'
+                    : 'bg-[#16161B] border border-white/[0.08] text-zinc-300 hover:border-[#D7FF00]/50'
+                }`}
+              >
+                {config.activeSceneId === standingsMatchScene.id
+                  ? '● Standings Match'
+                  : 'Papar: Standings Match'}
+              </button>
+            )}
+            {inGameStandingsScene && (
+              <button
+                type="button"
+                onClick={() => selectScene(inGameStandingsScene.id)}
+                className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold transition cursor-pointer truncate ${
+                  config.activeSceneId === inGameStandingsScene.id
+                    ? 'bg-emerald-500/15 border border-emerald-500/40 text-emerald-300'
+                    : 'bg-[#16161B] border border-white/[0.08] text-zinc-300 hover:border-[#D7FF00]/50'
+                }`}
+              >
+                {config.activeSceneId === inGameStandingsScene.id
+                  ? '● In Game Standings'
+                  : 'Papar: In Game Standings'}
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Quick Search Bar (Exact Quick Score Style) */}
+        <div className="relative">
+          <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="search"
+            enterKeyHint="search"
             value={standingsSearch}
             onChange={(e) => setStandingsSearch(e.target.value)}
-            placeholder="Cari nama pasukan pantas…"
+            placeholder="Cari nama team atau nombor slot..."
             aria-label="Cari pasukan dalam Standings Live"
-            className={inputClass}
+            className="w-full bg-[#121216] border border-white/[0.07] focus:border-[#D7FF00]/50 rounded-xl pl-8 pr-20 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none transition [&::-webkit-search-cancel-button]:hidden"
           />
-        </div>
-
-        <div className="rounded-xl bg-[#0A0A0C] border border-white/[0.10] divide-y divide-white/[0.07] overflow-hidden">
-          {filteredRows.length === 0 ? (
-            <div className="py-6 px-3 text-center text-xs text-zinc-500">
-              Tiada pasukan sepadan dengan &ldquo;{standingsSearch}&rdquo;.
+          {q && (
+            <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1.5">
+              <span className="text-[10px] font-mono text-[#D7FF00] bg-[#D7FF00]/10 px-1.5 py-0.5 rounded-md tabular-nums">
+                {filteredRows.length} padan
+              </span>
+              <button
+                type="button"
+                onClick={() => setStandingsSearch('')}
+                aria-label="Clear carian team"
+                className="w-6 h-6 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 hover:text-white flex items-center justify-center transition cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
             </div>
-          ) : (
-            filteredRows.map(({ row, slotNum }) => {
-              const rankNum = row.rank === '' || row.rank === null ? 0 : Number(row.rank);
-              const placePts = getPlacementPoints(rankNum);
-              const kills = Math.max(0, Number(row.kills) || 0);
-              const bonusPts = Number(row.bonusPts) || 0;
-              const total = placePts + kills + bonusPts;
-              const overallTotal = overallTotalById.get(row.id) ?? total;
-              const carryPts = overallTotal - total;
-              const liveRank = liveRankById.get(row.id) || slotNum;
-              const isWWCD = rankNum === 1;
-              const isEliminated = Boolean(row.eliminated);
-
-              return (
-                <div
-                  key={row.id}
-                  className={`p-2.5 space-y-2 transition-colors ${
-                    isEliminated
-                      ? 'bg-black/60 opacity-65'
-                      : isWWCD
-                      ? 'bg-[#D7FF00]/[0.06]'
-                      : 'hover:bg-white/[0.02]'
-                  }`}
-                >
-                  {/* Top Row: Fixed Slot (#1-#19) + Full Team Name + Live Rank + Carry Pill + Delete */}
-                  <div className="flex items-center gap-1.5">
-                    <span
-                      title={`Slot #${slotNum} • Ranking Live: #${liveRank}`}
-                      className={`px-1.5 py-1 rounded text-[11px] font-mono font-black tabular-nums shrink-0 min-w-[32px] text-center border ${
-                        isEliminated
-                          ? 'bg-zinc-900 border-white/[0.06] text-zinc-500'
-                          : 'bg-[#141418] border-white/[0.10] text-zinc-200'
-                      }`}
-                    >
-                      #{slotNum}
-                    </span>
-                    <input
-                      type="text"
-                      value={row.teamName}
-                      maxLength={24}
-                      aria-label={`Nama pasukan slot ${slotNum}`}
-                      onChange={(e) =>
-                        updateStandingsRow(
-                          row.id,
-                          { teamName: e.target.value },
-                          { immediateRemote: false }
-                        )
-                      }
-                      className={`flex-1 min-w-0 px-2 py-1 bg-[#141418] border border-white/[0.10] focus:border-[#D7FF00] rounded-md text-xs font-semibold focus:outline-none ${
-                        isEliminated ? 'text-zinc-400 line-through' : 'text-white'
-                      }`}
-                    />
-                    <span
-                      title={`Kedudukan Ranking Live semasa: #${liveRank}`}
-                      className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold tabular-nums shrink-0 ${
-                        isEliminated
-                          ? 'bg-zinc-900 text-zinc-500'
-                          : liveRank === 1
-                          ? 'bg-[#D7FF00] text-zinc-950 font-black'
-                          : liveRank <= 3
-                          ? 'bg-white/15 text-white'
-                          : 'bg-white/[0.05] text-zinc-400'
-                      }`}
-                    >
-                      R#{liveRank}
-                    </span>
-                    {carryPts !== 0 && (
-                      <span
-                        title={`Carry-on: ${carryPts} PTS • Match ${activeMatchIdx + 1}: ${
-                          total >= 0 ? `+${total}` : total
-                        } PTS`}
-                        className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold tabular-nums shrink-0 ${
-                          total > 0
-                            ? 'bg-[#D7FF00]/12 text-[#D7FF00]'
-                            : 'bg-white/[0.06] text-zinc-300'
-                        }`}
-                      >
-                        {total === 0
-                          ? `Bawa ${carryPts}`
-                          : `M${activeMatchIdx + 1} ${total >= 0 ? `+${total}` : total}`}
-                      </span>
-                    )}
-                    <button
-                      type="button"
-                      aria-label={`Buang ${row.teamName}`}
-                      disabled={allRows.length <= 1}
-                      onClick={() => removeStandingsTeam(row.id)}
-                      className="p-1.5 text-zinc-500 hover:text-rose-400 disabled:opacity-25 cursor-pointer shrink-0"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-
-                  {/* Bottom Row: Placement Select + Kills Stepper + WWCD + Eliminated + Direct PTS */}
-                  <div className="grid grid-cols-[64px_1fr_48px_48px_48px] gap-1 items-center">
-                    <select
-                      value={row.rank ?? ''}
-                      aria-label={`Placement ${row.teamName}`}
-                      onChange={(e) => {
-                        const val = e.target.value === '' ? '' : Number(e.target.value);
-                        updateStandingsRow(row.id, { rank: val });
-                      }}
-                      className="w-full px-1 py-1.5 bg-[#070709] border border-white/[0.10] focus:border-[#D7FF00] rounded-md text-[11px] font-mono font-bold text-center text-white focus:outline-none cursor-pointer"
-                    >
-                      <option value="">Place</option>
-                      {Array.from({ length: Math.max(19, allRows.length) }, (_, i) => i + 1).map(
-                        (num) => {
-                          const pp = getPlacementPoints(num);
-                          return (
-                            <option key={num} value={num}>
-                              #{num}{pp > 0 ? ` (+${pp})` : ''}
-                            </option>
-                          );
-                        }
-                      )}
-                    </select>
-
-                    <div className="flex items-center bg-[#070709] border border-white/[0.10] rounded-md overflow-hidden">
-                      <button
-                        type="button"
-                        aria-label={`Kurangkan kill ${row.teamName}`}
-                        onClick={() =>
-                          updateStandingsRow(row.id, { kills: Math.max(0, kills - 1) })
-                        }
-                        className="px-1.5 py-1.5 text-zinc-400 hover:text-white hover:bg-white/[0.08] cursor-pointer active:scale-95"
-                      >
-                        <Minus className="w-3 h-3" />
-                      </button>
-                      <DraftNumberInput
-                        min={0}
-                        max={999}
-                        value={kills}
-                        aria-label={`Bilangan kill ${row.teamName}`}
-                        onCommit={(nextKills) =>
-                          updateStandingsRow(row.id, { kills: nextKills })
-                        }
-                        className="w-full bg-transparent text-xs font-mono font-bold text-center text-white focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
-                      />
-                      <button
-                        type="button"
-                        aria-label={`Tambah kill ${row.teamName}`}
-                        onClick={() => updateStandingsRow(row.id, { kills: kills + 1 })}
-                        className="px-1.5 py-1.5 text-zinc-400 hover:text-[#D7FF00] hover:bg-white/[0.08] cursor-pointer active:scale-95"
-                      >
-                        <Plus className="w-3 h-3" />
-                      </button>
-                    </div>
-
-                    <button
-                      type="button"
-                      title="Togol WWCD (#1)"
-                      onClick={() =>
-                        updateStandingsRow(row.id, {
-                          rank: isWWCD ? '' : 1,
-                          ...(isWWCD ? {} : { eliminated: false }),
-                        })
-                      }
-                      className={`py-1.5 px-1 rounded-md text-[10px] font-black uppercase tracking-wider transition cursor-pointer active:scale-95 ${
-                        isWWCD
-                          ? 'bg-[#D7FF00] text-zinc-950'
-                          : 'bg-zinc-800 text-zinc-400 hover:bg-zinc-700 hover:text-zinc-200'
-                      }`}
-                    >
-                      WWCD
-                    </button>
-
-                    <button
-                      type="button"
-                      title={
-                        isEliminated
-                          ? 'Klik untuk aktifkan semula pasukan (Alive)'
-                          : 'Klik bila pasukan Eliminated (gelapkan #1-#19 & paparkan notifikasi 5s)'
-                      }
-                      onClick={() => {
-                        if (isEliminated) {
-                          updateStandingsRow(row.id, { eliminated: false });
-                          return;
-                        }
-                        const elimRank = rankNum > 0 ? rankNum : liveRank;
-                        const notice = triggerEliminatedNotice(row, elimRank);
-                        updateStandingsRow(
-                          row.id,
-                          { eliminated: true },
-                          { extraStandingsPatch: { lastElimNotice: notice } }
-                        );
-                      }}
-                      className={`py-1.5 px-1 rounded-md text-[10px] font-black uppercase tracking-wider transition cursor-pointer active:scale-95 ${
-                        isEliminated
-                          ? 'bg-zinc-900 border border-white/[0.12] text-zinc-400 hover:text-emerald-300 hover:border-emerald-500/40'
-                          : 'bg-rose-500/20 border border-rose-500/50 text-rose-300 hover:bg-rose-500/35'
-                      }`}
-                    >
-                      {isEliminated ? 'OUT' : 'ELIM'}
-                    </button>
-
-                    <DraftNumberInput
-                      min={0}
-                      max={999}
-                      value={overallTotal}
-                      title={`Jumlah PTS Carry-On (${carryPts ? `Bawa ${carryPts} + ` : ''}Match ${
-                        activeMatchIdx + 1
-                      } ${total})`}
-                      aria-label={`Jumlah PTS ${row.teamName}`}
-                      onCommit={(targetTotal) =>
-                        updateStandingsRow(
-                          row.id,
-                          { bonusPts: targetTotal - carryPts - (placePts + kills) },
-                          { immediateRemote: false }
-                        )
-                      }
-                      className={`w-full px-1 py-1.5 bg-[#070709] border border-white/[0.12] focus:border-[#D7FF00] rounded-md text-xs font-mono font-black text-center tabular-nums focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none ${
-                        isEliminated ? 'text-zinc-500' : 'text-[#FACC15]'
-                      }`}
-                    />
-                  </div>
-                </div>
-              );
-            })
           )}
         </div>
-        <div className="flex items-center justify-between text-[10px] text-zinc-500 font-mono px-1">
-          <span>PMGC: WWCD=10p • Elim=1p</span>
-          <span>PTS auto carry-on • Kill &amp; Place per match</span>
+
+        {/* Quick Score Input Grid Table (Exact Quick Score Columns + IN/OUT Status) */}
+        <div className="rounded-2xl overflow-hidden bg-[#0D0D10]">
+          <div className="overflow-x-auto scroll-smooth no-scrollbar [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <table className="w-full text-left text-xs min-w-[540px]">
+              <thead className="bg-[#16161B] text-zinc-400 uppercase text-[10px] font-bold tracking-wider">
+                <tr>
+                  <th className="py-2.5 px-2.5 w-12 text-center">Slot</th>
+                  <th className="py-2.5 px-2.5 min-w-[140px]">Team Name</th>
+                  <th className="py-2.5 px-1.5 w-20 text-center">Placement</th>
+                  <th className="py-2.5 px-1.5 w-28 text-center">Elims</th>
+                  <th className="py-2.5 px-1.5 w-16 text-center">Status</th>
+                  <th className="py-2.5 px-1.5 w-20 text-center">WWCD</th>
+                  <th className="py-2.5 px-2.5 w-20 text-center text-[#D7FF00]">Total Pts</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/5 font-mono tabular-nums">
+                {filteredRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="py-8 px-4 text-center font-sans text-xs text-zinc-400">
+                      Tiada team padan dengan &ldquo;{standingsSearch}&rdquo;.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredRows.map(({ row, slotNum }) => {
+                    const rankNum = row.rank === '' || row.rank === null ? 0 : Number(row.rank);
+                    const placePts = getPlacementPoints(rankNum);
+                    const kills = Math.max(0, Number(row.kills) || 0);
+                    const bonusPts = Number(row.bonusPts) || 0;
+                    const total = placePts + kills + bonusPts;
+                    const overallTotal = overallTotalById.get(row.id) ?? total;
+                    const carryPts = overallTotal - total;
+                    const liveRank = liveRankById.get(row.id) || slotNum;
+                    const isWWCD = rankNum === 1;
+                    const isEliminated = Boolean(row.eliminated);
+
+                    return (
+                      <tr
+                        key={row.id}
+                        className={`transition ${
+                          isEliminated
+                            ? 'bg-rose-950/15 opacity-75'
+                            : isWWCD
+                            ? 'bg-[#D7FF00]/[0.06] hover:bg-[#D7FF00]/[0.1]'
+                            : 'hover:bg-zinc-800/40'
+                        }`}
+                      >
+                        {/* Slot # */}
+                        <td
+                          title={`Slot #${slotNum} • Ranking Live: #${liveRank}`}
+                          className="py-2 px-2.5 text-center text-zinc-500 font-bold tabular-nums"
+                        >
+                          #{String(slotNum).padStart(2, '0')}
+                        </td>
+
+                        {/* Team Name */}
+                        <td className="py-2 px-2.5 font-sans">
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="text"
+                              value={row.teamName}
+                              maxLength={24}
+                              aria-label={`Nama pasukan slot ${slotNum}`}
+                              placeholder={`Squad ${slotNum}...`}
+                              onChange={(e) =>
+                                updateStandingsRow(
+                                  row.id,
+                                  { teamName: e.target.value },
+                                  { immediateRemote: false }
+                                )
+                              }
+                              className={`w-full bg-[#19191E] rounded-lg px-2.5 py-1.5 text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-[#D7FF00] placeholder:text-zinc-600 ${
+                                isEliminated ? 'text-zinc-400 line-through' : 'text-white'
+                              }`}
+                            />
+                            {carryPts !== 0 && (
+                              <span
+                                title={`Carry-on: ${carryPts} PTS • Match ${activeMatchIdx + 1}: ${
+                                  total >= 0 ? `+${total}` : total
+                                } PTS`}
+                                className="px-1.5 py-0.5 rounded bg-white/[0.06] text-[9px] font-mono font-bold text-zinc-300 shrink-0 tabular-nums"
+                              >
+                                {total === 0 ? `B${carryPts}` : `+${total}`}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+
+                        {/* Placement Dropdown */}
+                        <td className="py-2 px-1.5 text-center">
+                          <select
+                            value={row.rank ?? ''}
+                            aria-label={`Placement ${row.teamName}`}
+                            onChange={(e) => {
+                              const val = e.target.value === '' ? '' : Number(e.target.value);
+                              updateStandingsRow(row.id, { rank: val });
+                            }}
+                            className="w-full bg-[#19191E] rounded-lg py-1.5 px-1 font-bold tabular-nums text-white focus:outline-none focus:ring-1 focus:ring-[#D7FF00] text-xs text-center cursor-pointer"
+                          >
+                            <option value="" className="bg-zinc-950 text-white">
+                              --
+                            </option>
+                            {Array.from(
+                              { length: Math.max(19, allRows.length) },
+                              (_, i) => i + 1
+                            ).map((num) => (
+                              <option key={num} value={num} className="bg-zinc-950 text-white">
+                                #{num}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+
+                        {/* Elims Stepper */}
+                        <td className="py-2 px-1.5 text-center">
+                          <div className="flex items-center justify-center gap-1">
+                            <button
+                              type="button"
+                              aria-label={`Kurangkan kill ${row.teamName}`}
+                              onClick={() =>
+                                updateStandingsRow(row.id, { kills: Math.max(0, kills - 1) })
+                              }
+                              className="w-6 h-6 rounded-lg bg-[#23232A] hover:bg-[#2E2E37] text-zinc-200 flex items-center justify-center font-black text-xs transition active:scale-90 cursor-pointer"
+                            >
+                              -
+                            </button>
+                            <DraftNumberInput
+                              min={0}
+                              max={999}
+                              value={kills}
+                              aria-label={`Bilangan kill ${row.teamName}`}
+                              onCommit={(nextKills) =>
+                                updateStandingsRow(row.id, { kills: nextKills })
+                              }
+                              className="w-10 bg-[#19191E] rounded-lg text-center py-1 text-xs font-bold tabular-nums text-white focus:outline-none focus:ring-1 focus:ring-[#D7FF00] font-mono [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
+                            />
+                            <button
+                              type="button"
+                              aria-label={`Tambah kill ${row.teamName}`}
+                              onClick={() => updateStandingsRow(row.id, { kills: kills + 1 })}
+                              className="w-6 h-6 rounded-lg bg-[#23232A] hover:bg-[#2E2E37] text-zinc-100 flex items-center justify-center font-black text-xs transition active:scale-90 cursor-pointer"
+                            >
+                              +
+                            </button>
+                          </div>
+                        </td>
+
+                        {/* IN / OUT Status Toggle (Hijau = IN, Merah = OUT + Trigger Elim Notice) */}
+                        <td className="py-2 px-1.5 text-center font-sans">
+                          <button
+                            type="button"
+                            aria-pressed={!isEliminated}
+                            title={
+                              isEliminated
+                                ? 'Status OUT (Eliminated) — klik untuk tukar semula ke IN (Alive)'
+                                : 'Status IN (Alive) — klik untuk tukar ke OUT (Eliminated) & paparkan notifikasi'
+                            }
+                            onClick={() => {
+                              if (isEliminated) {
+                                updateStandingsRow(row.id, { eliminated: false });
+                                return;
+                              }
+                              const elimRank = rankNum > 0 ? rankNum : liveRank;
+                              const notice = triggerEliminatedNotice(row, elimRank);
+                              updateStandingsRow(
+                                row.id,
+                                { eliminated: true },
+                                { extraStandingsPatch: { lastElimNotice: notice } }
+                              );
+                            }}
+                            className={`min-w-[46px] px-2 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider transition active:scale-95 cursor-pointer border ${
+                              isEliminated
+                                ? 'bg-rose-500/20 border-rose-500/60 text-rose-300 hover:bg-rose-500/35'
+                                : 'bg-emerald-500/20 border-emerald-500/55 text-emerald-300 hover:bg-emerald-500/35'
+                            }`}
+                          >
+                            {isEliminated ? 'OUT' : 'IN'}
+                          </button>
+                        </td>
+
+                        {/* WWCD Button */}
+                        <td className="py-2 px-1.5 text-center font-sans">
+                          <button
+                            type="button"
+                            title="Togol WWCD (#1)"
+                            onClick={() =>
+                              updateStandingsRow(row.id, {
+                                rank: isWWCD ? '' : 1,
+                                ...(isWWCD ? {} : { eliminated: false }),
+                              })
+                            }
+                            className={`px-2 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider transition active:scale-95 cursor-pointer ${
+                              isWWCD
+                                ? 'bg-[#D7FF00] text-zinc-950 shadow-xs font-bold'
+                                : 'bg-zinc-800 text-zinc-400 hover:bg-zinc-700 hover:text-zinc-200'
+                            }`}
+                          >
+                            {isWWCD ? 'WWCD' : 'Normal'}
+                          </button>
+                        </td>
+
+                        {/* Total Pts (Editable Carry-On Total) */}
+                        <td className="py-2 px-2 text-center">
+                          <DraftNumberInput
+                            min={0}
+                            max={999}
+                            value={overallTotal}
+                            title={`Jumlah PTS Carry-On (${carryPts ? `Bawa ${carryPts} + ` : ''}Match ${
+                              activeMatchIdx + 1
+                            } ${total}) — klik untuk sunting`}
+                            aria-label={`Jumlah PTS ${row.teamName}`}
+                            onCommit={(targetTotal) =>
+                              updateStandingsRow(
+                                row.id,
+                                { bonusPts: targetTotal - carryPts - (placePts + kills) },
+                                { immediateRemote: false }
+                              )
+                            }
+                            className={`w-12 mx-auto bg-transparent hover:bg-[#19191E] focus:bg-[#19191E] rounded-lg py-1 font-black tabular-nums text-sm text-center focus:outline-none focus:ring-1 focus:ring-[#D7FF00] [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none ${
+                              isEliminated ? 'text-rose-300/70' : 'text-[#D7FF00]'
+                            }`}
+                          />
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
-      </>
+
+        {/* PMGC Standard Scoring Micro Note */}
+        <div className="flex items-center justify-between text-[10px] text-zinc-500 font-mono px-1">
+          <span>PMGC: WWCD=10pts • Elim=1pt</span>
+          <span>Live OBS • Status IN (Hijau) / OUT (Merah)</span>
+        </div>
+      </div>
     );
   };
 
@@ -2349,7 +2391,7 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
           </button>
         </header>
 
-        <main className="flex-1 w-full max-w-xl mx-auto p-3 sm:p-5 space-y-3">
+        <main className="flex-1 w-full max-w-3xl mx-auto p-3 sm:p-5 space-y-3">
           {dbSyncState.status === 'error' && (
             <div className="rounded-xl bg-rose-500/12 border border-rose-500/35 px-3 py-2 flex items-center justify-between gap-2 text-xs text-rose-200">
               <span className="truncate">
@@ -2579,7 +2621,11 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
       </header>
 
       {/* Main Workspace (OBS Studio Style) */}
-      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[1fr_390px]">
+      <div
+        className={`flex-1 min-h-0 grid grid-cols-1 ${
+          activeTab === 'standings' ? 'lg:grid-cols-[1fr_560px]' : 'lg:grid-cols-[1fr_390px]'
+        }`}
+      >
         {/* Left: 16:9 Program Stage + Classic OBS 3-Dock Strip */}
         <section
           aria-label="Paparan Stage & Dock OBS Studio"
@@ -4869,7 +4915,7 @@ export default function OverlayMotionStudioView({ ownerEmail = null, mode = 'stu
             role="tabpanel"
             aria-labelledby="scrim-overlay-tab-standings"
             hidden={activeTab !== 'standings'}
-            className="p-4 overflow-y-auto flex-1 space-y-3"
+            className="p-3 sm:p-4 overflow-y-auto flex-1 space-y-3"
           >
             {renderStandingsPanel({ allowSceneSwitch: true })}
           </div>
