@@ -246,12 +246,6 @@ export default function OverlayMotionStudioView({
     () => (isDerhakaMaster ? TABS.filter((t) => t.id !== 'sponsors') : TABS),
     [isDerhakaMaster]
   );
-
-  useEffect(() => {
-    if (isDerhakaMaster && activeTab === 'sponsors') {
-      setActiveTab('standings');
-    }
-  }, [isDerhakaMaster, activeTab]);
   const accountScopeKey = String(ownerUserId || '')
     .replace(/[^a-zA-Z0-9]/g, '')
     .slice(0, 20);
@@ -276,7 +270,13 @@ export default function OverlayMotionStudioView({
   ]);
   const [standingsReady, setStandingsReady] = useState(!isStandingsOnly);
   const [config, setConfig] = useState(route.initialConfig);
-  const [activeTab, setActiveTab] = useState('properties');
+  const [activeTab, setActiveTab] = useState(() => (isDerhakaMaster ? 'standings' : 'properties'));
+
+  useEffect(() => {
+    if (isDerhakaMaster && activeTab === 'sponsors') {
+      setActiveTab('standings');
+    }
+  }, [isDerhakaMaster, activeTab]);
   const [inspectorFocus, setInspectorFocus] = useState('source');
   const [backdrop, setBackdrop] = useState('erangel');
   const [customBackdropUrl, setCustomBackdropUrl] = useState(null);
