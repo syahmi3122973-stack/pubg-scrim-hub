@@ -242,6 +242,16 @@ export default function OverlayMotionStudioView({
   const isStandingsOnly = !route.isObs && mode === 'standings';
   const isOwnerAdmin = isMasterOverlayOwner(ownerEmail);
   const isDerhakaMaster = isDerhakaMasterAccount(ownerEmail);
+  const visibleTabs = useMemo(
+    () => (isDerhakaMaster ? TABS.filter((t) => t.id !== 'sponsors') : TABS),
+    [isDerhakaMaster]
+  );
+
+  useEffect(() => {
+    if (isDerhakaMaster && activeTab === 'sponsors') {
+      setActiveTab('standings');
+    }
+  }, [isDerhakaMaster, activeTab]);
   const accountScopeKey = String(ownerUserId || '')
     .replace(/[^a-zA-Z0-9]/g, '')
     .slice(0, 20);
@@ -1936,13 +1946,13 @@ export default function OverlayMotionStudioView({
 
   const handleTabKeyDown = (e, idx) => {
     let nextIdx = idx;
-    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % TABS.length;
-    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + TABS.length) % TABS.length;
+    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % visibleTabs.length;
+    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + visibleTabs.length) % visibleTabs.length;
     else if (e.key === 'Home') nextIdx = 0;
-    else if (e.key === 'End') nextIdx = TABS.length - 1;
+    else if (e.key === 'End') nextIdx = visibleTabs.length - 1;
     else return;
     e.preventDefault();
-    setActiveTab(TABS[nextIdx].id);
+    setActiveTab(visibleTabs[nextIdx].id);
     tabRefs.current[nextIdx]?.focus();
   };
 
@@ -2151,6 +2161,10 @@ export default function OverlayMotionStudioView({
       note: 'Kad showcase sponsor gaya ScrimHub untuk scene Lobby / Intermission.',
     },
   ];
+
+  const visibleDeliverables = isDerhakaMaster
+    ? deliverables.filter((d) => d.id === 'stinger')
+    : deliverables;
 
   const inputClass =
     'w-full bg-[#070709] border border-white/[0.10] hover:border-white/[0.20] focus:border-[#D7FF00] focus:outline-none rounded-lg px-2.5 py-1.5 text-sm text-zinc-100 transition';
@@ -3508,16 +3522,20 @@ export default function OverlayMotionStudioView({
                         <Bell className="w-3.5 h-3.5 text-rose-400 shrink-0" />
                         <span>Notifikasi Eliminated</span>
                       </button>
-                      <div className="my-1 border-t border-white/[0.08]" />
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => handleAddSourceType('logo-loop')}
-                        className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs text-zinc-200 hover:bg-white/[0.08] cursor-pointer"
-                      >
-                        <Layers className="w-3.5 h-3.5 text-[#D7FF00] shrink-0" />
-                        <span>Kotak Logo Sponsor Loop</span>
-                      </button>
+                      {!isDerhakaMaster && (
+                        <>
+                          <div className="my-1 border-t border-white/[0.08]" />
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => handleAddSourceType('logo-loop')}
+                            className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs text-zinc-200 hover:bg-white/[0.08] cursor-pointer"
+                          >
+                            <Layers className="w-3.5 h-3.5 text-[#D7FF00] shrink-0" />
+                            <span>Kotak Logo Sponsor Loop</span>
+                          </button>
+                        </>
+                      )}
                       <button
                         type="button"
                         role="menuitem"
@@ -3834,18 +3852,20 @@ export default function OverlayMotionStudioView({
 
               <div className="p-2.5 min-h-0 overflow-y-auto flex flex-col justify-between gap-2 flex-1">
                 <div className="space-y-1.5">
-                  <button
-                    type="button"
-                    onClick={toggleLoopPaused}
-                    className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/[0.12] bg-[#141418] hover:bg-[#1C1C22] text-xs font-semibold text-zinc-100 transition cursor-pointer"
-                  >
-                    {loopPaused ? (
-                      <Play className="w-3.5 h-3.5" />
-                    ) : (
-                      <Pause className="w-3.5 h-3.5" />
-                    )}
-                    {loopPaused ? 'Play Animasi Loop' : 'Pause Animasi Loop'}
-                  </button>
+                  {!isDerhakaMaster && (
+                    <button
+                      type="button"
+                      onClick={toggleLoopPaused}
+                      className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/[0.12] bg-[#141418] hover:bg-[#1C1C22] text-xs font-semibold text-zinc-100 transition cursor-pointer"
+                    >
+                      {loopPaused ? (
+                        <Play className="w-3.5 h-3.5" />
+                      ) : (
+                        <Pause className="w-3.5 h-3.5" />
+                      )}
+                      {loopPaused ? 'Play Animasi Loop' : 'Pause Animasi Loop'}
+                    </button>
+                  )}
 
                   <button
                     type="button"
@@ -3887,12 +3907,18 @@ export default function OverlayMotionStudioView({
                 </div>
 
                 <div className="pt-1.5 border-t border-white/[0.08] flex items-center justify-between text-[11px] gap-2">
-                  <span className="text-zinc-400 truncate">
-                    On Air:{' '}
-                    <strong className="text-[#D7FF00]">
-                      {currentSponsor ? currentSponsor.name : 'TIADA'}
-                    </strong>
-                  </span>
+                  {!isDerhakaMaster ? (
+                    <span className="text-zinc-400 truncate">
+                      On Air:{' '}
+                      <strong className="text-[#D7FF00]">
+                        {currentSponsor ? currentSponsor.name : 'TIADA'}
+                      </strong>
+                    </span>
+                  ) : (
+                    <span className="text-zinc-400 truncate">
+                      Scene: <strong className="text-zinc-200">{activeSceneObj?.name || 'Live'}</strong>
+                    </span>
+                  )}
                   <span className="font-mono tabular-nums text-emerald-300 shrink-0">
                     Cut {cutPointMs}ms
                   </span>
@@ -3910,9 +3936,9 @@ export default function OverlayMotionStudioView({
           <div
             role="tablist"
             aria-label="Bahagian studio overlay"
-            className="grid grid-cols-4 border-b border-white/[0.08] px-1.5 gap-1 shrink-0"
+            className={`grid ${isDerhakaMaster ? 'grid-cols-3' : 'grid-cols-4'} border-b border-white/[0.08] px-1.5 gap-1 shrink-0`}
           >
-            {TABS.map((tab, idx) => {
+            {visibleTabs.map((tab, idx) => {
               const selected = activeTab === tab.id;
               return (
                 <button
@@ -4175,13 +4201,15 @@ export default function OverlayMotionStudioView({
                           }}
                         />
                       </label>
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('sponsors')}
-                        className="px-2.5 py-1.5 rounded-lg bg-[#141418] border border-white/[0.10] text-xs font-semibold text-zinc-300 hover:text-white cursor-pointer"
-                      >
-                        Urus Semua
-                      </button>
+                      {!isDerhakaMaster && (
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('sponsors')}
+                          className="px-2.5 py-1.5 rounded-lg bg-[#141418] border border-white/[0.10] text-xs font-semibold text-zinc-300 hover:text-white cursor-pointer"
+                        >
+                          Urus Semua
+                        </button>
+                      )}
                     </div>
                   </div>
                 );
@@ -5441,12 +5469,13 @@ export default function OverlayMotionStudioView({
           </div>
 
           {/* TAB 1: SPONSORS */}
-          <div
-            role="tabpanel"
-            aria-labelledby="scrim-overlay-tab-sponsors"
-            hidden={activeTab !== 'sponsors'}
-            className="p-4 overflow-y-auto flex-1 space-y-3"
-          >
+          {!isDerhakaMaster && (
+            <div
+              role="tabpanel"
+              aria-labelledby="scrim-overlay-tab-sponsors"
+              hidden={activeTab !== 'sponsors'}
+              className="p-4 overflow-y-auto flex-1 space-y-3"
+            >
             <div className="flex items-center justify-between gap-2">
               <div>
                 <h2 className="text-sm font-bold text-white tracking-tight">
@@ -5680,7 +5709,8 @@ export default function OverlayMotionStudioView({
                 </div>
               );
             })}
-          </div>
+            </div>
+          )}
 
           {/* TAB 4: STINGER & OBS EXPORT */}
           <div
@@ -5907,25 +5937,27 @@ export default function OverlayMotionStudioView({
               </div>
             </div>
 
-            <div className="rounded-xl bg-[#0A0A0C] border border-white/[0.10] p-3.5 space-y-2.5">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-white">
-                Client Delivery Pack (.ZIP)
-              </h3>
-              <p className="text-xs text-zinc-400 leading-relaxed">
-                Muat turun semua fail HTML berasingan (Corner, Ticker, Podium, Stinger) + panduan saiz
-                OBS. Client buka terus melalui <span className="font-mono text-zinc-200">Local file</span>{' '}
-                tanpa server.
-              </p>
-              <button
-                type="button"
-                disabled={zipBusy}
-                onClick={handleDownloadClientZip}
-                className="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg bg-[#D7FF00] hover:bg-[#e5ff47] text-zinc-950 text-xs font-extrabold transition cursor-pointer disabled:opacity-50"
-              >
-                <FolderArchive className="w-4 h-4" />
-                {zipBusy ? 'Membungkus Pack…' : 'Muat Turun Semua Fail Client (.zip)'}
-              </button>
-            </div>
+            {!isDerhakaMaster && (
+              <div className="rounded-xl bg-[#0A0A0C] border border-white/[0.10] p-3.5 space-y-2.5">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-white">
+                  Client Delivery Pack (.ZIP)
+                </h3>
+                <p className="text-xs text-zinc-400 leading-relaxed">
+                  Muat turun semua fail HTML berasingan (Corner, Ticker, Podium, Stinger) + panduan saiz
+                  OBS. Client buka terus melalui <span className="font-mono text-zinc-200">Local file</span>{' '}
+                  tanpa server.
+                </p>
+                <button
+                  type="button"
+                  disabled={zipBusy}
+                  onClick={handleDownloadClientZip}
+                  className="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg bg-[#D7FF00] hover:bg-[#e5ff47] text-zinc-950 text-xs font-extrabold transition cursor-pointer disabled:opacity-50"
+                >
+                  <FolderArchive className="w-4 h-4" />
+                  {zipBusy ? 'Membungkus Pack…' : 'Muat Turun Semua Fail Client (.zip)'}
+                </button>
+              </div>
+            )}
 
             <div className="rounded-xl bg-[#0A0A0C] border border-white/[0.10] p-3.5 space-y-2.5">
               <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -5937,21 +5969,23 @@ export default function OverlayMotionStudioView({
                 </span>
               </div>
 
-              <div>
-                <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
-                  <span>Durasi Export Video Sponsor Loop (.webm)</span>
-                  <span className="font-mono tabular-nums">{loopExportSec}s</span>
+              {!isDerhakaMaster && (
+                <div>
+                  <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
+                    <span>Durasi Export Video Sponsor Loop (.webm)</span>
+                    <span className="font-mono tabular-nums">{loopExportSec}s</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={4}
+                    max={40}
+                    step={1}
+                    value={loopExportSec}
+                    onChange={(e) => setLoopExportSec(Number(e.target.value))}
+                    className="w-full accent-[#D7FF00]"
+                  />
                 </div>
-                <input
-                  type="range"
-                  min={4}
-                  max={40}
-                  step={1}
-                  value={loopExportSec}
-                  onChange={(e) => setLoopExportSec(Number(e.target.value))}
-                  className="w-full accent-[#D7FF00]"
-                />
-              </div>
+              )}
 
               {!supportedMime && (
                 <div
@@ -5964,7 +5998,7 @@ export default function OverlayMotionStudioView({
               )}
 
               <div className="space-y-2">
-                {deliverables.map((item) => (
+                {visibleDeliverables.map((item) => (
                   <div
                     key={item.id}
                     className="rounded-lg bg-[#070709] border border-white/[0.08] p-2.5 space-y-2"
@@ -6066,11 +6100,15 @@ export default function OverlayMotionStudioView({
                     className={inputClass}
                   >
                     <option value="all">Semua Overlay (1920×1080)</option>
-                    <option value="loop">Semua Sponsor Loop (1920×1080)</option>
-                    <option value="logo-only">Kotak Logo Loop Sahaja (1920×1080 • Ikut Drag)</option>
-                    <option value="corner">Sponsor Corner Sahaja (1920×1080 • Ikut Drag)</option>
-                    <option value="ticker">Sponsor Ticker Sahaja (1920×1080 • Ikut Drag)</option>
-                    <option value="podium">Sponsor Podium Sahaja (1920×1080 • Ikut Drag)</option>
+                    {!isDerhakaMaster && (
+                      <>
+                        <option value="loop">Semua Sponsor Loop (1920×1080)</option>
+                        <option value="logo-only">Kotak Logo Loop Sahaja (1920×1080 • Ikut Drag)</option>
+                        <option value="corner">Sponsor Corner Sahaja (1920×1080 • Ikut Drag)</option>
+                        <option value="ticker">Sponsor Ticker Sahaja (1920×1080 • Ikut Drag)</option>
+                        <option value="podium">Sponsor Podium Sahaja (1920×1080 • Ikut Drag)</option>
+                      </>
+                    )}
                     <option value="stinger">Stinger Sahaja (1920×1080)</option>
                   </select>
                 </div>

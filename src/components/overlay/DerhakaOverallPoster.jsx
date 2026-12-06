@@ -2,8 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Crown, Download, Image as ImageIcon, UserCheck } from 'lucide-react';
 import { computeStandingsSorted } from './overlayEngine';
 
-const TEMPLATE_WIDTH = 896;
-const TEMPLATE_HEIGHT = 1200;
+const TEMPLATE_WIDTH = 819;
+const TEMPLATE_HEIGHT = 1024;
 const TEMPLATE_IMAGE_PATH = '/overlays/derhaka-overall-template.jpg';
 
 function formatDefaultUpperDate() {
@@ -34,68 +34,145 @@ function findMatchWwcdTeam(match, rows) {
   return '';
 }
 
-function PosterStandingRow({ row, sideOffsetLeft, topPx }) {
-  if (!row) return null;
-  const hasName = Boolean(String(row.teamName || '').trim());
-  const teamLabel = hasName ? String(row.teamName).toUpperCase() : '';
+function ChickenHeaderIcon() {
+  return (
+    <svg
+      viewBox="0 0 32 22"
+      className="w-[24px] h-[16px] text-white"
+      fill="currentColor"
+      aria-hidden="true"
+    >
+      <path d="M5 14.5c0-3.3 3.2-6 8-6 3.7 0 6.8 1.5 7.7 4.2.5.1 1.4.4 2.8-.6.6-.4 1.3-.3 1.7.2.4.5.3 1.2-.2 1.6-1.3 1-2.6 1.3-3.6 1.3-.3.8-.7 1.4-1.3 1.8H5.5c-.3-.8-.5-1.6-.5-2.5zm19.8-1.4a1.3 1.3 0 1 1 2.2-1.4 1.3 1.3 0 0 1-2.2 1.4zM2.5 18h22.8c.4 0 .7.3.7.7 0 1-1.3 1.8-3.2 1.8H5.7c-1.9 0-3.2-.8-3.2-1.8 0-.4.3-.7.7-.7z" />
+    </svg>
+  );
+}
+
+function PosterHalfTable({ startRank, rows }) {
   return (
     <div
-      className="absolute flex items-center select-none pointer-events-none"
+      className="flex flex-col select-none pointer-events-none overflow-hidden"
       style={{
-        left: `${sideOffsetLeft}px`,
-        top: `${topPx}px`,
         width: '384px',
-        height: '60px',
+        height: '537px',
+        border: '1px solid rgba(217, 148, 16, 0.72)',
+        backgroundColor: 'rgba(11, 10, 9, 0.94)',
         fontFamily: "'Geist', 'Arial Narrow', system-ui, sans-serif",
       }}
     >
+      {/* Header Row */}
       <div
-        className="absolute flex items-center justify-center text-center px-2 overflow-hidden"
-        style={{ left: 0, width: '196px', height: '100%' }}
+        className="flex items-center shrink-0 uppercase font-black tracking-tight"
+        style={{
+          height: '37px',
+          borderBottom: '1.5px solid #D99B16',
+          background:
+            'linear-gradient(180deg, rgba(235, 162, 16, 0.24) 0%, rgba(28, 20, 10, 0.92) 100%)',
+          color: '#F5EFE0',
+          fontSize: '10.5px',
+          lineHeight: 1.05,
+        }}
       >
-        <span
-          className="font-black uppercase tracking-tight truncate w-full"
-          style={{
-            color: '#F5EEDC',
-            fontSize: teamLabel.length > 16 ? '12.5px' : '14.5px',
-            lineHeight: 1.05,
-            textShadow: '0 1px 3px rgba(0,0,0,0.85)',
-          }}
-        >
-          {teamLabel}
-        </span>
+        <div className="w-[36px] text-center shrink-0">RANK</div>
+        <div className="flex-1 text-center px-1">TEAM</div>
+        <div className="w-[40px] text-center shrink-0">ELIMS</div>
+        <div className="w-[42px] text-center shrink-0 leading-[1.02]">
+          PLACE
+          <br />
+          PTS
+        </div>
+        <div className="w-[42px] text-center shrink-0 leading-[1.02]">
+          TOTAL
+          <br />
+          PTS
+        </div>
+        <div className="w-[42px] flex items-center justify-center shrink-0">
+          <ChickenHeaderIcon />
+        </div>
       </div>
-      <div
-        className="absolute flex items-center justify-center tabular-nums font-black"
-        style={{ left: '198px', width: '46px', height: '100%', color: '#F5EEDC', fontSize: '15.5px' }}
-      >
-        {pad2(row.kills)}
-      </div>
-      <div
-        className="absolute flex items-center justify-center tabular-nums font-black"
-        style={{ left: '243px', width: '46px', height: '100%', color: '#F5EEDC', fontSize: '15.5px' }}
-      >
-        {pad2(row.placePts)}
-      </div>
-      <div
-        className="absolute flex items-center justify-center tabular-nums font-black"
-        style={{ left: '288px', width: '46px', height: '100%', color: '#F5EEDC', fontSize: '15.5px' }}
-      >
-        {pad2(row.totalPts)}
-      </div>
-      <div
-        className="absolute flex items-center justify-center tabular-nums font-black"
-        style={{ left: '333px', width: '46px', height: '100%', color: '#F5EEDC', fontSize: '15px' }}
-      >
-        {`x${Math.max(0, Number(row.wwcd) || 0)}`}
+
+      {/* 10 Exact Equal-Height Rows */}
+      <div className="flex-1 grid grid-rows-10 min-h-0">
+        {Array.from({ length: 10 }, (_, idx) => {
+          const rankLabel = `#${startRank + idx}`;
+          const row = rows[idx];
+          const teamLabel = row && String(row.teamName || '').trim() ? String(row.teamName).toUpperCase() : '';
+          return (
+            <div
+              key={rankLabel}
+              className="flex items-stretch min-h-0"
+              style={{
+                borderBottom: idx < 9 ? '1px solid rgba(208, 142, 14, 0.52)' : 'none',
+              }}
+            >
+              {/* Amber Rank Badge */}
+              <div
+                className="w-[36px] shrink-0 flex items-center justify-center font-black tabular-nums"
+                style={{
+                  background: 'linear-gradient(180deg, #F2A912 0%, #DF9208 100%)',
+                  color: '#0A0A0C',
+                  fontSize: '15.5px',
+                  borderBottom: idx < 9 ? '1px solid rgba(10, 10, 12, 0.22)' : 'none',
+                }}
+              >
+                {rankLabel}
+              </div>
+
+              {/* Team Name */}
+              <div className="flex-1 min-w-0 flex items-center justify-center text-center px-2">
+                <span
+                  className="font-black uppercase tracking-tight truncate w-full"
+                  style={{
+                    color: '#F6EFE0',
+                    fontSize: teamLabel.length > 16 ? '11.5px' : '13px',
+                    lineHeight: 1.05,
+                  }}
+                >
+                  {teamLabel}
+                </span>
+              </div>
+
+              {/* Elims */}
+              <div
+                className="w-[40px] shrink-0 flex items-center justify-center tabular-nums font-black"
+                style={{ color: '#F6EFE0', fontSize: '13.5px' }}
+              >
+                {row ? pad2(row.kills) : ''}
+              </div>
+
+              {/* Place Pts */}
+              <div
+                className="w-[42px] shrink-0 flex items-center justify-center tabular-nums font-black"
+                style={{ color: '#F6EFE0', fontSize: '13.5px' }}
+              >
+                {row ? pad2(row.placePts) : ''}
+              </div>
+
+              {/* Total Pts */}
+              <div
+                className="w-[42px] shrink-0 flex items-center justify-center tabular-nums font-black"
+                style={{ color: '#F6EFE0', fontSize: '13.5px' }}
+              >
+                {row ? pad2(row.totalPts) : ''}
+              </div>
+
+              {/* WWCD */}
+              <div
+                className="w-[42px] shrink-0 flex items-center justify-center tabular-nums font-black"
+                style={{ color: '#F6EFE0', fontSize: '13px' }}
+              >
+                {row ? `x${Math.max(0, Number(row.wwcd) || 0)}` : ''}
+              </div>
+            </div>
+          );
+        })}
       </div>
     </div>
   );
 }
 
 /**
- * Live standings poster + Match MVP admin editor exclusive to scrimhubmaster1@gmail.com.
- * Reads directly from config.standings so every point/MVP update reflects live.
+ * Live 4:5 (819x1024) Overall Result poster + Match MVP admin editor
+ * exclusive to scrimhubmaster1@gmail.com.
  */
 export default function DerhakaOverallPoster({
   standings,
@@ -309,7 +386,7 @@ export default function DerhakaOverallPoster({
                 Poster Overall Result (Live)
               </h3>
               <p className="text-[10px] text-zinc-400">
-                Dikemaskini automatik setiap kali mata atau MVP berubah
+                Nisbah asal 4:5 (819×1024) • Export PNG 1638×2048
               </p>
             </div>
           </div>
@@ -355,52 +432,41 @@ export default function DerhakaOverallPoster({
               <img
                 src={TEMPLATE_IMAGE_PATH}
                 alt="Template Poster Overall Result Derhaka Scrim"
-                className="absolute inset-0 w-full h-full object-fill select-none pointer-events-none"
+                className="absolute inset-0 w-full h-full object-cover select-none pointer-events-none"
               />
 
               {/* Top-right dynamic date */}
               <div
-                className="absolute text-right font-black uppercase tracking-wider select-none pointer-events-none"
+                className="absolute text-right font-black uppercase italic tracking-wider select-none pointer-events-none"
                 style={{
-                  top: '23px',
-                  right: '30px',
-                  color: '#F5EEDC',
-                  fontSize: '20px',
+                  top: '19px',
+                  right: '24px',
+                  color: '#F6EFE0',
+                  fontSize: '18px',
                   textShadow: '0 2px 6px rgba(0,0,0,0.85)',
                 }}
               >
                 {displayDate}
               </div>
 
-              {/* Left table rows #1..#10 */}
-              {Array.from({ length: 10 }, (_, idx) => (
-                <PosterStandingRow
-                  key={`left-${idx}`}
-                  row={topLeftRows[idx]}
-                  sideOffsetLeft={66}
-                  topPx={343 + idx * 60.2}
-                />
-              ))}
-
-              {/* Right table rows #11..#20 */}
-              {Array.from({ length: 10 }, (_, idx) => (
-                <PosterStandingRow
-                  key={`right-${idx}`}
-                  row={topRightRows[idx]}
-                  sideOffsetLeft={489}
-                  topPx={343 + idx * 60.2}
-                />
-              ))}
+              {/* Exact 2-Column Standings Table (#1..#10 Left, #11..#20 Right) */}
+              <div
+                className="absolute flex items-start justify-between"
+                style={{ left: '25px', top: '256px', width: '771px', height: '537px' }}
+              >
+                <PosterHalfTable startRank={1} rows={topLeftRows} />
+                <PosterHalfTable startRank={11} rows={topRightRows} />
+              </div>
 
               {/* WWCD x Match MVP Dynamic Cards */}
               <div
                 className="absolute grid select-none pointer-events-none"
                 style={{
-                  left: '28px',
-                  width: '840px',
-                  top: compactMvpGrid ? '982px' : '994px',
+                  left: '25px',
+                  width: '771px',
+                  top: compactMvpGrid ? '838px' : '844px',
                   gridTemplateColumns: `repeat(${Math.max(1, Math.min(compactMvpGrid ? 6 : safeMatches.length, 6))}, minmax(0, 1fr))`,
-                  gap: compactMvpGrid ? '6px' : '10px',
+                  gap: compactMvpGrid ? '5px' : '9px',
                 }}
               >
                 {safeMatches.map((m, idx) => {
@@ -414,7 +480,8 @@ export default function DerhakaOverallPoster({
                       key={m?.matchNo || idx}
                       style={{
                         border: '1.5px solid #D99B16',
-                        backgroundColor: 'rgba(9, 9, 12, 0.88)',
+                        backgroundColor: 'rgba(9, 9, 12, 0.90)',
+                        fontFamily: "'Geist', 'Arial Narrow', system-ui, sans-serif",
                       }}
                     >
                       <div
@@ -422,31 +489,35 @@ export default function DerhakaOverallPoster({
                         style={{
                           background: 'linear-gradient(180deg, #F5B81D 0%, #DA9410 100%)',
                           color: '#0A0A0C',
-                          fontSize: compactMvpGrid ? '12px' : '15px',
-                          padding: compactMvpGrid ? '2px 4px' : '4px 6px',
-                          lineHeight: 1.15,
+                          fontSize: compactMvpGrid ? '10.5px' : '13px',
+                          padding: compactMvpGrid ? '2px 3px' : '3px 4px',
+                          lineHeight: 1.1,
                         }}
                       >
                         {`MATCH ${idx + 1}`}
                       </div>
                       <div
-                        className="flex items-center justify-center text-center px-1.5 font-black uppercase truncate"
+                        className="flex items-center justify-center text-center px-1.5 font-black uppercase"
                         style={{
                           borderTop: '1px solid rgba(217, 155, 22, 0.65)',
-                          color: '#F5EEDC',
-                          fontSize: compactMvpGrid ? '10.5px' : '13px',
-                          height: compactMvpGrid ? '21px' : '30px',
+                          color: '#F6EFE0',
+                          fontSize: compactMvpGrid
+                            ? '9px'
+                            : wwcdTeam.length > 13
+                              ? '10px'
+                              : '11.5px',
+                          height: compactMvpGrid ? '17px' : '24px',
                         }}
                       >
                         <span className="truncate w-full">{wwcdTeam || '-'}</span>
                       </div>
                       <div
-                        className="flex items-center justify-center text-center px-1.5 font-extrabold truncate"
+                        className="flex items-center justify-center text-center px-1.5 font-extrabold"
                         style={{
                           borderTop: '1px solid rgba(217, 155, 22, 0.65)',
                           color: '#FFFFFF',
-                          fontSize: compactMvpGrid ? '10.5px' : '13px',
-                          height: compactMvpGrid ? '21px' : '30px',
+                          fontSize: compactMvpGrid ? '9px' : ign.length > 13 ? '10px' : '11.5px',
+                          height: compactMvpGrid ? '17px' : '24px',
                         }}
                       >
                         <span className="truncate w-full">{ign || '-'}</span>
@@ -455,9 +526,9 @@ export default function DerhakaOverallPoster({
                         className="grid grid-cols-2 text-center font-black tabular-nums"
                         style={{
                           borderTop: '1px solid rgba(217, 155, 22, 0.65)',
-                          color: '#F5EEDC',
-                          fontSize: compactMvpGrid ? '10.5px' : '13px',
-                          height: compactMvpGrid ? '20px' : '27px',
+                          color: '#F6EFE0',
+                          fontSize: compactMvpGrid ? '9px' : '11.5px',
+                          height: compactMvpGrid ? '16px' : '22px',
                         }}
                       >
                         <div className="flex items-center justify-center">{killsTxt}</div>
