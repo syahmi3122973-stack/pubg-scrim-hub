@@ -928,7 +928,7 @@ export default function OverlayMotionStudioView({
         }, 90);
       }
     },
-    [flushConfigToDb, isStandingsOnly]
+    [flushConfigToDb, isStandingsOnly, ensureMaster1IngameConfig]
   );
 
   const handleUndo = useCallback(() => {
