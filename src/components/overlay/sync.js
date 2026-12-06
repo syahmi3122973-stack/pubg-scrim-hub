@@ -19,6 +19,12 @@ export function isMasterOverlayOwner(ownerEmail = null) {
   return Boolean(ownerEmail && String(ownerEmail).trim().toLowerCase() === 'syahmi3122973@gmail.com');
 }
 
+export function isDerhakaMasterAccount(ownerEmail = null) {
+  return Boolean(
+    ownerEmail && String(ownerEmail).trim().toLowerCase() === 'scrimhubmaster1@gmail.com'
+  );
+}
+
 function cleanUserScope(ownerUserId) {
   return String(ownerUserId || '')
     .replace(/[^a-zA-Z0-9]/g, '')

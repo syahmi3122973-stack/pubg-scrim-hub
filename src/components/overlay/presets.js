@@ -345,7 +345,17 @@ export function normalizeStandingsMatches(rawStandings, rows) {
         }
       }
     }
-    return { matchNo: mIdx + 1, map, scores };
+    return {
+      matchNo: mIdx + 1,
+      map,
+      scores,
+      ...(srcMatch?.mvpIgn ? { mvpIgn: String(srcMatch.mvpIgn).slice(0, 32) } : {}),
+      ...(srcMatch?.mvpKills !== '' &&
+      srcMatch?.mvpKills !== null &&
+      srcMatch?.mvpKills !== undefined
+        ? { mvpKills: Math.max(0, Math.min(99, Math.floor(Number(srcMatch.mvpKills) || 0))) }
+        : {}),
+    };
   });
 }
 
@@ -525,6 +535,9 @@ export function normalizeOverlayConfig(raw) {
       ),
       activeMatchIdx,
       matches,
+      ...(raw.standings.posterDate
+        ? { posterDate: String(raw.standings.posterDate).slice(0, 28) }
+        : {}),
       ...(raw.standings.lastElimNotice ? { lastElimNotice: raw.standings.lastElimNotice } : {}),
       rows: baseRows.map((r) => ({
         ...r,

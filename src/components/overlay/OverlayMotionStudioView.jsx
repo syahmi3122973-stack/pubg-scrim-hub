@@ -83,6 +83,7 @@ import {
   fetchOverlayRoomFromDb,
   getAccountCloudProfilesRoomId,
   getOrCreateSyncRoomId,
+  isDerhakaMasterAccount,
   isMasterOverlayOwner,
   loadUserPresets,
   parseObsRouteParams,
@@ -97,6 +98,8 @@ import {
   uploadOverlayVideoToStorage,
 } from './sync';
 import { exportOverlayWebm, getSupportedWebmMimeType } from './webmExporter';
+
+const DerhakaOverallPoster = React.lazy(() => import('./DerhakaOverallPoster'));
 
 const CURRENT_BUILD_ID = typeof __APP_BUILD_ID__ !== 'undefined' ? __APP_BUILD_ID__ : null;
 
@@ -238,6 +241,7 @@ export default function OverlayMotionStudioView({
   const route = useMemo(() => parseObsRouteParams(), []);
   const isStandingsOnly = !route.isObs && mode === 'standings';
   const isOwnerAdmin = isMasterOverlayOwner(ownerEmail);
+  const isDerhakaMaster = isDerhakaMasterAccount(ownerEmail);
   const accountScopeKey = String(ownerUserId || '')
     .replace(/[^a-zA-Z0-9]/g, '')
     .slice(0, 20);
@@ -1820,6 +1824,42 @@ export default function OverlayMotionStudioView({
     return notice;
   };
 
+  const updateMatchMvp = (matchIdx, patch) => {
+    updateConfig(
+      (cur) => {
+        const base = cur || config;
+        const { matches, activeIdx } = getStandingsMatchState(base.standings);
+        const nextMatches = matches.map((m, i) => (i === matchIdx ? { ...m, ...patch } : m));
+        return {
+          ...base,
+          standings: {
+            ...base.standings,
+            activeMatchIdx: activeIdx,
+            matches: nextMatches,
+          },
+        };
+      },
+      { immediateRemote: false }
+    );
+  };
+
+  const updatePosterDate = (nextDate) => {
+    const cleaned = String(nextDate || '').slice(0, 28);
+    updateConfig(
+      (cur) => {
+        const base = cur || config;
+        return {
+          ...base,
+          standings: {
+            ...base.standings,
+            posterDate: cleaned,
+          },
+        };
+      },
+      { immediateRemote: false }
+    );
+  };
+
   const resetStandingsScores = () => {
     setElimNotice(null);
     const { matches, activeIdx } = getStandingsMatchState(config.standings);
@@ -1829,7 +1869,7 @@ export default function OverlayMotionStudioView({
         ...config.standings,
         activeMatchIdx: activeIdx,
         lastElimNotice: null,
-        matches: matches.map((m) => ({ ...m, scores: {} })),
+        matches: matches.map((m) => ({ ...m, scores: {}, mvpIgn: '', mvpKills: '' })),
         rows: (config.standings?.rows || []).map((r) => ({
           ...r,
           rank: '',
@@ -2650,6 +2690,21 @@ export default function OverlayMotionStudioView({
           <span>PMGC: WWCD=10pts • Elim=1pt</span>
           <span>Live OBS • Status IN (Hijau) / OUT (Merah)</span>
         </div>
+
+        {isDerhakaMaster && (
+          <React.Suspense
+            fallback={
+              <div className="h-32 rounded-2xl bg-[#0A0A0C] border border-white/[0.08] animate-pulse" />
+            }
+          >
+            <DerhakaOverallPoster
+              standings={config.standings}
+              matches={standingsMatches}
+              onUpdateMatchMvp={updateMatchMvp}
+              onUpdatePosterDate={updatePosterDate}
+            />
+          </React.Suspense>
+        )}
       </div>
     );
   };
