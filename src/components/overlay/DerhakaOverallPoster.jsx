@@ -4,7 +4,6 @@ import { computeStandingsSorted } from './overlayEngine';
 
 const TEMPLATE_WIDTH = 819;
 const TEMPLATE_HEIGHT = 1024;
-const TEMPLATE_IMAGE_PATH = '/overlays/derhaka-overall-template.jpg';
 
 function formatDefaultUpperDate() {
   try {
@@ -222,8 +221,6 @@ export default function DerhakaOverallPoster({
         height: TEMPLATE_HEIGHT,
         pixelRatio: 2,
         quality: 0.98,
-        cacheBust: true,
-        backgroundColor: '#070709',
         style: {
           transform: 'scale(1)',
           transformOrigin: 'top left',
@@ -386,7 +383,7 @@ export default function DerhakaOverallPoster({
                 Poster Overall Result (Live)
               </h3>
               <p className="text-[10px] text-zinc-400">
-                Nisbah asal 4:5 (819×1024) • Export PNG 1638×2048
+                Tanpa gambar latar (PNG Lutsinar 4:5 • 1638×2048) — teks, nombor &amp; kotak sahaja
               </p>
             </div>
           </div>
@@ -410,7 +407,14 @@ export default function DerhakaOverallPoster({
 
         <div
           ref={wrapRef}
-          className="w-full overflow-hidden rounded-xl border border-white/[0.08] bg-black"
+          className="w-full overflow-hidden rounded-xl border border-white/[0.08]"
+          style={{
+            backgroundColor: '#0B0B0F',
+            backgroundImage:
+              'linear-gradient(45deg, rgba(255,255,255,0.03) 25%, transparent 25%), linear-gradient(-45deg, rgba(255,255,255,0.03) 25%, transparent 25%), linear-gradient(45deg, transparent 75%, rgba(255,255,255,0.03) 75%), linear-gradient(-45deg, transparent 75%, rgba(255,255,255,0.03) 75%)',
+            backgroundSize: '20px 20px',
+            backgroundPosition: '0 0, 0 10px, 10px -10px, -10px 0px',
+          }}
         >
           <div
             className="relative mx-auto"
@@ -421,7 +425,7 @@ export default function DerhakaOverallPoster({
           >
             <div
               ref={artboardRef}
-              className="relative overflow-hidden bg-[#070709]"
+              className="relative overflow-hidden bg-transparent"
               style={{
                 width: `${TEMPLATE_WIDTH}px`,
                 height: `${TEMPLATE_HEIGHT}px`,
@@ -429,12 +433,6 @@ export default function DerhakaOverallPoster({
                 transformOrigin: 'top left',
               }}
             >
-              <img
-                src={TEMPLATE_IMAGE_PATH}
-                alt="Template Poster Overall Result Derhaka Scrim"
-                className="absolute inset-0 w-full h-full object-cover select-none pointer-events-none"
-              />
-
               {/* Top-right dynamic date */}
               <div
                 className="absolute text-right font-black uppercase italic tracking-wider select-none pointer-events-none"
@@ -449,6 +447,30 @@ export default function DerhakaOverallPoster({
                 {displayDate}
               </div>
 
+              {/* Center Overall Result Heading (clean vector text, no background art) */}
+              <div
+                className="absolute inset-x-0 flex items-center justify-center text-center select-none pointer-events-none"
+                style={{
+                  top: '126px',
+                  height: '96px',
+                  fontFamily: "'Geist', 'Arial Narrow', system-ui, sans-serif",
+                }}
+              >
+                <div
+                  className="font-black uppercase tracking-tighter flex items-baseline"
+                  style={{
+                    fontSize: '78px',
+                    lineHeight: 0.92,
+                    textShadow: '0 4px 14px rgba(0,0,0,0.85)',
+                  }}
+                >
+                  <span style={{ color: '#F5B81D' }}>O</span>
+                  <span style={{ color: '#F6EFE0' }}>VERALL</span>
+                  <span style={{ color: '#F5B81D', marginLeft: '6px' }}>R</span>
+                  <span style={{ color: '#F6EFE0' }}>ESULT</span>
+                </div>
+              </div>
+
               {/* Exact 2-Column Standings Table (#1..#10 Left, #11..#20 Right) */}
               <div
                 className="absolute flex items-start justify-between"
@@ -456,6 +478,25 @@ export default function DerhakaOverallPoster({
               >
                 <PosterHalfTable startRank={1} rows={topLeftRows} />
                 <PosterHalfTable startRank={11} rows={topRightRows} />
+              </div>
+
+              {/* WWCD x Match MVP Heading */}
+              <div
+                className="absolute inset-x-0 flex items-center justify-center text-center select-none pointer-events-none"
+                style={{
+                  top: '804px',
+                  height: '32px',
+                  fontFamily: "'Geist', 'Arial Narrow', system-ui, sans-serif",
+                }}
+              >
+                <div
+                  className="font-black uppercase tracking-wide flex items-center gap-2"
+                  style={{ fontSize: '23px', textShadow: '0 2px 8px rgba(0,0,0,0.9)' }}
+                >
+                  <span style={{ color: '#F5B81D' }}>WWCD</span>
+                  <span style={{ color: '#F5B81D', fontSize: '18px' }}>×</span>
+                  <span style={{ color: '#F6EFE0' }}>MATCH MVP</span>
+                </div>
               </div>
 
               {/* WWCD x Match MVP Dynamic Cards */}
