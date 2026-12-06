@@ -447,30 +447,6 @@ export default function DerhakaOverallPoster({
                 {displayDate}
               </div>
 
-              {/* Center Overall Result Heading (clean vector text, no background art) */}
-              <div
-                className="absolute inset-x-0 flex items-center justify-center text-center select-none pointer-events-none"
-                style={{
-                  top: '126px',
-                  height: '96px',
-                  fontFamily: "'Geist', 'Arial Narrow', system-ui, sans-serif",
-                }}
-              >
-                <div
-                  className="font-black uppercase tracking-tighter flex items-baseline"
-                  style={{
-                    fontSize: '78px',
-                    lineHeight: 0.92,
-                    textShadow: '0 4px 14px rgba(0,0,0,0.85)',
-                  }}
-                >
-                  <span style={{ color: '#F5B81D' }}>O</span>
-                  <span style={{ color: '#F6EFE0' }}>VERALL</span>
-                  <span style={{ color: '#F5B81D', marginLeft: '6px' }}>R</span>
-                  <span style={{ color: '#F6EFE0' }}>ESULT</span>
-                </div>
-              </div>
-
               {/* Exact 2-Column Standings Table (#1..#10 Left, #11..#20 Right) */}
               <div
                 className="absolute flex items-start justify-between"
@@ -478,25 +454,6 @@ export default function DerhakaOverallPoster({
               >
                 <PosterHalfTable startRank={1} rows={topLeftRows} />
                 <PosterHalfTable startRank={11} rows={topRightRows} />
-              </div>
-
-              {/* WWCD x Match MVP Heading */}
-              <div
-                className="absolute inset-x-0 flex items-center justify-center text-center select-none pointer-events-none"
-                style={{
-                  top: '804px',
-                  height: '32px',
-                  fontFamily: "'Geist', 'Arial Narrow', system-ui, sans-serif",
-                }}
-              >
-                <div
-                  className="font-black uppercase tracking-wide flex items-center gap-2"
-                  style={{ fontSize: '23px', textShadow: '0 2px 8px rgba(0,0,0,0.9)' }}
-                >
-                  <span style={{ color: '#F5B81D' }}>WWCD</span>
-                  <span style={{ color: '#F5B81D', fontSize: '18px' }}>×</span>
-                  <span style={{ color: '#F6EFE0' }}>MATCH MVP</span>
-                </div>
               </div>
 
               {/* WWCD x Match MVP Dynamic Cards */}
