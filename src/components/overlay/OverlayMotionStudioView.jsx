@@ -96,10 +96,12 @@ import {
   saveUserPresets,
   sendRemoteSyncMessage,
   uploadOverlayVideoToStorage,
+  uploadTeamLogoToStorage,
 } from './sync';
 import { exportOverlayWebm, getSupportedWebmMimeType } from './webmExporter';
 
 const DerhakaOverallPoster = React.lazy(() => import('./DerhakaOverallPoster'));
+const TeamLogoCropper = React.lazy(() => import('../TeamLogoCropper'));
 
 const CURRENT_BUILD_ID = typeof __APP_BUILD_ID__ !== 'undefined' ? __APP_BUILD_ID__ : null;
 
@@ -327,6 +329,9 @@ export default function OverlayMotionStudioView({
   const [uploadError, setUploadError] = useState(null);
   const [videoUploading, setVideoUploading] = useState(false);
   const [standingsSearch, setStandingsSearch] = useState('');
+  const [logoCropTarget, setLogoCropTarget] = useState(null);
+  const [logoUploading, setLogoUploading] = useState(false);
+  const [logoUploadError, setLogoUploadError] = useState('');
   const [isImportWaModalOpen, setIsImportWaModalOpen] = useState(false);
   const [importWaText, setImportWaText] = useState('');
   const [importWaError, setImportWaError] = useState('');
@@ -371,7 +376,47 @@ export default function OverlayMotionStudioView({
   const frameUploadInputRef = useRef(null);
   const imageUploadInputRef = useRef(null);
   const videoUploadInputRef = useRef(null);
+  const teamLogoInputRef = useRef(null);
+  const pendingLogoRowRef = useRef(null);
   const addSourceMenuRef = useRef(null);
+
+  const ensureMaster1IngameConfig = useCallback(
+    (cfg) => {
+      if (!isDerhakaMaster || !cfg || typeof cfg !== 'object') return cfg;
+      const nextStandings =
+        cfg.standings?.ingameHudVariant === 'master1'
+          ? cfg.standings
+          : { ...cfg.standings, ingameHudVariant: 'master1' };
+      const hasIngame = (cfg.scenes || []).some((sc) =>
+        (sc.sources || []).some((s) => s?.type === 'ingame-standings')
+      );
+      const nextScenes = hasIngame
+        ? cfg.scenes
+        : (cfg.scenes || []).map((sc) =>
+            sc.id === 'in-game-standings' || sc.kind === 'in-game-standings'
+              ? {
+                  ...sc,
+                  sources: [
+                    normalizeSceneSource({
+                      id: 'src-ingame-standings-live',
+                      type: 'ingame-standings',
+                      name: 'Teks Live · In-Game Standings',
+                      visible: true,
+                      xPct: 50,
+                      yPct: 50,
+                      scale: 1,
+                      opacity: 1,
+                    }),
+                    ...(sc.sources || []),
+                  ],
+                }
+              : sc
+          );
+      if (nextStandings === cfg.standings && nextScenes === cfg.scenes) return cfg;
+      return { ...cfg, standings: nextStandings, scenes: nextScenes };
+    },
+    [isDerhakaMaster]
+  );
 
   useEffect(() => {
     latestConfigRef.current = config;
@@ -644,9 +689,10 @@ export default function OverlayMotionStudioView({
         }
       }
 
-      const localCfg = latestConfigRef.current;
+      const localCfg = ensureMaster1IngameConfig(latestConfigRef.current);
       const localCount = countSources(localCfg);
-      const dbCfg = validRow?.config?.sponsors ? normalizeOverlayConfig(validRow.config) : null;
+      const rawDbCfg = validRow?.config?.sponsors ? normalizeOverlayConfig(validRow.config) : null;
+      const dbCfg = rawDbCfg ? ensureMaster1IngameConfig(rawDbCfg) : null;
       const dbCount = countSources(dbCfg);
 
       if (
@@ -661,6 +707,9 @@ export default function OverlayMotionStudioView({
         setConfig(dbCfg);
         saveStoredConfig(dbCfg);
         setDbSyncState({ status: 'synced', error: null });
+        if (rawDbCfg !== dbCfg) {
+          flushConfigToDb(dbCfg, userPresetsRef.current);
+        }
       } else if (pushLocalIfEmpty && !dbCfg && !fetchError) {
         await flushConfigToDb(localCfg, userPresetsRef.current);
       } else if (fetchError && !hasHydratedRef.current) {
@@ -790,12 +839,14 @@ export default function OverlayMotionStudioView({
     accountScopeKey,
     accountProfilesRoomId,
     flushConfigToDb,
+    ensureMaster1IngameConfig,
   ]);
 
   const updateConfig = useCallback(
     (nextOrUpdater, { immediateRemote = true, recordHistory = true } = {}) => {
       const prevCfg = latestConfigRef.current;
-      const next = typeof nextOrUpdater === 'function' ? nextOrUpdater(prevCfg) : nextOrUpdater;
+      const rawNext = typeof nextOrUpdater === 'function' ? nextOrUpdater(prevCfg) : nextOrUpdater;
+      const next = ensureMaster1IngameConfig(rawNext);
       if (!next) return;
 
       lastLocalEditAtRef.current = Date.now();
@@ -1009,7 +1060,9 @@ export default function OverlayMotionStudioView({
 
   const handleResetWorkspace = () => {
     if (!window.confirm('Reset semua scene & source kepada paparan kosong asal?')) return;
-    const blank = normalizeOverlayConfig(structuredClone(PRESETS.tournament));
+    const blank = ensureMaster1IngameConfig(
+      normalizeOverlayConfig(structuredClone(PRESETS.tournament))
+    );
     setSelectedPresetId('');
     setSelectedSourceId(null);
     setEditingSponsorImgId(null);
@@ -1024,7 +1077,9 @@ export default function OverlayMotionStudioView({
     }
     const found = userPresets.find((p) => p.id === presetId);
     if (!found?.config) return;
-    const nextCfg = normalizeOverlayConfig(structuredClone(found.config));
+    const nextCfg = ensureMaster1IngameConfig(
+      normalizeOverlayConfig(structuredClone(found.config))
+    );
     const nextScene =
       (nextCfg.scenes || []).find((s) => s.id === nextCfg.activeSceneId) || nextCfg.scenes?.[0];
     setEditingSponsorImgId(null);
@@ -1051,10 +1106,11 @@ export default function OverlayMotionStudioView({
     const trimmed = newProfileGateName.trim();
     if (!trimmed) return;
     hasPickedInitialProfileRef.current = true;
-    const baseCfg =
+    const rawBaseCfg =
       newProfileGateBase === 'current'
         ? normalizeOverlayConfig(structuredClone(latestConfigRef.current))
         : normalizeOverlayConfig(structuredClone(PRESETS.tournament));
+    const baseCfg = ensureMaster1IngameConfig(rawBaseCfg);
     const id = `preset-${Date.now()}`;
     const newRoomId = createIsolatedProfileRoomId(ownerUserId);
     const entry = {
@@ -1571,6 +1627,7 @@ export default function OverlayMotionStudioView({
           id: row.id,
           slot: row.slot,
           teamName: row.teamName,
+          ...(row.logoUrl ? { logoUrl: row.logoUrl } : {}),
           ...(targetScores[row.id] || { rank: '', kills: 0, bonusPts: 0, eliminated: false }),
         })),
       },
@@ -1637,6 +1694,7 @@ export default function OverlayMotionStudioView({
                 id: row.id,
                 slot: row.slot,
                 teamName: row.teamName,
+                ...(row.logoUrl ? { logoUrl: row.logoUrl } : {}),
                 ...(targetScores[row.id] || { rank: '', kills: 0, bonusPts: 0, eliminated: false }),
               }))
             : currentRows,
@@ -1768,6 +1826,7 @@ export default function OverlayMotionStudioView({
         id: rowId,
         slot: slotNo,
         teamName: nextTeamName.slice(0, 24),
+        ...(existing?.logoUrl ? { logoUrl: existing.logoUrl } : {}),
         rank: shouldResetEmpty ? '' : existing?.rank ?? '',
         kills: shouldResetEmpty ? 0 : Math.max(0, Number(existing?.kills) || 0),
         bonusPts: shouldResetEmpty ? 0 : Number(existing?.bonusPts) || 0,
@@ -1837,6 +1896,58 @@ export default function OverlayMotionStudioView({
     postSyncMessage(channelRef.current, msg);
     sendRemoteSyncMessage(remoteChannelRef.current, msg);
     return notice;
+  };
+
+  const handleOpenTeamLogoPicker = (row) => {
+    if (!row?.id || logoUploading) return;
+    setLogoUploadError('');
+    pendingLogoRowRef.current = {
+      rowId: row.id,
+      teamName: row.teamName || `Slot ${row.slot || ''}`.trim(),
+    };
+    teamLogoInputRef.current?.click();
+  };
+
+  const handleTeamLogoFileSelected = (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    const target = pendingLogoRowRef.current;
+    if (!file || !target?.rowId) return;
+    if (!file.type.startsWith('image/')) {
+      setLogoUploadError('Fail logo mestilah format PNG, JPG, WebP atau SVG.');
+      return;
+    }
+    if (logoCropTarget?.imageSrc?.startsWith('blob:')) {
+      URL.revokeObjectURL(logoCropTarget.imageSrc);
+    }
+    const objectUrl = URL.createObjectURL(file);
+    setLogoCropTarget({
+      rowId: target.rowId,
+      teamName: target.teamName,
+      imageSrc: objectUrl,
+    });
+  };
+
+  const closeLogoCropModal = () => {
+    if (logoCropTarget?.imageSrc?.startsWith('blob:')) {
+      URL.revokeObjectURL(logoCropTarget.imageSrc);
+    }
+    setLogoCropTarget(null);
+  };
+
+  const handleConfirmTeamLogoCrop = async (croppedFile) => {
+    if (!logoCropTarget?.rowId || !croppedFile) return;
+    setLogoUploading(true);
+    setLogoUploadError('');
+    try {
+      const publicUrl = await uploadTeamLogoToStorage(croppedFile, roomId);
+      updateStandingsRow(logoCropTarget.rowId, { logoUrl: publicUrl });
+      closeLogoCropModal();
+    } catch (err) {
+      setLogoUploadError(err?.message || 'Gagal memuat naik logo pasukan.');
+    } finally {
+      setLogoUploading(false);
+    }
   };
 
   const updateMatchMvp = (matchIdx, patch) => {
@@ -2523,9 +2634,48 @@ export default function OverlayMotionStudioView({
                           #{String(slotNum).padStart(2, '0')}
                         </td>
 
-                        {/* Team Name */}
+                        {/* Team Name + Logo Picker (Master1) */}
                         <td className="py-2 px-2.5 font-sans">
                           <div className="flex items-center gap-1.5">
+                            {isDerhakaMaster && (
+                              <div className="relative shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenTeamLogoPicker(row)}
+                                  title={
+                                    row.logoUrl
+                                      ? `Tukar & crop logo ${row.teamName || `Slot ${slotNum}`}`
+                                      : `Muat naik & crop logo ${row.teamName || `Slot ${slotNum}`}`
+                                  }
+                                  aria-label={`Logo pasukan slot ${slotNum}`}
+                                  className="w-8 h-8 rounded-lg bg-[#141418] border border-white/[0.12] hover:border-[#D7FF00] flex items-center justify-center overflow-hidden transition cursor-pointer"
+                                >
+                                  {row.logoUrl ? (
+                                    <img
+                                      src={row.logoUrl}
+                                      alt={row.teamName || `Slot ${slotNum}`}
+                                      className="w-full h-full object-contain p-0.5 bg-black"
+                                    />
+                                  ) : (
+                                    <ImagePlus className="w-3.5 h-3.5 text-zinc-400" />
+                                  )}
+                                </button>
+                                {row.logoUrl && (
+                                  <button
+                                    type="button"
+                                    aria-label={`Buang logo slot ${slotNum}`}
+                                    title="Buang logo pasukan"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      updateStandingsRow(row.id, { logoUrl: '' });
+                                    }}
+                                    className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-zinc-900 border border-white/20 text-zinc-300 hover:bg-rose-600 hover:text-white flex items-center justify-center cursor-pointer"
+                                  >
+                                    <X className="w-2.5 h-2.5" />
+                                  </button>
+                                )}
+                              </div>
+                            )}
                             <input
                               type="text"
                               value={row.teamName}
@@ -2706,6 +2856,32 @@ export default function OverlayMotionStudioView({
           <span>Live OBS • Status IN (Hijau) / OUT (Merah)</span>
         </div>
 
+        {isDerhakaMaster && logoUploadError && (
+          <div
+            role="alert"
+            className="px-3 py-2 rounded-xl bg-rose-500/12 border border-rose-500/30 text-xs text-rose-300 flex items-center justify-between gap-2"
+          >
+            <span>{logoUploadError}</span>
+            <button
+              type="button"
+              onClick={() => setLogoUploadError('')}
+              className="text-rose-200 hover:text-white cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        {isDerhakaMaster && (
+          <input
+            ref={teamLogoInputRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/svg+xml"
+            hidden
+            onChange={handleTeamLogoFileSelected}
+          />
+        )}
+
         {isDerhakaMaster && (
           <React.Suspense
             fallback={
@@ -2824,6 +3000,29 @@ export default function OverlayMotionStudioView({
             </div>
           </div>
         </div>
+      </div>
+    </div>
+  ) : null;
+
+  const teamLogoCropModal = logoCropTarget ? (
+    <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
+      <div className="fixed inset-0" onClick={() => !logoUploading && closeLogoCropModal()} />
+      <div className="relative w-full max-w-md rounded-3xl bg-[#111115] border border-white/[0.12] p-5 z-10 shadow-2xl max-h-[92vh] flex flex-col">
+        <React.Suspense
+          fallback={
+            <div className="py-12 text-center text-xs font-mono text-zinc-400">
+              Memuatkan editor crop logo…
+            </div>
+          }
+        >
+          <TeamLogoCropper
+            imageSrc={logoCropTarget.imageSrc}
+            teamName={logoCropTarget.teamName}
+            isSubmitting={logoUploading}
+            onCancel={closeLogoCropModal}
+            onConfirm={handleConfirmTeamLogoCrop}
+          />
+        </React.Suspense>
       </div>
     </div>
   ) : null;
@@ -2953,6 +3152,7 @@ export default function OverlayMotionStudioView({
           )}
         </main>
         {importWaModal}
+        {teamLogoCropModal}
       </div>
     );
   }
@@ -6395,6 +6595,7 @@ export default function OverlayMotionStudioView({
         </div>
       )}
       {importWaModal}
+      {teamLogoCropModal}
     </div>
   );
 }

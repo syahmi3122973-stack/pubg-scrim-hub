@@ -1898,6 +1898,7 @@ export function computeStandingsSorted(standings) {
         id,
         slot: Number(r?.slot) || idx + 1,
         teamName: String(r?.teamName || `SQUAD ${idx + 1}`),
+        logoUrl: r?.logoUrl ? String(r.logoUrl) : '',
         rank: rankNum,
         wwcd,
         placePts,
@@ -2053,11 +2054,146 @@ function drawRankChangeGlow(ctx, x, y, w, h, radius, motion, now) {
   ctx.restore();
 }
 
+function padMasterStat(val) {
+  const n = Math.round(Number(val) || 0);
+  if (n < 0) return `-${String(Math.abs(n)).padStart(2, '0')}`;
+  return String(n).padStart(2, '0');
+}
+
+function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
+  const allSorted = computeStandingsSorted(config?.standings);
+  const rows = allSorted.slice(0, 22);
+  const count = Math.max(1, rows.length);
+  const { fx, now } = getStandingsMotionState(ctx, rows);
+  const cx = STAGE_WIDTH * (clamp(src?.xPct ?? 50, 4, 96) / 100);
+  const cy = STAGE_HEIGHT * (clamp(src?.yPct ?? 50, 4, 96) / 100);
+  const scale = clamp(src?.scale ?? 1, 0.25, 2);
+  const opacity = clamp(src?.opacity ?? 1, 0.05, 1);
+
+  const tblLeft = 1588;
+  const tblW = 332;
+  const hdrTop = 244;
+  const hdrH = 30;
+  const rowsTop = hdrTop + hdrH;
+  const rowH = count <= 18 ? 38 : Math.max(28, Math.floor(684 / count));
+  const rowsBot = rowsTop + count * rowH;
+
+  ctx.save();
+  ctx.globalAlpha = opacity;
+  ctx.translate(cx, cy);
+  ctx.scale(scale, scale);
+  ctx.translate(-STAGE_WIDTH / 2, -STAGE_HEIGHT / 2);
+
+  // Header bar (#0A0A0D): [Rank+Logo spacer] | TEAM | ELM | PTS
+  ctx.fillStyle = '#0A0A0D';
+  ctx.fillRect(tblLeft, hdrTop, tblW, hdrH);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '800 15px "Geist", "Arial Narrow", system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const hdrMidY = hdrTop + hdrH / 2 + 1;
+  ctx.fillText('TEAM', 1710, hdrMidY, 108);
+  ctx.fillText('ELM', 1806, hdrMidY, 70);
+  ctx.fillText('PTS', 1882, hdrMidY, 70);
+
+  // Clip sliding rows cleanly within table body
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(tblLeft, rowsTop, tblW, rowsBot - rowsTop);
+  ctx.clip();
+
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    const motion = fx.get(row.id);
+    const targetTop = rowsTop + i * rowH;
+    let rowTop = targetTop;
+
+    if (motion) {
+      const slideT = clamp((now - motion.changedAt) / RANK_SLIDE_DURATION_MS);
+      if (slideT < 1 && motion.fromIdx !== i) {
+        const fromIdx = Math.max(0, Math.min(rows.length - 1, motion.fromIdx));
+        const fromTop = rowsTop + fromIdx * rowH;
+        rowTop = fromTop + (targetTop - fromTop) * easeOutCubic(slideT);
+      }
+    }
+    const ry = rowTop + rowH / 2 + 0.5;
+
+    // 1. Rank cell (#0A0A0D) + Logo cell (#0A0A0D)
+    ctx.fillStyle = '#0A0A0D';
+    ctx.fillRect(tblLeft, rowTop, 64, rowH);
+
+    // 2. White Team Name cell (#FFFFFF)
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(1652, rowTop, 116, rowH);
+
+    // 3. Indigo ELM & PTS cells (#250B3B)
+    ctx.fillStyle = '#250B3B';
+    ctx.fillRect(1768, rowTop, 152, rowH);
+
+    // Crisp subtle grid lines
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+    ctx.fillRect(1844, rowTop, 1, rowH);
+    ctx.fillRect(tblLeft, rowTop + rowH - 1, tblW, 1);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.22)';
+    ctx.fillRect(1652, rowTop + rowH - 1, 116, 1);
+
+    // Rank digit (1..N)
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = `800 ${rowH >= 34 ? 15 : 13}px "Geist", "Arial Narrow", system-ui, sans-serif`;
+    ctx.fillText(String(i + 1), 1602, ry, 24);
+
+    // Team Logo (cached R2/Storage image or minimal fallback dot)
+    const logoImg = row.logoUrl ? getCachedImage(row.logoUrl) : null;
+    if (logoImg) {
+      const pad = rowH >= 34 ? 5 : 4;
+      const box = rowH - pad * 2;
+      const aspect = logoImg.naturalWidth / Math.max(1, logoImg.naturalHeight);
+      const dw = aspect >= 1 ? box : box * aspect;
+      const dh = aspect >= 1 ? box / aspect : box;
+      ctx.drawImage(logoImg, 1633 - dw / 2, rowTop + (rowH - dh) / 2, dw, dh);
+    }
+
+    // Team Name (Bold black uppercase inside white cell)
+    ctx.fillStyle = '#09090B';
+    ctx.font = `900 ${rowH >= 34 ? 16 : 14}px "Geist", "Arial Narrow", system-ui, sans-serif`;
+    ctx.fillText(String(row.teamName || '').toUpperCase(), 1710, ry, 108);
+
+    // ELM & PTS (Bold white numbers inside deep purple cells)
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = `800 ${rowH >= 34 ? 16 : 14}px "Geist", "Arial Narrow", system-ui, sans-serif`;
+    ctx.fillText(padMasterStat(row.kills), 1806, ry, 68);
+    ctx.fillText(padMasterStat(row.totalPts), 1882, ry, 68);
+
+    if (row.eliminated) {
+      ctx.fillStyle = 'rgba(7, 8, 12, 0.62)';
+      ctx.fillRect(tblLeft, rowTop, tblW, rowH);
+      if (motion?.justEliminated) {
+        const elimFade = clamp(1 - (now - motion.changedAt) / 1400);
+        if (elimFade > 0.01) {
+          ctx.fillStyle = `rgba(244, 63, 94, ${0.55 * elimFade})`;
+          ctx.fillRect(tblLeft, rowTop, 4, rowH);
+        }
+      }
+    } else if (motion && (motion.rankDelta !== 0 || motion.ptsDelta !== 0)) {
+      drawRankChangeGlow(ctx, tblLeft, rowTop, tblW, rowH, 0, motion, now);
+    }
+  }
+
+  ctx.restore();
+  ctx.restore();
+}
+
 /**
  * Render live editable team names and points (#1-#19 sidebar)
  * aligned cleanly over the DIY ESPORTS In Game Standings frame.
  */
 export function renderInGameStandingsHud(ctx, config, src = {}) {
+  if (config?.standings?.ingameHudVariant === 'master1') {
+    renderMaster1InGameStandingsHud(ctx, config, src);
+    return;
+  }
   const sorted = computeStandingsSorted(config?.standings).slice(0, 19);
   const { fx, now } = getStandingsMotionState(ctx, sorted);
   const cx = STAGE_WIDTH * (clamp(src?.xPct ?? 50, 4, 96) / 100);

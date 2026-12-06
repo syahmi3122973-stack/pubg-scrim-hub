@@ -546,6 +546,20 @@ export async function persistOverlayImageUrl(dataUrl, roomId = 'shared') {
   }
 }
 
+/** Upload a cropped team logo File/Blob to R2/Storage without JSONB base64 fallback. */
+export async function uploadTeamLogoToStorage(fileOrBlob, roomId = 'shared') {
+  if (!fileOrBlob) throw new Error('Tiada fail logo dipilih.');
+  const contentType = fileOrBlob.type || 'image/png';
+  const ext = contentType.includes('webp')
+    ? 'webp'
+    : contentType.includes('jpeg') || contentType.includes('jpg')
+    ? 'jpg'
+    : 'png';
+  const url = await uploadAssetToStorage('team-logos', fileOrBlob, ext, contentType, roomId, true);
+  if (!url) throw new Error('Gagal memuat naik logo pasukan.');
+  return url;
+}
+
 /**
  * Upload an MP4/WebM overlay background video to public Supabase Storage ('scrim-assets')
  * so both Studio and OBS Browser Source stream it without exceeding DB/localStorage limits.

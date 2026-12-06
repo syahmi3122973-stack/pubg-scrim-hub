@@ -521,6 +521,7 @@ export function normalizeOverlayConfig(raw) {
       id: r?.id || `st-slot-${i + 1}`,
       slot: Number(r?.slot) || i + 1,
       teamName: String(r?.teamName || `SQUAD ${i + 1}`),
+      ...(r?.logoUrl ? { logoUrl: String(r.logoUrl) } : {}),
       ...normalizeMatchScore(r),
     }));
     const matches = normalizeStandingsMatches(raw.standings, baseRows);
@@ -535,6 +536,9 @@ export function normalizeOverlayConfig(raw) {
       ),
       activeMatchIdx,
       matches,
+      ...(raw.standings.ingameHudVariant
+        ? { ingameHudVariant: String(raw.standings.ingameHudVariant).slice(0, 24) }
+        : {}),
       ...(raw.standings.posterDate
         ? { posterDate: String(raw.standings.posterDate).slice(0, 28) }
         : {}),
