@@ -150,6 +150,16 @@ const MASTER1_ACCENT_PRESETS = [
   { label: 'Hitam', hex: '#18181B' },
 ];
 
+const PMGC_ELIM_COLOR_PRESETS = [
+  { label: 'Merah PMGC', hex: '#CF1C27' },
+  { label: 'Ungu', hex: '#6D28D9' },
+  { label: 'Biru', hex: '#1D4ED8' },
+  { label: 'Hijau', hex: '#059669' },
+  { label: 'Emas / Oren', hex: '#D97706' },
+  { label: 'Pink', hex: '#DB2777' },
+  { label: 'Hitam', hex: '#27272A' },
+];
+
 const STINGER_STYLES = [
   {
     value: 'pmgc-diy',
@@ -4893,13 +4903,60 @@ export default function OverlayMotionStudioView({
                   </div>
                 </div>
 
-                {/* Upload Design Banner Custom + Guide Template (only for custom PNG banner presets) */}
+                {/* Color Picker for PMGC Official + Custom PNG Banner Upload for Custom Presets */}
                 {(selectedSourceObj.animPreset || 'pmgc-crimson') === 'pmgc-crimson' ? (
-                  <div className="rounded-lg bg-[#121216] border border-rose-500/25 p-2.5 text-[11px] text-zinc-300 leading-relaxed">
-                    Reka bentuk vektor <strong className="text-rose-300">PMGC Official Crimson</strong>{' '}
-                    menarik <strong>Logo Pasukan</strong>, <strong>Nama Team</strong>,{' '}
-                    <strong>Kills</strong> &amp; <strong>#Rank</strong> secara automatik dari jadual
-                    Standings apabila status ditukar ke <strong>OUT</strong>.
+                  <div className="rounded-lg bg-[#121216] border border-white/[0.08] p-2.5 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-medium text-zinc-200">
+                        Warna Banner Notifikasi
+                      </span>
+                      <span className="font-mono text-[10px] uppercase text-zinc-400">
+                        {selectedSourceObj.primaryColor || '#CF1C27'}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <input
+                        type="color"
+                        aria-label="Pilih warna banner notifikasi"
+                        value={selectedSourceObj.primaryColor || '#CF1C27'}
+                        onChange={(e) =>
+                          handleUpdateSource(
+                            selectedSourceObj.id,
+                            { primaryColor: e.target.value },
+                            { immediateRemote: false }
+                          )
+                        }
+                        className="w-8 h-7 rounded bg-transparent border border-white/15 cursor-pointer shrink-0"
+                      />
+                      {PMGC_ELIM_COLOR_PRESETS.map((p) => {
+                        const curHex = String(
+                          selectedSourceObj.primaryColor || '#CF1C27'
+                        ).toLowerCase();
+                        const active = curHex === p.hex.toLowerCase();
+                        return (
+                          <button
+                            key={p.hex}
+                            type="button"
+                            title={p.label}
+                            aria-label={`Warna notifikasi ${p.label}`}
+                            onClick={() =>
+                              handleUpdateSource(selectedSourceObj.id, { primaryColor: p.hex })
+                            }
+                            className={`w-6 h-6 rounded-md border transition cursor-pointer ${
+                              active
+                                ? 'border-[#D7FF00] scale-110'
+                                : 'border-white/20 hover:border-white/60'
+                            }`}
+                            style={{ backgroundColor: p.hex }}
+                          />
+                        );
+                      })}
+                    </div>
+                    <p className="text-[10px] text-zinc-400 leading-relaxed">
+                      Menarik <strong>Logo Pasukan</strong>, <strong>Nama Team</strong>,{' '}
+                      <strong>Kills</strong> &amp; <strong>#Rank</strong> secara automatik dari
+                      jadual Standings apabila status ditukar ke <strong>OUT</strong>.
+                    </p>
                   </div>
                 ) : (
                   <div className="rounded-lg bg-[#121216] border border-white/[0.08] p-2.5 space-y-2.5">

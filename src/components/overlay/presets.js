@@ -19,8 +19,8 @@ const LEGACY_STATIC_PRESET_IMAGES = new Set([
 export const ELIM_ANIM_PRESETS = [
   {
     id: 'pmgc-crimson',
-    label: 'PMGC Official Crimson',
-    desc: 'Slam teks ELIMINATED → Banner merah berlogo → Glide X ELIMS & #Rank',
+    label: 'PMGC Official (Tukar Warna)',
+    desc: 'Slam teks ELIMINATED → Banner berlogo → Glide X ELIMS & #Rank',
   },
   { id: 'pmgc-slam', label: 'Custom Banner · Split Slam', desc: 'Kilat putih kiri-kanan atas PNG custom' },
   { id: 'slide-drop', label: 'Custom Banner · Broadcast Drop', desc: 'Turun licin dari atas + naik keluar' },
@@ -195,10 +195,14 @@ export function normalizeSceneSource(src, idx = 0) {
       ? src.animPreset
       : 'pmgc-crimson';
     const defaultYPct = animPreset === 'pmgc-crimson' ? 18.5 : 11.3;
+    const primaryColor = /^#[0-9a-f]{6}$/i.test(String(src?.primaryColor || ''))
+      ? String(src.primaryColor)
+      : '#CF1C27';
     return {
       ...base,
       dataUrl: src?.dataUrl || diyEliminatedBanner,
       animPreset,
+      primaryColor,
       ...(src?.pmgcCrimsonSeeded ? { pmgcCrimsonSeeded: true } : {}),
       xPct: clampNum(src?.xPct, 4, 96, 50),
       yPct: clampNum(src?.yPct, 4, 96, defaultYPct),

@@ -2826,30 +2826,58 @@ function easeInOutCubic(t) {
   return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 }
 
-function drawPmgcFacetedParallelogram(ctx, x, y, w, h, skewPx, variant = 'crimson') {
+function parsePmgcElimRgb(hex) {
+  const s = String(hex || '').trim();
+  if (/^#[0-9a-f]{6}$/i.test(s)) {
+    return [
+      parseInt(s.slice(1, 3), 16),
+      parseInt(s.slice(3, 5), 16),
+      parseInt(s.slice(5, 7), 16),
+    ];
+  }
+  return [207, 28, 39];
+}
+
+function rgbTone([r, g, b], mul, lift = 0, alpha = 1) {
+  const cr = Math.max(0, Math.min(255, Math.round(r * mul + lift)));
+  const cg = Math.max(0, Math.min(255, Math.round(g * mul + lift)));
+  const cb = Math.max(0, Math.min(255, Math.round(b * mul + lift)));
+  return alpha < 1 ? `rgba(${cr}, ${cg}, ${cb}, ${alpha})` : `rgb(${cr}, ${cg}, ${cb})`;
+}
+
+function drawPmgcFacetedParallelogram(
+  ctx,
+  x,
+  y,
+  w,
+  h,
+  skewPx,
+  variant = 'crimson',
+  baseRgb = [207, 28, 39]
+) {
   ctx.save();
   drawSkewedBlock(ctx, x, y, w, h, skewPx);
   ctx.clip();
 
   const bg = ctx.createLinearGradient(x, y, x + w + skewPx, y + h);
   if (variant === 'wing') {
-    bg.addColorStop(0, '#4A0A12');
-    bg.addColorStop(0.55, '#68101B');
-    bg.addColorStop(1, '#3B070E');
+    bg.addColorStop(0, rgbTone(baseRgb, 0.36, 4));
+    bg.addColorStop(0.55, rgbTone(baseRgb, 0.52, 6));
+    bg.addColorStop(1, rgbTone(baseRgb, 0.28, 2));
   } else if (variant === 'dark-bar') {
-    bg.addColorStop(0, '#18070B');
-    bg.addColorStop(1, '#2B0D14');
+    bg.addColorStop(0, rgbTone(baseRgb, 0.11, 6));
+    bg.addColorStop(1, rgbTone(baseRgb, 0.2, 8));
   } else {
-    bg.addColorStop(0, '#8E0F18');
-    bg.addColorStop(0.48, '#CF1C27');
-    bg.addColorStop(1, '#98111B');
+    bg.addColorStop(0, rgbTone(baseRgb, 0.68));
+    bg.addColorStop(0.48, rgbTone(baseRgb, 1, 8));
+    bg.addColorStop(1, rgbTone(baseRgb, 0.74));
   }
   ctx.fillStyle = bg;
   ctx.fillRect(x - 4, y - 4, w + skewPx + 8, h + 8);
 
   if (variant === 'crimson') {
-    // Low-poly esports crystal facets inside the crimson body
-    ctx.fillStyle = 'rgba(255, 105, 105, 0.16)';
+    // Low-poly esports crystal facets inside the main body
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
     ctx.beginPath();
     ctx.moveTo(x + skewPx, y);
     ctx.lineTo(x + w * 0.44 + skewPx, y);
@@ -2857,7 +2885,7 @@ function drawPmgcFacetedParallelogram(ctx, x, y, w, h, skewPx, variant = 'crimso
     ctx.closePath();
     ctx.fill();
 
-    ctx.fillStyle = 'rgba(35, 0, 6, 0.26)';
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.24)';
     ctx.beginPath();
     ctx.moveTo(x + w * 0.44 + skewPx, y);
     ctx.lineTo(x + w * 0.78 + skewPx, y);
@@ -2865,7 +2893,7 @@ function drawPmgcFacetedParallelogram(ctx, x, y, w, h, skewPx, variant = 'crimso
     ctx.closePath();
     ctx.fill();
 
-    ctx.fillStyle = 'rgba(255, 190, 90, 0.14)';
+    ctx.fillStyle = 'rgba(255, 235, 180, 0.13)';
     ctx.beginPath();
     ctx.moveTo(x + w * 0.76 + skewPx, y);
     ctx.lineTo(x + w + skewPx, y);
@@ -2873,12 +2901,13 @@ function drawPmgcFacetedParallelogram(ctx, x, y, w, h, skewPx, variant = 'crimso
     ctx.closePath();
     ctx.fill();
   } else if (variant === 'wing') {
-    ctx.fillStyle = '#D9232E';
+    ctx.fillStyle = rgbTone(baseRgb, 1.05, 18);
     ctx.fillRect(x, y, w + skewPx, 3);
   }
 
   // Subtle top bevel highlight
-  ctx.fillStyle = variant === 'dark-bar' ? 'rgba(255, 95, 95, 0.28)' : 'rgba(255, 200, 200, 0.38)';
+  ctx.fillStyle =
+    variant === 'dark-bar' ? rgbTone(baseRgb, 0.9, 60, 0.32) : 'rgba(255, 255, 255, 0.36)';
   ctx.fillRect(x, y, w + skewPx, 1.5);
   ctx.restore();
 }
@@ -2930,6 +2959,7 @@ function drawPmgcTeamCrest(ctx, logoUrl, teamName, cx, cy, size) {
 
 function renderPmgcCrimsonElimNotification(ctx, notice, elapsedMs, durationMs = 6000, src = null) {
   const rect = getElimNotificationRect(src);
+  const baseRgb = parsePmgcElimRgb(src?.primaryColor);
   const killsCount = Math.max(0, Number(notice?.kills) || 0);
   const killsLabel = `${killsCount} ELIM${killsCount === 1 ? '' : 'S'}`;
   const rankLabel = `#${Math.max(1, Number(notice?.rank) || 1)}`;
@@ -2962,10 +2992,10 @@ function renderPmgcCrimsonElimNotification(ctx, notice, elapsedMs, durationMs = 
       ctx.shadowColor = 'rgba(0, 0, 0, 0.72)';
       ctx.shadowBlur = 24;
       ctx.shadowOffsetY = 8;
-      drawPmgcFacetedParallelogram(ctx, -revW / 2, -46, revW, 72, 22, 'crimson');
+      drawPmgcFacetedParallelogram(ctx, -revW / 2, -46, revW, 72, 22, 'crimson', baseRgb);
       if (bt > 0.45) {
         ctx.globalAlpha *= (bt - 0.45) / 0.55;
-        drawPmgcFacetedParallelogram(ctx, -224, 26, 432, 26, 8, 'dark-bar');
+        drawPmgcFacetedParallelogram(ctx, -224, 26, 432, 26, 8, 'dark-bar', baseRgb);
       }
       ctx.restore();
     }
@@ -3074,7 +3104,7 @@ function renderPmgcCrimsonElimNotification(ctx, notice, elapsedMs, durationMs = 
 
     ctx.save();
     ctx.globalAlpha *= clamp(wingOpenT * 1.25);
-    drawPmgcFacetedParallelogram(ctx, wingX, bodyY, wingW, mainH, skewPx, 'wing');
+    drawPmgcFacetedParallelogram(ctx, wingX, bodyY, wingW, mainH, skewPx, 'wing', baseRgb);
 
     ctx.shadowColor = 'transparent';
     ctx.textAlign = 'center';
@@ -3084,21 +3114,21 @@ function renderPmgcCrimsonElimNotification(ctx, notice, elapsedMs, durationMs = 
     ctx.font = 'italic 900 28px "Geist", "Arial Narrow", system-ui, sans-serif';
     ctx.fillText(rankLabel, wingCenterX, bodyY + 24, wingW - 14);
 
-    ctx.fillStyle = 'rgba(255, 228, 230, 0.92)';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
     ctx.font = '800 12px "Geist", "Arial Narrow", system-ui, sans-serif';
     ctx.fillText('ELIMINATED', wingCenterX - 2, bodyY + 52, wingW - 12);
     ctx.restore();
   }
 
-  // Main Crimson Faceted Parallelogram
-  drawPmgcFacetedParallelogram(ctx, bodyX, bodyY, mainW, mainH, skewPx, 'crimson');
+  // Main Faceted Parallelogram
+  drawPmgcFacetedParallelogram(ctx, bodyX, bodyY, mainW, mainH, skewPx, 'crimson', baseRgb);
 
   // Lower Dark Team Nameplate Bar (narrows under left/logo zone in Stage 2 just like PMGC)
   const barX = bodyX - 8;
   const barW = mainW - 178 * me;
   const barY = bodyY + mainH;
   const barH = 26;
-  drawPmgcFacetedParallelogram(ctx, barX, barY, barW, barH, 8, 'dark-bar');
+  drawPmgcFacetedParallelogram(ctx, barX, barY, barW, barH, 8, 'dark-bar', baseRgb);
 
   ctx.shadowColor = 'transparent';
   ctx.fillStyle = '#FFFFFF';
