@@ -79,7 +79,7 @@ import {
   createIsolatedProfileRoomId,
   createRemoteSyncChannel,
   createSyncChannel,
-  fetchCloudProfilesFromDb,
+  fetchCloudProfilesStateFromDb,
   fetchOverlayRoomFromDb,
   getAccountCloudProfilesRoomId,
   getOrCreateSyncRoomId,
@@ -346,6 +346,7 @@ export default function OverlayMotionStudioView({
   const undoStackRef = useRef([]);
   const lastUndoPushAtRef = useRef(0);
   const userPresetsRef = useRef(userPresets);
+  const deletedPresetIdsRef = useRef([]);
   const tabRefs = useRef([]);
   const abortRef = useRef(null);
   const frameUploadInputRef = useRef(null);
@@ -449,6 +450,7 @@ export default function OverlayMotionStudioView({
 
   useEffect(() => {
     if (route.isObs || isStandingsOnly) return;
+    deletedPresetIdsRef.current = [];
     const loaded = loadUserPresets(ownerUserId, ownerEmail);
     userPresetsRef.current = loaded;
     setUserPresets(loaded);
@@ -539,11 +541,11 @@ export default function OverlayMotionStudioView({
       const hydrateStartedAt = Date.now();
       lastHydrateAt = hydrateStartedAt;
       const includeRoomPresets = !route.isObs && !isStandingsOnly && !hasHydratedRef.current;
-      const includeCloudProfiles = includeRoomPresets && userPresetsRef.current.length === 0;
-      const [row, cloudPresets] = await Promise.all([
+      const includeCloudProfiles = !route.isObs && !isStandingsOnly && Boolean(accountProfilesRoomId);
+      const [row, cloudState] = await Promise.all([
         fetchOverlayRoomFromDb(roomId, { includePresets: includeRoomPresets }),
         includeCloudProfiles
-          ? fetchCloudProfilesFromDb(ownerUserId, ownerEmail)
+          ? fetchCloudProfilesStateFromDb(ownerUserId, ownerEmail)
           : Promise.resolve(null),
       ]);
       if (cancelled) return;
@@ -591,23 +593,35 @@ export default function OverlayMotionStudioView({
         return;
       }
 
-      if (Array.isArray(cloudPresets) || (Array.isArray(validRow?.presets) && validRow.presets.length > 0)) {
-        const basePresets = Array.isArray(cloudPresets) ? cloudPresets : userPresetsRef.current;
+      if (cloudState?.ok || (Array.isArray(validRow?.presets) && validRow.presets.length > 0)) {
+        const cloudPresets = cloudState?.ok ? cloudState.presets : [];
+        const deletedIds = Array.from(
+          new Set([
+            ...(deletedPresetIdsRef.current || []),
+            ...(cloudState?.deletedIds || []),
+          ])
+        ).slice(-60);
+        deletedPresetIdsRef.current = deletedIds;
         const mergedPresets = mergeCloudPresetLists(
-          basePresets,
+          cloudPresets,
           validRow?.presets || [],
           userPresetsRef.current,
-          { includeDefaultDiy: isOwnerAdmin, scopeKey: accountScopeKey }
+          { includeDefaultDiy: isOwnerAdmin, scopeKey: accountScopeKey, deletedIds }
         );
         saveUserPresets(mergedPresets, ownerUserId, ownerEmail);
         userPresetsRef.current = mergedPresets;
         setUserPresets(mergedPresets);
         if (
           accountProfilesRoomId &&
-          Array.isArray(cloudPresets) &&
-          mergedPresets.length > cloudPresets.length
+          cloudState?.ok &&
+          mergedPresets.some(
+            (mp) =>
+              !cloudPresets.some(
+                (cp) => cp.id === mp.id && (Number(cp.updatedAt) || 0) >= (Number(mp.updatedAt) || 0)
+              )
+          )
         ) {
-          saveCloudProfilesToDb(mergedPresets, ownerUserId, ownerEmail);
+          saveCloudProfilesToDb(mergedPresets, ownerUserId, ownerEmail, deletedIds);
         }
       }
 
@@ -671,10 +685,15 @@ export default function OverlayMotionStudioView({
     const cloudProfilesChannel =
       !route.isObs && !isStandingsOnly && accountProfilesRoomId
         ? createRemoteSyncChannel(accountProfilesRoomId, (msg) => {
-            if (Array.isArray(msg?.presets) && msg.presets.length > 0) {
+            if (Array.isArray(msg?.presets)) {
+              const nextDeletedIds = Array.isArray(msg.deletedIds)
+                ? msg.deletedIds.slice(-60)
+                : deletedPresetIdsRef.current;
+              deletedPresetIdsRef.current = nextDeletedIds;
               const merged = mergeCloudPresetLists(msg.presets, userPresetsRef.current, {
                 includeDefaultDiy: isOwnerAdmin,
                 scopeKey: accountScopeKey,
+                deletedIds: nextDeletedIds,
               });
               saveUserPresets(merged, ownerUserId, ownerEmail);
               userPresetsRef.current = merged;
@@ -705,6 +724,7 @@ export default function OverlayMotionStudioView({
       }
     };
     window.addEventListener('online', ensureConnectedAndSync);
+    window.addEventListener('focus', ensureConnectedAndSync);
     document.addEventListener('visibilitychange', ensureConnectedAndSync);
 
     const handleStorage = (ev) => {
@@ -737,6 +757,7 @@ export default function OverlayMotionStudioView({
       remoteChannel?.unsubscribe?.();
       cloudProfilesChannel?.unsubscribe?.();
       window.removeEventListener('online', ensureConnectedAndSync);
+      window.removeEventListener('focus', ensureConnectedAndSync);
       document.removeEventListener('visibilitychange', ensureConnectedAndSync);
       window.removeEventListener('storage', handleStorage);
     };
@@ -1045,7 +1066,8 @@ export default function OverlayMotionStudioView({
     setConfig(baseCfg);
     setSelectedProfileRoomId(newRoomId);
     saveOverlayRoomToDb(newRoomId, baseCfg);
-    saveCloudProfilesToDb(syncedList, ownerUserId, ownerEmail);
+    deletedPresetIdsRef.current = deletedPresetIdsRef.current.filter((d) => d !== id);
+    saveCloudProfilesToDb(syncedList, ownerUserId, ownerEmail, deletedPresetIdsRef.current);
     setProfileGateOpen(false);
   };
 
@@ -1089,7 +1111,8 @@ export default function OverlayMotionStudioView({
     } else {
       flushConfigToDb(latestConfigRef.current);
     }
-    saveCloudProfilesToDb(syncedList, ownerUserId, ownerEmail);
+    deletedPresetIdsRef.current = deletedPresetIdsRef.current.filter((d) => d !== id);
+    saveCloudProfilesToDb(syncedList, ownerUserId, ownerEmail, deletedPresetIdsRef.current);
   };
 
   const handleDeleteUserPreset = (id) => {
@@ -1101,7 +1124,9 @@ export default function OverlayMotionStudioView({
       setSelectedPresetId('');
       setSelectedProfileRoomId(null);
     }
-    saveCloudProfilesToDb(nextList, ownerUserId, ownerEmail);
+    const nextDeleted = Array.from(new Set([...deletedPresetIdsRef.current, id])).slice(-60);
+    deletedPresetIdsRef.current = nextDeleted;
+    saveCloudProfilesToDb(nextList, ownerUserId, ownerEmail, nextDeleted);
   };
 
   const handleCopyProfileCardLink = async (key, url) => {

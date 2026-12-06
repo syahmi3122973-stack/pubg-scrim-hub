@@ -712,12 +712,22 @@ export function mergeCloudPresetLists(...args) {
   const lists = hasOpts ? args.slice(0, -1) : args;
   const includeDefaultDiy = hasOpts ? lastArg.includeDefaultDiy !== false : true;
   const scopeKey = hasOpts && typeof lastArg.scopeKey === 'string' ? lastArg.scopeKey : '';
+  const deletedSet =
+    hasOpts && Array.isArray(lastArg.deletedIds) && lastArg.deletedIds.length > 0
+      ? new Set(lastArg.deletedIds)
+      : null;
 
   const byId = new Map();
   for (const list of lists) {
     if (!Array.isArray(list)) continue;
     for (const item of list) {
-      if (!item || typeof item.id !== 'string' || typeof item.name !== 'string' || !item.config) {
+      if (
+        !item ||
+        typeof item.id !== 'string' ||
+        typeof item.name !== 'string' ||
+        !item.config ||
+        deletedSet?.has(item.id)
+      ) {
         continue;
       }
       const prev = byId.get(item.id);
@@ -738,7 +748,7 @@ export function mergeCloudPresetLists(...args) {
       }
     }
   }
-  if (includeDefaultDiy && !byId.has(DIY_ESPORTS_PRESET_ID)) {
+  if (includeDefaultDiy && !byId.has(DIY_ESPORTS_PRESET_ID) && !deletedSet?.has(DIY_ESPORTS_PRESET_ID)) {
     byId.set(DIY_ESPORTS_PRESET_ID, {
       ...createDiyEsportsProfilePreset(),
       roomId: 'diy_t3y39uyt',

@@ -273,35 +273,67 @@ export async function saveOverlayRoomToDb(roomId, config, presets = undefined) {
  * Subscribe to BOTH Supabase Realtime Postgres Changes (persistent DB source of truth)
  * and Broadcast (instant triggers like stinger & loop pause).
  */
-export async function fetchCloudProfilesFromDb(ownerUserId = null, ownerEmail = null) {
+export async function fetchCloudProfilesStateFromDb(ownerUserId = null, ownerEmail = null) {
   const profilesRoom = getAccountCloudProfilesRoomId(ownerUserId, ownerEmail);
   const includeDefaultDiy = isMasterOverlayOwner(ownerEmail);
   const scopeKey = cleanUserScope(ownerUserId);
   if (!profilesRoom) {
-    return mergeCloudPresetLists([], { includeDefaultDiy: false, scopeKey });
+    return {
+      presets: mergeCloudPresetLists([], { includeDefaultDiy: false, scopeKey }),
+      deletedIds: [],
+      ok: false,
+    };
   }
-  const row = await fetchOverlayRoomFromDb(profilesRoom);
-  return mergeCloudPresetLists(row?.presets || [], { includeDefaultDiy, scopeKey });
+  const row = await fetchOverlayRoomFromDb(profilesRoom, { includePresets: true });
+  const ok = Boolean(row && !row._fetchError);
+  const deletedIds = ok && Array.isArray(row?.config?.deletedIds) ? row.config.deletedIds.slice(-60) : [];
+  return {
+    presets: mergeCloudPresetLists(ok && Array.isArray(row?.presets) ? row.presets : [], {
+      includeDefaultDiy,
+      scopeKey,
+      deletedIds,
+    }),
+    deletedIds,
+    ok,
+  };
 }
 
-export async function saveCloudProfilesToDb(presets, ownerUserId = null, ownerEmail = null) {
+export async function fetchCloudProfilesFromDb(ownerUserId = null, ownerEmail = null) {
+  const state = await fetchCloudProfilesStateFromDb(ownerUserId, ownerEmail);
+  return state.presets;
+}
+
+export async function saveCloudProfilesToDb(
+  presets,
+  ownerUserId = null,
+  ownerEmail = null,
+  extraDeletedIds = []
+) {
   const profilesRoom = getAccountCloudProfilesRoomId(ownerUserId, ownerEmail);
   const includeDefaultDiy = isMasterOverlayOwner(ownerEmail);
   const scopeKey = cleanUserScope(ownerUserId);
   if (!supabase || !profilesRoom || !Array.isArray(presets)) return { ok: false };
   try {
-    const merged = mergeCloudPresetLists(presets, { includeDefaultDiy, scopeKey });
-    const { error } = await supabase.from('overlay_rooms').upsert(
-      {
-        room_id: profilesRoom,
-        config: {},
-        presets: merged,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: 'room_id' }
+    const remote = await fetchOverlayRoomFromDb(profilesRoom, { includePresets: true });
+    const remoteDeleted =
+      remote && !remote._fetchError && Array.isArray(remote?.config?.deletedIds)
+        ? remote.config.deletedIds
+        : [];
+    const deletedSet = new Set([...remoteDeleted, ...(extraDeletedIds || [])]);
+    for (const item of presets) {
+      if (item?.id && !extraDeletedIds?.includes(item.id)) {
+        deletedSet.delete(item.id);
+      }
+    }
+    const deletedIds = Array.from(deletedSet).slice(-60);
+    const merged = mergeCloudPresetLists(
+      presets,
+      remote && !remote._fetchError && Array.isArray(remote?.presets) ? remote.presets : [],
+      { includeDefaultDiy, scopeKey, deletedIds }
     );
-    if (error) return { ok: false, error: error.message };
-    return { ok: true, presets: merged };
+    const saveRes = await saveOverlayRoomToDb(profilesRoom, { deletedIds }, merged);
+    if (!saveRes.ok) return saveRes;
+    return { ...saveRes, presets: merged, deletedIds };
   } catch (err) {
     return { ok: false, error: err?.message || 'Ralat sync profile awan' };
   }
@@ -345,15 +377,16 @@ export function createRemoteSyncChannel(
         const nextRow = pgPayload?.new;
         let nextConfig = nextRow?.config;
         let nextPresets = includePresets ? nextRow?.presets : undefined;
-        if (!nextConfig || !Array.isArray(nextConfig.scenes)) {
+        if (!nextConfig || (!Array.isArray(nextConfig.scenes) && !Array.isArray(nextPresets))) {
           const fresh = await fetchOverlayRoomFromDb(roomId, { includePresets });
           nextConfig = fresh?.config;
           nextPresets = includePresets ? fresh?.presets : undefined;
         }
-        if (nextConfig && nextConfig.sponsors) {
+        if ((nextConfig && nextConfig.sponsors) || Array.isArray(nextPresets)) {
           onMessage?.({
             type: 'CONFIG_UPDATE',
-            payload: nextConfig,
+            payload: nextConfig?.sponsors ? nextConfig : undefined,
+            deletedIds: Array.isArray(nextConfig?.deletedIds) ? nextConfig.deletedIds : undefined,
             presets: Array.isArray(nextPresets) ? nextPresets : undefined,
             source: 'db',
             timestamp: Date.now(),
