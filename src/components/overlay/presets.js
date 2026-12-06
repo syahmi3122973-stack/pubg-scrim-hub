@@ -17,9 +17,14 @@ const LEGACY_STATIC_PRESET_IMAGES = new Set([
 ]);
 
 export const ELIM_ANIM_PRESETS = [
-  { id: 'pmgc-slam', label: 'PMGC Split Slam', desc: 'Kilat putih kiri-kanan + potong serong' },
-  { id: 'slide-drop', label: 'Broadcast Drop', desc: 'Turun licin dari atas + naik keluar' },
-  { id: 'kinetic-pop', label: 'Kinetic Pop', desc: 'Lonjakan skala elastik + kilat neon' },
+  {
+    id: 'pmgc-crimson',
+    label: 'PMGC Official Crimson',
+    desc: 'Slam teks ELIMINATED → Banner merah berlogo → Glide X ELIMS & #Rank',
+  },
+  { id: 'pmgc-slam', label: 'Custom Banner · Split Slam', desc: 'Kilat putih kiri-kanan atas PNG custom' },
+  { id: 'slide-drop', label: 'Custom Banner · Broadcast Drop', desc: 'Turun licin dari atas + naik keluar' },
+  { id: 'kinetic-pop', label: 'Custom Banner · Kinetic Pop', desc: 'Lonjakan skala elastik + kilat neon' },
 ];
 
 export const OVERLAY_STANDINGS_DEFAULT_MAPS = [
@@ -188,13 +193,15 @@ export function normalizeSceneSource(src, idx = 0) {
   if (type === 'elim-notification') {
     const animPreset = ELIM_ANIM_PRESETS.some((p) => p.id === src?.animPreset)
       ? src.animPreset
-      : 'pmgc-slam';
+      : 'pmgc-crimson';
+    const defaultYPct = animPreset === 'pmgc-crimson' ? 18.5 : 11.3;
     return {
       ...base,
       dataUrl: src?.dataUrl || diyEliminatedBanner,
       animPreset,
+      ...(src?.pmgcCrimsonSeeded ? { pmgcCrimsonSeeded: true } : {}),
       xPct: clampNum(src?.xPct, 4, 96, 50),
-      yPct: clampNum(src?.yPct, 4, 96, 11.3),
+      yPct: clampNum(src?.yPct, 4, 96, defaultYPct),
       scale: clampNum(src?.scale, 0.35, 2.5, 1),
       opacity: clampNum(src?.opacity, 0.1, 1, 1),
     };

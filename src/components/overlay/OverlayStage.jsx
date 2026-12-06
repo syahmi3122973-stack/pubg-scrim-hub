@@ -232,13 +232,15 @@ export default function OverlayStage({
           ? now - activeElimRef.current.startPerf
           : Infinity;
         if (activeElimRef.current.notice && elimElapsed < 6000) {
-          renderEliminatedNotification(
-            ctx,
-            activeElimRef.current.notice,
-            elimElapsed,
-            6000,
-            elimSrc
-          );
+          const rawNotice = activeElimRef.current.notice;
+          const matchedRow = !rawNotice.logoUrl
+            ? (cfg?.standings?.rows || []).find((r) => r?.id === rawNotice.teamId)
+            : null;
+          const enrichedNotice =
+            matchedRow?.logoUrl && !rawNotice.logoUrl
+              ? { ...rawNotice, logoUrl: matchedRow.logoUrl }
+              : rawNotice;
+          renderEliminatedNotification(ctx, enrichedNotice, elimElapsed, 6000, elimSrc);
         } else if (!isObs && elimSrc && selectedLayerKeyRef.current === elimSrc.id) {
           renderElimNotificationGuide(ctx, elimSrc);
         }

@@ -399,29 +399,51 @@ export default function OverlayMotionStudioView({
       const hasIngame = (cfg.scenes || []).some((sc) =>
         (sc.sources || []).some((s) => s?.type === 'ingame-standings')
       );
-      const nextScenes = hasIngame
-        ? cfg.scenes
-        : (cfg.scenes || []).map((sc) =>
-            sc.id === 'in-game-standings' || sc.kind === 'in-game-standings'
-              ? {
-                  ...sc,
-                  sources: [
-                    normalizeSceneSource({
-                      id: 'src-ingame-standings-live',
-                      type: 'ingame-standings',
-                      name: 'Teks Live · In-Game Standings',
-                      visible: true,
-                      xPct: 50,
-                      yPct: 50,
-                      scale: 1,
-                      opacity: 1,
-                    }),
-                    ...(sc.sources || []),
-                  ],
-                }
-              : sc
-          );
-      if (nextStandings === cfg.standings && nextScenes === cfg.scenes) return cfg;
+      let scenesChanged = false;
+      const baseScenes = hasIngame
+        ? cfg.scenes || []
+        : (cfg.scenes || []).map((sc) => {
+            if (sc.id === 'in-game-standings' || sc.kind === 'in-game-standings') {
+              scenesChanged = true;
+              return {
+                ...sc,
+                sources: [
+                  normalizeSceneSource({
+                    id: 'src-ingame-standings-live',
+                    type: 'ingame-standings',
+                    name: 'Teks Live · In-Game Standings',
+                    visible: true,
+                    xPct: 50,
+                    yPct: 50,
+                    scale: 1,
+                    opacity: 1,
+                  }),
+                  ...(sc.sources || []),
+                ],
+              };
+            }
+            return sc;
+          });
+      const nextScenes = baseScenes.map((sc) => {
+        if (!Array.isArray(sc?.sources)) return sc;
+        let srcChanged = false;
+        const nextSources = sc.sources.map((s) => {
+          if (s?.type === 'elim-notification' && !s.pmgcCrimsonSeeded) {
+            srcChanged = true;
+            return {
+              ...s,
+              animPreset: 'pmgc-crimson',
+              yPct: s.yPct === 11.3 || s.yPct === undefined ? 18.5 : s.yPct,
+              pmgcCrimsonSeeded: true,
+            };
+          }
+          return s;
+        });
+        if (!srcChanged) return sc;
+        scenesChanged = true;
+        return { ...sc, sources: nextSources };
+      });
+      if (nextStandings === cfg.standings && !scenesChanged) return cfg;
       return { ...cfg, standings: nextStandings, scenes: nextScenes };
     },
     [isDerhakaMaster]
@@ -1892,6 +1914,7 @@ export default function OverlayMotionStudioView({
       id: row.id,
       teamId: row.id,
       teamName: row.teamName || `SQUAD ${row.slot}`,
+      logoUrl: row?.logoUrl ? String(row.logoUrl) : '',
       rank: elimRank,
       kills: Math.max(0, Number(row?.kills) || 0),
       triggeredAt: Date.now(),
@@ -4795,12 +4818,18 @@ export default function OverlayMotionStudioView({
                   </div>
                   <button
                     type="button"
-                    onClick={() =>
+                    onClick={() => {
+                      const sampleRow = (config.standings?.rows || []).find((r) => r?.logoUrl) || {
+                        id: 'preview-elim',
+                        slot: 7,
+                        teamName: 'MENA #1',
+                        kills: 11,
+                      };
                       triggerEliminatedNotice(
-                        { id: 'preview-elim', slot: 8, teamName: 'DIY REVENANT', kills: 6 },
-                        8
-                      )
-                    }
+                        { ...sampleRow, kills: Math.max(11, Number(sampleRow.kills) || 11) },
+                        7
+                      );
+                    }}
                     className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-400 text-white text-[11px] font-bold transition cursor-pointer shrink-0"
                   >
                     <Play className="w-3 h-3" />
@@ -4815,16 +4844,30 @@ export default function OverlayMotionStudioView({
                   </span>
                   <div className="space-y-1.5">
                     {ELIM_ANIM_PRESETS.map((preset) => {
-                      const active = (selectedSourceObj.animPreset || 'pmgc-slam') === preset.id;
+                      const active = (selectedSourceObj.animPreset || 'pmgc-crimson') === preset.id;
                       return (
                         <button
                           key={preset.id}
                           type="button"
                           onClick={() => {
-                            handleUpdateSource(selectedSourceObj.id, { animPreset: preset.id });
+                            const sampleRow = (config.standings?.rows || []).find(
+                              (r) => r?.logoUrl
+                            ) || {
+                              id: 'preview-elim',
+                              slot: 7,
+                              teamName: 'MENA #1',
+                              kills: 11,
+                            };
+                            handleUpdateSource(selectedSourceObj.id, {
+                              animPreset: preset.id,
+                              pmgcCrimsonSeeded: true,
+                              ...(preset.id === 'pmgc-crimson' && selectedSourceObj.yPct === 11.3
+                                ? { yPct: 18.5 }
+                                : {}),
+                            });
                             triggerEliminatedNotice(
-                              { id: 'preview-elim', slot: 8, teamName: 'DIY REVENANT', kills: 6 },
-                              8
+                              { ...sampleRow, kills: Math.max(11, Number(sampleRow.kills) || 11) },
+                              7
                             );
                           }}
                           className={`w-full text-left px-2.5 py-2 rounded-lg border transition cursor-pointer ${
@@ -4850,8 +4893,16 @@ export default function OverlayMotionStudioView({
                   </div>
                 </div>
 
-                {/* Upload Design Banner Custom + Guide Template */}
-                <div className="rounded-lg bg-[#121216] border border-white/[0.08] p-2.5 space-y-2.5">
+                {/* Upload Design Banner Custom + Guide Template (only for custom PNG banner presets) */}
+                {(selectedSourceObj.animPreset || 'pmgc-crimson') === 'pmgc-crimson' ? (
+                  <div className="rounded-lg bg-[#121216] border border-rose-500/25 p-2.5 text-[11px] text-zinc-300 leading-relaxed">
+                    Reka bentuk vektor <strong className="text-rose-300">PMGC Official Crimson</strong>{' '}
+                    menarik <strong>Logo Pasukan</strong>, <strong>Nama Team</strong>,{' '}
+                    <strong>Kills</strong> &amp; <strong>#Rank</strong> secara automatik dari jadual
+                    Standings apabila status ditukar ke <strong>OUT</strong>.
+                  </div>
+                ) : (
+                  <div className="rounded-lg bg-[#121216] border border-white/[0.08] p-2.5 space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] font-medium text-zinc-300">
                       Design Banner (718×214 PNG)
@@ -4950,7 +5001,8 @@ export default function OverlayMotionStudioView({
                     kepada designer — susun design ikut 3 kotak zon teks, sorok layer guide &amp;
                     export PNG transparent.
                   </p>
-                </div>
+                  </div>
+                )}
 
                 {/* Transform Controls */}
                 <div className="grid grid-cols-2 gap-3">
@@ -5057,7 +5109,10 @@ export default function OverlayMotionStudioView({
                     onClick={() =>
                       handleUpdateSource(selectedSourceObj.id, {
                         xPct: 50,
-                        yPct: 11.3,
+                        yPct:
+                          (selectedSourceObj.animPreset || 'pmgc-crimson') === 'pmgc-crimson'
+                            ? 18.5
+                            : 11.3,
                         scale: 1,
                         opacity: 1,
                       })
