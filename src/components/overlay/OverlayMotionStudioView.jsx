@@ -541,7 +541,7 @@ export default function OverlayMotionStudioView({
       const hydrateStartedAt = Date.now();
       lastHydrateAt = hydrateStartedAt;
       const includeRoomPresets = !route.isObs && !isStandingsOnly && !hasHydratedRef.current;
-      const includeCloudProfiles = !route.isObs && !isStandingsOnly && Boolean(accountProfilesRoomId);
+      const includeCloudProfiles = includeRoomPresets && Boolean(accountProfilesRoomId);
       const [row, cloudState] = await Promise.all([
         fetchOverlayRoomFromDb(roomId, { includePresets: includeRoomPresets }),
         includeCloudProfiles
@@ -724,7 +724,6 @@ export default function OverlayMotionStudioView({
       }
     };
     window.addEventListener('online', ensureConnectedAndSync);
-    window.addEventListener('focus', ensureConnectedAndSync);
     document.addEventListener('visibilitychange', ensureConnectedAndSync);
 
     const handleStorage = (ev) => {
@@ -757,7 +756,6 @@ export default function OverlayMotionStudioView({
       remoteChannel?.unsubscribe?.();
       cloudProfilesChannel?.unsubscribe?.();
       window.removeEventListener('online', ensureConnectedAndSync);
-      window.removeEventListener('focus', ensureConnectedAndSync);
       document.removeEventListener('visibilitychange', ensureConnectedAndSync);
       window.removeEventListener('storage', handleStorage);
     };
