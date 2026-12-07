@@ -53,7 +53,8 @@ export default function OverlayStage({
 
   const [dragState, setDragState] = useState(null);
   const [hoveredTarget, setHoveredTarget] = useState(null);
-  const outputSize = useMemo(() => getStageOutputSize(config), [config?.stageResolution]);
+  const stageResolution = config?.stageResolution;
+  const outputSize = useMemo(() => getStageOutputSize({ stageResolution }), [stageResolution]);
 
   const configRef = useRef(config);
   const outputSizeRef = useRef(outputSize);
