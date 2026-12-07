@@ -622,7 +622,17 @@ export async function persistOverlayImageUrl(dataUrl, roomId = 'shared') {
   }
 }
 
-/** Upload a cropped team logo File/Blob to R2/Storage without JSONB base64 fallback. */
+/** Convert a small cropped File/Blob into a base64 Data URL fallback when unauthenticated. */
+function blobToDataUrl(fileOrBlob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Gagal membaca fail logo pasukan.'));
+    reader.readAsDataURL(fileOrBlob);
+  });
+}
+
+/** Upload a cropped team logo File/Blob to R2/Storage, falling back to guest upload / compact Data URL on Link Admin. */
 export async function uploadTeamLogoToStorage(fileOrBlob, roomId = 'shared') {
   if (!fileOrBlob) throw new Error('Tiada fail logo dipilih.');
   const contentType = fileOrBlob.type || 'image/png';
@@ -631,9 +641,29 @@ export async function uploadTeamLogoToStorage(fileOrBlob, roomId = 'shared') {
     : contentType.includes('jpeg') || contentType.includes('jpg')
     ? 'jpg'
     : 'png';
-  const url = await uploadAssetToStorage('team-logos', fileOrBlob, ext, contentType, roomId, true);
-  if (!url) throw new Error('Gagal memuat naik logo pasukan.');
-  return url;
+  try {
+    const url = await uploadAssetToStorage('team-logos', fileOrBlob, ext, contentType, roomId, false);
+    if (url) return url;
+    const safeRoom = String(roomId || 'shared').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'shared';
+    const fileKey = await hashBlobKey(fileOrBlob);
+    const keyName = `${safeRoom}/${fileKey}`;
+    const guestUrl = await uploadHybridMedia({
+      fileOrBlob,
+      folder: 'team-logos',
+      ext,
+      contentType,
+      keyName,
+      accessToken: null,
+      supabasePath: `team-logos/${keyName}.${ext}`,
+    });
+    if (guestUrl) return guestUrl;
+  } catch {
+    // Fall through to compact inline Data URL when unauthenticated / bucket RLS blocks anon upload
+  }
+  if ((fileOrBlob.size || 0) <= 350 * 1024) {
+    return blobToDataUrl(fileOrBlob);
+  }
+  throw new Error('Logo terlalu besar (>350KB) untuk dimuat naik tanpa log masuk.');
 }
 
 /**

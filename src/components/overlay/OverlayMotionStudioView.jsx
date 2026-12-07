@@ -148,6 +148,63 @@ function safeObsReloadOnce(targetBuildId) {
   window.location.reload();
 }
 
+/** Patch Master-owned standings permission, revoke & HUD variant flags onto a local config safely. */
+function patchMasterStandingsFlags(targetConfig, masterStandings) {
+  if (!targetConfig?.standings || !masterStandings) return targetConfig;
+  const curSt = targetConfig.standings;
+  const changed =
+    Boolean(curSt.allowAdminLogoEdit) !== Boolean(masterStandings.allowAdminLogoEdit) ||
+    Boolean(curSt.allowAdminStatusEdit) !== Boolean(masterStandings.allowAdminStatusEdit) ||
+    Boolean(curSt.allowAdminWwcdEdit) !== Boolean(masterStandings.allowAdminWwcdEdit) ||
+    String(curSt.adminLinkToken || '') !== String(masterStandings.adminLinkToken || '') ||
+    Boolean(curSt.adminLinkRevoked) !== Boolean(masterStandings.adminLinkRevoked) ||
+    String(curSt.ingameHudVariant || '') !== String(masterStandings.ingameHudVariant || '');
+  if (!changed) return targetConfig;
+  return {
+    ...targetConfig,
+    standings: {
+      ...curSt,
+      ...(typeof masterStandings.allowAdminLogoEdit === 'boolean'
+        ? { allowAdminLogoEdit: masterStandings.allowAdminLogoEdit }
+        : {}),
+      ...(typeof masterStandings.allowAdminStatusEdit === 'boolean'
+        ? { allowAdminStatusEdit: masterStandings.allowAdminStatusEdit }
+        : {}),
+      ...(typeof masterStandings.allowAdminWwcdEdit === 'boolean'
+        ? { allowAdminWwcdEdit: masterStandings.allowAdminWwcdEdit }
+        : {}),
+      adminLinkToken: masterStandings.adminLinkToken ? String(masterStandings.adminLinkToken) : '',
+      ...(typeof masterStandings.adminLinkRevoked === 'boolean'
+        ? { adminLinkRevoked: masterStandings.adminLinkRevoked }
+        : {}),
+      ...(masterStandings.ingameHudVariant
+        ? { ingameHudVariant: masterStandings.ingameHudVariant }
+        : {}),
+    },
+  };
+}
+
+/** Merge only Link Admin's standings edits onto the latest Master room config so Master flags/design are never overwritten. */
+function mergeLinkAdminStandingsIntoMasterConfig(masterConfig, adminConfig) {
+  if (!masterConfig?.sponsors) return adminConfig;
+  if (!adminConfig?.standings) return masterConfig;
+  const masterSt = masterConfig.standings || {};
+  const adminSt = adminConfig.standings || {};
+  return {
+    ...masterConfig,
+    standings: {
+      ...masterSt,
+      rows: adminSt.rows,
+      matches: adminSt.matches,
+      activeMatchIdx: adminSt.activeMatchIdx,
+      matchLabel: adminSt.matchLabel,
+      posterDate: adminSt.posterDate,
+      lastElimNotice: adminSt.lastElimNotice,
+      ...(typeof adminSt.showTeamIgns === 'boolean' ? { showTeamIgns: adminSt.showTeamIgns } : {}),
+    },
+  };
+}
+
 const TABS = [
   { id: 'properties', label: 'Properties', Icon: Sliders },
   { id: 'standings', label: 'Standings', Icon: Trophy },
@@ -678,10 +735,42 @@ export default function OverlayMotionStudioView({
       const seq = ++saveSeqRef.current;
       hasPendingDbSaveRef.current = true;
       setDbSyncState({ status: 'syncing', error: null });
-      const res = await saveOverlayRoomToDb(roomId, cfg, presetsArg);
+
+      let cfgToSave = cfg;
+      if (isStandingsOnly && !route.isObs) {
+        const latestDb = await fetchOverlayRoomFromDb(roomId, { includePresets: false });
+        if (seq !== saveSeqRef.current) {
+          return { ok: false, stale: true };
+        }
+        if (latestDb?.ok && latestDb.data?.config?.sponsors) {
+          const masterCfg = normalizeOverlayConfig(latestDb.data.config);
+          const masterSt = masterCfg.standings || {};
+          const activeToken = String(masterSt.adminLinkToken || '').trim();
+          const linkBlocked =
+            Boolean(masterSt.adminLinkRevoked) ||
+            (Boolean(activeToken) && route.adminToken !== activeToken);
+
+          if (latestConfigRef.current) {
+            const syncedLocal = patchMasterStandingsFlags(latestConfigRef.current, masterSt);
+            if (syncedLocal !== latestConfigRef.current) {
+              latestConfigRef.current = syncedLocal;
+              setConfig(syncedLocal);
+            }
+          }
+
+          if (linkBlocked) {
+            hasPendingDbSaveRef.current = false;
+            setDbSyncState({ status: 'error', error: 'Akses Link Admin telah ditutup.' });
+            return { ok: false, error: 'Akses Link Admin telah ditutup.' };
+          }
+          cfgToSave = mergeLinkAdminStandingsIntoMasterConfig(masterCfg, cfg);
+        }
+      }
+
+      const res = await saveOverlayRoomToDb(roomId, cfgToSave, presetsArg);
       if (res.ok) {
         lastSavedJsonRef.current = hashPayload;
-        saveRoomLocalBackup(roomId, cfg, { synced: true });
+        saveRoomLocalBackup(roomId, cfgToSave, { synced: true });
         if (seq === saveSeqRef.current) {
           hasPendingDbSaveRef.current = false;
           setDbSyncState({ status: 'synced', error: null });
@@ -701,7 +790,7 @@ export default function OverlayMotionStudioView({
       }
       return res;
     },
-    [roomId]
+    [roomId, isStandingsOnly, route.isObs, route.adminToken]
   );
 
   useEffect(() => {
@@ -713,7 +802,9 @@ export default function OverlayMotionStudioView({
     const flushIfPending = () => {
       if (hasPendingDbSaveRef.current && latestConfigRef.current) {
         saveRoomLocalBackup(roomId, latestConfigRef.current, { synced: false });
-        saveOverlayRoomKeepalive(roomId, latestConfigRef.current);
+        if (!isStandingsOnly) {
+          saveOverlayRoomKeepalive(roomId, latestConfigRef.current);
+        }
         flushConfigToDb(latestConfigRef.current);
       }
     };
@@ -728,7 +819,7 @@ export default function OverlayMotionStudioView({
       window.removeEventListener('beforeunload', flushIfPending);
       document.removeEventListener('visibilitychange', onVisChange);
     };
-  }, [route.isObs, roomId, flushConfigToDb]);
+  }, [route.isObs, isStandingsOnly, roomId, flushConfigToDb]);
 
   useEffect(() => {
     if (route.isObs || isStandingsOnly) return;
@@ -773,38 +864,8 @@ export default function OverlayMotionStudioView({
           (hasPendingDbSaveRef.current || Date.now() - lastLocalEditAtRef.current < 4500)
         ) {
           if (isStandingsOnly && latestConfigRef.current?.standings && normalized?.standings) {
-            const curSt = latestConfigRef.current.standings;
-            const incSt = normalized.standings;
-            const changedMaster =
-              Boolean(curSt.allowAdminLogoEdit) !== Boolean(incSt.allowAdminLogoEdit) ||
-              Boolean(curSt.allowAdminStatusEdit) !== Boolean(incSt.allowAdminStatusEdit) ||
-              Boolean(curSt.allowAdminWwcdEdit) !== Boolean(incSt.allowAdminWwcdEdit) ||
-              String(curSt.adminLinkToken || '') !== String(incSt.adminLinkToken || '') ||
-              Boolean(curSt.adminLinkRevoked) !== Boolean(incSt.adminLinkRevoked) ||
-              String(curSt.ingameHudVariant || '') !== String(incSt.ingameHudVariant || '');
-            if (changedMaster) {
-              const patchedCfg = {
-                ...latestConfigRef.current,
-                standings: {
-                  ...curSt,
-                  ...(typeof incSt.allowAdminLogoEdit === 'boolean'
-                    ? { allowAdminLogoEdit: incSt.allowAdminLogoEdit }
-                    : {}),
-                  ...(typeof incSt.allowAdminStatusEdit === 'boolean'
-                    ? { allowAdminStatusEdit: incSt.allowAdminStatusEdit }
-                    : {}),
-                  ...(typeof incSt.allowAdminWwcdEdit === 'boolean'
-                    ? { allowAdminWwcdEdit: incSt.allowAdminWwcdEdit }
-                    : {}),
-                  ...(incSt.adminLinkToken
-                    ? { adminLinkToken: incSt.adminLinkToken }
-                    : { adminLinkToken: '' }),
-                  ...(typeof incSt.adminLinkRevoked === 'boolean'
-                    ? { adminLinkRevoked: incSt.adminLinkRevoked }
-                    : {}),
-                  ...(incSt.ingameHudVariant ? { ingameHudVariant: incSt.ingameHudVariant } : {}),
-                },
-              };
+            const patchedCfg = patchMasterStandingsFlags(latestConfigRef.current, normalized.standings);
+            if (patchedCfg !== latestConfigRef.current) {
               latestConfigRef.current = patchedCfg;
               setConfig(patchedCfg);
             }
@@ -937,40 +998,12 @@ export default function OverlayMotionStudioView({
           }
         } else if (dbCfg && isStandingsOnly) {
           // Even during active score edits, merge Master permission & link revoke flags immediately
-          const curSt = latestConfigRef.current?.standings || {};
-          const incSt = dbCfg.standings || {};
-          const changedMaster =
-            Boolean(curSt.allowAdminLogoEdit) !== Boolean(incSt.allowAdminLogoEdit) ||
-            Boolean(curSt.allowAdminStatusEdit) !== Boolean(incSt.allowAdminStatusEdit) ||
-            Boolean(curSt.allowAdminWwcdEdit) !== Boolean(incSt.allowAdminWwcdEdit) ||
-            String(curSt.adminLinkToken || '') !== String(incSt.adminLinkToken || '') ||
-            Boolean(curSt.adminLinkRevoked) !== Boolean(incSt.adminLinkRevoked) ||
-            String(curSt.ingameHudVariant || '') !== String(incSt.ingameHudVariant || '');
-          if (changedMaster && latestConfigRef.current) {
-            const patchedCfg = {
-              ...latestConfigRef.current,
-              standings: {
-                ...curSt,
-                ...(typeof incSt.allowAdminLogoEdit === 'boolean'
-                  ? { allowAdminLogoEdit: incSt.allowAdminLogoEdit }
-                  : {}),
-                ...(typeof incSt.allowAdminStatusEdit === 'boolean'
-                  ? { allowAdminStatusEdit: incSt.allowAdminStatusEdit }
-                  : {}),
-                ...(typeof incSt.allowAdminWwcdEdit === 'boolean'
-                  ? { allowAdminWwcdEdit: incSt.allowAdminWwcdEdit }
-                  : {}),
-                ...(incSt.adminLinkToken
-                  ? { adminLinkToken: incSt.adminLinkToken }
-                  : { adminLinkToken: '' }),
-                ...(typeof incSt.adminLinkRevoked === 'boolean'
-                  ? { adminLinkRevoked: incSt.adminLinkRevoked }
-                  : {}),
-                ...(incSt.ingameHudVariant ? { ingameHudVariant: incSt.ingameHudVariant } : {}),
-              },
-            };
-            latestConfigRef.current = patchedCfg;
-            setConfig(patchedCfg);
+          if (latestConfigRef.current) {
+            const patchedCfg = patchMasterStandingsFlags(latestConfigRef.current, dbCfg.standings);
+            if (patchedCfg !== latestConfigRef.current) {
+              latestConfigRef.current = patchedCfg;
+              setConfig(patchedCfg);
+            }
           }
           setDbSyncState({ status: 'synced', error: null });
         } else {
@@ -1180,7 +1213,9 @@ export default function OverlayMotionStudioView({
       if (standingsPollTimer) clearInterval(standingsPollTimer);
       if (hasPendingDbSaveRef.current && latestConfigRef.current && roomId) {
         saveRoomLocalBackup(roomId, latestConfigRef.current, { synced: false });
-        saveOverlayRoomKeepalive(roomId, latestConfigRef.current);
+        if (!isStandingsOnly) {
+          saveOverlayRoomKeepalive(roomId, latestConfigRef.current);
+        }
       }
       cancelled = true;
       retryHydrateRef.current = null;
