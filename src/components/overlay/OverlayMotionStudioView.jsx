@@ -5,6 +5,8 @@ import {
   ArrowUp,
   Bell,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   Download,
   ExternalLink,
@@ -405,6 +407,80 @@ export default function OverlayMotionStudioView({
   const teamLogoInputRef = useRef(null);
   const pendingLogoRowRef = useRef(null);
   const addSourceMenuRef = useRef(null);
+  const standingsTopScrollRef = useRef(null);
+  const standingsTableScrollRef = useRef(null);
+  const standingsScrollSourceRef = useRef(null);
+  const [standingsScrollUi, setStandingsScrollUi] = useState({
+    overflows: false,
+    canLeft: false,
+    canRight: false,
+    scrollWidth: 0,
+  });
+
+  const measureStandingsScroll = useCallback(() => {
+    const el = standingsTableScrollRef.current;
+    if (!el) return;
+    if (standingsTopScrollRef.current && Math.abs(standingsTopScrollRef.current.scrollLeft - el.scrollLeft) > 1) {
+      standingsTopScrollRef.current.scrollLeft = el.scrollLeft;
+    }
+    const overflows = el.scrollWidth - el.clientWidth > 4;
+    const canLeft = el.scrollLeft > 4;
+    const canRight = el.scrollWidth - el.clientWidth - el.scrollLeft > 4;
+    setStandingsScrollUi((prev) =>
+      prev.overflows === overflows &&
+      prev.canLeft === canLeft &&
+      prev.canRight === canRight &&
+      prev.scrollWidth === el.scrollWidth
+        ? prev
+        : { overflows, canLeft, canRight, scrollWidth: el.scrollWidth }
+    );
+  }, []);
+
+  const syncStandingsScroll = useCallback(
+    (source) => {
+      const topEl = standingsTopScrollRef.current;
+      const tableEl = standingsTableScrollRef.current;
+      if (!tableEl) return;
+      if (standingsScrollSourceRef.current && standingsScrollSourceRef.current !== source) {
+        return;
+      }
+      standingsScrollSourceRef.current = source;
+      if (source === 'top' && topEl) {
+        tableEl.scrollLeft = topEl.scrollLeft;
+      } else if (source === 'table' && topEl) {
+        topEl.scrollLeft = tableEl.scrollLeft;
+      }
+      measureStandingsScroll();
+      requestAnimationFrame(() => {
+        if (standingsScrollSourceRef.current === source) {
+          standingsScrollSourceRef.current = null;
+        }
+      });
+    },
+    [measureStandingsScroll]
+  );
+
+  const jumpStandingsHorizontal = useCallback((dir) => {
+    const el = standingsTableScrollRef.current;
+    if (!el) return;
+    const maxLeft = Math.max(0, el.scrollWidth - el.clientWidth);
+    el.scrollTo({ left: dir === 'left' ? 0 : maxLeft, behavior: 'smooth' });
+  }, []);
+
+  useEffect(() => {
+    const el = standingsTableScrollRef.current;
+    measureStandingsScroll();
+    window.addEventListener('resize', measureStandingsScroll);
+    let ro = null;
+    if (el && typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(measureStandingsScroll);
+      ro.observe(el);
+    }
+    return () => {
+      window.removeEventListener('resize', measureStandingsScroll);
+      if (ro) ro.disconnect();
+    };
+  }, [activeTab, standingsSearch, isDerhakaMaster, measureStandingsScroll]);
 
   const ensureMaster1IngameConfig = useCallback(
     (cfg) => {
@@ -2784,20 +2860,80 @@ export default function OverlayMotionStudioView({
         </div>
 
         {/* Quick Score Input Grid Table (Exact Quick Score Columns + IN/OUT Status) */}
-        <div className="rounded-2xl overflow-hidden bg-[#0D0D10]">
-          <div className="overflow-x-auto scroll-smooth no-scrollbar [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            <table className="w-full text-left text-xs min-w-[540px]">
-              <thead className="bg-[#16161B] text-zinc-400 uppercase text-[10px] font-bold tracking-wider">
-                <tr>
-                  <th className="py-2.5 px-2.5 w-12 text-center">Slot</th>
-                  <th className="py-2.5 px-2.5 min-w-[140px]">Team Name</th>
-                  <th className="py-2.5 px-1.5 w-20 text-center">Placement</th>
-                  <th className="py-2.5 px-1.5 w-28 text-center">Elims</th>
-                  <th className="py-2.5 px-1.5 w-16 text-center">Status</th>
-                  <th className="py-2.5 px-1.5 w-20 text-center">WWCD</th>
-                  <th className="py-2.5 px-2.5 w-20 text-center text-[#D7FF00]">Total Pts</th>
-                </tr>
-              </thead>
+        <div className="relative rounded-2xl border border-white/[0.06] bg-[#0D0D10] overflow-x-clip">
+          {standingsScrollUi.overflows && (
+            <div className="sticky top-0 z-20 flex items-center gap-1.5 px-2 py-1.5 bg-[#121216]/95 backdrop-blur-sm border-b border-white/[0.08]">
+              <button
+                type="button"
+                onClick={() => jumpStandingsHorizontal('left')}
+                disabled={!standingsScrollUi.canLeft}
+                aria-label="Skrol jadual ke kiri"
+                className="inline-flex items-center gap-0.5 px-2.5 min-h-[36px] rounded-lg bg-[#1C1C22] hover:bg-[#26262F] text-[11px] font-bold text-zinc-200 disabled:opacity-35 transition cursor-pointer disabled:cursor-default shrink-0"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+                <span>Kiri</span>
+              </button>
+              <div
+                ref={standingsTopScrollRef}
+                onScroll={() => syncStandingsScroll('top')}
+                aria-hidden="true"
+                title="Seret untuk skrol kiri/kanan"
+                className="flex-1 min-w-0 overflow-x-auto studio-h-scroll py-1 cursor-ew-resize"
+              >
+                <div
+                  style={{
+                    width: standingsScrollUi.scrollWidth
+                      ? `${standingsScrollUi.scrollWidth}px`
+                      : '100%',
+                    height: '1px',
+                  }}
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => jumpStandingsHorizontal('right')}
+                disabled={!standingsScrollUi.canRight}
+                aria-label="Skrol jadual ke kanan"
+                className="inline-flex items-center gap-0.5 px-2.5 min-h-[36px] rounded-lg bg-[#D7FF00]/15 hover:bg-[#D7FF00]/25 border border-[#D7FF00]/35 text-[11px] font-bold text-[#D7FF00] disabled:opacity-35 disabled:bg-[#1C1C22] disabled:border-transparent disabled:text-zinc-400 transition cursor-pointer disabled:cursor-default shrink-0"
+              >
+                <span>Kanan</span>
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+          <div className="relative">
+            {standingsScrollUi.canLeft && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 left-0 w-4 z-10 bg-gradient-to-r from-[#0D0D10]/90 to-transparent"
+              />
+            )}
+            {standingsScrollUi.canRight && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 right-0 w-5 z-10 bg-gradient-to-l from-[#0D0D10]/95 to-transparent"
+              />
+            )}
+            <div
+              ref={standingsTableScrollRef}
+              tabIndex={0}
+              role="region"
+              aria-label="Jadual Standings Live"
+              onScroll={() => syncStandingsScroll('table')}
+              className="overflow-x-auto touch-pan-x touch-pan-y studio-h-scroll focus:outline-none focus-visible:ring-1 focus-visible:ring-[#D7FF00]/60"
+            >
+              <table className="w-full text-left text-xs min-w-[490px]">
+                <thead className="bg-[#16161B] text-zinc-400 uppercase text-[10px] font-bold tracking-wider">
+                  <tr>
+                    <th className="py-2.5 px-1.5 w-10 text-center">Slot</th>
+                    <th className="py-2.5 px-2 min-w-[120px]">Team Name</th>
+                    <th className="py-2.5 px-1 w-[68px] text-center">Placement</th>
+                    <th className="py-2.5 px-1 w-[96px] text-center">Elims</th>
+                    <th className="py-2.5 px-1 w-[56px] text-center">Status</th>
+                    <th className="py-2.5 px-1 w-[64px] text-center">WWCD</th>
+                    <th className="py-2.5 px-1.5 w-[58px] text-center text-[#D7FF00]">Total Pts</th>
+                  </tr>
+                </thead>
               <tbody className="divide-y divide-white/5 font-mono tabular-nums">
                 {filteredRows.length === 0 ? (
                   <tr>
@@ -3050,6 +3186,7 @@ export default function OverlayMotionStudioView({
                 )}
               </tbody>
             </table>
+            </div>
           </div>
         </div>
 

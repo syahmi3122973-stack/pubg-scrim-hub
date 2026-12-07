@@ -245,6 +245,31 @@ body {
   scrollbar-width: none;
 }
 
+/* High-contrast visible horizontal scrollbar for interactive tables (PC + mobile) */
+.studio-h-scroll {
+  --scrollbar-thumb: rgba(215, 255, 0, 0.55);
+  --scrollbar-track: #141418;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+@supports not (scrollbar-color: auto) {
+  .studio-h-scroll {
+    scrollbar-width: auto;
+  }
+  .studio-h-scroll::-webkit-scrollbar {
+    height: 8px;
+    width: 8px;
+  }
+  .studio-h-scroll::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+    border-radius: 9999px;
+  }
+  .studio-h-scroll::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 9999px;
+  }
+}
+
 /* Direction-Aware Crisp Tab & Screen Transitions (Zero Blur) */
 @keyframes tabSlideInForward {
   0% {
