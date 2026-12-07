@@ -155,10 +155,10 @@ const MASTER1_ACCENT_PRESETS = [
 ];
 
 const MASTER1_COLUMN_SLOTS = [
-  { label: 'Rank', textKey: 'ingameRankTextColor', bgKey: 'ingameRankBgColor', widthKey: 'ingameRankW', fontKey: 'ingameRankFontPx', opacityKey: 'ingameRankBgOpacity', minW: 24, maxW: 100, defW: 34 },
-  { label: 'Team', textKey: 'ingameTeamTextColor', bgKey: 'ingameTeamBgColor', widthKey: 'ingameTeamW', fontKey: 'ingameTeamFontPx', opacityKey: 'ingameTeamBgOpacity', minW: 90, maxW: 360, defW: 170 },
-  { label: 'ELM', textKey: 'ingameElmTextColor', bgKey: 'ingameElmBgColor', widthKey: 'ingameElmW', fontKey: 'ingameElmFontPx', opacityKey: 'ingameElmBgOpacity', minW: 36, maxW: 130, defW: 64 },
-  { label: 'PTS', textKey: 'ingamePtsTextColor', bgKey: 'ingamePtsBgColor', widthKey: 'ingamePtsW', fontKey: 'ingamePtsFontPx', opacityKey: 'ingamePtsBgOpacity', minW: 36, maxW: 130, defW: 64 },
+  { label: 'Rank', textKey: 'ingameRankTextColor', bgKey: 'ingameRankBgColor', hdrBgKey: 'ingameHeaderRankBgColor', widthKey: 'ingameRankW', fontKey: 'ingameRankFontPx', opacityKey: 'ingameRankBgOpacity', minW: 24, maxW: 100, defW: 34 },
+  { label: 'Team', textKey: 'ingameTeamTextColor', bgKey: 'ingameTeamBgColor', hdrBgKey: 'ingameHeaderTeamBgColor', widthKey: 'ingameTeamW', fontKey: 'ingameTeamFontPx', opacityKey: 'ingameTeamBgOpacity', minW: 90, maxW: 360, defW: 170 },
+  { label: 'ELM', textKey: 'ingameElmTextColor', bgKey: 'ingameElmBgColor', hdrBgKey: 'ingameHeaderElmBgColor', widthKey: 'ingameElmW', fontKey: 'ingameElmFontPx', opacityKey: 'ingameElmBgOpacity', minW: 36, maxW: 130, defW: 64 },
+  { label: 'PTS', textKey: 'ingamePtsTextColor', bgKey: 'ingamePtsBgColor', hdrBgKey: 'ingameHeaderPtsBgColor', widthKey: 'ingamePtsW', fontKey: 'ingamePtsFontPx', opacityKey: 'ingamePtsBgOpacity', minW: 36, maxW: 130, defW: 64 },
 ];
 
 const MASTER1_FONT_PRESETS = [
@@ -2618,6 +2618,69 @@ export default function OverlayMotionStudioView({
                     aria-label={`Warna kotak ${slot.label}`}
                     value={colorVal}
                     onChange={(e) => patchStandings({ [slot.bgKey]: e.target.value }, false)}
+                    className="w-7 h-5 rounded bg-transparent border-0 cursor-pointer"
+                  />
+                  <span className="text-[10px] font-bold text-zinc-300">{slot.label}</span>
+                </label>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Per-Column Header Box Colors: RANK, TEAM, ELM, PTS + Header Text Color */}
+        <div className="pt-2 border-t border-white/[0.06] space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-medium text-zinc-200">
+              Warna Kotak Header (Rank / Team / ELM / PTS)
+            </span>
+            <div className="flex items-center gap-1">
+              <label
+                title="Warna Teks Header"
+                className="inline-flex items-center gap-1 px-1 py-0.5 rounded bg-[#0A0A0C] border border-white/15 cursor-pointer"
+              >
+                <input
+                  type="color"
+                  aria-label="Warna teks header Side Ranking"
+                  value={/^#[0-9a-f]{6}$/i.test(String(st.ingameHeaderTextColor || '')) ? st.ingameHeaderTextColor : '#FFFFFF'}
+                  onChange={(e) => patchStandings({ ingameHeaderTextColor: e.target.value }, false)}
+                  className="w-4 h-4 rounded bg-transparent border-0 cursor-pointer"
+                />
+                <span className="text-[9px] font-bold text-zinc-300">Teks</span>
+              </label>
+              <button
+                type="button"
+                onClick={() =>
+                  patchStandings({
+                    ingameHeaderRankBgColor: '',
+                    ingameHeaderTeamBgColor: '',
+                    ingameHeaderElmBgColor: '',
+                    ingameHeaderPtsBgColor: '',
+                    ingameHeaderTextColor: '',
+                  })
+                }
+                className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[9px] font-bold text-zinc-200 cursor-pointer"
+                title="Reset warna kotak & teks header ke hitam asal"
+              >
+                Reset
+              </button>
+            </div>
+          </div>
+          <div className="grid grid-cols-4 gap-1.5">
+            {MASTER1_COLUMN_SLOTS.map((slot) => {
+              const rawVal = st[slot.hdrBgKey];
+              const colorVal = /^#[0-9a-f]{6}$/i.test(String(rawVal || ''))
+                ? String(rawVal)
+                : '#090B10';
+              return (
+                <label
+                  key={slot.hdrBgKey}
+                  className="flex flex-col items-center gap-1 rounded-md bg-[#0A0A0C] border border-white/[0.08] px-1.5 py-1.5 cursor-pointer hover:border-white/25 transition"
+                >
+                  <input
+                    type="color"
+                    aria-label={`Warna kotak header ${slot.label}`}
+                    value={colorVal}
+                    onChange={(e) => patchStandings({ [slot.hdrBgKey]: e.target.value }, false)}
                     className="w-7 h-5 rounded bg-transparent border-0 cursor-pointer"
                   />
                   <span className="text-[10px] font-bold text-zinc-300">{slot.label}</span>

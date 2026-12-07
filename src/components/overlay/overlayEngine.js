@@ -2241,6 +2241,19 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
   const [ptsBgR, ptsBgG, ptsBgB] = parseMasterAccentRgb(
     resolveHexColor(st.ingamePtsBgColor, defaultStatsHex)
   );
+  const [hdrRankR, hdrRankG, hdrRankB] = parseMasterAccentRgb(
+    resolveHexColor(st.ingameHeaderRankBgColor, '#090B10')
+  );
+  const [hdrTeamR, hdrTeamG, hdrTeamB] = parseMasterAccentRgb(
+    resolveHexColor(st.ingameHeaderTeamBgColor, '#090B10')
+  );
+  const [hdrElmR, hdrElmG, hdrElmB] = parseMasterAccentRgb(
+    resolveHexColor(st.ingameHeaderElmBgColor, '#090B10')
+  );
+  const [hdrPtsR, hdrPtsG, hdrPtsB] = parseMasterAccentRgb(
+    resolveHexColor(st.ingameHeaderPtsBgColor, '#090B10')
+  );
+  const hdrTextColor = resolveHexColor(st.ingameHeaderTextColor, '#FFFFFF');
 
   const rankTextColor = resolveHexColor(st.ingameRankTextColor, '#FFFFFF');
   const teamTextColor = resolveHexColor(st.ingameTeamTextColor, '#FFFFFF');
@@ -2297,16 +2310,22 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
   ctx.scale(scale, scale);
   ctx.translate(-STAGE_WIDTH / 2, -STAGE_HEIGHT / 2);
 
-  // Header bar (pure translucent black charcoal without bottom accent line)
+  // Header bar (individual customizable Rank, Team, ELM, PTS header cells)
   if (hdrAlpha > 0.01) {
-    ctx.fillStyle = `rgba(9, 11, 16, ${hdrAlpha})`;
-    ctx.fillRect(tblLeft, hdrTop, tblW, hdrH);
+    ctx.fillStyle = `rgba(${hdrRankR}, ${hdrRankG}, ${hdrRankB}, ${hdrAlpha})`;
+    ctx.fillRect(tblLeft, hdrTop, rankW, hdrH);
+    ctx.fillStyle = `rgba(${hdrTeamR}, ${hdrTeamG}, ${hdrTeamB}, ${hdrAlpha})`;
+    ctx.fillRect(teamX, hdrTop, teamBoxW, hdrH);
+    ctx.fillStyle = `rgba(${hdrElmR}, ${hdrElmG}, ${hdrElmB}, ${hdrAlpha})`;
+    ctx.fillRect(elmX, hdrTop, elmW, hdrH);
+    ctx.fillStyle = `rgba(${hdrPtsR}, ${hdrPtsG}, ${hdrPtsB}, ${hdrAlpha})`;
+    ctx.fillRect(ptsX, hdrTop, ptsW, hdrH);
   }
 
   ctx.save();
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
-  ctx.shadowBlur = 4;
+  ctx.fillStyle = st.ingameHeaderTextColor ? hdrTextColor : 'rgba(255, 255, 255, 0.92)';
+  ctx.shadowColor = isDarkHexColor(hdrTextColor) ? 'transparent' : 'rgba(0, 0, 0, 0.85)';
+  ctx.shadowBlur = isDarkHexColor(hdrTextColor) ? 0 : 4;
   ctx.font = `700 ${headerFontPx}px ${fontFamily}`;
   ctx.textBaseline = 'middle';
   const hdrMidY = hdrTop + hdrH / 2;

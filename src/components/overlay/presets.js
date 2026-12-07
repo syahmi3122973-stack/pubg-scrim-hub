@@ -590,6 +590,11 @@ export function normalizeOverlayConfig(raw) {
         'ingameTeamBgColor',
         'ingameElmBgColor',
         'ingamePtsBgColor',
+        'ingameHeaderRankBgColor',
+        'ingameHeaderTeamBgColor',
+        'ingameHeaderElmBgColor',
+        'ingameHeaderPtsBgColor',
+        'ingameHeaderTextColor',
       ].reduce((acc, key) => {
         if (raw.standings[key]) acc[key] = String(raw.standings[key]).slice(0, 16);
         return acc;
