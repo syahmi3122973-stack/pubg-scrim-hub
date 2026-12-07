@@ -1216,7 +1216,7 @@ export default function OverlayMotionStudioView({
         }, 90);
       }
     },
-    [flushConfigToDb, isStandingsOnly, ensureMaster1IngameConfig, roomId]
+    [flushConfigToDb, isStandingsOnly, ensureMaster1IngameConfig, roomId, route.roomId]
   );
 
   const handleUndo = useCallback(() => {
