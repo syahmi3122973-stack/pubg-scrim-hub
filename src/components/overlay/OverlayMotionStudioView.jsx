@@ -88,13 +88,16 @@ import {
   getOrCreateSyncRoomId,
   isDerhakaMasterAccount,
   isMasterOverlayOwner,
+  loadRoomLocalBackup,
   loadUserPresets,
   parseObsRouteParams,
   persistOverlayImageUrl,
   persistSyncRoomId,
   postSyncMessage,
   saveCloudProfilesToDb,
+  saveOverlayRoomKeepalive,
   saveOverlayRoomToDb,
+  saveRoomLocalBackup,
   saveStoredConfig,
   saveUserPresets,
   sendRemoteSyncMessage,
@@ -329,7 +332,13 @@ export default function OverlayMotionStudioView({
     selectedProfileRoomId,
   ]);
   const [standingsReady, setStandingsReady] = useState(!isStandingsOnly);
-  const [config, setConfig] = useState(route.initialConfig);
+  const [config, setConfig] = useState(() => {
+    if (!route.isObs && !isStandingsOnly && route.roomId) {
+      const roomBackup = loadRoomLocalBackup(route.roomId);
+      if (roomBackup?.config?.sponsors) return roomBackup.config;
+    }
+    return route.initialConfig;
+  });
   const [activeTab, setActiveTab] = useState(() => (isDerhakaMaster ? 'standings' : 'properties'));
 
   useEffect(() => {
@@ -357,8 +366,12 @@ export default function OverlayMotionStudioView({
   const [userPresets, setUserPresets] = useState(() => loadUserPresets(ownerUserId, ownerEmail));
   const [selectedPresetId, setSelectedPresetId] = useState('');
   const [copiedCardLinkKey, setCopiedCardLinkKey] = useState(null);
-  const [profileGateOpen, setProfileGateOpen] = useState(() => !route.isObs && mode !== 'standings');
-  const [gateHydrating, setGateHydrating] = useState(() => !route.isObs && mode !== 'standings');
+  const [profileGateOpen, setProfileGateOpen] = useState(
+    () => !route.isObs && mode !== 'standings' && !route.roomId
+  );
+  const [gateHydrating, setGateHydrating] = useState(
+    () => !route.isObs && mode !== 'standings' && !route.roomId
+  );
   const [savingPreset, setSavingPreset] = useState(false);
   const [newPresetName, setNewPresetName] = useState('');
   const [newProfileGateName, setNewProfileGateName] = useState('');
@@ -415,6 +428,8 @@ export default function OverlayMotionStudioView({
   const remoteChannelRef = useRef(null);
   const remoteTimerRef = useRef(null);
   const dbTimerRef = useRef(null);
+  const dbRetryTimerRef = useRef(null);
+  const saveSeqRef = useRef(0);
   const hasPendingDbSaveRef = useRef(false);
   const hasHydratedRef = useRef(false);
   const lastRemoteBroadcastAtRef = useRef(0);
@@ -635,26 +650,41 @@ export default function OverlayMotionStudioView({
         clearTimeout(dbTimerRef.current);
         dbTimerRef.current = null;
       }
+      if (dbRetryTimerRef.current) {
+        clearTimeout(dbRetryTimerRef.current);
+        dbRetryTimerRef.current = null;
+      }
       const hashPayload = JSON.stringify(presetsArg ? [cfg, presetsArg] : cfg);
       if (hashPayload === lastSavedJsonRef.current) {
         if (latestConfigRef.current === cfg) {
           hasPendingDbSaveRef.current = false;
         }
+        saveRoomLocalBackup(roomId, cfg, { synced: true });
         setDbSyncState({ status: 'synced', error: null });
         return;
       }
+      const seq = ++saveSeqRef.current;
       const res = await saveOverlayRoomToDb(roomId, cfg, presetsArg);
       if (res.ok) {
         lastSavedJsonRef.current = hashPayload;
+        saveRoomLocalBackup(roomId, cfg, { synced: true });
+        if (seq === saveSeqRef.current) {
+          hasPendingDbSaveRef.current = false;
+          setDbSyncState({ status: 'synced', error: null });
+        }
+      } else {
+        saveRoomLocalBackup(roomId, cfg, { synced: false });
+        if (seq === saveSeqRef.current) {
+          hasPendingDbSaveRef.current = true;
+          setDbSyncState({ status: 'error', error: res.error || 'Ralat DB' });
+          dbRetryTimerRef.current = setTimeout(() => {
+            dbRetryTimerRef.current = null;
+            if (hasPendingDbSaveRef.current && latestConfigRef.current) {
+              flushConfigToDb(latestConfigRef.current);
+            }
+          }, 3500);
+        }
       }
-      if (latestConfigRef.current === cfg) {
-        hasPendingDbSaveRef.current = false;
-      }
-      setDbSyncState(
-        res.ok
-          ? { status: 'synced', error: null }
-          : { status: 'error', error: res.error || 'Ralat DB' }
-      );
     },
     [roomId]
   );
@@ -663,6 +693,8 @@ export default function OverlayMotionStudioView({
     if (route.isObs) return undefined;
     const flushIfPending = () => {
       if (hasPendingDbSaveRef.current && latestConfigRef.current) {
+        saveRoomLocalBackup(roomId, latestConfigRef.current, { synced: false });
+        saveOverlayRoomKeepalive(roomId, latestConfigRef.current);
         flushConfigToDb(latestConfigRef.current);
       }
     };
@@ -670,12 +702,14 @@ export default function OverlayMotionStudioView({
       if (document.visibilityState === 'hidden') flushIfPending();
     };
     window.addEventListener('pagehide', flushIfPending);
+    window.addEventListener('beforeunload', flushIfPending);
     document.addEventListener('visibilitychange', onVisChange);
     return () => {
       window.removeEventListener('pagehide', flushIfPending);
+      window.removeEventListener('beforeunload', flushIfPending);
       document.removeEventListener('visibilitychange', onVisChange);
     };
-  }, [route.isObs, flushConfigToDb]);
+  }, [route.isObs, roomId, flushConfigToDb]);
 
   useEffect(() => {
     if (route.isObs || isStandingsOnly) return;
@@ -840,6 +874,12 @@ export default function OverlayMotionStudioView({
         saveUserPresets(mergedPresets, ownerUserId, ownerEmail);
         userPresetsRef.current = mergedPresets;
         setUserPresets(mergedPresets);
+        if (roomId) {
+          const matched = mergedPresets.find((p) => p.roomId === roomId);
+          if (matched?.id) {
+            setSelectedPresetId((prev) => prev || matched.id);
+          }
+        }
         if (
           accountProfilesRoomId &&
           cloudState?.ok &&
@@ -854,32 +894,46 @@ export default function OverlayMotionStudioView({
         }
       }
 
-      const localCfg = ensureMaster1IngameConfig(latestConfigRef.current);
+      const localRoomBackup = !route.isObs && !isStandingsOnly ? loadRoomLocalBackup(roomId) : null;
+      const hasDirtyLocalBackup = Boolean(localRoomBackup && !localRoomBackup.synced && localRoomBackup.config?.sponsors);
+      const localCfg = ensureMaster1IngameConfig(
+        hasDirtyLocalBackup ? localRoomBackup.config : latestConfigRef.current
+      );
       const localCount = countSources(localCfg);
       const rawDbCfg = validRow?.config?.sponsors ? normalizeOverlayConfig(validRow.config) : null;
       const dbCfg = rawDbCfg ? ensureMaster1IngameConfig(rawDbCfg) : null;
       const dbCount = countSources(dbCfg);
 
-      if (
+      if (hasDirtyLocalBackup) {
+        latestConfigRef.current = localCfg;
+        lastSavedJsonRef.current = '';
+        hasPendingDbSaveRef.current = true;
+        setConfig(localCfg);
+        saveStoredConfig(localCfg);
+        setDbSyncState({ status: 'syncing', error: null });
+        await flushConfigToDb(localCfg);
+      } else if (
         dbCfg &&
         !hasPickedInitialProfileRef.current &&
         !hasPendingDbSaveRef.current &&
+        Date.now() - lastLocalEditAtRef.current > 4500 &&
         lastRemoteBroadcastAtRef.current < hydrateStartedAt &&
-        (dbCount > 0 || localCount === 0 || Boolean(route.roomId))
+        (dbCount > 0 || localCount === 0 || Boolean(route.roomId) || Boolean(selectedProfileRoomId))
       ) {
         latestConfigRef.current = dbCfg;
         lastSavedJsonRef.current = JSON.stringify(dbCfg);
         setConfig(dbCfg);
         saveStoredConfig(dbCfg);
+        saveRoomLocalBackup(roomId, dbCfg, { synced: true });
         setDbSyncState({ status: 'synced', error: null });
         if (rawDbCfg !== dbCfg) {
-          flushConfigToDb(dbCfg, userPresetsRef.current);
+          flushConfigToDb(dbCfg);
         }
       } else if (pushLocalIfEmpty && !dbCfg && !fetchError) {
-        await flushConfigToDb(localCfg, userPresetsRef.current);
+        await flushConfigToDb(localCfg);
       } else if (fetchError && !hasHydratedRef.current) {
         setDbSyncState({ status: 'error', error: fetchError });
-      } else {
+      } else if (!hasPendingDbSaveRef.current) {
         setDbSyncState({ status: 'synced', error: null });
       }
       hasHydratedRef.current = true;
@@ -984,6 +1038,7 @@ export default function OverlayMotionStudioView({
       if (hydrateRetryTimer) clearTimeout(hydrateRetryTimer);
       if (remoteTimerRef.current) clearTimeout(remoteTimerRef.current);
       if (dbTimerRef.current) clearTimeout(dbTimerRef.current);
+      if (dbRetryTimerRef.current) clearTimeout(dbRetryTimerRef.current);
       channel?.removeEventListener('message', handleMsg);
       channel?.close();
       remoteChannel?.unsubscribe?.();
@@ -998,6 +1053,7 @@ export default function OverlayMotionStudioView({
     route.lockedSceneId,
     route.roomId,
     isStandingsOnly,
+    selectedProfileRoomId,
     isOwnerAdmin,
     ownerUserId,
     ownerEmail,
@@ -1036,6 +1092,7 @@ export default function OverlayMotionStudioView({
       setConfig(next);
       if (!isStandingsOnly) {
         const saved = saveStoredConfig(next);
+        saveRoomLocalBackup(roomId, next, { synced: false });
         setSaveState({
           ok: Boolean(saved?.ok),
           savedAt: saved?.savedAt || Date.now(),
@@ -1065,7 +1122,7 @@ export default function OverlayMotionStudioView({
         }
         dbTimerRef.current = setTimeout(
           () => flushConfigToDb(latestConfigRef.current),
-          broadcastDelivered ? 1500 : 400
+          broadcastDelivered ? 650 : 350
         );
       };
 
@@ -1093,7 +1150,7 @@ export default function OverlayMotionStudioView({
         }, 90);
       }
     },
-    [flushConfigToDb, isStandingsOnly, ensureMaster1IngameConfig]
+    [flushConfigToDb, isStandingsOnly, ensureMaster1IngameConfig, roomId]
   );
 
   const handleUndo = useCallback(() => {
@@ -1251,13 +1308,26 @@ export default function OverlayMotionStudioView({
     setSelectedSourceId(nextScene?.sources?.[0]?.id || null);
 
     const targetRoomId = found.roomId || roomId;
+    if (targetRoomId && typeof window !== 'undefined' && !route.isObs && !isStandingsOnly) {
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.set('room', targetRoomId);
+        window.history.replaceState({}, '', url.pathname + url.search);
+      } catch {
+        // Ignore history update failure
+      }
+    }
     if (targetRoomId && targetRoomId !== roomId) {
       // Allow the new room's useEffect([roomId]) to pull fresher live scores if present in DB,
-      // or flush found.config when this profile's room hasn't been created in DB yet.
+      // or use unsynced local backup for that room without overwriting live DB with stale preset snapshot.
+      const roomBackup = loadRoomLocalBackup(targetRoomId);
+      const bootCfg = roomBackup?.config?.sponsors
+        ? ensureMaster1IngameConfig(roomBackup.config)
+        : nextCfg;
       hasPickedInitialProfileRef.current = false;
-      latestConfigRef.current = nextCfg;
+      latestConfigRef.current = bootCfg;
       lastSavedJsonRef.current = '';
-      setConfig(nextCfg);
+      setConfig(bootCfg);
       setSelectedProfileRoomId(targetRoomId);
     } else {
       hasPickedInitialProfileRef.current = true;
@@ -1302,6 +1372,16 @@ export default function OverlayMotionStudioView({
     latestConfigRef.current = baseCfg;
     lastSavedJsonRef.current = JSON.stringify(baseCfg);
     setConfig(baseCfg);
+    saveRoomLocalBackup(newRoomId, baseCfg, { synced: true });
+    if (typeof window !== 'undefined' && !route.isObs && !isStandingsOnly) {
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.set('room', newRoomId);
+        window.history.replaceState({}, '', url.pathname + url.search);
+      } catch {
+        // Ignore history update failure
+      }
+    }
     setSelectedProfileRoomId(newRoomId);
     saveOverlayRoomToDb(newRoomId, baseCfg);
     deletedPresetIdsRef.current = deletedPresetIdsRef.current.filter((d) => d !== id);
@@ -1344,8 +1424,22 @@ export default function OverlayMotionStudioView({
     setSavingPreset(false);
     if (targetRoomId && targetRoomId !== roomId) {
       hasPickedInitialProfileRef.current = true;
+      saveRoomLocalBackup(targetRoomId, latestConfigRef.current, { synced: false });
+      if (typeof window !== 'undefined' && !route.isObs && !isStandingsOnly) {
+        try {
+          const url = new URL(window.location.href);
+          url.searchParams.set('room', targetRoomId);
+          window.history.replaceState({}, '', url.pathname + url.search);
+        } catch {
+          // Ignore history update failure
+        }
+      }
       setSelectedProfileRoomId(targetRoomId);
-      saveOverlayRoomToDb(targetRoomId, latestConfigRef.current);
+      saveOverlayRoomToDb(targetRoomId, latestConfigRef.current).then((saveRes) => {
+        if (saveRes?.ok) {
+          saveRoomLocalBackup(targetRoomId, latestConfigRef.current, { synced: true });
+        }
+      });
     } else {
       flushConfigToDb(latestConfigRef.current);
     }

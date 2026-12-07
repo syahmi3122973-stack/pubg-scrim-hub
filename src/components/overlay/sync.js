@@ -7,6 +7,7 @@ import {
 } from './presets';
 
 export const OVERLAY_STORAGE_KEY = 'scrimhub:overlay-motion:v2';
+const ROOM_BACKUP_KEY_PREFIX = 'scrimhub:overlay-room-backup:v1:';
 const LEGACY_STORAGE_KEY = 'scrimhub:overlay-motion:v1';
 const USER_PRESETS_STORAGE_KEY = 'scrimhub:overlay-user-presets:v1';
 export const OVERLAY_ROOM_STORAGE_KEY = 'scrimhub:overlay-room-id';
@@ -119,6 +120,36 @@ export function saveStoredConfig(config) {
   }
 }
 
+export function saveRoomLocalBackup(roomId, config, { synced = false } = {}) {
+  if (!roomId || !config) return false;
+  try {
+    localStorage.setItem(
+      `${ROOM_BACKUP_KEY_PREFIX}${roomId}`,
+      JSON.stringify({ updatedAt: Date.now(), synced: Boolean(synced), config })
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function loadRoomLocalBackup(roomId) {
+  if (!roomId) return null;
+  try {
+    const raw = localStorage.getItem(`${ROOM_BACKUP_KEY_PREFIX}${roomId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed?.config?.sponsors) return null;
+    return {
+      updatedAt: Number(parsed.updatedAt) || 0,
+      synced: Boolean(parsed.synced),
+      config: normalizeOverlayConfig(parsed.config),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function loadUserPresets(ownerUserId = null, ownerEmail = null) {
   const includeDefaultDiy = isMasterOverlayOwner(ownerEmail);
   const scopeKey = cleanUserScope(ownerUserId);
@@ -161,7 +192,7 @@ export function postSyncMessage(channel, msg) {
 
 async function fetchOverlayRoomAnonRest(roomId, cols) {
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timer = controller ? setTimeout(() => controller.abort(), 5000) : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 12000) : null;
   try {
     const res = await fetch(
       `${supabaseUrl}/rest/v1/overlay_rooms?room_id=eq.${encodeURIComponent(roomId)}&select=${encodeURIComponent(cols)}`,
@@ -185,9 +216,10 @@ async function fetchOverlayRoomAnonRest(roomId, cols) {
   }
 }
 
-async function upsertOverlayRoomAnonRest(row) {
-  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timer = controller ? setTimeout(() => controller.abort(), 5000) : null;
+async function upsertOverlayRoomAnonRest(row, { keepalive = false } = {}) {
+  const controller =
+    !keepalive && typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 12000) : null;
   try {
     const res = await fetch(`${supabaseUrl}/rest/v1/overlay_rooms?on_conflict=room_id`, {
       method: 'POST',
@@ -198,6 +230,7 @@ async function upsertOverlayRoomAnonRest(row) {
         Prefer: 'resolution=merge-duplicates,return=minimal',
       },
       body: JSON.stringify(row),
+      ...(keepalive ? { keepalive: true } : {}),
       signal: controller?.signal,
     });
     if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
@@ -206,6 +239,33 @@ async function upsertOverlayRoomAnonRest(row) {
     return { ok: false, error: err?.message || 'Ralat sambungan DB' };
   } finally {
     if (timer) clearTimeout(timer);
+  }
+}
+
+export function saveOverlayRoomKeepalive(roomId, config) {
+  if (!roomId || !config || typeof fetch !== 'function') return false;
+  try {
+    const body = JSON.stringify({
+      room_id: roomId,
+      config,
+      updated_at: new Date().toISOString(),
+    });
+    // Browser fetch keepalive enforces a 64 KiB body limit
+    if (body.length > 60000) return false;
+    fetch(`${supabaseUrl}/rest/v1/overlay_rooms?on_conflict=room_id`, {
+      method: 'POST',
+      keepalive: true,
+      headers: {
+        apikey: supabaseAnonKey,
+        Authorization: `Bearer ${supabaseAnonKey}`,
+        'Content-Type': 'application/json',
+        Prefer: 'resolution=merge-duplicates,return=minimal',
+      },
+      body,
+    }).catch(() => {});
+    return true;
+  } catch {
+    return false;
   }
 }
 
