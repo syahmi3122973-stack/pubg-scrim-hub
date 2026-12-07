@@ -568,13 +568,40 @@ export default function OverlayStage({
     const centerPxY = rect.top + (origY / 100) * rect.height;
     const origDist = Math.max(18, Math.hypot(startX - centerPxX, startY - centerPxY));
 
-    setDragState({ target: item.key, mode, corner });
+    setDragState({ target: item.key, mode, corner, snapped: null });
+    let lastSnapKey = '';
 
     const onMove = (ev) => {
       if (item.sourceType && onUpdateSource) {
         if (mode === 'move') {
-          const dxPct = ((ev.clientX - startX) / rect.width) * 100;
-          const dyPct = ((ev.clientY - startY) / rect.height) * 100;
+          let dxPct = ((ev.clientX - startX) / rect.width) * 100;
+          let dyPct = ((ev.clientY - startY) / rect.height) * 100;
+          let snapped = null;
+          if (item.sourceType === 'ingame-standings') {
+            const snapZone = 1.6;
+            const candLeft = item.left + dxPct;
+            const candRight = candLeft + item.width;
+            const candTop = item.top + dyPct;
+            const candBottom = candTop + item.height;
+            const snapLeft = Math.abs(candLeft) <= snapZone;
+            const snapRight = !snapLeft && Math.abs(candRight - 100) <= snapZone;
+            const snapTop = Math.abs(candTop) <= snapZone;
+            const snapBottom = !snapTop && Math.abs(candBottom - 100) <= snapZone;
+            if (snapLeft) dxPct = -item.left;
+            else if (snapRight) dxPct = 100 - (item.left + item.width);
+            if (snapTop) dyPct = -item.top;
+            else if (snapBottom) dyPct = 100 - (item.top + item.height);
+            if (snapLeft || snapRight || snapTop || snapBottom) {
+              snapped = { left: snapLeft, right: snapRight, top: snapTop, bottom: snapBottom };
+            }
+          }
+          const snapKey = snapped
+            ? `${snapped.left ? 'L' : ''}${snapped.right ? 'R' : ''}${snapped.top ? 'T' : ''}${snapped.bottom ? 'B' : ''}`
+            : '';
+          if (snapKey !== lastSnapKey) {
+            lastSnapKey = snapKey;
+            setDragState({ target: item.key, mode, corner, snapped });
+          }
           const boundMin =
             item.sourceType === 'elim-notification'
               ? 4
@@ -587,8 +614,10 @@ export default function OverlayStage({
               : item.sourceType === 'ingame-standings'
               ? 160
               : 125;
-          const nextX = clamp(Math.round((origSrcX + dxPct) * 10) / 10, boundMin, boundMax);
-          const nextY = clamp(Math.round((origSrcY + dyPct) * 10) / 10, boundMin, boundMax);
+          const roundX = snapped?.left || snapped?.right ? 100 : 10;
+          const roundY = snapped?.top || snapped?.bottom ? 100 : 10;
+          const nextX = clamp(Math.round((origSrcX + dxPct) * roundX) / roundX, boundMin, boundMax);
+          const nextY = clamp(Math.round((origSrcY + dyPct) * roundY) / roundY, boundMin, boundMax);
           onUpdateSource(item.sourceId, { xPct: nextX, yPct: nextY }, { immediateRemote: false });
         } else {
           const curDist = Math.max(10, Math.hypot(ev.clientX - centerPxX, ev.clientY - centerPxY));
@@ -680,6 +709,23 @@ export default function OverlayStage({
           className="w-full h-full block object-contain pointer-events-none"
         />
       </div>
+
+      {!isObs && dragState?.snapped && (
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-50">
+          {dragState.snapped.left && (
+            <div className="absolute inset-y-0 left-0 w-[2px] bg-[#D7FF00] shadow-[0_0_8px_#D7FF00]" />
+          )}
+          {dragState.snapped.right && (
+            <div className="absolute inset-y-0 right-0 w-[2px] bg-[#D7FF00] shadow-[0_0_8px_#D7FF00]" />
+          )}
+          {dragState.snapped.top && (
+            <div className="absolute inset-x-0 top-0 h-[2px] bg-[#D7FF00] shadow-[0_0_8px_#D7FF00]" />
+          )}
+          {dragState.snapped.bottom && (
+            <div className="absolute inset-x-0 bottom-0 h-[2px] bg-[#D7FF00] shadow-[0_0_8px_#D7FF00]" />
+          )}
+        </div>
+      )}
 
       {interactiveLayers.map((item) => {
         const isSelected = selectedLayerKey === item.key;
