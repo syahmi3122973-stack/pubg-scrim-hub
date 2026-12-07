@@ -3606,7 +3606,12 @@ export default function OverlayMotionStudioView({
     const ignFilledCount = allRows.filter((r) => Boolean(r?.players && r.players.trim())).length;
     const isAdminLinkMode = !allowSceneSwitch;
     const allowAdminLogoEdit = Boolean(config.standings?.allowAdminLogoEdit);
+    const allowAdminStatusEdit = Boolean(config.standings?.allowAdminStatusEdit);
+    const allowAdminWwcdEdit = Boolean(config.standings?.allowAdminWwcdEdit);
     const canEditTeamLogo = allowSceneSwitch ? isDerhakaMaster : allowAdminLogoEdit;
+    const showStatusControl = allowSceneSwitch || allowAdminStatusEdit;
+    const showWwcdControl = allowSceneSwitch || allowAdminWwcdEdit;
+    const tableColCount = 6 + (showStatusControl ? 1 : 0) + (showWwcdControl ? 1 : 0);
     const filteredRows = q
       ? slotSortedRows.filter(
           ({ row, slotNum }) =>
@@ -3991,42 +3996,71 @@ export default function OverlayMotionStudioView({
                 <span>{copiedStandingsUrl ? 'Disalin!' : 'Link Admin'}</span>
               </button>
             )}
-            {allowSceneSwitch && isDerhakaMaster && (
-              <button
-                type="button"
-                role="switch"
-                aria-checked={allowAdminLogoEdit}
-                onClick={() =>
-                  updateConfig((cur) => {
-                    const base = cur || config;
-                    return {
-                      ...base,
-                      standings: {
-                        ...base.standings,
-                        allowAdminLogoEdit: !base.standings?.allowAdminLogoEdit,
+            {allowSceneSwitch &&
+              [
+                ...(isDerhakaMaster
+                  ? [
+                      {
+                        key: 'allowAdminLogoEdit',
+                        label: 'Logo Admin',
+                        enabled: allowAdminLogoEdit,
+                        OpenIcon: ImagePlus,
+                        openTitle: 'Akses ubah logo team di Link Admin: DIBUKA — klik untuk tutup',
+                        closedTitle: 'Akses ubah logo team di Link Admin: DITUTUP — klik untuk buka',
                       },
-                    };
-                  })
-                }
-                title={
-                  allowAdminLogoEdit
-                    ? 'Akses ubah logo team di Link Admin: DIBUKA — klik untuk tutup'
-                    : 'Akses ubah logo team di Link Admin: DITUTUP — klik untuk benarkan admin ubah logo'
-                }
-                className={`px-2.5 py-1.5 rounded-xl text-xs font-medium transition flex items-center gap-1.5 active:scale-95 cursor-pointer border ${
-                  allowAdminLogoEdit
-                    ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/25'
-                    : 'bg-[#19191E] border-white/[0.08] text-zinc-400 hover:text-zinc-200 hover:border-white/20'
-                }`}
-              >
-                {allowAdminLogoEdit ? (
-                  <ImagePlus className="w-3.5 h-3.5 text-emerald-300" />
-                ) : (
-                  <Lock className="w-3.5 h-3.5 text-zinc-400" />
-                )}
-                <span>Logo Admin: {allowAdminLogoEdit ? 'ON' : 'OFF'}</span>
-              </button>
-            )}
+                    ]
+                  : []),
+                {
+                  key: 'allowAdminStatusEdit',
+                  label: 'Status Admin',
+                  enabled: allowAdminStatusEdit,
+                  OpenIcon: Eye,
+                  openTitle: 'Butang Status IN/OUT di Link Admin: DIBUKA — klik untuk tutup',
+                  closedTitle: 'Butang Status IN/OUT di Link Admin: DITUTUP — klik untuk buka',
+                },
+                {
+                  key: 'allowAdminWwcdEdit',
+                  label: 'WWCD Admin',
+                  enabled: allowAdminWwcdEdit,
+                  OpenIcon: Trophy,
+                  openTitle: 'Butang WWCD di Link Admin: DIBUKA — klik untuk tutup',
+                  closedTitle: 'Butang WWCD di Link Admin: DITUTUP — klik untuk buka',
+                },
+              ].map(({ key, label, enabled, OpenIcon, openTitle, closedTitle }) => (
+                <button
+                  key={key}
+                  type="button"
+                  role="switch"
+                  aria-checked={enabled}
+                  onClick={() =>
+                    updateConfig((cur) => {
+                      const base = cur || config;
+                      return {
+                        ...base,
+                        standings: {
+                          ...base.standings,
+                          [key]: !base.standings?.[key],
+                        },
+                      };
+                    })
+                  }
+                  title={enabled ? openTitle : closedTitle}
+                  className={`px-2.5 py-1.5 rounded-xl text-xs font-medium transition flex items-center gap-1.5 active:scale-95 cursor-pointer border ${
+                    enabled
+                      ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/25'
+                      : 'bg-[#19191E] border-white/[0.08] text-zinc-400 hover:text-zinc-200 hover:border-white/20'
+                  }`}
+                >
+                  {enabled ? (
+                    <OpenIcon className="w-3.5 h-3.5 text-emerald-300" />
+                  ) : (
+                    <Lock className="w-3.5 h-3.5 text-zinc-400" />
+                  )}
+                  <span>
+                    {label}: {enabled ? 'ON' : 'OFF'}
+                  </span>
+                </button>
+              ))}
             <button
               type="button"
               onClick={resetStandingsScores}
@@ -4331,60 +4365,55 @@ export default function OverlayMotionStudioView({
             </div>
           )}
 
-          {/* Mobile / Narrow Fit-to-Screen Layout for Link Admin (Zero Horizontal Scroll) */}
+          {/* Mobile / Narrow Fit-to-Screen Layout for Link Admin (Apple HIG Clean Cards) */}
           {isAdminLinkMode && (
-            <div className="md:hidden divide-y divide-white/[0.06]">
+            <div className="md:hidden">
+              <div className="bg-[#16161B] px-3 py-2 border-b border-white/[0.06] flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                <span>Slot • Tag • Nama Team</span>
+                <span>Pts • Hide / Lock / Padam</span>
+              </div>
               {filteredRows.length === 0 ? (
                 <div className="py-8 px-4 text-center font-sans text-xs text-zinc-400">
                   Tiada team padan dengan &ldquo;{standingsSearch}&rdquo;.
                 </div>
               ) : (
-                filteredRows.map(({ row, slotNum }) => {
-                  const rankNum = row.rank === '' || row.rank === null ? 0 : Number(row.rank);
-                  const placePts = getPlacementPoints(rankNum);
-                  const kills = Math.max(0, Number(row.kills) || 0);
-                  const bonusPts = Number(row.bonusPts) || 0;
-                  const total = placePts + kills + bonusPts;
-                  const overallTotal = overallTotalById.get(row.id) ?? total;
-                  const carryPts = overallTotal - total;
-                  const liveRank = liveRankById.get(row.id) || slotNum;
-                  const isWWCD = rankNum === 1;
-                  const isEliminated = Boolean(row.eliminated);
-                  const isHidden = Boolean(row.hidden);
-                  const isLocked = Boolean(row.locked);
-                  const shouldShowIgnField = showStandingsIgn || Boolean(q && row.players);
+                <div className="p-2.5 space-y-2.5">
+                  {filteredRows.map(({ row, slotNum }) => {
+                    const rankNum = row.rank === '' || row.rank === null ? 0 : Number(row.rank);
+                    const placePts = getPlacementPoints(rankNum);
+                    const kills = Math.max(0, Number(row.kills) || 0);
+                    const bonusPts = Number(row.bonusPts) || 0;
+                    const total = placePts + kills + bonusPts;
+                    const overallTotal = overallTotalById.get(row.id) ?? total;
+                    const carryPts = overallTotal - total;
+                    const liveRank = liveRankById.get(row.id) || slotNum;
+                    const isWWCD = rankNum === 1;
+                    const isEliminated = Boolean(row.eliminated);
+                    const isHidden = Boolean(row.hidden);
+                    const isLocked = Boolean(row.locked);
+                    const shouldShowIgnField = showStandingsIgn || Boolean(q && row.players);
 
-                  return (
-                    <div
-                      key={row.id}
-                      className={`p-3 space-y-2 transition ${
-                        isHidden
-                          ? 'bg-zinc-900/40 opacity-55'
-                          : isEliminated
-                          ? 'bg-rose-950/15 opacity-75'
-                          : isWWCD
-                          ? 'bg-[#D7FF00]/[0.06]'
-                          : ''
-                      }`}
-                    >
-                      {/* Baris 1: Slot • Tag • Carry/Hide/Lock • Total Pts • Hide/Lock/Padam */}
-                      <div className="flex flex-wrap items-end justify-between gap-2">
-                        <div className="flex items-end gap-1.5 min-w-0">
-                          <div className="flex flex-col leading-none shrink-0">
-                            <span className="text-[8px] font-sans font-bold uppercase tracking-wider text-zinc-500 mb-1">
-                              Slot
-                            </span>
+                    return (
+                      <div
+                        key={row.id}
+                        className={`rounded-2xl border p-3 space-y-2 transition ${
+                          isHidden
+                            ? 'bg-[#121216]/70 border-white/[0.05] opacity-60'
+                            : isEliminated
+                            ? 'bg-rose-950/15 border-rose-500/20 opacity-80'
+                            : isWWCD
+                            ? 'bg-[#D7FF00]/[0.07] border-[#D7FF00]/30'
+                            : 'bg-[#131318] border-white/[0.07]'
+                        }`}
+                      >
+                        {/* Baris 1: Slot • Tag • Carry/Hide | Total Pts • Hide/Lock/Padam */}
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 min-w-0">
                             <span
                               title={`Slot #${slotNum} • Ranking Live: #${liveRank}`}
-                              className="py-1 text-[11px] font-mono font-bold tabular-nums text-zinc-300"
+                              className="text-xs font-mono font-bold tabular-nums text-zinc-400 shrink-0"
                             >
                               #{String(slotNum).padStart(2, '0')}
-                            </span>
-                          </div>
-
-                          <div className="flex flex-col leading-none shrink-0">
-                            <span className="text-[8px] font-sans font-bold uppercase tracking-wider text-zinc-500 mb-0.5">
-                              Tag
                             </span>
                             <input
                               type="text"
@@ -4400,65 +4429,53 @@ export default function OverlayMotionStudioView({
                                   { immediateRemote: false }
                                 )
                               }
-                              className={`w-[54px] bg-[#141418] border border-white/[0.08] rounded-md px-1 py-1 text-[11px] font-mono font-bold uppercase text-center focus:outline-none focus:ring-1 focus:ring-[#D7FF00] placeholder:text-zinc-600 disabled:opacity-60 disabled:cursor-not-allowed ${
+                              className={`w-[54px] shrink-0 bg-[#1A1A22] border border-white/[0.08] rounded-lg px-1.5 py-1 text-[11px] font-mono font-bold uppercase text-center focus:outline-none focus:ring-1 focus:ring-[#D7FF00] placeholder:text-zinc-600 disabled:opacity-60 disabled:cursor-not-allowed ${
                                 isEliminated ? 'text-zinc-400 line-through' : 'text-[#D7FF00]'
                               }`}
                             />
+                            {carryPts !== 0 && (
+                              <span
+                                title={`Carry-on: ${carryPts} PTS • Match ${activeMatchIdx + 1}: ${
+                                  total >= 0 ? `+${total}` : total
+                                } PTS`}
+                                className="px-1.5 py-0.5 rounded-md bg-white/[0.06] text-[9px] font-mono font-bold text-zinc-300 shrink-0 tabular-nums"
+                              >
+                                {total === 0 ? `B${carryPts}` : `+${total}`}
+                              </span>
+                            )}
+                            {isHidden && (
+                              <span className="px-1.5 py-0.5 rounded-md bg-zinc-800 text-[9px] font-mono uppercase text-zinc-300 shrink-0">
+                                Hide
+                              </span>
+                            )}
                           </div>
 
-                          {carryPts !== 0 && (
-                            <span
-                              title={`Carry-on: ${carryPts} PTS • Match ${activeMatchIdx + 1}: ${
-                                total >= 0 ? `+${total}` : total
-                              } PTS`}
-                              className="mb-1 px-1.5 py-0.5 rounded bg-white/[0.06] text-[9px] font-mono font-bold text-zinc-300 shrink-0 tabular-nums"
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <div
+                              title={`Jumlah PTS dikira automatik (${
+                                carryPts ? `Bawa ${carryPts} + ` : ''
+                              }Match ${activeMatchIdx + 1}: ${total}) — dikunci`}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#D7FF00]/10 border border-[#D7FF00]/25"
                             >
-                              {total === 0 ? `B${carryPts}` : `+${total}`}
-                            </span>
-                          )}
-                          {isHidden && (
-                            <span className="mb-1 px-1.5 py-0.5 rounded bg-zinc-800 text-[9px] font-mono uppercase text-zinc-300">
-                              Hide
-                            </span>
-                          )}
-                          {isLocked && (
-                            <span className="mb-1 px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-[9px] font-mono uppercase text-amber-300">
-                              Lock
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="flex items-end gap-1.5 shrink-0">
-                          <div className="flex flex-col items-center leading-none">
-                            <span className="text-[8px] font-sans font-bold uppercase tracking-wider text-[#D7FF00]/80 mb-0.5">
-                              Total Pts
-                            </span>
-                            <div className="px-2 rounded-md bg-[#141418] border border-white/[0.06] text-center">
-                              {renderTotalPtsReadonly(
-                                row,
-                                slotNum,
-                                total,
-                                carryPts,
-                                overallTotal,
-                                isEliminated
-                              )}
+                              <span
+                                className={`font-black font-mono tabular-nums text-xs ${
+                                  isEliminated ? 'text-rose-300/80' : 'text-[#D7FF00]'
+                                }`}
+                              >
+                                {overallTotal}
+                              </span>
+                              <span className="text-[8px] font-sans font-bold uppercase text-zinc-400">
+                                PTS
+                              </span>
+                            </div>
+                            <div className="p-0.5 rounded-lg bg-[#0D0D11] border border-white/[0.06]">
+                              {renderRowActions(row, slotNum, { isHidden, isLocked })}
                             </div>
                           </div>
-                          <div className="flex flex-col items-end leading-none">
-                            <span className="text-[8px] font-sans font-bold uppercase tracking-wider text-zinc-500 mb-0.5">
-                              Hide • Lock • Padam
-                            </span>
-                            {renderRowActions(row, slotNum, { isHidden, isLocked })}
-                          </div>
                         </div>
-                      </div>
 
-                      {/* Baris 2: Full Name (Lebar penuh supaya nama pasukan tidak terpotong) */}
-                      <div className="space-y-0.5">
-                        <span className="block text-[9px] font-sans font-bold uppercase tracking-wider text-zinc-500">
-                          Full Name
-                        </span>
-                        <div className="flex items-center gap-1.5">
+                        {/* Baris 2: Nama Penuh Team (Lebar Penuh) */}
+                        <div className="flex items-center gap-2">
                           {canEditTeamLogo && renderTeamLogoBox(row, slotNum, isLocked)}
                           <input
                             type="text"
@@ -4466,7 +4483,7 @@ export default function OverlayMotionStudioView({
                             value={row.teamName}
                             maxLength={32}
                             aria-label={`Nama penuh pasukan slot ${slotNum}`}
-                            placeholder={`Squad ${slotNum}...`}
+                            placeholder={`Nama Team Slot ${slotNum}...`}
                             onChange={(e) =>
                               updateStandingsRow(
                                 row.id,
@@ -4474,19 +4491,14 @@ export default function OverlayMotionStudioView({
                                 { immediateRemote: false }
                               )
                             }
-                            className={`w-full min-w-0 bg-[#19191E] rounded-lg px-2.5 py-1.5 text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-[#D7FF00] placeholder:text-zinc-600 disabled:opacity-60 disabled:cursor-not-allowed ${
+                            className={`w-full min-w-0 bg-[#1B1B22] rounded-xl px-3 py-1.5 text-[13px] font-semibold focus:outline-none focus:ring-1 focus:ring-[#D7FF00] placeholder:text-zinc-600 disabled:opacity-60 disabled:cursor-not-allowed ${
                               isEliminated ? 'text-zinc-400 line-through' : 'text-white'
                             }`}
                           />
                         </div>
-                      </div>
 
-                      {/* Baris 3: IGN Player */}
-                      {shouldShowIgnField && (
-                        <div className="space-y-0.5">
-                          <span className="block text-[9px] font-sans font-bold uppercase tracking-wider text-zinc-500">
-                            IGN Player
-                          </span>
+                        {/* Baris 3: IGN Player */}
+                        {shouldShowIgnField && (
                           <input
                             type="text"
                             disabled={isLocked}
@@ -4502,45 +4514,61 @@ export default function OverlayMotionStudioView({
                                 { immediateRemote: false }
                               )
                             }
-                            className={`w-full bg-[#121216] border border-white/[0.06] focus:border-[#D7FF00]/50 rounded-lg px-2.5 py-1 text-[11px] font-mono focus:outline-none placeholder:text-zinc-600 disabled:opacity-60 disabled:cursor-not-allowed ${
+                            className={`w-full bg-[#0E0E13] border border-white/[0.06] focus:border-[#D7FF00]/50 rounded-xl px-3 py-1.5 text-[11px] font-mono focus:outline-none placeholder:text-zinc-600 disabled:opacity-60 disabled:cursor-not-allowed ${
                               isEliminated
                                 ? 'text-zinc-400 line-through'
                                 : 'text-zinc-300 focus:text-white'
                             }`}
                           />
-                        </div>
-                      )}
+                        )}
 
-                      {/* Baris 4: Kawalan Markah Berlabel (Placement • Elims • Status • WWCD) */}
-                      <div className="grid grid-cols-[56px_minmax(88px,1fr)_48px_58px] gap-1 items-end pt-0.5">
-                        <div className="space-y-0.5">
-                          <span className="block text-[9px] font-sans font-bold uppercase tracking-wider text-zinc-400 text-center">
-                            Place
-                          </span>
-                          {renderPlacementSelect(row, { compact: true, isLocked })}
+                        {/* Baris 4: Kawalan Placement & Elims 50/50 Kemas */}
+                        <div className="grid grid-cols-2 gap-2 pt-0.5">
+                          <div className="bg-[#18181F] border border-white/[0.06] rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-2">
+                            <span className="text-[10px] font-sans font-bold uppercase tracking-wider text-zinc-400 shrink-0">
+                              Place
+                            </span>
+                            <div className="flex-1 min-w-0">
+                              {renderPlacementSelect(row, { compact: true, isLocked })}
+                            </div>
+                          </div>
+                          <div className="bg-[#18181F] border border-white/[0.06] rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-1.5">
+                            <span className="text-[10px] font-sans font-bold uppercase tracking-wider text-zinc-400 shrink-0">
+                              Elims
+                            </span>
+                            {renderElimsStepper(row, kills, isLocked)}
+                          </div>
                         </div>
-                        <div className="space-y-0.5">
-                          <span className="block text-[9px] font-sans font-bold uppercase tracking-wider text-zinc-400 text-center">
-                            Elims
-                          </span>
-                          {renderElimsStepper(row, kills, isLocked)}
-                        </div>
-                        <div className="space-y-0.5 text-center">
-                          <span className="block text-[9px] font-sans font-bold uppercase tracking-wider text-zinc-400">
-                            Status
-                          </span>
-                          {renderStatusButton(row, rankNum, liveRank, isEliminated, isLocked)}
-                        </div>
-                        <div className="space-y-0.5 text-center">
-                          <span className="block text-[9px] font-sans font-bold uppercase tracking-wider text-zinc-400">
-                            WWCD
-                          </span>
-                          {renderWwcdButton(row, isWWCD, isLocked)}
-                        </div>
+
+                        {/* Baris 5 (Hanya papar jika Master ON Status / WWCD Admin) */}
+                        {(showStatusControl || showWwcdControl) && (
+                          <div
+                            className={`grid gap-2 ${
+                              showStatusControl && showWwcdControl ? 'grid-cols-2' : 'grid-cols-1'
+                            }`}
+                          >
+                            {showStatusControl && (
+                              <div className="bg-[#18181F] border border-white/[0.06] rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-2">
+                                <span className="text-[10px] font-sans font-bold uppercase tracking-wider text-zinc-400">
+                                  Status
+                                </span>
+                                {renderStatusButton(row, rankNum, liveRank, isEliminated, isLocked)}
+                              </div>
+                            )}
+                            {showWwcdControl && (
+                              <div className="bg-[#18181F] border border-white/[0.06] rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-2">
+                                <span className="text-[10px] font-sans font-bold uppercase tracking-wider text-zinc-400">
+                                  WWCD
+                                </span>
+                                {renderWwcdButton(row, isWWCD, isLocked)}
+                              </div>
+                            )}
+                          </div>
+                        )}
                       </div>
-                    </div>
-                  );
-                })
+                    );
+                  })}
+                </div>
               )}
             </div>
           )}
@@ -4579,8 +4607,12 @@ export default function OverlayMotionStudioView({
                     </th>
                     <th className="py-2.5 px-1 w-[62px] text-center">Placement</th>
                     <th className="py-2.5 px-1 w-[92px] text-center">Elims</th>
-                    <th className="py-2.5 px-1 w-[52px] text-center">Status</th>
-                    <th className="py-2.5 px-1 w-[60px] text-center">WWCD</th>
+                    {showStatusControl && (
+                      <th className="py-2.5 px-1 w-[52px] text-center">Status</th>
+                    )}
+                    {showWwcdControl && (
+                      <th className="py-2.5 px-1 w-[60px] text-center">WWCD</th>
+                    )}
                     <th className="py-2.5 px-1 w-[54px] text-center text-[#D7FF00]">Total Pts</th>
                     <th className="py-2.5 px-1 w-[84px] text-center">Aksi</th>
                   </tr>
@@ -4588,7 +4620,10 @@ export default function OverlayMotionStudioView({
               <tbody className="divide-y divide-white/5 font-mono tabular-nums">
                 {filteredRows.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="py-8 px-4 text-center font-sans text-xs text-zinc-400">
+                    <td
+                      colSpan={tableColCount}
+                      className="py-8 px-4 text-center font-sans text-xs text-zinc-400"
+                    >
                       Tiada team padan dengan &ldquo;{standingsSearch}&rdquo;.
                     </td>
                   </tr>
@@ -4653,14 +4688,18 @@ export default function OverlayMotionStudioView({
                         </td>
 
                         {/* IN / OUT Status Toggle */}
-                        <td className="py-2 px-1 text-center font-sans">
-                          {renderStatusButton(row, rankNum, liveRank, isEliminated, isLocked)}
-                        </td>
+                        {showStatusControl && (
+                          <td className="py-2 px-1 text-center font-sans">
+                            {renderStatusButton(row, rankNum, liveRank, isEliminated, isLocked)}
+                          </td>
+                        )}
 
                         {/* WWCD Button */}
-                        <td className="py-2 px-1 text-center font-sans">
-                          {renderWwcdButton(row, isWWCD, isLocked)}
-                        </td>
+                        {showWwcdControl && (
+                          <td className="py-2 px-1 text-center font-sans">
+                            {renderWwcdButton(row, isWWCD, isLocked)}
+                          </td>
+                        )}
 
                         {/* Total Pts (Locked Auto-Calculated) */}
                         <td className="py-2 px-1 text-center">

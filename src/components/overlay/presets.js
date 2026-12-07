@@ -638,6 +638,12 @@ export function normalizeOverlayConfig(raw) {
       ...(typeof raw.standings.allowAdminLogoEdit === 'boolean'
         ? { allowAdminLogoEdit: raw.standings.allowAdminLogoEdit }
         : {}),
+      ...(typeof raw.standings.allowAdminStatusEdit === 'boolean'
+        ? { allowAdminStatusEdit: raw.standings.allowAdminStatusEdit }
+        : {}),
+      ...(typeof raw.standings.allowAdminWwcdEdit === 'boolean'
+        ? { allowAdminWwcdEdit: raw.standings.allowAdminWwcdEdit }
+        : {}),
       ...[
         'ingameBgOpacity',
         'ingameRankBgOpacity',
