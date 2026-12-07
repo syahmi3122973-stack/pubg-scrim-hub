@@ -2113,13 +2113,11 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
   ctx.scale(scale, scale);
   ctx.translate(-STAGE_WIDTH / 2, -STAGE_HEIGHT / 2);
 
-  // Header bar (translucent PMGC charcoal + hairline accent border)
+  // Header bar (pure translucent black charcoal without bottom accent line)
   const hdrAlpha = bgOpacity > 0.04 ? Math.min(1, bgOpacity + 0.14) : bgOpacity;
   if (hdrAlpha > 0.01) {
     ctx.fillStyle = `rgba(9, 11, 16, ${hdrAlpha})`;
     ctx.fillRect(tblLeft, hdrTop, tblW, hdrH);
-    ctx.fillStyle = `rgba(${ar}, ${ag}, ${ab}, ${Math.min(1, hdrAlpha + 0.08)})`;
-    ctx.fillRect(tblLeft, hdrTop + hdrH - 2, tblW, 2);
   }
 
   ctx.save();
