@@ -7,7 +7,7 @@ import {
 } from './presets';
 
 export const OVERLAY_STORAGE_KEY = 'scrimhub:overlay-motion:v2';
-const ROOM_BACKUP_KEY_PREFIX = 'scrimhub:overlay-room-backup:v1:';
+export const ROOM_BACKUP_KEY_PREFIX = 'scrimhub:overlay-room-backup:v1:';
 const LEGACY_STORAGE_KEY = 'scrimhub:overlay-motion:v1';
 const USER_PRESETS_STORAGE_KEY = 'scrimhub:overlay-user-presets:v1';
 export const OVERLAY_ROOM_STORAGE_KEY = 'scrimhub:overlay-room-id';
@@ -250,11 +250,10 @@ export function saveOverlayRoomKeepalive(roomId, config) {
       config,
       updated_at: new Date().toISOString(),
     });
-    // Browser fetch keepalive enforces a 64 KiB body limit
-    if (body.length > 60000) return false;
+    // Browser fetch keepalive enforces a 64 KiB body limit; fall back to normal fetch when larger
     fetch(`${supabaseUrl}/rest/v1/overlay_rooms?on_conflict=room_id`, {
       method: 'POST',
-      keepalive: true,
+      ...(body.length <= 60000 ? { keepalive: true } : {}),
       headers: {
         apikey: supabaseAnonKey,
         Authorization: `Bearer ${supabaseAnonKey}`,

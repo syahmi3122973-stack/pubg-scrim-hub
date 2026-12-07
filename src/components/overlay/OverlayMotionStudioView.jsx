@@ -80,8 +80,8 @@ import {
   inlineConfigAssets,
 } from './standaloneHtml';
 import {
-  OVERLAY_STORAGE_KEY,
   PRODUCTION_ORIGIN,
+  ROOM_BACKUP_KEY_PREFIX,
   buildObsUrl,
   buildPhoneStudioUrl,
   buildStandingsAdminUrl,
@@ -653,8 +653,8 @@ export default function OverlayMotionStudioView({
   }, [route.isObs]);
 
   const flushConfigToDb = useCallback(
-    async (cfg, presetsArg = undefined) => {
-      if (!roomId || !cfg) return;
+    async (cfg, presetsArg = undefined, { force = false } = {}) => {
+      if (!roomId || !cfg) return { ok: false };
       if (dbTimerRef.current) {
         clearTimeout(dbTimerRef.current);
         dbTimerRef.current = null;
@@ -664,15 +664,17 @@ export default function OverlayMotionStudioView({
         dbRetryTimerRef.current = null;
       }
       const hashPayload = JSON.stringify(presetsArg ? [cfg, presetsArg] : cfg);
-      if (hashPayload === lastSavedJsonRef.current) {
+      if (!force && hashPayload === lastSavedJsonRef.current) {
         if (latestConfigRef.current === cfg) {
           hasPendingDbSaveRef.current = false;
         }
         saveRoomLocalBackup(roomId, cfg, { synced: true });
         setDbSyncState({ status: 'synced', error: null });
-        return;
+        return { ok: true };
       }
       const seq = ++saveSeqRef.current;
+      hasPendingDbSaveRef.current = true;
+      setDbSyncState({ status: 'syncing', error: null });
       const res = await saveOverlayRoomToDb(roomId, cfg, presetsArg);
       if (res.ok) {
         lastSavedJsonRef.current = hashPayload;
@@ -694,6 +696,7 @@ export default function OverlayMotionStudioView({
           }, 3500);
         }
       }
+      return res;
     },
     [roomId]
   );
@@ -739,6 +742,8 @@ export default function OverlayMotionStudioView({
 
     const applyIncomingMsg = (msg) => {
       if (!msg || !msg.type) return;
+      // Ignore cross-room BroadcastChannel / localStorage traffic from other open tabs
+      if (msg.source !== 'db' && msg.roomId !== roomId) return;
       if (route.isObs && isNewerBuildId(msg.buildId, CURRENT_BUILD_ID)) {
         safeObsReloadOnce(msg.buildId);
       }
@@ -746,6 +751,7 @@ export default function OverlayMotionStudioView({
         if (!hasHydratedRef.current) return;
         const syncMsg = {
           type: 'CONFIG_UPDATE',
+          roomId,
           payload: latestConfigRef.current,
           buildId: CURRENT_BUILD_ID,
           timestamp: Date.now(),
@@ -772,6 +778,9 @@ export default function OverlayMotionStudioView({
         }
         const nextJson = JSON.stringify(normalized);
         if (nextJson === JSON.stringify(latestConfigRef.current)) {
+          if (!route.isObs) {
+            saveRoomLocalBackup(roomId, normalized, { synced: true });
+          }
           if (route.isObs || isStandingsOnly) {
             setDbSyncState({ status: 'synced', error: null });
           }
@@ -779,9 +788,12 @@ export default function OverlayMotionStudioView({
         }
         latestConfigRef.current = normalized;
         setConfig(normalized);
-        if (!route.isObs && !isStandingsOnly && msg.source !== 'storage') {
-          saveStoredConfig(normalized);
+        if (!route.isObs && msg.source !== 'storage') {
+          saveRoomLocalBackup(roomId, normalized, { synced: true });
           lastSavedJsonRef.current = nextJson;
+          if (!isStandingsOnly) {
+            saveStoredConfig(normalized);
+          }
         } else if (isStandingsOnly) {
           lastSavedJsonRef.current = nextJson;
         }
@@ -846,10 +858,31 @@ export default function OverlayMotionStudioView({
       }
 
       if (isStandingsOnly) {
+        const localStandingsBackup = loadRoomLocalBackup(roomId);
+        const hasDirtyStandingsBackup = Boolean(
+          localStandingsBackup && !localStandingsBackup.synced && localStandingsBackup.config?.sponsors
+        );
         const dbCfg = validRow?.config?.sponsors ? normalizeOverlayConfig(validRow.config) : null;
-        if (dbCfg && !hasPendingDbSaveRef.current && lastRemoteBroadcastAtRef.current < hydrateStartedAt) {
+        const dbUpdatedAt = validRow?.updated_at ? Date.parse(validRow.updated_at) || 0 : 0;
+        const localUpdatedAt = Number(localStandingsBackup?.updatedAt) || 0;
+        const localIsNewer = Boolean(
+          hasDirtyStandingsBackup && (!dbCfg || !dbUpdatedAt || localUpdatedAt > dbUpdatedAt)
+        );
+        if (localIsNewer) {
+          latestConfigRef.current = localStandingsBackup.config;
+          lastSavedJsonRef.current = '';
+          hasPendingDbSaveRef.current = true;
+          setConfig(localStandingsBackup.config);
+          await flushConfigToDb(localStandingsBackup.config, undefined, { force: true });
+        } else if (
+          dbCfg &&
+          !hasPendingDbSaveRef.current &&
+          Date.now() - lastLocalEditAtRef.current > 4500 &&
+          lastRemoteBroadcastAtRef.current < hydrateStartedAt
+        ) {
           latestConfigRef.current = dbCfg;
           lastSavedJsonRef.current = JSON.stringify(dbCfg);
+          saveRoomLocalBackup(roomId, dbCfg, { synced: true });
           setConfig(dbCfg);
           setDbSyncState({ status: 'synced', error: null });
         } else if (!dbCfg) {
@@ -909,22 +942,28 @@ export default function OverlayMotionStudioView({
 
       const localRoomBackup = !route.isObs && !isStandingsOnly ? loadRoomLocalBackup(roomId) : null;
       const hasDirtyLocalBackup = Boolean(localRoomBackup && !localRoomBackup.synced && localRoomBackup.config?.sponsors);
-      const localCfg = ensureMaster1IngameConfig(
-        hasDirtyLocalBackup ? localRoomBackup.config : latestConfigRef.current
-      );
-      const localCount = countSources(localCfg);
+      const dbUpdatedAt = validRow?.updated_at ? Date.parse(validRow.updated_at) || 0 : 0;
+      const localUpdatedAt = Number(localRoomBackup?.updatedAt) || 0;
       const rawDbCfg = validRow?.config?.sponsors ? normalizeOverlayConfig(validRow.config) : null;
       const dbCfg = rawDbCfg ? ensureMaster1IngameConfig(rawDbCfg) : null;
       const dbCount = countSources(dbCfg);
+      // Never overwrite newer DB edits (e.g. from Phone or another device) with an older dirty local backup
+      const localBackupIsNewer = Boolean(
+        hasDirtyLocalBackup && (!dbCfg || !dbUpdatedAt || localUpdatedAt > dbUpdatedAt)
+      );
+      const localCfg = ensureMaster1IngameConfig(
+        localBackupIsNewer ? localRoomBackup.config : latestConfigRef.current
+      );
+      const localCount = countSources(localCfg);
 
-      if (hasDirtyLocalBackup) {
+      if (localBackupIsNewer) {
         latestConfigRef.current = localCfg;
         lastSavedJsonRef.current = '';
         hasPendingDbSaveRef.current = true;
         setConfig(localCfg);
         saveStoredConfig(localCfg);
         setDbSyncState({ status: 'syncing', error: null });
-        await flushConfigToDb(localCfg);
+        await flushConfigToDb(localCfg, undefined, { force: true });
       } else if (
         dbCfg &&
         !hasPickedInitialProfileRef.current &&
@@ -961,7 +1000,7 @@ export default function OverlayMotionStudioView({
     const handleMsg = (ev) => applyIncomingMsg(ev.data);
     channel?.addEventListener('message', handleMsg);
     if (route.isObs) {
-      postSyncMessage(channel, { type: 'REQUEST_STATE', timestamp: Date.now() });
+      postSyncMessage(channel, { type: 'REQUEST_STATE', roomId, timestamp: Date.now() });
     }
 
     const remoteChannel = createRemoteSyncChannel(
@@ -974,6 +1013,7 @@ export default function OverlayMotionStudioView({
           }
           sendRemoteSyncMessage(ch, {
             type: 'REQUEST_STATE',
+            roomId,
             timestamp: Date.now(),
           });
         }
@@ -1027,19 +1067,19 @@ export default function OverlayMotionStudioView({
     document.addEventListener('visibilitychange', ensureConnectedAndSync);
 
     const handleStorage = (ev) => {
-      if (isStandingsOnly) return;
-      if (ev.key === OVERLAY_STORAGE_KEY && ev.newValue) {
+      if (roomId && ev.key === `${ROOM_BACKUP_KEY_PREFIX}${roomId}` && ev.newValue) {
         try {
           const parsed = JSON.parse(ev.newValue);
-          if (parsed?.sponsors) {
+          if (parsed?.config?.sponsors) {
             applyIncomingMsg({
               type: 'CONFIG_UPDATE',
-              payload: parsed,
+              roomId,
+              payload: parsed.config,
               source: 'storage',
             });
           }
         } catch {
-          // Ignore malformed storage payload
+          // Ignore malformed room storage payload
         }
       }
     };
@@ -1103,9 +1143,9 @@ export default function OverlayMotionStudioView({
 
       latestConfigRef.current = next;
       setConfig(next);
+      saveRoomLocalBackup(roomId, next, { synced: false });
       if (!isStandingsOnly) {
         const saved = saveStoredConfig(next);
-        saveRoomLocalBackup(roomId, next, { synced: false });
         setSaveState({
           ok: Boolean(saved?.ok),
           savedAt: saved?.savedAt || Date.now(),
@@ -1116,6 +1156,7 @@ export default function OverlayMotionStudioView({
       }
       const msg = {
         type: 'CONFIG_UPDATE',
+        roomId,
         payload: next,
         buildId: CURRENT_BUILD_ID,
         timestamp: Date.now(),
@@ -1150,6 +1191,7 @@ export default function OverlayMotionStudioView({
         remoteTimerRef.current = setTimeout(() => {
           const sent = sendRemoteSyncMessage(remoteChannelRef.current, {
             type: 'CONFIG_UPDATE',
+            roomId,
             payload: latestConfigRef.current,
             buildId: CURRENT_BUILD_ID,
             timestamp: Date.now(),
@@ -1180,17 +1222,19 @@ export default function OverlayMotionStudioView({
     setStingerRunKey((k) => k + 1);
     const msg = {
       type: 'TRIGGER_STINGER',
+      roomId,
       timestamp: Date.now(),
     };
     postSyncMessage(channelRef.current, msg);
     sendRemoteSyncMessage(remoteChannelRef.current, msg);
-  }, []);
+  }, [roomId]);
 
   const toggleLoopPaused = useCallback(() => {
     setLoopPaused((prev) => {
       const next = !prev;
       const msg = {
         type: 'TOGGLE_LOOP',
+        roomId,
         payload: { paused: next },
         timestamp: Date.now(),
       };
@@ -1198,7 +1242,7 @@ export default function OverlayMotionStudioView({
       sendRemoteSyncMessage(remoteChannelRef.current, msg);
       return next;
     });
-  }, []);
+  }, [roomId]);
 
   useEffect(() => {
     if (route.isObs) return undefined;
@@ -1402,7 +1446,7 @@ export default function OverlayMotionStudioView({
     setProfileGateOpen(false);
   };
 
-  const handleSaveUserPreset = (e) => {
+  const handleSaveUserPreset = async (e) => {
     e?.preventDefault?.();
     const trimmed = newPresetName.trim();
     if (!trimmed) return;
@@ -1414,12 +1458,13 @@ export default function OverlayMotionStudioView({
       existingIdx >= 0
         ? userPresets[existingIdx].roomId || roomId
         : createIsolatedProfileRoomId(ownerUserId);
+    const snapshotCfg = structuredClone(latestConfigRef.current);
     const entry = {
       id,
       roomId: targetRoomId,
       name: trimmed.slice(0, 32),
       updatedAt: Date.now(),
-      config: structuredClone(latestConfigRef.current),
+      config: snapshotCfg,
     };
     const nextList =
       existingIdx >= 0
@@ -1427,17 +1472,17 @@ export default function OverlayMotionStudioView({
         : [entry, ...userPresets];
     const res = saveUserPresets(nextList, ownerUserId, ownerEmail);
     if (!res.ok) {
-      setUploadError(res.error || 'Gagal menyimpan profile.');
-      return;
+      setUploadError(res.error || 'Gagal menyimpan salinan lokal profile; tetap menyegerak ke awan.');
     }
     const syncedList = res.presets || nextList;
     setUserPresets(syncedList);
     setSelectedPresetId(id);
     setNewPresetName('');
     setSavingPreset(false);
+    deletedPresetIdsRef.current = deletedPresetIdsRef.current.filter((d) => d !== id);
     if (targetRoomId && targetRoomId !== roomId) {
       hasPickedInitialProfileRef.current = true;
-      saveRoomLocalBackup(targetRoomId, latestConfigRef.current, { synced: false });
+      saveRoomLocalBackup(targetRoomId, snapshotCfg, { synced: false });
       if (typeof window !== 'undefined' && !route.isObs && !isStandingsOnly) {
         try {
           const url = new URL(window.location.href);
@@ -1448,16 +1493,24 @@ export default function OverlayMotionStudioView({
         }
       }
       setSelectedProfileRoomId(targetRoomId);
-      saveOverlayRoomToDb(targetRoomId, latestConfigRef.current).then((saveRes) => {
-        if (saveRes?.ok) {
-          saveRoomLocalBackup(targetRoomId, latestConfigRef.current, { synced: true });
-        }
-      });
+      setDbSyncState({ status: 'syncing', error: null });
+      const [saveRes] = await Promise.all([
+        saveOverlayRoomToDb(targetRoomId, snapshotCfg),
+        saveCloudProfilesToDb(syncedList, ownerUserId, ownerEmail, deletedPresetIdsRef.current),
+      ]);
+      if (saveRes?.ok) {
+        saveRoomLocalBackup(targetRoomId, snapshotCfg, { synced: true });
+        setDbSyncState({ status: 'synced', error: null });
+      } else {
+        setDbSyncState({ status: 'error', error: saveRes?.error || 'Gagal simpan DB' });
+      }
     } else {
-      flushConfigToDb(latestConfigRef.current);
+      saveRoomLocalBackup(roomId, snapshotCfg, { synced: false });
+      await Promise.all([
+        flushConfigToDb(snapshotCfg, undefined, { force: true }),
+        saveCloudProfilesToDb(syncedList, ownerUserId, ownerEmail, deletedPresetIdsRef.current),
+      ]);
     }
-    deletedPresetIdsRef.current = deletedPresetIdsRef.current.filter((d) => d !== id);
-    saveCloudProfilesToDb(syncedList, ownerUserId, ownerEmail, deletedPresetIdsRef.current);
   };
 
   const handleDeleteUserPreset = (id) => {
@@ -2194,6 +2247,7 @@ export default function OverlayMotionStudioView({
     setElimNotice(notice);
     const msg = {
       type: 'ELIM_NOTIFY',
+      roomId,
       payload: notice,
       timestamp: Date.now(),
     };
@@ -3846,8 +3900,8 @@ export default function OverlayMotionStudioView({
 
     return (
       <div className="bg-[#111114] rounded-3xl p-4 sm:p-5 space-y-4 border border-white/[0.06]">
-        {/* Header (Quick Score Style) */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-1">
+        {/* Header (Quick Score Style — stacked cleanly so action pills never overlap title on narrow panels) */}
+        <div className="flex flex-col gap-2.5 pb-1">
           <div className="min-w-0">
             <h2 className="text-sm sm:text-base font-black text-white">
               Isi Markah Match
@@ -3858,7 +3912,7 @@ export default function OverlayMotionStudioView({
             </p>
           </div>
 
-          <div className="flex items-center gap-1.5 self-start sm:self-auto flex-wrap shrink-0">
+          <div className="flex items-center gap-1.5 flex-wrap">
             {isDerhakaMaster && (
               <button
                 type="button"
