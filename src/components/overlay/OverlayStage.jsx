@@ -71,6 +71,8 @@ export default function OverlayStage({
   const previewSponsorIdRef = useRef(previewSponsorId);
   const onActiveSponsorChangeRef = useRef(onActiveSponsorChange);
   const onStingerActiveChangeRef = useRef(onStingerActiveChange);
+  const onUpdateSourceRef = useRef(onUpdateSource);
+  const interactiveLayersRef = useRef([]);
   const elimNoticeRef = useRef(elimNoticeEvent);
 
   useEffect(() => {
@@ -86,6 +88,7 @@ export default function OverlayStage({
     previewSponsorIdRef.current = previewSponsorId;
     onActiveSponsorChangeRef.current = onActiveSponsorChange;
     onStingerActiveChangeRef.current = onStingerActiveChange;
+    onUpdateSourceRef.current = onUpdateSource;
     elimNoticeRef.current = elimNoticeEvent;
   });
 
@@ -550,6 +553,10 @@ export default function OverlayStage({
   ]);
 
   useEffect(() => {
+    interactiveLayersRef.current = interactiveLayers;
+  }, [interactiveLayers]);
+
+  useEffect(() => {
     setArmedSideRankKey(null);
   }, [activeSceneId]);
 
@@ -560,8 +567,55 @@ export default function OverlayStage({
       if (boxEl && boxEl.contains(ev.target)) return;
       setArmedSideRankKey(null);
     };
+    const onKeyDown = (ev) => {
+      if (ev.key === 'Escape') {
+        setArmedSideRankKey(null);
+        return;
+      }
+      if (
+        ev.key !== 'ArrowLeft' &&
+        ev.key !== 'ArrowRight' &&
+        ev.key !== 'ArrowUp' &&
+        ev.key !== 'ArrowDown'
+      ) {
+        return;
+      }
+      const tag = ev.target?.tagName;
+      if (
+        ev.target?.isContentEditable ||
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT'
+      ) {
+        return;
+      }
+      const item = interactiveLayersRef.current.find((it) => it.key === armedSideRankKey);
+      const updateSource = onUpdateSourceRef.current;
+      if (!item || !item.sourceId || typeof updateSource !== 'function') return;
+
+      ev.preventDefault();
+      const pxStep = ev.shiftKey ? 10 : 1;
+      const stepXPct = (pxStep / STAGE_WIDTH) * 100;
+      const stepYPct = (pxStep / STAGE_HEIGHT) * 100;
+      let dxPct = 0;
+      let dyPct = 0;
+      if (ev.key === 'ArrowLeft') dxPct = -stepXPct;
+      else if (ev.key === 'ArrowRight') dxPct = stepXPct;
+      else if (ev.key === 'ArrowUp') dyPct = -stepYPct;
+      else if (ev.key === 'ArrowDown') dyPct = stepYPct;
+
+      const curX = Number(item.srcXPct ?? 50);
+      const curY = Number(item.srcYPct ?? 50);
+      const nextX = clamp(Math.round((curX + dxPct) * 100) / 100, -60, 160);
+      const nextY = clamp(Math.round((curY + dyPct) * 100) / 100, -60, 160);
+      updateSource(item.sourceId, { xPct: nextX, yPct: nextY }, { immediateRemote: false });
+    };
     window.addEventListener('pointerdown', onOutsidePointerDown, true);
-    return () => window.removeEventListener('pointerdown', onOutsidePointerDown, true);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onOutsidePointerDown, true);
+      window.removeEventListener('keydown', onKeyDown);
+    };
   }, [armedSideRankKey]);
 
   const beginLayerPointerAction = (item, mode, corner, e) => {
