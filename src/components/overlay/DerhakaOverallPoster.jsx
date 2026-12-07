@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Calendar, Crown, Download, Image as ImageIcon, RotateCcw } from 'lucide-react';
-import { computeStandingsSorted } from './overlayEngine';
+import { computeStandingsSorted, resolveMasterFontFamily } from './overlayEngine';
 
 const TEMPLATE_WIDTH = 819;
 const TEMPLATE_HEIGHT = 1024;
@@ -46,7 +46,7 @@ function ChickenHeaderIcon() {
   );
 }
 
-function PosterHalfTable({ startRank, rows }) {
+function PosterHalfTable({ startRank, rows, fontFamily }) {
   return (
     <div
       className="flex flex-col select-none pointer-events-none overflow-hidden"
@@ -55,7 +55,7 @@ function PosterHalfTable({ startRank, rows }) {
         height: '537px',
         border: '1px solid rgba(217, 148, 16, 0.72)',
         backgroundColor: 'rgba(11, 10, 9, 0.94)',
-        fontFamily: "'Geist', 'Arial Narrow', system-ui, sans-serif",
+        fontFamily,
       }}
     >
       {/* Header Row */}
@@ -182,10 +182,28 @@ export default function DerhakaOverallPoster({
   const wrapRef = useRef(null);
   const artboardRef = useRef(null);
   const [scale, setScale] = useState(0.55);
+  const [, setFontEpoch] = useState(0);
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState('');
 
   const defaultDate = useMemo(() => formatDefaultUpperDate(), []);
+  const posterFontFamily = resolveMasterFontFamily(standings);
+  const customFontUrl = standings?.ingameCustomFontUrl || '';
+  const ingameFontFamily = standings?.ingameFontFamily || 'default';
+
+  useEffect(() => {
+    if (typeof document === 'undefined' || !document.fonts) return undefined;
+    let active = true;
+    const bump = () => {
+      if (active) setFontEpoch((n) => n + 1);
+    };
+    document.fonts.ready?.then(bump);
+    document.fonts.addEventListener?.('loadingdone', bump);
+    return () => {
+      active = false;
+      document.fonts.removeEventListener?.('loadingdone', bump);
+    };
+  }, [ingameFontFamily, customFontUrl]);
   const rows = useMemo(
     () => (Array.isArray(standings?.rows) ? standings.rows : []),
     [standings?.rows]
@@ -224,6 +242,7 @@ export default function DerhakaOverallPoster({
     setDownloadError('');
     setDownloading(true);
     try {
+      await document.fonts?.ready?.catch(() => {});
       const { toPng } = await import('html-to-image');
       const dataUrl = await toPng(artboardRef.current, {
         width: TEMPLATE_WIDTH,
@@ -488,6 +507,7 @@ export default function DerhakaOverallPoster({
                 height: `${TEMPLATE_HEIGHT}px`,
                 transform: `scale(${scale})`,
                 transformOrigin: 'top left',
+                fontFamily: posterFontFamily,
               }}
             >
               {/* Top-right dynamic date */}
@@ -509,8 +529,8 @@ export default function DerhakaOverallPoster({
                 className="absolute flex items-start justify-between"
                 style={{ left: '25px', top: '256px', width: '771px', height: '537px' }}
               >
-                <PosterHalfTable startRank={1} rows={topLeftRows} />
-                <PosterHalfTable startRank={11} rows={topRightRows} />
+                <PosterHalfTable startRank={1} rows={topLeftRows} fontFamily={posterFontFamily} />
+                <PosterHalfTable startRank={11} rows={topRightRows} fontFamily={posterFontFamily} />
               </div>
 
               {/* WWCD x Match MVP Dynamic Cards */}
@@ -536,7 +556,7 @@ export default function DerhakaOverallPoster({
                       style={{
                         border: '1.5px solid #D99B16',
                         backgroundColor: 'rgba(9, 9, 12, 0.90)',
-                        fontFamily: "'Geist', 'Arial Narrow', system-ui, sans-serif",
+                        fontFamily: posterFontFamily,
                       }}
                     >
                       <div

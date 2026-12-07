@@ -2160,7 +2160,7 @@ function hashFontKey(str) {
   return (h >>> 0).toString(36);
 }
 
-function resolveMasterFontFamily(st) {
+export function resolveMasterFontFamily(st) {
   const defaultStack =
     '"Bahnschrift Condensed", "DIN Condensed", "Barlow Condensed", "Arial Narrow", "Geist", sans-serif';
   const rawKey = String(st?.ingameFontFamily || 'default').trim();
@@ -2172,6 +2172,7 @@ function resolveMasterFontFamily(st) {
       loadedGoogleFonts.add(rawKey);
       const link = document.createElement('link');
       link.rel = 'stylesheet';
+      link.crossOrigin = 'anonymous';
       link.href = `https://fonts.googleapis.com/css2?family=${query}&display=swap`;
       document.head.appendChild(link);
     }
@@ -2182,9 +2183,15 @@ function resolveMasterFontFamily(st) {
         const familyName = `MasterCustom_${hashFontKey(customUrl)}`;
         entry = { familyName, ready: false };
         loadedCustomFonts.set(customUrl, entry);
+        const safeUrl = customUrl.replace(/"/g, '%22');
+        if (!document.querySelector(`style[data-master-custom-font="${familyName}"]`)) {
+          const styleEl = document.createElement('style');
+          styleEl.setAttribute('data-master-custom-font', familyName);
+          styleEl.textContent = `@font-face { font-family: "${familyName}"; src: url("${safeUrl}"); font-weight: 100 900; font-display: swap; }`;
+          document.head.appendChild(styleEl);
+        }
         if (typeof FontFace !== 'undefined') {
           try {
-            const safeUrl = customUrl.replace(/"/g, '%22');
             const face = new FontFace(familyName, `url("${safeUrl}")`);
             face
               .load()
