@@ -5874,15 +5874,22 @@ export default function OverlayMotionStudioView({
                     <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
                       <span>Saiz</span>
                       <span className="font-mono tabular-nums">
-                        {Math.round((selectedSourceObj.scale ?? 0.85) * 100)}%
+                        {Math.round(
+                          (selectedSourceObj.scale ??
+                            (selectedSourceObj.type === 'standings' ? 0.85 : 1)) * 100
+                        )}
+                        %
                       </span>
                     </div>
                     <input
                       type="range"
                       min={0.25}
-                      max={1.5}
+                      max={selectedSourceObj.type === 'ingame-standings' ? 2.5 : 1.5}
                       step={0.05}
-                      value={selectedSourceObj.scale ?? 0.85}
+                      value={
+                        selectedSourceObj.scale ??
+                        (selectedSourceObj.type === 'standings' ? 0.85 : 1)
+                      }
                       onChange={(e) =>
                         handleUpdateSource(selectedSourceObj.id, { scale: Number(e.target.value) })
                       }
@@ -5909,6 +5916,80 @@ export default function OverlayMotionStudioView({
                     />
                   </div>
                 </div>
+
+                {selectedSourceObj.type === 'ingame-standings' && (
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
+                          <span>Posisi X</span>
+                          <span className="font-mono tabular-nums">
+                            {Math.round((selectedSourceObj.xPct ?? 50) * 10) / 10}%
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          aria-label="Posisi X In-Game Standings"
+                          min={-60}
+                          max={160}
+                          step={0.5}
+                          value={selectedSourceObj.xPct ?? 50}
+                          onChange={(e) =>
+                            handleUpdateSource(
+                              selectedSourceObj.id,
+                              { xPct: Number(e.target.value) },
+                              { immediateRemote: false }
+                            )
+                          }
+                          className="w-full accent-[#D7FF00]"
+                        />
+                      </div>
+                      <div>
+                        <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
+                          <span>Posisi Y</span>
+                          <span className="font-mono tabular-nums">
+                            {Math.round((selectedSourceObj.yPct ?? 50) * 10) / 10}%
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          aria-label="Posisi Y In-Game Standings"
+                          min={-60}
+                          max={160}
+                          step={0.5}
+                          value={selectedSourceObj.yPct ?? 50}
+                          onChange={(e) =>
+                            handleUpdateSource(
+                              selectedSourceObj.id,
+                              { yPct: Number(e.target.value) },
+                              { immediateRemote: false }
+                            )
+                          }
+                          className="w-full accent-[#D7FF00]"
+                        />
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] text-zinc-400">
+                        Seret terus kotak di Stage untuk pindah atau tarik bucu untuk saiz
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleUpdateSource(selectedSourceObj.id, {
+                            xPct: 50,
+                            yPct: 50,
+                            scale: 1,
+                            opacity: 1,
+                          })
+                        }
+                        className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[10px] font-bold text-zinc-200 cursor-pointer shrink-0"
+                      >
+                        Reset Posisi
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {selectedSourceObj.type === 'ingame-standings' &&
                   isDerhakaMaster &&

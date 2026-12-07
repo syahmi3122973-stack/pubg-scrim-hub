@@ -138,6 +138,28 @@ export function getTextSourceRect(src, fallbackText = 'TEKS SIARAN') {
   return { cx, cy, w, h, halfW: w / 2, halfH: h / 2, scale, fontPx, opacity: clamp(src?.opacity ?? 1, 0.05, 1) };
 }
 
+export function getInGameStandingsRect(config, src = {}) {
+  const cx = STAGE_WIDTH * (clamp(src?.xPct ?? 50, -60, 160) / 100);
+  const cy = STAGE_HEIGHT * (clamp(src?.yPct ?? 50, -60, 160) / 100);
+  const scale = clamp(src?.scale ?? 1, 0.25, 2.5);
+  const opacity = clamp(src?.opacity ?? 1, 0.05, 1);
+  if (config?.standings?.ingameHudVariant === 'master1') {
+    const st = config?.standings || {};
+    const count = Math.min(22, Math.max(1, (st.rows || []).length || 19));
+    const layout = getMaster1HudLayout(st, count);
+    const boxCx = cx + (layout.tblLeft + layout.tblW / 2 - STAGE_WIDTH / 2) * scale;
+    const boxCy = cy + (layout.hdrTop + layout.totalH / 2 - STAGE_HEIGHT / 2) * scale;
+    const w = layout.tblW * scale;
+    const h = layout.totalH * scale;
+    return { cx: boxCx, cy: boxCy, w, h, halfW: w / 2, halfH: h / 2, scale, opacity };
+  }
+  const w = 268 * scale;
+  const h = 714 * scale;
+  const boxCx = cx + (1786 - STAGE_WIDTH / 2) * scale;
+  const boxCy = cy + (713 - STAGE_HEIGHT / 2) * scale;
+  return { cx: boxCx, cy: boxCy, w, h, halfW: w / 2, halfH: h / 2, scale, opacity };
+}
+
 export function getStandingsSourceRect(src) {
   const scale = clamp(src?.scale ?? 0.85, 0.2, 2);
   const w = 1540 * scale;
@@ -2087,15 +2109,39 @@ function rgbToHex(r, g, b) {
   return `#${[r, g, b].map((v) => clamp(Math.round(v), 0, 255).toString(16).padStart(2, '0')).join('')}`;
 }
 
+function getMaster1HudLayout(st, rowCount) {
+  const count = Math.max(1, rowCount);
+  const rankW = clamp(Math.round(Number(st?.ingameRankW) || 34), 24, 100);
+  const teamBoxW = clamp(Math.round(Number(st?.ingameTeamW) || 170), 90, 360);
+  const elmW = clamp(Math.round(Number(st?.ingameElmW) || 64), 36, 130);
+  const ptsW = clamp(Math.round(Number(st?.ingamePtsW) || 64), 36, 130);
+  const tblW = rankW + teamBoxW + elmW + ptsW;
+  const tblLeft = STAGE_WIDTH - tblW;
+
+  const rawRowH = Number(st?.ingameRowH);
+  const rowH =
+    Number.isFinite(rawRowH) && rawRowH >= 22
+      ? clamp(Math.round(rawRowH), 22, 54)
+      : count <= 18
+      ? 36
+      : Math.max(27, Math.floor(684 / count));
+  const hdrH = Math.max(22, Math.min(32, Math.round(rowH * 0.74)));
+  const hdrTop = Math.min(244, Math.max(12, STAGE_HEIGHT - 10 - hdrH - count * rowH));
+  const rowsTop = hdrTop + hdrH;
+  const rowsBot = rowsTop + count * rowH;
+  const totalH = hdrH + count * rowH;
+  return { count, rankW, teamBoxW, elmW, ptsW, tblW, tblLeft, rowH, hdrH, hdrTop, rowsTop, rowsBot, totalH };
+}
+
 function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
   const st = config?.standings || {};
   const allSorted = computeStandingsSorted(st);
   const rows = allSorted.slice(0, 22);
   const count = Math.max(1, rows.length);
   const { fx, now } = getStandingsMotionState(ctx, rows);
-  const cx = STAGE_WIDTH * (clamp(src?.xPct ?? 50, 4, 96) / 100);
-  const cy = STAGE_HEIGHT * (clamp(src?.yPct ?? 50, 4, 96) / 100);
-  const scale = clamp(src?.scale ?? 1, 0.25, 2);
+  const cx = STAGE_WIDTH * (clamp(src?.xPct ?? 50, -60, 160) / 100);
+  const cy = STAGE_HEIGHT * (clamp(src?.yPct ?? 50, -60, 160) / 100);
+  const scale = clamp(src?.scale ?? 1, 0.25, 2.5);
   const opacity = clamp(src?.opacity ?? 1, 0.05, 1);
 
   const accentFill = resolveHexColor(st.ingameAccentColor, '#250B3B');
@@ -2125,24 +2171,8 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
 
   const fontFamily =
     '"Bahnschrift Condensed", "DIN Condensed", "Barlow Condensed", "Arial Narrow", "Geist", sans-serif';
-  const rankW = clamp(Math.round(Number(st.ingameRankW) || 34), 24, 100);
-  const teamBoxW = clamp(Math.round(Number(st.ingameTeamW) || 170), 90, 360);
-  const elmW = clamp(Math.round(Number(st.ingameElmW) || 64), 36, 130);
-  const ptsW = clamp(Math.round(Number(st.ingamePtsW) || 64), 36, 130);
-  const tblW = rankW + teamBoxW + elmW + ptsW;
-  const tblLeft = STAGE_WIDTH - tblW;
-
-  const rawRowH = Number(st.ingameRowH);
-  const rowH =
-    Number.isFinite(rawRowH) && rawRowH >= 22
-      ? clamp(Math.round(rawRowH), 22, 54)
-      : count <= 18
-      ? 36
-      : Math.max(27, Math.floor(684 / count));
-  const hdrH = Math.max(22, Math.min(32, Math.round(rowH * 0.74)));
-  const hdrTop = Math.min(244, Math.max(12, STAGE_HEIGHT - 10 - hdrH - count * rowH));
-  const rowsTop = hdrTop + hdrH;
-  const rowsBot = rowsTop + count * rowH;
+  const { rankW, teamBoxW, elmW, ptsW, tblW, tblLeft, rowH, hdrH, hdrTop, rowsTop, rowsBot } =
+    getMaster1HudLayout(st, count);
 
   const logoW = showLogo
     ? Math.max(20, Math.min(36, Math.round(rowH * 0.88), Math.round(teamBoxW * 0.28)))
@@ -2353,9 +2383,9 @@ export function renderInGameStandingsHud(ctx, config, src = {}) {
   }
   const sorted = computeStandingsSorted(config?.standings).slice(0, 19);
   const { fx, now } = getStandingsMotionState(ctx, sorted);
-  const cx = STAGE_WIDTH * (clamp(src?.xPct ?? 50, 4, 96) / 100);
-  const cy = STAGE_HEIGHT * (clamp(src?.yPct ?? 50, 4, 96) / 100);
-  const scale = clamp(src?.scale ?? 1, 0.25, 2);
+  const cx = STAGE_WIDTH * (clamp(src?.xPct ?? 50, -60, 160) / 100);
+  const cy = STAGE_HEIGHT * (clamp(src?.yPct ?? 50, -60, 160) / 100);
+  const scale = clamp(src?.scale ?? 1, 0.25, 2.5);
   const opacity = clamp(src?.opacity ?? 1, 0.05, 1);
 
   ctx.save();
@@ -2666,9 +2696,9 @@ const STANDINGS_MATCH_COLS = [
 export function renderStandingsMatchFrameHud(ctx, config, src = {}) {
   const sorted = computeStandingsSorted(config?.standings).slice(0, 19);
   const { fx, now } = getStandingsMotionState(ctx, sorted);
-  const cx = STAGE_WIDTH * (clamp(src?.xPct ?? 50, 4, 96) / 100);
-  const cy = STAGE_HEIGHT * (clamp(src?.yPct ?? 50, 4, 96) / 100);
-  const scale = clamp(src?.scale ?? 1, 0.25, 2);
+  const cx = STAGE_WIDTH * (clamp(src?.xPct ?? 50, -60, 160) / 100);
+  const cy = STAGE_HEIGHT * (clamp(src?.yPct ?? 50, -60, 160) / 100);
+  const scale = clamp(src?.scale ?? 1, 0.25, 2.5);
   const opacity = clamp(src?.opacity ?? 1, 0.05, 1);
   const s = STANDINGS_MATCH_SCALE;
 

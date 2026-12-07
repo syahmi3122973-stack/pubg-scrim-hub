@@ -184,9 +184,9 @@ export function normalizeSceneSource(src, idx = 0) {
   if (type === 'ingame-standings' || type === 'standings-frame-hud') {
     return {
       ...base,
-      xPct: clampNum(src?.xPct, 4, 96, 50),
-      yPct: clampNum(src?.yPct, 4, 96, 50),
-      scale: clampNum(src?.scale, 0.25, 2, 1),
+      xPct: clampNum(src?.xPct, -60, 160, 50),
+      yPct: clampNum(src?.yPct, -60, 160, 50),
+      scale: clampNum(src?.scale, 0.25, 2.5, 1),
       opacity: clampNum(src?.opacity, 0.1, 1, 1),
     };
   }

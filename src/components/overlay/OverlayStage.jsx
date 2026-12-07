@@ -10,6 +10,7 @@ import {
   getCornerStageRect,
   getElimNotificationRect,
   getImageSourceRect,
+  getInGameStandingsRect,
   getLogoTransformBox,
   getPodiumStageRect,
   getSponsorImageTransformBox,
@@ -394,6 +395,23 @@ export default function OverlayStage({
         return;
       }
 
+      if (src.type === 'ingame-standings' && allowAll && typeof onUpdateSource === 'function') {
+        items.push({
+          key: src.id,
+          sourceId: src.id,
+          sourceType: 'ingame-standings',
+          label: src.name || 'In-Game Standings',
+          box: getInGameStandingsRect(config, src),
+          srcXPct: src.xPct ?? 50,
+          srcYPct: src.yPct ?? 50,
+          minS: 0.25,
+          maxS: 2.5,
+          accent: '#D7FF00',
+          zOrder: zOrder + 25,
+        });
+        return;
+      }
+
       if (src.type === 'standings' && allowAll && typeof onUpdateSource === 'function') {
         items.push({
           key: src.id,
@@ -538,6 +556,8 @@ export default function OverlayStage({
     const rect = stageRef.current.getBoundingClientRect();
     const origX = (item.box.cx / STAGE_WIDTH) * 100;
     const origY = (item.box.cy / STAGE_HEIGHT) * 100;
+    const origSrcX = item.srcXPct ?? origX;
+    const origSrcY = item.srcYPct ?? origY;
     const origScale = item.sponsorId ? item.box.imgScale : item.box.scale;
     const origOffX = item.box.imgOffsetX || 0;
     const origOffY = item.box.imgOffsetY || 0;
@@ -555,10 +575,20 @@ export default function OverlayStage({
         if (mode === 'move') {
           const dxPct = ((ev.clientX - startX) / rect.width) * 100;
           const dyPct = ((ev.clientY - startY) / rect.height) * 100;
-          const boundMin = item.sourceType === 'elim-notification' ? 4 : -25;
-          const boundMax = item.sourceType === 'elim-notification' ? 96 : 125;
-          const nextX = clamp(Math.round((origX + dxPct) * 10) / 10, boundMin, boundMax);
-          const nextY = clamp(Math.round((origY + dyPct) * 10) / 10, boundMin, boundMax);
+          const boundMin =
+            item.sourceType === 'elim-notification'
+              ? 4
+              : item.sourceType === 'ingame-standings'
+              ? -60
+              : -25;
+          const boundMax =
+            item.sourceType === 'elim-notification'
+              ? 96
+              : item.sourceType === 'ingame-standings'
+              ? 160
+              : 125;
+          const nextX = clamp(Math.round((origSrcX + dxPct) * 10) / 10, boundMin, boundMax);
+          const nextY = clamp(Math.round((origSrcY + dyPct) * 10) / 10, boundMin, boundMax);
           onUpdateSource(item.sourceId, { xPct: nextX, yPct: nextY }, { immediateRemote: false });
         } else {
           const curDist = Math.max(10, Math.hypot(ev.clientX - centerPxX, ev.clientY - centerPxY));
