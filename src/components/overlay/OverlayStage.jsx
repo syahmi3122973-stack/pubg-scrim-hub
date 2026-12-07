@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { diyEliminatedBanner, resolveConfigForScene } from './presets';
+import { diyEliminatedBanner, getStageOutputSize, resolveConfigForScene } from './presets';
 import {
   STAGE_HEIGHT,
   STAGE_WIDTH,
@@ -53,8 +53,10 @@ export default function OverlayStage({
 
   const [dragState, setDragState] = useState(null);
   const [hoveredTarget, setHoveredTarget] = useState(null);
+  const outputSize = useMemo(() => getStageOutputSize(config), [config?.stageResolution]);
 
   const configRef = useRef(config);
+  const outputSizeRef = useRef(outputSize);
   const backdropRef = useRef(backdrop);
   const customBackdropUrlRef = useRef(customBackdropUrl);
   const loopPausedRef = useRef(loopPaused);
@@ -69,6 +71,7 @@ export default function OverlayStage({
 
   useEffect(() => {
     configRef.current = config;
+    outputSizeRef.current = outputSize;
     backdropRef.current = backdrop;
     customBackdropUrlRef.current = customBackdropUrl;
     loopPausedRef.current = loopPaused;
@@ -152,8 +155,15 @@ export default function OverlayStage({
       const activeLayer = layerRef.current || 'all';
       const stageW = STAGE_WIDTH;
       const stageH = STAGE_HEIGHT;
+      const { width: outW, height: outH, scale: outScale } = outputSizeRef.current;
+      if (canvas.width !== outW || canvas.height !== outH) {
+        canvas.width = outW;
+        canvas.height = outH;
+      }
 
-      ctx.clearRect(0, 0, stageW, stageH);
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, outW, outH);
+      ctx.setTransform(outScale, 0, 0, outScale, 0, 0);
 
       if (!isObs && activeLayer === 'all') {
         const bgMode = backdropRef.current;
@@ -634,8 +644,8 @@ export default function OverlayStage({
       >
         <canvas
           ref={canvasRef}
-          width={STAGE_WIDTH}
-          height={STAGE_HEIGHT}
+          width={outputSize.width}
+          height={outputSize.height}
           className="w-full h-full block object-contain pointer-events-none"
         />
       </div>

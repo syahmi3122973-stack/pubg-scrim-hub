@@ -370,6 +370,25 @@ export function normalizeStandingsMatches(rawStandings, rows) {
   });
 }
 
+export function getStageOutputSize(config) {
+  if (config?.stageResolution === '2560x1440') {
+    return {
+      id: '2560x1440',
+      width: 2560,
+      height: 1440,
+      scale: 2560 / 1920,
+      label: '2560×1440',
+    };
+  }
+  return {
+    id: '1920x1080',
+    width: 1920,
+    height: 1080,
+    scale: 1,
+    label: '1920×1080',
+  };
+}
+
 export function createDefaultStandings() {
   const sampleTeams = [
     { name: 'RY.KHOR ESPORTS', rank: 1, kills: 12 },
@@ -598,6 +617,9 @@ export function normalizeOverlayConfig(raw) {
   return {
     ...base,
     ...raw,
+    ...(raw.stageResolution === '2560x1440' || raw.stageResolution === '1920x1080'
+      ? { stageResolution: raw.stageResolution }
+      : {}),
     sponsors,
     scenes,
     activeSceneId,

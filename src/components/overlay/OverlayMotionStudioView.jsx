@@ -61,6 +61,7 @@ import {
   diyIngameStandingsFrame,
   diyStingerLogo,
   getPlacementPoints,
+  getStageOutputSize,
   mergeCloudPresetLists,
   normalizeOverlayConfig,
   normalizeSceneSource,
@@ -485,6 +486,7 @@ export default function OverlayMotionStudioView({
   const ensureMaster1IngameConfig = useCallback(
     (cfg) => {
       if (!isDerhakaMaster || !cfg || typeof cfg !== 'object') return cfg;
+      const nextStageRes = cfg.stageResolution || '2560x1440';
       const nextStandings =
         cfg.standings?.ingameHudVariant === 'master1'
           ? cfg.standings
@@ -536,8 +538,19 @@ export default function OverlayMotionStudioView({
         scenesChanged = true;
         return { ...sc, sources: nextSources };
       });
-      if (nextStandings === cfg.standings && !scenesChanged) return cfg;
-      return { ...cfg, standings: nextStandings, scenes: nextScenes };
+      if (
+        nextStageRes === cfg.stageResolution &&
+        nextStandings === cfg.standings &&
+        !scenesChanged
+      ) {
+        return cfg;
+      }
+      return {
+        ...cfg,
+        stageResolution: nextStageRes,
+        standings: nextStandings,
+        scenes: nextScenes,
+      };
     },
     [isDerhakaMaster]
   );
@@ -1947,17 +1960,13 @@ export default function OverlayMotionStudioView({
         : importedName || existing?.teamName || `TEAM ${slotNo}`;
       const shouldResetEmpty = isExplicitRooms && !importedName;
       if (shouldResetEmpty) resetIds.add(rowId);
-      const keepTag =
-        !shouldResetEmpty &&
-        existing?.teamTag &&
-        (!importedName ||
-          importedName.trim().toLowerCase() === String(existing?.teamName || '').trim().toLowerCase());
+      const existingTag = String(existing?.teamTag || '').trim();
 
       return {
         id: rowId,
         slot: slotNo,
         teamName: nextTeamName.slice(0, 32),
-        ...(keepTag ? { teamTag: existing.teamTag } : {}),
+        ...(existingTag ? { teamTag: existingTag } : {}),
         ...(existing?.logoUrl ? { logoUrl: existing.logoUrl } : {}),
         rank: shouldResetEmpty ? '' : existing?.rank ?? '',
         kills: shouldResetEmpty ? 0 : Math.max(0, Number(existing?.kills) || 0),
@@ -2005,7 +2014,9 @@ export default function OverlayMotionStudioView({
         ...config.standings,
         activeMatchIdx: activeIdx,
         matches: nextMatches,
-        rows: rows.filter((r) => r.id !== rowId),
+        rows: rows
+          .filter((r) => r.id !== rowId)
+          .map((r, idx) => ({ ...r, slot: idx + 1 })),
       },
     });
   };
@@ -2932,7 +2943,7 @@ export default function OverlayMotionStudioView({
               onScroll={() => syncStandingsScroll('table')}
               className="overflow-x-auto touch-pan-x touch-pan-y studio-h-scroll focus:outline-none focus-visible:ring-1 focus-visible:ring-[#D7FF00]/60"
             >
-              <table className="w-full text-left text-xs min-w-[560px]">
+              <table className="w-full text-left text-xs min-w-[600px]">
                 <thead className="bg-[#16161B] text-zinc-400 uppercase text-[10px] font-bold tracking-wider">
                   <tr>
                     <th className="py-2.5 px-1.5 w-10 text-center">Slot</th>
@@ -2942,12 +2953,13 @@ export default function OverlayMotionStudioView({
                     <th className="py-2.5 px-1 w-[56px] text-center">Status</th>
                     <th className="py-2.5 px-1 w-[64px] text-center">WWCD</th>
                     <th className="py-2.5 px-1.5 w-[58px] text-center text-[#D7FF00]">Total Pts</th>
+                    <th className="py-2.5 px-1 w-10 text-center">Padam</th>
                   </tr>
                 </thead>
               <tbody className="divide-y divide-white/5 font-mono tabular-nums">
                 {filteredRows.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="py-8 px-4 text-center font-sans text-xs text-zinc-400">
+                    <td colSpan={8} className="py-8 px-4 text-center font-sans text-xs text-zinc-400">
                       Tiada team padan dengan &ldquo;{standingsSearch}&rdquo;.
                     </td>
                   </tr>
@@ -3209,6 +3221,20 @@ export default function OverlayMotionStudioView({
                             }`}
                           />
                         </td>
+
+                        {/* Delete Team Row */}
+                        <td className="py-2 px-1 text-center">
+                          <button
+                            type="button"
+                            disabled={allRows.length <= 1}
+                            onClick={() => removeStandingsTeam(row.id)}
+                            title={`Padam ${row.teamName || `Slot #${slotNum}`}`}
+                            aria-label={`Padam pasukan slot ${slotNum}`}
+                            className="w-7 h-7 mx-auto rounded-lg bg-[#19191E] hover:bg-rose-500/20 text-zinc-500 hover:text-rose-300 disabled:opacity-30 flex items-center justify-center transition cursor-pointer disabled:cursor-not-allowed"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </td>
                       </tr>
                     );
                   })
@@ -3316,7 +3342,9 @@ export default function OverlayMotionStudioView({
               19. SSE x DIY ESPORT
             </p>
             <p className="text-[10px] text-zinc-400">
-              Nombor slot (#1–#25) dikekalkan automatik — slot observer yang tiada dibiarkan kosong.
+              Nombor slot (#1–#25) dikekalkan automatik — Import WA hanya mengisi{' '}
+              <span className="text-zinc-200 font-semibold">Full Name</span> dan tidak akan ubah
+              atau padam <span className="text-[#D7FF00] font-semibold">TAG</span> yang sudah diisi.
             </p>
           </div>
 
@@ -3792,9 +3820,18 @@ export default function OverlayMotionStudioView({
                   />
                   Safe Zones (90% / 93%)
                 </label>
-                <span className="font-mono tabular-nums text-[11px] px-2 py-0.5 rounded bg-[#0A0A0C] border border-white/[0.10] text-zinc-400">
-                  1920×1080 • 60FPS
-                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextRes =
+                      getStageOutputSize(config).id === '2560x1440' ? '1920x1080' : '2560x1440';
+                    updateConfig((cur) => ({ ...(cur || config), stageResolution: nextRes }));
+                  }}
+                  title="Tukar resolusi kanvas utama & OBS Browser Source (1080p / 1440p)"
+                  className="font-mono tabular-nums text-[11px] px-2 py-0.5 rounded bg-[#0A0A0C] border border-white/[0.12] hover:border-[#D7FF00]/60 text-zinc-200 transition cursor-pointer"
+                >
+                  {getStageOutputSize(config).label} • 60FPS
+                </button>
               </div>
             </div>
 
@@ -6544,7 +6581,7 @@ export default function OverlayMotionStudioView({
                 </span>
               </div>
               <p className="text-[11px] text-zinc-400 leading-relaxed">
-                Setiap scene di bawah mempunyai pautan OBS sendiri (1920×1080 transparan). Perubahan
+                Setiap scene di bawah mempunyai pautan OBS sendiri ({getStageOutputSize(config).label} transparan). Perubahan
                 Standings, posisi logo &amp; rename akan terus disegerakkan secara live ke OBS.
               </p>
 
@@ -6758,7 +6795,7 @@ export default function OverlayMotionStudioView({
                     onChange={(e) => setObsLayer(e.target.value)}
                     className={inputClass}
                   >
-                    <option value="all">Semua Overlay (1920×1080)</option>
+                    <option value="all">Semua Overlay ({getStageOutputSize(config).label})</option>
                     {!isDerhakaMaster && (
                       <>
                         <option value="loop">Semua Sponsor Loop (1920×1080)</option>
