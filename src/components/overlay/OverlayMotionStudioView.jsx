@@ -20,6 +20,7 @@ import {
   FolderArchive,
   Grid3X3,
   GripVertical,
+  Image as ImageIcon,
   ImagePlus,
   Layers,
   Link2,
@@ -401,6 +402,7 @@ export default function OverlayMotionStudioView({
   const [videoUploading, setVideoUploading] = useState(false);
   const [standingsSearch, setStandingsSearch] = useState('');
   const [showStandingsIgn, setShowStandingsIgn] = useState(true);
+  const [showStandingsPoster, setShowStandingsPoster] = useState(false);
   const [logoCropTarget, setLogoCropTarget] = useState(null);
   const [logoUploading, setLogoUploading] = useState(false);
   const [logoUploadError, setLogoUploadError] = useState('');
@@ -3534,6 +3536,49 @@ export default function OverlayMotionStudioView({
         )
       : slotSortedRows;
 
+    const renderTeamLogoBox = (row, slotNum, isLocked) => (
+      <div className="relative shrink-0">
+        <button
+          type="button"
+          disabled={isLocked}
+          onClick={() => handleOpenTeamLogoPicker(row)}
+          title={
+            isLocked
+              ? 'Baris dikunci'
+              : row.logoUrl
+              ? `Tukar & crop logo ${row.teamName || `Slot ${slotNum}`}`
+              : `Muat naik & crop logo ${row.teamName || `Slot ${slotNum}`}`
+          }
+          aria-label={`Logo pasukan slot ${slotNum}`}
+          className="w-8 h-8 rounded-lg bg-[#141418] border border-white/[0.12] hover:border-[#D7FF00] disabled:opacity-50 disabled:hover:border-white/[0.12] flex items-center justify-center overflow-hidden transition cursor-pointer disabled:cursor-not-allowed"
+        >
+          {row.logoUrl ? (
+            <img
+              src={row.logoUrl}
+              alt={row.teamName || `Slot ${slotNum}`}
+              className="w-full h-full object-contain p-0.5 bg-black"
+            />
+          ) : (
+            <ImagePlus className="w-3.5 h-3.5 text-zinc-400" />
+          )}
+        </button>
+        {row.logoUrl && !isLocked && (
+          <button
+            type="button"
+            aria-label={`Buang logo slot ${slotNum}`}
+            title="Buang logo pasukan"
+            onClick={(e) => {
+              e.stopPropagation();
+              updateStandingsRow(row.id, { logoUrl: '' });
+            }}
+            className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-zinc-900 border border-white/20 text-zinc-300 hover:bg-rose-600 hover:text-white flex items-center justify-center cursor-pointer"
+          >
+            <X className="w-2.5 h-2.5" />
+          </button>
+        )}
+      </div>
+    );
+
     const renderTeamInputs = (
       row,
       slotNum,
@@ -3541,48 +3586,7 @@ export default function OverlayMotionStudioView({
     ) => (
       <div className="space-y-1.5 min-w-0 flex-1">
         <div className="flex items-center gap-1.5 min-w-0">
-          {canEditTeamLogo && (
-            <div className="relative shrink-0">
-              <button
-                type="button"
-                disabled={isLocked}
-                onClick={() => handleOpenTeamLogoPicker(row)}
-                title={
-                  isLocked
-                    ? 'Baris dikunci'
-                    : row.logoUrl
-                    ? `Tukar & crop logo ${row.teamName || `Slot ${slotNum}`}`
-                    : `Muat naik & crop logo ${row.teamName || `Slot ${slotNum}`}`
-                }
-                aria-label={`Logo pasukan slot ${slotNum}`}
-                className="w-8 h-8 rounded-lg bg-[#141418] border border-white/[0.12] hover:border-[#D7FF00] disabled:opacity-50 disabled:hover:border-white/[0.12] flex items-center justify-center overflow-hidden transition cursor-pointer disabled:cursor-not-allowed"
-              >
-                {row.logoUrl ? (
-                  <img
-                    src={row.logoUrl}
-                    alt={row.teamName || `Slot ${slotNum}`}
-                    className="w-full h-full object-contain p-0.5 bg-black"
-                  />
-                ) : (
-                  <ImagePlus className="w-3.5 h-3.5 text-zinc-400" />
-                )}
-              </button>
-              {row.logoUrl && !isLocked && (
-                <button
-                  type="button"
-                  aria-label={`Buang logo slot ${slotNum}`}
-                  title="Buang logo pasukan"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    updateStandingsRow(row.id, { logoUrl: '' });
-                  }}
-                  className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-zinc-900 border border-white/20 text-zinc-300 hover:bg-rose-600 hover:text-white flex items-center justify-center cursor-pointer"
-                >
-                  <X className="w-2.5 h-2.5" />
-                </button>
-              )}
-            </div>
-          )}
+          {canEditTeamLogo && renderTeamLogoBox(row, slotNum, isLocked)}
           <input
             type="text"
             disabled={isLocked}
@@ -3855,6 +3859,30 @@ export default function OverlayMotionStudioView({
           </div>
 
           <div className="flex items-center gap-1.5 self-start sm:self-auto flex-wrap shrink-0">
+            {isDerhakaMaster && (
+              <button
+                type="button"
+                onClick={() => setShowStandingsPoster((prev) => !prev)}
+                aria-pressed={showStandingsPoster}
+                title={
+                  showStandingsPoster
+                    ? 'Kembali ke senarai isi markah Standings'
+                    : 'Buka paparan Poster Overall Result & WWCD Match MVP'
+                }
+                className={`px-2.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 active:scale-95 cursor-pointer border ${
+                  showStandingsPoster
+                    ? 'bg-[#D7FF00] text-zinc-950 border-[#D7FF00] shadow-xs'
+                    : 'bg-[#D7FF00]/12 hover:bg-[#D7FF00]/22 text-[#D7FF00] border-[#D7FF00]/35'
+                }`}
+              >
+                {showStandingsPoster ? (
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                ) : (
+                  <ImageIcon className="w-3.5 h-3.5" />
+                )}
+                <span>{showStandingsPoster ? 'Isi Markah' : 'Lihat Poster'}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -3930,6 +3958,21 @@ export default function OverlayMotionStudioView({
           </div>
         </div>
 
+        {isDerhakaMaster && showStandingsPoster ? (
+          <React.Suspense
+            fallback={
+              <div className="h-32 rounded-2xl bg-[#0A0A0C] border border-white/[0.08] animate-pulse" />
+            }
+          >
+            <DerhakaOverallPoster
+              standings={config.standings}
+              matches={standingsMatches}
+              onUpdateMatchMvp={updateMatchMvp}
+              onUpdatePosterDate={updatePosterDate}
+            />
+          </React.Suspense>
+        ) : (
+          <>
         {/* Match 1 - 6 Selector Strip (Exact Quick Score Bar) */}
         <div className="space-y-2">
           <div className="p-1 bg-[#16161B] rounded-2xl flex items-center gap-1 overflow-x-auto scroll-smooth no-scrollbar [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
@@ -4243,57 +4286,176 @@ export default function OverlayMotionStudioView({
                           : ''
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <span
-                            title={`Slot #${slotNum} • Ranking Live: #${liveRank}`}
-                            className="text-[11px] font-mono font-bold tabular-nums text-zinc-500 shrink-0"
-                          >
-                            #{String(slotNum).padStart(2, '0')}
-                          </span>
+                      {/* Baris 1: Slot • Tag • Carry/Hide/Lock • Total Pts • Hide/Lock/Padam */}
+                      <div className="flex flex-wrap items-end justify-between gap-2">
+                        <div className="flex items-end gap-1.5 min-w-0">
+                          <div className="flex flex-col leading-none shrink-0">
+                            <span className="text-[8px] font-sans font-bold uppercase tracking-wider text-zinc-500 mb-1">
+                              Slot
+                            </span>
+                            <span
+                              title={`Slot #${slotNum} • Ranking Live: #${liveRank}`}
+                              className="py-1 text-[11px] font-mono font-bold tabular-nums text-zinc-300"
+                            >
+                              #{String(slotNum).padStart(2, '0')}
+                            </span>
+                          </div>
+
+                          <div className="flex flex-col leading-none shrink-0">
+                            <span className="text-[8px] font-sans font-bold uppercase tracking-wider text-zinc-500 mb-0.5">
+                              Tag
+                            </span>
+                            <input
+                              type="text"
+                              disabled={isLocked}
+                              value={row.teamTag || ''}
+                              maxLength={12}
+                              aria-label={`Tag pasukan slot ${slotNum}`}
+                              placeholder="TAG"
+                              onChange={(e) =>
+                                updateStandingsRow(
+                                  row.id,
+                                  { teamTag: e.target.value.toUpperCase() },
+                                  { immediateRemote: false }
+                                )
+                              }
+                              className={`w-[54px] bg-[#141418] border border-white/[0.08] rounded-md px-1 py-1 text-[11px] font-mono font-bold uppercase text-center focus:outline-none focus:ring-1 focus:ring-[#D7FF00] placeholder:text-zinc-600 disabled:opacity-60 disabled:cursor-not-allowed ${
+                                isEliminated ? 'text-zinc-400 line-through' : 'text-[#D7FF00]'
+                              }`}
+                            />
+                          </div>
+
+                          {carryPts !== 0 && (
+                            <span
+                              title={`Carry-on: ${carryPts} PTS • Match ${activeMatchIdx + 1}: ${
+                                total >= 0 ? `+${total}` : total
+                              } PTS`}
+                              className="mb-1 px-1.5 py-0.5 rounded bg-white/[0.06] text-[9px] font-mono font-bold text-zinc-300 shrink-0 tabular-nums"
+                            >
+                              {total === 0 ? `B${carryPts}` : `+${total}`}
+                            </span>
+                          )}
                           {isHidden && (
-                            <span className="px-1.5 py-0.5 rounded bg-zinc-800 text-[9px] font-mono uppercase text-zinc-300">
+                            <span className="mb-1 px-1.5 py-0.5 rounded bg-zinc-800 text-[9px] font-mono uppercase text-zinc-300">
                               Hide
                             </span>
                           )}
                           {isLocked && (
-                            <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-[9px] font-mono uppercase text-amber-300">
+                            <span className="mb-1 px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-[9px] font-mono uppercase text-amber-300">
                               Lock
                             </span>
                           )}
                         </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <div className="px-1.5 rounded-lg bg-[#141418] border border-white/[0.06] text-center">
-                            {renderTotalPtsReadonly(
-                              row,
-                              slotNum,
-                              total,
-                              carryPts,
-                              overallTotal,
-                              isEliminated
-                            )}
+
+                        <div className="flex items-end gap-1.5 shrink-0">
+                          <div className="flex flex-col items-center leading-none">
+                            <span className="text-[8px] font-sans font-bold uppercase tracking-wider text-[#D7FF00]/80 mb-0.5">
+                              Total Pts
+                            </span>
+                            <div className="px-2 rounded-md bg-[#141418] border border-white/[0.06] text-center">
+                              {renderTotalPtsReadonly(
+                                row,
+                                slotNum,
+                                total,
+                                carryPts,
+                                overallTotal,
+                                isEliminated
+                              )}
+                            </div>
                           </div>
-                          {renderRowActions(row, slotNum, { isHidden, isLocked })}
+                          <div className="flex flex-col items-end leading-none">
+                            <span className="text-[8px] font-sans font-bold uppercase tracking-wider text-zinc-500 mb-0.5">
+                              Hide • Lock • Padam
+                            </span>
+                            {renderRowActions(row, slotNum, { isHidden, isLocked })}
+                          </div>
                         </div>
                       </div>
 
-                      {renderTeamInputs(row, slotNum, {
-                        isEliminated,
-                        isLocked,
-                        shouldShowIgnField,
-                        total,
-                        carryPts,
-                      })}
+                      {/* Baris 2: Full Name (Lebar penuh supaya nama pasukan tidak terpotong) */}
+                      <div className="space-y-0.5">
+                        <span className="block text-[9px] font-sans font-bold uppercase tracking-wider text-zinc-500">
+                          Full Name
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          {canEditTeamLogo && renderTeamLogoBox(row, slotNum, isLocked)}
+                          <input
+                            type="text"
+                            disabled={isLocked}
+                            value={row.teamName}
+                            maxLength={32}
+                            aria-label={`Nama penuh pasukan slot ${slotNum}`}
+                            placeholder={`Squad ${slotNum}...`}
+                            onChange={(e) =>
+                              updateStandingsRow(
+                                row.id,
+                                { teamName: e.target.value },
+                                { immediateRemote: false }
+                              )
+                            }
+                            className={`w-full min-w-0 bg-[#19191E] rounded-lg px-2.5 py-1.5 text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-[#D7FF00] placeholder:text-zinc-600 disabled:opacity-60 disabled:cursor-not-allowed ${
+                              isEliminated ? 'text-zinc-400 line-through' : 'text-white'
+                            }`}
+                          />
+                        </div>
+                      </div>
 
-                      <div className="flex flex-wrap items-center justify-between gap-1.5 pt-0.5">
-                        <div className="w-[62px] shrink-0">
+                      {/* Baris 3: IGN Player */}
+                      {shouldShowIgnField && (
+                        <div className="space-y-0.5">
+                          <span className="block text-[9px] font-sans font-bold uppercase tracking-wider text-zinc-500">
+                            IGN Player
+                          </span>
+                          <input
+                            type="text"
+                            disabled={isLocked}
+                            value={row.players || ''}
+                            maxLength={160}
+                            aria-label={`IGN player slot ${slotNum}`}
+                            title="Senarai IGN player bagi pasukan ini (asingkan dengan koma)"
+                            placeholder="IGN: player1, player2, player3, player4"
+                            onChange={(e) =>
+                              updateStandingsRow(
+                                row.id,
+                                { players: e.target.value },
+                                { immediateRemote: false }
+                              )
+                            }
+                            className={`w-full bg-[#121216] border border-white/[0.06] focus:border-[#D7FF00]/50 rounded-lg px-2.5 py-1 text-[11px] font-mono focus:outline-none placeholder:text-zinc-600 disabled:opacity-60 disabled:cursor-not-allowed ${
+                              isEliminated
+                                ? 'text-zinc-400 line-through'
+                                : 'text-zinc-300 focus:text-white'
+                            }`}
+                          />
+                        </div>
+                      )}
+
+                      {/* Baris 4: Kawalan Markah Berlabel (Placement • Elims • Status • WWCD) */}
+                      <div className="grid grid-cols-[56px_minmax(88px,1fr)_48px_58px] gap-1 items-end pt-0.5">
+                        <div className="space-y-0.5">
+                          <span className="block text-[9px] font-sans font-bold uppercase tracking-wider text-zinc-400 text-center">
+                            Place
+                          </span>
                           {renderPlacementSelect(row, { compact: true, isLocked })}
                         </div>
-                        <div className="shrink-0">{renderElimsStepper(row, kills, isLocked)}</div>
-                        <div className="shrink-0">
+                        <div className="space-y-0.5">
+                          <span className="block text-[9px] font-sans font-bold uppercase tracking-wider text-zinc-400 text-center">
+                            Elims
+                          </span>
+                          {renderElimsStepper(row, kills, isLocked)}
+                        </div>
+                        <div className="space-y-0.5 text-center">
+                          <span className="block text-[9px] font-sans font-bold uppercase tracking-wider text-zinc-400">
+                            Status
+                          </span>
                           {renderStatusButton(row, rankNum, liveRank, isEliminated, isLocked)}
                         </div>
-                        <div className="shrink-0">{renderWwcdButton(row, isWWCD, isLocked)}</div>
+                        <div className="space-y-0.5 text-center">
+                          <span className="block text-[9px] font-sans font-bold uppercase tracking-wider text-zinc-400">
+                            WWCD
+                          </span>
+                          {renderWwcdButton(row, isWWCD, isLocked)}
+                        </div>
                       </div>
                     </div>
                   );
@@ -4476,20 +4638,7 @@ export default function OverlayMotionStudioView({
             onChange={handleTeamLogoFileSelected}
           />
         )}
-
-        {isDerhakaMaster && (
-          <React.Suspense
-            fallback={
-              <div className="h-32 rounded-2xl bg-[#0A0A0C] border border-white/[0.08] animate-pulse" />
-            }
-          >
-            <DerhakaOverallPoster
-              standings={config.standings}
-              matches={standingsMatches}
-              onUpdateMatchMvp={updateMatchMvp}
-              onUpdatePosterDate={updatePosterDate}
-            />
-          </React.Suspense>
+          </>
         )}
       </div>
     );

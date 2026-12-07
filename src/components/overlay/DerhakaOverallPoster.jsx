@@ -338,9 +338,119 @@ export default function DerhakaOverallPoster({
           </div>
         </div>
 
-        {/* Clean Quick Score Style Table */}
+        {/* Clean Quick Score Style Table (Responsive Cards on Mobile + Full Table on Desktop) */}
         <div className="rounded-2xl overflow-hidden bg-[#141418]">
-          <div className="overflow-x-auto">
+          {/* Mobile Fit Card List */}
+          <div className="md:hidden divide-y divide-white/5">
+            {safeMatches.map((m, idx) => {
+              const isActive = idx === activeMatchIdx;
+              const wwcdTeam = findMatchWwcdTeam(m, rows);
+              const killsVal =
+                m?.mvpKills === '' || m?.mvpKills === null || m?.mvpKills === undefined
+                  ? ''
+                  : String(m.mvpKills);
+              const killsNum = Math.max(0, Number(m?.mvpKills) || 0);
+
+              return (
+                <div
+                  key={m?.matchNo || idx}
+                  className={`p-3 space-y-2 transition ${
+                    isActive ? 'bg-[#D7FF00]/[0.06]' : ''
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`text-xs font-black ${
+                          isActive ? 'text-[#D7FF00]' : 'text-zinc-200'
+                        }`}
+                      >
+                        Match {idx + 1}
+                      </span>
+                      <span className="text-[9px] font-mono uppercase tracking-wider text-zinc-500">
+                        {m?.map || 'Erangel'}
+                      </span>
+                    </div>
+                    <span
+                      className={`inline-flex items-center px-2 py-0.5 rounded-lg text-[10px] font-bold uppercase truncate max-w-[160px] ${
+                        wwcdTeam
+                          ? 'bg-[#D7FF00]/15 text-[#D7FF00] border border-[#D7FF00]/30'
+                          : 'bg-[#19191E] text-zinc-500'
+                      }`}
+                    >
+                      {wwcdTeam || 'Tiada WWCD'}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-[1fr_auto] gap-2 items-end">
+                    <div className="space-y-0.5 min-w-0">
+                      <span className="block text-[9px] font-sans font-bold uppercase tracking-wider text-zinc-400">
+                        Nama IGN MVP
+                      </span>
+                      <input
+                        type="text"
+                        maxLength={32}
+                        list={rosterIgnSuggestions.length > 0 ? 'derhaka-roster-ign-list' : undefined}
+                        aria-label={`Nama IGN MVP Match ${idx + 1}`}
+                        value={m?.mvpIgn || ''}
+                        onChange={(e) => onUpdateMatchMvp?.(idx, { mvpIgn: e.target.value })}
+                        placeholder="Masukkan IGN MVP..."
+                        className="w-full bg-[#19191E] rounded-lg px-2.5 py-1.5 text-xs font-semibold text-white placeholder:text-zinc-600 focus:outline-none focus:ring-1 focus:ring-[#D7FF00]"
+                      />
+                    </div>
+
+                    <div className="space-y-0.5">
+                      <span className="block text-[9px] font-sans font-bold uppercase tracking-wider text-zinc-400 text-center">
+                        MVP Kills
+                      </span>
+                      <div className="flex items-center justify-center gap-1">
+                        <button
+                          type="button"
+                          aria-label={`Kurangkan kills MVP Match ${idx + 1}`}
+                          onClick={() =>
+                            onUpdateMatchMvp?.(idx, { mvpKills: Math.max(0, killsNum - 1) })
+                          }
+                          className="w-6 h-7 rounded-lg bg-[#23232A] hover:bg-[#2E2E37] text-zinc-200 flex items-center justify-center font-black text-xs transition active:scale-90 cursor-pointer"
+                        >
+                          -
+                        </button>
+                        <input
+                          type="number"
+                          min={0}
+                          max={99}
+                          aria-label={`Kills MVP Match ${idx + 1}`}
+                          value={killsVal}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            onUpdateMatchMvp?.(idx, {
+                              mvpKills:
+                                v === ''
+                                  ? ''
+                                  : Math.max(0, Math.min(99, Math.floor(Number(v) || 0))),
+                            });
+                          }}
+                          placeholder="0"
+                          className="w-10 bg-[#19191E] rounded-lg text-center py-1.5 text-xs font-bold tabular-nums text-white placeholder:text-zinc-600 focus:outline-none focus:ring-1 focus:ring-[#D7FF00] font-mono [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
+                        />
+                        <button
+                          type="button"
+                          aria-label={`Tambah kills MVP Match ${idx + 1}`}
+                          onClick={() =>
+                            onUpdateMatchMvp?.(idx, { mvpKills: Math.min(99, killsNum + 1) })
+                          }
+                          className="w-6 h-7 rounded-lg bg-[#23232A] hover:bg-[#2E2E37] text-zinc-100 flex items-center justify-center font-black text-xs transition active:scale-90 cursor-pointer"
+                        >
+                          +
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left text-xs min-w-[490px]">
               <thead className="bg-[#16161B] text-zinc-400 uppercase text-[10px] font-bold tracking-wider">
                 <tr>
