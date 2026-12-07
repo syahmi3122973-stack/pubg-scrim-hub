@@ -430,6 +430,7 @@ export default function OverlayMotionStudioView({
   const dbTimerRef = useRef(null);
   const dbRetryTimerRef = useRef(null);
   const saveSeqRef = useRef(0);
+  const flushConfigToDbRef = useRef(null);
   const hasPendingDbSaveRef = useRef(false);
   const hasHydratedRef = useRef(false);
   const lastRemoteBroadcastAtRef = useRef(0);
@@ -680,7 +681,7 @@ export default function OverlayMotionStudioView({
           dbRetryTimerRef.current = setTimeout(() => {
             dbRetryTimerRef.current = null;
             if (hasPendingDbSaveRef.current && latestConfigRef.current) {
-              flushConfigToDb(latestConfigRef.current);
+              flushConfigToDbRef.current?.(latestConfigRef.current);
             }
           }, 3500);
         }
@@ -688,6 +689,10 @@ export default function OverlayMotionStudioView({
     },
     [roomId]
   );
+
+  useEffect(() => {
+    flushConfigToDbRef.current = flushConfigToDb;
+  }, [flushConfigToDb]);
 
   useEffect(() => {
     if (route.isObs) return undefined;
