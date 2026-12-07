@@ -379,6 +379,7 @@ export default function OverlayMotionStudioView({
     () => !route.isObs && mode !== 'standings' && !route.roomId
   );
   const [savingPreset, setSavingPreset] = useState(false);
+  const [presetSavedFlash, setPresetSavedFlash] = useState(false);
   const [newPresetName, setNewPresetName] = useState('');
   const [newProfileGateName, setNewProfileGateName] = useState('');
   const [newProfileGateBase, setNewProfileGateBase] = useState('blank');
@@ -956,6 +957,7 @@ export default function OverlayMotionStudioView({
       );
       const localCount = countSources(localCfg);
 
+      const wasHydrated = hasHydratedRef.current;
       if (localBackupIsNewer) {
         latestConfigRef.current = localCfg;
         lastSavedJsonRef.current = '';
@@ -968,7 +970,7 @@ export default function OverlayMotionStudioView({
         dbCfg &&
         !hasPickedInitialProfileRef.current &&
         !hasPendingDbSaveRef.current &&
-        Date.now() - lastLocalEditAtRef.current > 4500 &&
+        (!wasHydrated || Date.now() - lastLocalEditAtRef.current > 4500) &&
         lastRemoteBroadcastAtRef.current < hydrateStartedAt &&
         (dbCount > 0 || localCount === 0 || Boolean(route.roomId) || Boolean(selectedProfileRoomId))
       ) {
@@ -981,7 +983,7 @@ export default function OverlayMotionStudioView({
         if (rawDbCfg !== dbCfg) {
           flushConfigToDb(dbCfg);
         }
-      } else if (pushLocalIfEmpty && !dbCfg && !fetchError) {
+      } else if (pushLocalIfEmpty && !dbCfg && !fetchError && !route.roomId && !selectedProfileRoomId) {
         await flushConfigToDb(localCfg);
       } else if (fetchError && !hasHydratedRef.current) {
         setDbSyncState({ status: 'error', error: fetchError });
@@ -1086,6 +1088,10 @@ export default function OverlayMotionStudioView({
     window.addEventListener('storage', handleStorage);
 
     return () => {
+      if (hasPendingDbSaveRef.current && latestConfigRef.current && roomId) {
+        saveRoomLocalBackup(roomId, latestConfigRef.current, { synced: false });
+        saveOverlayRoomKeepalive(roomId, latestConfigRef.current);
+      }
       cancelled = true;
       retryHydrateRef.current = null;
       if (hydrateRetryTimer) clearTimeout(hydrateRetryTimer);
@@ -1162,6 +1168,11 @@ export default function OverlayMotionStudioView({
         timestamp: Date.now(),
       };
       postSyncMessage(channelRef.current, msg);
+
+      // Avoid overwriting newer Supabase DB data if user clicked before initial hydration finished
+      if (!hasHydratedRef.current && (route.roomId || isStandingsOnly)) {
+        return;
+      }
 
       if (remoteTimerRef.current) {
         clearTimeout(remoteTimerRef.current);
@@ -1386,6 +1397,9 @@ export default function OverlayMotionStudioView({
       lastSavedJsonRef.current = '';
       setConfig(bootCfg);
       setSelectedProfileRoomId(targetRoomId);
+    } else if (hasHydratedRef.current) {
+      // Already live in this exact room — never overwrite newer DB/live edits with an older preset snapshot
+      hasPickedInitialProfileRef.current = true;
     } else {
       hasPickedInitialProfileRef.current = true;
       updateConfig(nextCfg);
@@ -1415,8 +1429,7 @@ export default function OverlayMotionStudioView({
     const nextList = [entry, ...userPresets];
     const res = saveUserPresets(nextList, ownerUserId, ownerEmail);
     if (!res.ok) {
-      setUploadError(res.error || 'Gagal mencipta profile.');
-      return;
+      setUploadError(res.error || 'Storan lokal profile penuh; mencipta profile terus ke awan.');
     }
     const syncedList = res.presets || nextList;
     setUserPresets(syncedList);
@@ -1494,22 +1507,36 @@ export default function OverlayMotionStudioView({
       }
       setSelectedProfileRoomId(targetRoomId);
       setDbSyncState({ status: 'syncing', error: null });
-      const [saveRes] = await Promise.all([
+      const [saveRes, cloudRes] = await Promise.all([
         saveOverlayRoomToDb(targetRoomId, snapshotCfg),
         saveCloudProfilesToDb(syncedList, ownerUserId, ownerEmail, deletedPresetIdsRef.current),
       ]);
-      if (saveRes?.ok) {
+      if (saveRes?.ok && cloudRes?.ok) {
         saveRoomLocalBackup(targetRoomId, snapshotCfg, { synced: true });
         setDbSyncState({ status: 'synced', error: null });
+        setPresetSavedFlash(true);
+        setTimeout(() => setPresetSavedFlash(false), 2200);
       } else {
-        setDbSyncState({ status: 'error', error: saveRes?.error || 'Gagal simpan DB' });
+        setDbSyncState({
+          status: 'error',
+          error: saveRes?.error || cloudRes?.error || 'Gagal simpan Profile ke awan',
+        });
       }
     } else {
       saveRoomLocalBackup(roomId, snapshotCfg, { synced: false });
-      await Promise.all([
+      const [roomRes, cloudRes] = await Promise.all([
         flushConfigToDb(snapshotCfg, undefined, { force: true }),
         saveCloudProfilesToDb(syncedList, ownerUserId, ownerEmail, deletedPresetIdsRef.current),
       ]);
+      if (roomRes?.ok && cloudRes?.ok) {
+        setPresetSavedFlash(true);
+        setTimeout(() => setPresetSavedFlash(false), 2200);
+      } else if (!cloudRes?.ok) {
+        setDbSyncState({
+          status: 'error',
+          error: cloudRes?.error || 'Gagal simpan salinan Profile ke awan',
+        });
+      }
     }
   };
 
@@ -5093,10 +5120,18 @@ export default function OverlayMotionStudioView({
                 setNewPresetName(currentPreset ? currentPreset.name : '');
                 setSavingPreset(true);
               }}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#D7FF00]/12 border border-[#D7FF00]/40 hover:bg-[#D7FF00]/20 text-xs font-semibold text-[#D7FF00] transition cursor-pointer"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition cursor-pointer ${
+                presetSavedFlash
+                  ? 'bg-emerald-500/15 border-emerald-500/45 text-emerald-300'
+                  : 'bg-[#D7FF00]/12 border-[#D7FF00]/40 hover:bg-[#D7FF00]/20 text-[#D7FF00]'
+              }`}
             >
-              <Save className="w-3.5 h-3.5" />
-              Save Profile
+              {presetSavedFlash ? (
+                <Check className="w-3.5 h-3.5" />
+              ) : (
+                <Save className="w-3.5 h-3.5" />
+              )}
+              {presetSavedFlash ? 'Tersimpan!' : 'Save Profile'}
             </button>
           )}
         </div>

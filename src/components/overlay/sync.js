@@ -172,7 +172,15 @@ export function saveUserPresets(presets, ownerUserId = null, ownerEmail = null) 
     localStorage.setItem(key, JSON.stringify(merged));
     return { ok: true, presets: merged };
   } catch (err) {
-    return { ok: false, error: err?.message || 'Storan profile penuh', presets: merged };
+    try {
+      const compactLocal = merged.map((p) =>
+        p?.config ? { ...p, config: buildCompactConfigForTransport(p.config, 2000) } : p
+      );
+      localStorage.setItem(key, JSON.stringify(compactLocal));
+      return { ok: true, presets: merged };
+    } catch {
+      return { ok: false, error: err?.message || 'Storan profile penuh', presets: merged };
+    }
   }
 }
 
