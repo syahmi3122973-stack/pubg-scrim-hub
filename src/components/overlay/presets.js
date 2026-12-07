@@ -644,6 +644,16 @@ export function normalizeOverlayConfig(raw) {
       ...(typeof raw.standings.allowAdminWwcdEdit === 'boolean'
         ? { allowAdminWwcdEdit: raw.standings.allowAdminWwcdEdit }
         : {}),
+      ...(raw.standings.adminLinkToken
+        ? {
+            adminLinkToken: String(raw.standings.adminLinkToken)
+              .replace(/[^a-zA-Z0-9_-]/g, '')
+              .slice(0, 32),
+          }
+        : {}),
+      ...(typeof raw.standings.adminLinkRevoked === 'boolean'
+        ? { adminLinkRevoked: raw.standings.adminLinkRevoked }
+        : {}),
       ...[
         'ingameBgOpacity',
         'ingameRankBgOpacity',

@@ -85,6 +85,7 @@ import {
   buildObsUrl,
   buildPhoneStudioUrl,
   buildStandingsAdminUrl,
+  createAdminLinkToken,
   createIsolatedProfileRoomId,
   createRemoteSyncChannel,
   createSyncChannel,
@@ -390,6 +391,7 @@ export default function OverlayMotionStudioView({
   const [copiedTopUrl, setCopiedTopUrl] = useState(false);
   const [copiedPhoneUrl, setCopiedPhoneUrl] = useState(false);
   const [copiedStandingsUrl, setCopiedStandingsUrl] = useState(false);
+  const [standingsLinkNotice, setStandingsLinkNotice] = useState('');
   const [copiedSceneId, setCopiedSceneId] = useState(null);
 
   // Scene switcher local states
@@ -762,18 +764,56 @@ export default function OverlayMotionStudioView({
         return;
       }
       if (msg.type === 'CONFIG_UPDATE' && msg.payload && msg.payload.sponsors) {
-        // Ignore Postgres Changes self-echo or stale DB snapshots while user is actively editing
+        const normalized = normalizeOverlayConfig(msg.payload);
+        // Ignore Postgres Changes self-echo or stale DB snapshots while user is actively editing,
+        // EXCEPT in Link Admin (isStandingsOnly): still pull Master permission & revoke flags immediately!
         if (
           !route.isObs &&
           msg.source === 'db' &&
           (hasPendingDbSaveRef.current || Date.now() - lastLocalEditAtRef.current < 4500)
         ) {
+          if (isStandingsOnly && latestConfigRef.current?.standings && normalized?.standings) {
+            const curSt = latestConfigRef.current.standings;
+            const incSt = normalized.standings;
+            const changedMaster =
+              Boolean(curSt.allowAdminLogoEdit) !== Boolean(incSt.allowAdminLogoEdit) ||
+              Boolean(curSt.allowAdminStatusEdit) !== Boolean(incSt.allowAdminStatusEdit) ||
+              Boolean(curSt.allowAdminWwcdEdit) !== Boolean(incSt.allowAdminWwcdEdit) ||
+              String(curSt.adminLinkToken || '') !== String(incSt.adminLinkToken || '') ||
+              Boolean(curSt.adminLinkRevoked) !== Boolean(incSt.adminLinkRevoked) ||
+              String(curSt.ingameHudVariant || '') !== String(incSt.ingameHudVariant || '');
+            if (changedMaster) {
+              const patchedCfg = {
+                ...latestConfigRef.current,
+                standings: {
+                  ...curSt,
+                  ...(typeof incSt.allowAdminLogoEdit === 'boolean'
+                    ? { allowAdminLogoEdit: incSt.allowAdminLogoEdit }
+                    : {}),
+                  ...(typeof incSt.allowAdminStatusEdit === 'boolean'
+                    ? { allowAdminStatusEdit: incSt.allowAdminStatusEdit }
+                    : {}),
+                  ...(typeof incSt.allowAdminWwcdEdit === 'boolean'
+                    ? { allowAdminWwcdEdit: incSt.allowAdminWwcdEdit }
+                    : {}),
+                  ...(incSt.adminLinkToken
+                    ? { adminLinkToken: incSt.adminLinkToken }
+                    : { adminLinkToken: '' }),
+                  ...(typeof incSt.adminLinkRevoked === 'boolean'
+                    ? { adminLinkRevoked: incSt.adminLinkRevoked }
+                    : {}),
+                  ...(incSt.ingameHudVariant ? { ingameHudVariant: incSt.ingameHudVariant } : {}),
+                },
+              };
+              latestConfigRef.current = patchedCfg;
+              setConfig(patchedCfg);
+            }
+          }
           return;
         }
         if (msg.source !== 'db') {
           lastRemoteBroadcastAtRef.current = Date.now();
         }
-        const normalized = normalizeOverlayConfig(msg.payload);
         if (route.isObs && route.lockedSceneId) {
           normalized.activeSceneId = route.lockedSceneId;
         }
@@ -895,6 +935,44 @@ export default function OverlayMotionStudioView({
               if (!cancelled) hydrateFromDb({ pushLocalIfEmpty: false, allowRetry: false });
             }, 1800);
           }
+        } else if (dbCfg && isStandingsOnly) {
+          // Even during active score edits, merge Master permission & link revoke flags immediately
+          const curSt = latestConfigRef.current?.standings || {};
+          const incSt = dbCfg.standings || {};
+          const changedMaster =
+            Boolean(curSt.allowAdminLogoEdit) !== Boolean(incSt.allowAdminLogoEdit) ||
+            Boolean(curSt.allowAdminStatusEdit) !== Boolean(incSt.allowAdminStatusEdit) ||
+            Boolean(curSt.allowAdminWwcdEdit) !== Boolean(incSt.allowAdminWwcdEdit) ||
+            String(curSt.adminLinkToken || '') !== String(incSt.adminLinkToken || '') ||
+            Boolean(curSt.adminLinkRevoked) !== Boolean(incSt.adminLinkRevoked) ||
+            String(curSt.ingameHudVariant || '') !== String(incSt.ingameHudVariant || '');
+          if (changedMaster && latestConfigRef.current) {
+            const patchedCfg = {
+              ...latestConfigRef.current,
+              standings: {
+                ...curSt,
+                ...(typeof incSt.allowAdminLogoEdit === 'boolean'
+                  ? { allowAdminLogoEdit: incSt.allowAdminLogoEdit }
+                  : {}),
+                ...(typeof incSt.allowAdminStatusEdit === 'boolean'
+                  ? { allowAdminStatusEdit: incSt.allowAdminStatusEdit }
+                  : {}),
+                ...(typeof incSt.allowAdminWwcdEdit === 'boolean'
+                  ? { allowAdminWwcdEdit: incSt.allowAdminWwcdEdit }
+                  : {}),
+                ...(incSt.adminLinkToken
+                  ? { adminLinkToken: incSt.adminLinkToken }
+                  : { adminLinkToken: '' }),
+                ...(typeof incSt.adminLinkRevoked === 'boolean'
+                  ? { adminLinkRevoked: incSt.adminLinkRevoked }
+                  : {}),
+                ...(incSt.ingameHudVariant ? { ingameHudVariant: incSt.ingameHudVariant } : {}),
+              },
+            };
+            latestConfigRef.current = patchedCfg;
+            setConfig(patchedCfg);
+          }
+          setDbSyncState({ status: 'synced', error: null });
         } else {
           setDbSyncState({ status: 'synced', error: null });
         }
@@ -1087,7 +1165,19 @@ export default function OverlayMotionStudioView({
     };
     window.addEventListener('storage', handleStorage);
 
+    // Lightweight fallback poll on Link Admin so mobile browsers (iOS Safari / WhatsApp WebView)
+    // pick up Master permission toggles & link revocation reliably even if WebSockets sleep
+    const standingsPollTimer = isStandingsOnly
+      ? setInterval(() => {
+          if (cancelled || document.visibilityState === 'hidden') return;
+          if (!hasPendingDbSaveRef.current && Date.now() - lastLocalEditAtRef.current > 2500) {
+            hydrateFromDb({ pushLocalIfEmpty: false, allowRetry: false });
+          }
+        }, 8000)
+      : null;
+
     return () => {
+      if (standingsPollTimer) clearInterval(standingsPollTimer);
       if (hasPendingDbSaveRef.current && latestConfigRef.current && roomId) {
         saveRoomLocalBackup(roomId, latestConfigRef.current, { synced: false });
         saveOverlayRoomKeepalive(roomId, latestConfigRef.current);
@@ -1123,8 +1213,17 @@ export default function OverlayMotionStudioView({
   ]);
 
   const updateConfig = useCallback(
-    (nextOrUpdater, { immediateRemote = true, recordHistory = true } = {}) => {
+    (nextOrUpdater, { immediateRemote = true, recordHistory = true, flushNow = false } = {}) => {
       const prevCfg = latestConfigRef.current;
+      if (isStandingsOnly && prevCfg?.standings) {
+        const activeToken = String(prevCfg.standings.adminLinkToken || '').trim();
+        if (
+          prevCfg.standings.adminLinkRevoked ||
+          (Boolean(activeToken) && route.adminToken !== activeToken)
+        ) {
+          return;
+        }
+      }
       const rawNext = typeof nextOrUpdater === 'function' ? nextOrUpdater(prevCfg) : nextOrUpdater;
       const next = ensureMaster1IngameConfig(rawNext);
       if (!next) return;
@@ -1191,7 +1290,12 @@ export default function OverlayMotionStudioView({
         );
       };
 
-      if (immediateRemote) {
+      if (flushNow) {
+        hasPendingDbSaveRef.current = true;
+        setDbSyncState({ status: 'syncing', error: null });
+        sendRemoteSyncMessage(remoteChannelRef.current, msg);
+        flushConfigToDb(next, undefined, { force: true });
+      } else if (immediateRemote) {
         const sent = sendRemoteSyncMessage(remoteChannelRef.current, msg);
         if (!sent && (remoteChannelRef.current?.state === 'closed' || remoteChannelRef.current?.state === 'errored')) {
           remoteChannelRef.current.subscribe();
@@ -1216,7 +1320,14 @@ export default function OverlayMotionStudioView({
         }, 90);
       }
     },
-    [flushConfigToDb, isStandingsOnly, ensureMaster1IngameConfig, roomId, route.roomId]
+    [
+      flushConfigToDb,
+      isStandingsOnly,
+      ensureMaster1IngameConfig,
+      roomId,
+      route.roomId,
+      route.adminToken,
+    ]
   );
 
   const handleUndo = useCallback(() => {
@@ -2430,13 +2541,78 @@ export default function OverlayMotionStudioView({
   };
 
   const handleCopyStandingsAdminUrl = async () => {
+    let token = String(latestConfigRef.current?.standings?.adminLinkToken || '').trim();
+    const wasRevoked = Boolean(latestConfigRef.current?.standings?.adminLinkRevoked);
+    if (!token || wasRevoked) {
+      token = createAdminLinkToken();
+      updateConfig(
+        (cur) => {
+          const base = cur || config;
+          return {
+            ...base,
+            standings: {
+              ...base.standings,
+              adminLinkToken: token,
+              adminLinkRevoked: false,
+            },
+          };
+        },
+        { immediateRemote: true, flushNow: true }
+      );
+    }
     try {
-      await navigator.clipboard.writeText(buildStandingsAdminUrl(roomId, obsOrigin));
+      await navigator.clipboard.writeText(buildStandingsAdminUrl(roomId, obsOrigin, token));
       setCopiedStandingsUrl(true);
+      setStandingsLinkNotice('');
       setTimeout(() => setCopiedStandingsUrl(false), 1800);
     } catch {
       // Ignore clipboard failures
     }
+  };
+
+  const handleGenerateNewStandingsAdminUrl = async () => {
+    const nextToken = createAdminLinkToken();
+    updateConfig(
+      (cur) => {
+        const base = cur || config;
+        return {
+          ...base,
+          standings: {
+            ...base.standings,
+            adminLinkToken: nextToken,
+            adminLinkRevoked: false,
+          },
+        };
+      },
+      { immediateRemote: true, flushNow: true }
+    );
+    try {
+      await navigator.clipboard.writeText(buildStandingsAdminUrl(roomId, obsOrigin, nextToken));
+    } catch {
+      // Ignore clipboard failures
+    }
+    setStandingsLinkNotice('rotated');
+    setTimeout(() => setStandingsLinkNotice(''), 2200);
+  };
+
+  const handleRevokeStandingsAdminUrl = () => {
+    updateConfig(
+      (cur) => {
+        const base = cur || config;
+        return {
+          ...base,
+          standings: {
+            ...base.standings,
+            adminLinkToken: '',
+            adminLinkRevoked: true,
+          },
+        };
+      },
+      { immediateRemote: true, flushNow: true }
+    );
+    setCopiedStandingsUrl(false);
+    setStandingsLinkNotice('revoked');
+    setTimeout(() => setStandingsLinkNotice(''), 2200);
   };
 
   const handleCopyObsUrl = async () => {
@@ -3984,19 +4160,65 @@ export default function OverlayMotionStudioView({
               <span>Import WA</span>
             </button>
             {allowSceneSwitch && (
-              <button
-                type="button"
-                onClick={handleCopyStandingsAdminUrl}
-                title="Salin pautan halaman khas Standings sahaja untuk admin lain kemas kini point tanpa akses Studio"
-                className="px-2.5 py-1.5 bg-[#19191E] hover:bg-[#23232A] text-zinc-100 rounded-xl text-xs font-medium transition flex items-center gap-1.5 active:scale-95 cursor-pointer"
-              >
-                {copiedStandingsUrl ? (
-                  <Check className="w-3.5 h-3.5 text-emerald-400" />
-                ) : (
-                  <Link2 className="w-3.5 h-3.5 text-[#D7FF00]" />
+              <div className="inline-flex items-center gap-1 rounded-xl bg-[#16161B] border border-white/[0.08] p-0.5">
+                <button
+                  type="button"
+                  onClick={handleCopyStandingsAdminUrl}
+                  title={
+                    config.standings?.adminLinkRevoked
+                      ? 'Link ditutup — klik untuk jana & salin Link Admin baharu'
+                      : 'Salin pautan Link Admin bertoken untuk admin kemas kini point tanpa akses Studio'
+                  }
+                  className={`px-2 py-1 rounded-lg text-xs font-medium transition flex items-center gap-1.5 active:scale-95 cursor-pointer ${
+                    config.standings?.adminLinkRevoked
+                      ? 'bg-rose-500/15 text-rose-300 hover:bg-rose-500/25'
+                      : 'bg-[#19191E] hover:bg-[#23232A] text-zinc-100'
+                  }`}
+                >
+                  {copiedStandingsUrl ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-400" />
+                  ) : (
+                    <Link2
+                      className={`w-3.5 h-3.5 ${
+                        config.standings?.adminLinkRevoked ? 'text-rose-400' : 'text-[#D7FF00]'
+                      }`}
+                    />
+                  )}
+                  <span>
+                    {copiedStandingsUrl
+                      ? 'Disalin!'
+                      : standingsLinkNotice === 'rotated'
+                      ? 'Link Baru!'
+                      : standingsLinkNotice === 'revoked'
+                      ? 'Ditutup!'
+                      : config.standings?.adminLinkRevoked
+                      ? 'Link Ditutup'
+                      : 'Link Admin'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleGenerateNewStandingsAdminUrl}
+                  title="Jana Link Admin baharu & batalkan pautan lama"
+                  aria-label="Jana Link Admin baharu"
+                  className="px-2 py-1 rounded-lg bg-[#19191E] hover:bg-[#23232A] text-zinc-300 hover:text-[#D7FF00] text-[11px] font-medium transition flex items-center gap-1 active:scale-95 cursor-pointer"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>Link Baru</span>
+                </button>
+                {!config.standings?.adminLinkRevoked && (
+                  <button
+                    type="button"
+                    onClick={handleRevokeStandingsAdminUrl}
+                    title="Revoke akses Link Admin sekarang supaya tidak boleh dipakai selepas perlawanan"
+                    aria-label="Revoke Link Admin"
+                    className="px-2 py-1 rounded-lg bg-rose-950/60 hover:bg-rose-900/80 text-rose-300 text-[11px] font-medium transition flex items-center gap-1 active:scale-95 cursor-pointer"
+                  >
+                    <Lock className="w-3 h-3" />
+                    <span>Revoke</span>
+                  </button>
                 )}
-                <span>{copiedStandingsUrl ? 'Disalin!' : 'Link Admin'}</span>
-              </button>
+              </div>
             )}
             {allowSceneSwitch &&
               [
@@ -4035,16 +4257,19 @@ export default function OverlayMotionStudioView({
                   role="switch"
                   aria-checked={enabled}
                   onClick={() =>
-                    updateConfig((cur) => {
-                      const base = cur || config;
-                      return {
-                        ...base,
-                        standings: {
-                          ...base.standings,
-                          [key]: !base.standings?.[key],
-                        },
-                      };
-                    })
+                    updateConfig(
+                      (cur) => {
+                        const base = cur || config;
+                        return {
+                          ...base,
+                          standings: {
+                            ...base.standings,
+                            [key]: !base.standings?.[key],
+                          },
+                        };
+                      },
+                      { immediateRemote: true, flushNow: true }
+                    )
                   }
                   title={enabled ? openTitle : closedTitle}
                   className={`px-2.5 py-1.5 rounded-xl text-xs font-medium transition flex items-center gap-1.5 active:scale-95 cursor-pointer border ${
@@ -4909,6 +5134,34 @@ export default function OverlayMotionStudioView({
             <p className="text-xs text-zinc-400 leading-relaxed">
               Sila buka pautan Standings Admin penuh yang dikongsi oleh penganjur
               (mengandungi <span className="font-mono text-zinc-300">?room=...</span>).
+            </p>
+          </div>
+        </div>
+      );
+    }
+
+    const activeAdminToken = String(config.standings?.adminLinkToken || '').trim();
+    const isAdminLinkRevoked = Boolean(config.standings?.adminLinkRevoked);
+    const isAdminLinkUnauthorized =
+      standingsReady &&
+      (isAdminLinkRevoked || (Boolean(activeAdminToken) && route.adminToken !== activeAdminToken));
+
+    if (isAdminLinkUnauthorized) {
+      return (
+        <div className="min-h-screen bg-[#050506] text-zinc-100 flex items-center justify-center p-4 font-sans antialiased">
+          <div className="rounded-3xl bg-[#0A0A0C] border border-rose-500/25 max-w-md w-full p-6 text-center space-y-3 shadow-2xl">
+            <div className="w-14 h-14 mx-auto rounded-2xl bg-rose-500/15 border border-rose-500/35 flex items-center justify-center text-rose-400">
+              <Lock className="w-6 h-6" />
+            </div>
+            <h1 className="text-base font-black text-white">
+              {isAdminLinkRevoked
+                ? 'Akses Link Admin Telah Ditutup'
+                : 'Link Admin Tidak Sah atau Sudah Diganti'}
+            </h1>
+            <p className="text-xs text-zinc-400 leading-relaxed">
+              Pautan Standings Admin ini telah dibatalkan oleh Master selepas perlawanan atau
+              digantikan dengan pautan baharu. Sila minta Link Admin terkini daripada Master jika
+              masih perlu mengisi markah.
             </p>
           </div>
         </div>
@@ -8570,19 +8823,35 @@ export default function OverlayMotionStudioView({
                               </button>
                               <button
                                 type="button"
-                                onClick={() =>
+                                disabled={Boolean(pr.config?.standings?.adminLinkRevoked)}
+                                onClick={() => {
+                                  const tok =
+                                    pr.roomId === roomId
+                                      ? config.standings?.adminLinkToken
+                                      : pr.config?.standings?.adminLinkToken;
                                   handleCopyProfileCardLink(
                                     `st-${pr.id}`,
                                     buildStandingsAdminUrl(
                                       pr.roomId,
-                                      typeof window !== 'undefined' ? window.location.origin : PRODUCTION_ORIGIN
+                                      typeof window !== 'undefined'
+                                        ? window.location.origin
+                                        : PRODUCTION_ORIGIN,
+                                      tok || null
                                     )
-                                  )
+                                  );
+                                }}
+                                title={
+                                  pr.config?.standings?.adminLinkRevoked
+                                    ? 'Link Admin profil ini sedang ditutup (Revoked)'
+                                    : `Salin Link Standings Admin untuk ${pr.name} (Room ${pr.roomId})`
                                 }
-                                title={`Salin Link Standings Admin untuk ${pr.name} (Room ${pr.roomId})`}
-                                className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.12] border border-white/[0.08] text-[10px] font-mono font-bold text-zinc-300 hover:text-emerald-300 transition cursor-pointer shrink-0"
+                                className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.12] disabled:opacity-40 border border-white/[0.08] text-[10px] font-mono font-bold text-zinc-300 hover:text-emerald-300 transition cursor-pointer disabled:cursor-not-allowed shrink-0"
                               >
-                                {copiedCardLinkKey === `st-${pr.id}` ? 'Admin ✓' : 'Admin'}
+                                {pr.config?.standings?.adminLinkRevoked
+                                  ? 'Revoked'
+                                  : copiedCardLinkKey === `st-${pr.id}`
+                                  ? 'Admin ✓'
+                                  : 'Admin'}
                               </button>
                             </>
                           )}

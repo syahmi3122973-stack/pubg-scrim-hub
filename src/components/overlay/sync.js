@@ -418,9 +418,18 @@ export function buildPhoneStudioUrl(roomId, baseOrigin = PRODUCTION_ORIGIN) {
   return url.toString();
 }
 
-export function buildStandingsAdminUrl(roomId, baseOrigin = PRODUCTION_ORIGIN) {
+export function createAdminLinkToken() {
+  return Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+}
+
+export function buildStandingsAdminUrl(
+  roomId,
+  baseOrigin = PRODUCTION_ORIGIN,
+  adminToken = null
+) {
   const url = new URL('/overlay-standings', baseOrigin || window.location.origin);
   if (roomId) url.searchParams.set('room', roomId);
+  if (adminToken) url.searchParams.set('token', adminToken);
   return url.toString();
 }
 
@@ -717,6 +726,7 @@ export function parseObsRouteParams() {
 
   const sceneParam = params.get('scene') || '';
   const roomParam = params.get('room') || '';
+  const tokenParam = params.get('token') || '';
 
   const cfgParam = params.get('cfg');
   if (cfgParam) {
@@ -732,6 +742,7 @@ export function parseObsRouteParams() {
           layer,
           lockedSceneId: sceneParam || null,
           roomId: roomParam || null,
+          adminToken: tokenParam || null,
           initialConfig: normalized,
         };
       }
@@ -753,6 +764,7 @@ export function parseObsRouteParams() {
       layer,
       lockedSceneId: sceneParam || null,
       roomId: roomParam || null,
+      adminToken: tokenParam || null,
       initialConfig: resolved,
     };
   }
@@ -766,6 +778,7 @@ export function parseObsRouteParams() {
     layer,
     lockedSceneId: isObs && sceneParam ? sceneParam : null,
     roomId: roomParam || null,
+    adminToken: tokenParam || null,
     initialConfig: fallback,
   };
 }
