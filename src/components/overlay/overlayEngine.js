@@ -2415,13 +2415,10 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
       ctx.fillRect(ptsX, rowTop, ptsW, rowH);
     }
 
-    // Subtle crisp hairline borders matching PMGC broadcast look
+    // Subtle crisp horizontal hairline border only
     if (Math.max(rankAlpha, teamAlpha, elmAlpha, ptsAlpha) > 0.04) {
       ctx.fillStyle = 'rgba(255, 255, 255, 0.11)';
       ctx.fillRect(tblLeft, rowTop + rowH - 1, tblW, 1);
-      if (Math.max(elmAlpha, ptsAlpha) > 0.04) {
-        ctx.fillRect(ptsX, rowTop, 1, rowH);
-      }
     }
 
     ctx.save();
