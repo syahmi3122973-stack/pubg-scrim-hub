@@ -54,6 +54,8 @@ export default function OverlayStage({
 
   const [dragState, setDragState] = useState(null);
   const [hoveredTarget, setHoveredTarget] = useState(null);
+  const [armedSideRankKey, setArmedSideRankKey] = useState(null);
+  const armedSideRankElRef = useRef(null);
   const stageResolution = config?.stageResolution;
   const outputSize = useMemo(() => getStageOutputSize({ stageResolution }), [stageResolution]);
 
@@ -547,10 +549,30 @@ export default function OverlayStage({
     onUpdateSource,
   ]);
 
+  useEffect(() => {
+    setArmedSideRankKey(null);
+  }, [activeSceneId]);
+
+  useEffect(() => {
+    if (!armedSideRankKey) return undefined;
+    const onOutsidePointerDown = (ev) => {
+      const boxEl = armedSideRankElRef.current;
+      if (boxEl && boxEl.contains(ev.target)) return;
+      setArmedSideRankKey(null);
+    };
+    window.addEventListener('pointerdown', onOutsidePointerDown, true);
+    return () => window.removeEventListener('pointerdown', onOutsidePointerDown, true);
+  }, [armedSideRankKey]);
+
   const beginLayerPointerAction = (item, mode, corner, e) => {
     if (!stageRef.current) return;
     e.preventDefault();
     e.stopPropagation();
+    if (item.sourceType === 'ingame-standings' && armedSideRankKey !== item.key) {
+      setArmedSideRankKey(item.key);
+      onSelectLayer?.(item.key, item.sourceId || null);
+      return;
+    }
     onSelectLayer?.(item.key, item.sourceId || null);
 
     const rect = stageRef.current.getBoundingClientRect();
@@ -728,9 +750,12 @@ export default function OverlayStage({
       )}
 
       {interactiveLayers.map((item) => {
-        const isSelected = selectedLayerKey === item.key;
+        const isSideRankLock = item.sourceType === 'ingame-standings';
+        const isArmed = !isSideRankLock || armedSideRankKey === item.key;
+        const isSelected = isArmed && selectedLayerKey === item.key;
+        const isHovered = hoveredTarget === item.key;
         const isActive =
-          isSelected || hoveredTarget === item.key || dragState?.target === item.key;
+          isArmed && (isSelected || isHovered || dragState?.target === item.key);
         const baseZ = item.zOrder || 10;
         const layerZ = item.isFullCanvas
           ? baseZ
@@ -743,8 +768,13 @@ export default function OverlayStage({
         return (
           <div
             key={item.key}
+            ref={isSideRankLock && isArmed ? armedSideRankElRef : undefined}
             role="group"
-            aria-label={`Seret posisi ${item.label}, atau tarik bucu untuk saiz`}
+            aria-label={
+              isArmed
+                ? `Seret posisi ${item.label}, atau tarik bucu untuk saiz`
+                : `Klik untuk aktifkan pindah ${item.label}`
+            }
             onPointerEnter={() => setHoveredTarget(item.key)}
             onPointerLeave={() =>
               setHoveredTarget((prev) => (prev === item.key ? null : prev))
@@ -755,13 +785,19 @@ export default function OverlayStage({
               top: `${item.top}%`,
               width: `${item.width}%`,
               height: `${item.height}%`,
-              borderColor: isActive ? item.accent : `${item.accent}55`,
+              borderColor: isActive
+                ? item.accent
+                : !isArmed && isHovered
+                ? `${item.accent}66`
+                : isArmed
+                ? `${item.accent}55`
+                : 'transparent',
               backgroundColor: isActive ? `${item.accent}0D` : 'transparent',
               zIndex: layerZ,
             }}
-            className={`absolute cursor-move rounded-lg border border-dashed transition-colors ${
-              isSelected || isActive ? 'border-2 shadow-[0_0_0_1px_rgba(0,0,0,0.65)]' : ''
-            }`}
+            className={`absolute rounded-lg transition-colors ${
+              isArmed ? 'cursor-move border border-dashed' : 'cursor-pointer border border-dashed'
+            } ${isSelected || isActive ? 'border-2 shadow-[0_0_0_1px_rgba(0,0,0,0.65)]' : ''}`}
           >
             {isActive && (
               <div
@@ -773,24 +809,35 @@ export default function OverlayStage({
                 {item.label} · X {item.xPct}% · Y {item.yPct}% · {item.scalePct}%
               </div>
             )}
-
-            {[
-              { id: 'nw', pos: '-top-1.5 -left-1.5', cursor: 'cursor-nwse-resize' },
-              { id: 'ne', pos: '-top-1.5 -right-1.5', cursor: 'cursor-nesw-resize' },
-              { id: 'sw', pos: '-bottom-1.5 -left-1.5', cursor: 'cursor-nesw-resize' },
-              { id: 'se', pos: '-bottom-1.5 -right-1.5', cursor: 'cursor-nwse-resize' },
-            ].map((h) => (
-              <button
-                key={h.id}
-                type="button"
-                aria-label={`Ubah saiz ${item.label} dari bucu ${h.id.toUpperCase()}`}
-                onPointerDown={(e) => beginLayerPointerAction(item, 'resize', h.id, e)}
-                style={{ borderColor: item.accent }}
-                className={`absolute ${h.pos} ${h.cursor} w-3.5 h-3.5 rounded-full bg-white border-2 shadow-md transition-transform hover:scale-125 focus:outline-none ${
-                  isActive ? 'opacity-100 scale-100' : 'opacity-65 scale-90'
+            {!isArmed && isHovered && (
+              <div
+                style={{ borderColor: `${item.accent}66`, color: item.accent }}
+                className={`absolute left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-full bg-black/90 border text-[10px] font-semibold whitespace-nowrap pointer-events-none shadow-lg ${
+                  pillInsideTop ? 'top-2' : '-top-7'
                 }`}
-              />
-            ))}
+              >
+                Klik untuk aktifkan pindah
+              </div>
+            )}
+
+            {isArmed &&
+              [
+                { id: 'nw', pos: '-top-1.5 -left-1.5', cursor: 'cursor-nwse-resize' },
+                { id: 'ne', pos: '-top-1.5 -right-1.5', cursor: 'cursor-nesw-resize' },
+                { id: 'sw', pos: '-bottom-1.5 -left-1.5', cursor: 'cursor-nesw-resize' },
+                { id: 'se', pos: '-bottom-1.5 -right-1.5', cursor: 'cursor-nwse-resize' },
+              ].map((h) => (
+                <button
+                  key={h.id}
+                  type="button"
+                  aria-label={`Ubah saiz ${item.label} dari bucu ${h.id.toUpperCase()}`}
+                  onPointerDown={(e) => beginLayerPointerAction(item, 'resize', h.id, e)}
+                  style={{ borderColor: item.accent }}
+                  className={`absolute ${h.pos} ${h.cursor} w-3.5 h-3.5 rounded-full bg-white border-2 shadow-md transition-transform hover:scale-125 focus:outline-none ${
+                    isActive ? 'opacity-100 scale-100' : 'opacity-65 scale-90'
+                  }`}
+                />
+              ))}
           </div>
         );
       })}
