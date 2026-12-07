@@ -605,6 +605,7 @@ export function normalizeOverlayConfig(raw) {
         ['ingameElmW', 36, 130, 64],
         ['ingamePtsW', 36, 130, 64],
         ['ingameRowH', 0, 54, 0],
+        ['ingameHeaderH', 0, 56, 0],
         ['ingameRankFontPx', 0, 28, 0],
         ['ingameTeamFontPx', 0, 28, 0],
         ['ingameElmFontPx', 0, 28, 0],

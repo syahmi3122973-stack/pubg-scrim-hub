@@ -2126,7 +2126,11 @@ function getMaster1HudLayout(st, rowCount) {
       : count <= 18
       ? 36
       : Math.max(27, Math.floor(684 / count));
-  const hdrH = Math.max(22, Math.min(32, Math.round(rowH * 0.74)));
+  const rawHdrH = Number(st?.ingameHeaderH);
+  const hdrH =
+    Number.isFinite(rawHdrH) && rawHdrH >= 16
+      ? clamp(Math.round(rawHdrH), 16, 56)
+      : Math.max(22, Math.min(32, Math.round(rowH * 0.74)));
   const hdrTop = Math.min(244, Math.max(12, STAGE_HEIGHT - 10 - hdrH - count * rowH));
   const rowsTop = hdrTop + hdrH;
   const rowsBot = rowsTop + count * rowH;

@@ -2493,6 +2493,7 @@ export default function OverlayMotionStudioView({
     const customFontUrl = st.ingameCustomFontUrl || '';
     const customFontName = st.ingameCustomFontName || 'Custom Font';
     const rowHVal = Number(st.ingameRowH) > 0 ? Math.round(Number(st.ingameRowH)) : 0;
+    const hdrHVal = Number(st.ingameHeaderH) >= 16 ? Math.round(Number(st.ingameHeaderH)) : 0;
     const hdrFontVal = Number(st.ingameHeaderFontPx) >= 8 ? Math.round(Number(st.ingameHeaderFontPx)) : 0;
     const patchStandings = (patch, immediateRemote = true) =>
       updateConfig(
@@ -2765,6 +2766,7 @@ export default function OverlayMotionStudioView({
                   ingameElmW: 0,
                   ingamePtsW: 0,
                   ingameRowH: 0,
+                  ingameHeaderH: 0,
                 })
               }
               className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[9px] font-bold text-zinc-200 cursor-pointer"
@@ -2816,6 +2818,27 @@ export default function OverlayMotionStudioView({
               onChange={(e) => {
                 const v = Number(e.target.value);
                 patchStandings({ ingameRowH: v <= 21 ? 0 : v }, false);
+              }}
+              className="w-full accent-[#D7FF00]"
+            />
+          </div>
+          <div>
+            <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
+              <span>Tinggi Header (Header Height)</span>
+              <span className="font-mono tabular-nums text-[#D7FF00]">
+                {hdrHVal >= 16 ? `${hdrHVal}px` : 'Auto'}
+              </span>
+            </div>
+            <input
+              type="range"
+              aria-label="Tinggi header Side Ranking"
+              min={15}
+              max={56}
+              step={1}
+              value={hdrHVal >= 16 ? hdrHVal : 15}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                patchStandings({ ingameHeaderH: v <= 15 ? 0 : v }, false);
               }}
               className="w-full accent-[#D7FF00]"
             />
