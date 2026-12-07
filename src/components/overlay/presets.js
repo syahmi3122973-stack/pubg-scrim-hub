@@ -547,6 +547,8 @@ export function normalizeOverlayConfig(raw) {
 
   let standings;
   if (raw.standings && Array.isArray(raw.standings.rows) && raw.standings.rows.length > 0) {
+    const seenRowIds = new Set();
+    const dedupedOriginIds = new Map();
     const baseRows = raw.standings.rows.map((r, i) => {
       const cleanTag = String(r?.teamTag ?? '').trim().slice(0, 12);
       const cleanPlayers = String(r?.players ?? '').trim().slice(0, 160);
@@ -554,9 +556,22 @@ export function normalizeOverlayConfig(raw) {
       const tagFontPx = Number.isFinite(rawTagFont) && rawTagFont >= 8
         ? Math.round(clampNum(rawTagFont, 8, 28, 16))
         : 0;
+      const slotNum = Number(r?.slot) || i + 1;
+      const origId = String(r?.id || `st-slot-${i + 1}`).trim() || `st-slot-${i + 1}`;
+      let rowId = origId;
+      if (seenRowIds.has(rowId)) {
+        let suffix = i + 1;
+        rowId = `st-slot-${slotNum}-${suffix}`;
+        while (seenRowIds.has(rowId)) {
+          suffix += 1;
+          rowId = `st-slot-${slotNum}-${suffix}`;
+        }
+        dedupedOriginIds.set(rowId, origId);
+      }
+      seenRowIds.add(rowId);
       return {
-        id: r?.id || `st-slot-${i + 1}`,
-        slot: Number(r?.slot) || i + 1,
+        id: rowId,
+        slot: slotNum,
         teamName: String(r?.teamName ?? '').trim().slice(0, 32),
         ...(cleanTag ? { teamTag: cleanTag } : {}),
         ...(cleanPlayers ? { players: cleanPlayers } : {}),
@@ -572,6 +587,21 @@ export function normalizeOverlayConfig(raw) {
       0,
       Math.min(matches.length - 1, Math.floor(Number(raw.standings.activeMatchIdx) || 0))
     );
+    if (dedupedOriginIds.size > 0) {
+      const baseById = new Map(baseRows.map((row) => [row.id, row]));
+      matches.forEach((m, mIdx) => {
+        if (!m?.scores) return;
+        for (const [newId, origId] of dedupedOriginIds.entries()) {
+          if (m.scores[newId]) continue;
+          if (mIdx === activeMatchIdx) {
+            const rScore = baseById.get(newId);
+            if (rScore) m.scores[newId] = normalizeMatchScore(rScore);
+          } else if (m.scores[origId]) {
+            m.scores[newId] = { ...m.scores[origId] };
+          }
+        }
+      });
+    }
     const activeScores = matches[activeMatchIdx]?.scores || {};
     standings = {
       matchLabel: String(

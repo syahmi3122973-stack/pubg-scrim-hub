@@ -2307,6 +2307,12 @@ export default function OverlayMotionStudioView({
     const rows = config.standings?.rows || [];
     const maxSlot = rows.reduce((mx, r, idx) => Math.max(mx, Number(r?.slot) || idx + 1), 0);
     const nextNum = maxSlot + 1;
+    const existingIds = new Set(rows.map((r) => r?.id).filter(Boolean));
+    let newRowId = `st-slot-${Date.now()}-${nextNum}`;
+    let dupGuard = 1;
+    while (existingIds.has(newRowId)) {
+      newRowId = `st-slot-${Date.now()}-${nextNum}-${dupGuard++}`;
+    }
     updateConfig({
       ...config,
       standings: {
@@ -2314,7 +2320,7 @@ export default function OverlayMotionStudioView({
         rows: [
           ...rows,
           {
-            id: `st-slot-${Date.now()}`,
+            id: newRowId,
             slot: nextNum,
             teamName: '',
             rank: '',
@@ -2348,10 +2354,20 @@ export default function OverlayMotionStudioView({
     const { matches, activeIdx } = getStandingsMatchState(config.standings);
     const resetIds = new Set();
 
+    const usedRowIds = new Set();
     const nextRows = Array.from({ length: targetCount }, (_, idx) => {
       const slotNo = idx + 1;
-      const existing = bySlot.get(slotNo) || currentRows[idx] || null;
-      const rowId = existing?.id || `st-diy-${slotNo}`;
+      const existing = bySlot.get(slotNo) || null;
+      let rowId = existing?.id || `st-diy-${slotNo}`;
+      if (usedRowIds.has(rowId)) {
+        rowId = `st-diy-${slotNo}`;
+        let suffix = 1;
+        while (usedRowIds.has(rowId)) {
+          rowId = `st-diy-${slotNo}-${suffix}`;
+          suffix += 1;
+        }
+      }
+      usedRowIds.add(rowId);
       const importedName = slotMap.get(slotNo);
       const importedPlayers = rosterMap?.get(slotNo) || '';
       const nextTeamName = isExplicitRooms
