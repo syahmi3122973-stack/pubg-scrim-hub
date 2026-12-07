@@ -3611,6 +3611,8 @@ export default function OverlayMotionStudioView({
     const canEditTeamLogo = allowSceneSwitch ? isDerhakaMaster : allowAdminLogoEdit;
     const showStatusControl = allowSceneSwitch || allowAdminStatusEdit;
     const showWwcdControl = allowSceneSwitch || allowAdminWwcdEdit;
+    const canUseDerhakaPoster =
+      isDerhakaMaster || config.standings?.ingameHudVariant === 'master1';
     const tableColCount = 6 + (showStatusControl ? 1 : 0) + (showWwcdControl ? 1 : 0);
     const filteredRows = q
       ? slotSortedRows.filter(
@@ -3945,7 +3947,7 @@ export default function OverlayMotionStudioView({
           </div>
 
           <div className="flex items-center gap-1.5 flex-wrap">
-            {isDerhakaMaster && (
+            {canUseDerhakaPoster && (
               <button
                 type="button"
                 onClick={() => setShowStandingsPoster((prev) => !prev)}
@@ -4073,7 +4075,7 @@ export default function OverlayMotionStudioView({
           </div>
         </div>
 
-        {isDerhakaMaster && showStandingsPoster ? (
+        {canUseDerhakaPoster && showStandingsPoster ? (
           <React.Suspense
             fallback={
               <div className="h-32 rounded-2xl bg-[#0A0A0C] border border-white/[0.08] animate-pulse" />
