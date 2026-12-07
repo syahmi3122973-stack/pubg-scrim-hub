@@ -2295,8 +2295,6 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
   const teamColW = Math.max(32, teamBoxW - logoW);
   const elmX = teamX + teamBoxW;
   const ptsX = elmX + elmW;
-  const elmCenterX = elmX + elmW / 2;
-  const ptsCenterX = ptsX + ptsW / 2;
 
   const resolveFontPx = (val, min, max, autoPx) => {
     const n = Number(val);
