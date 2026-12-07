@@ -1916,11 +1916,13 @@ export function computeStandingsSorted(standings) {
       }
 
       const totalPts = placePts + kills + bonusPts;
+      const teamName = String(r?.teamName ?? '').trim();
+      const teamTag = r?.teamTag ? String(r.teamTag).trim() : '';
       return {
         id,
         slot: Number(r?.slot) || idx + 1,
-        teamName: String(r?.teamName || `SQUAD ${idx + 1}`),
-        teamTag: r?.teamTag ? String(r.teamTag).trim() : '',
+        teamName,
+        teamTag,
         tagFontPx: Number(r?.tagFontPx) >= 8 ? clamp(Math.round(Number(r.tagFontPx)), 8, 28) : 0,
         logoUrl: r?.logoUrl ? String(r.logoUrl) : '',
         rank: rankNum,
@@ -1932,6 +1934,7 @@ export function computeStandingsSorted(standings) {
         eliminated,
       };
     })
+    .filter((row) => Boolean(row.teamName || row.teamTag))
     .sort((a, b) => {
       if (b.totalPts !== a.totalPts) return b.totalPts - a.totalPts;
       if (b.wwcd !== a.wwcd) return b.wwcd - a.wwcd;

@@ -557,7 +557,7 @@ export function normalizeOverlayConfig(raw) {
       return {
         id: r?.id || `st-slot-${i + 1}`,
         slot: Number(r?.slot) || i + 1,
-        teamName: String(r?.teamName || `SQUAD ${i + 1}`),
+        teamName: String(r?.teamName ?? '').trim().slice(0, 32),
         ...(cleanTag ? { teamTag: cleanTag } : {}),
         ...(cleanPlayers ? { players: cleanPlayers } : {}),
         ...(tagFontPx >= 8 ? { tagFontPx } : {}),

@@ -2053,7 +2053,7 @@ export default function OverlayMotionStudioView({
           {
             id: `st-slot-${Date.now()}`,
             slot: nextNum,
-            teamName: `TEAM ${nextNum}`,
+            teamName: '',
             rank: '',
             kills: 0,
             bonusPts: 0,
@@ -2093,11 +2093,12 @@ export default function OverlayMotionStudioView({
       const importedPlayers = rosterMap?.get(slotNo) || '';
       const nextTeamName = isExplicitRooms
         ? importedName || ''
-        : importedName || existing?.teamName || `TEAM ${slotNo}`;
+        : importedName || existing?.teamName || '';
       const shouldResetEmpty = isExplicitRooms && !importedName;
       if (shouldResetEmpty) resetIds.add(rowId);
-      const existingTag = String(existing?.teamTag || '').trim();
+      const existingTag = shouldResetEmpty ? '' : String(existing?.teamTag || '').trim();
       const existingTagFont = Number(existing?.tagFontPx) >= 8 ? Number(existing.tagFontPx) : 0;
+      const existingLogoUrl = shouldResetEmpty ? '' : existing?.logoUrl || '';
       const nextPlayers = shouldResetEmpty
         ? ''
         : importedPlayers || String(existing?.players || '').trim();
@@ -2109,7 +2110,7 @@ export default function OverlayMotionStudioView({
         ...(existingTag ? { teamTag: existingTag } : {}),
         ...(nextPlayers ? { players: nextPlayers.slice(0, 160) } : {}),
         ...(existingTagFont >= 8 ? { tagFontPx: existingTagFont } : {}),
-        ...(existing?.logoUrl ? { logoUrl: existing.logoUrl } : {}),
+        ...(existingLogoUrl ? { logoUrl: existingLogoUrl } : {}),
         rank: shouldResetEmpty ? '' : existing?.rank ?? '',
         kills: shouldResetEmpty ? 0 : Math.max(0, Number(existing?.kills) || 0),
         bonusPts: shouldResetEmpty ? 0 : Number(existing?.bonusPts) || 0,
@@ -3230,11 +3231,12 @@ export default function OverlayMotionStudioView({
                   </option>
                   {teamRows.map(({ r, slotNum }) => {
                     const tag = String(r?.teamTag || '').trim();
-                    const full = String(r?.teamName || `SQUAD ${slotNum}`).trim();
+                    const full = String(r?.teamName || '').trim();
+                    if (!tag && !full) return null;
                     const labelName =
-                      tag && tag.toUpperCase() !== full.toUpperCase()
+                      tag && full && tag.toUpperCase() !== full.toUpperCase()
                         ? `${tag.toUpperCase()} — ${full}`
-                        : full;
+                        : full || tag.toUpperCase();
                     const customPx = Number(r?.tagFontPx) >= 8 ? ` (${Math.round(Number(r.tagFontPx))}px)` : '';
                     return (
                       <option key={r.id} value={r.id} className="bg-zinc-950 text-white">
