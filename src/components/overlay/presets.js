@@ -560,6 +560,8 @@ export function normalizeOverlayConfig(raw) {
         teamName: String(r?.teamName ?? '').trim().slice(0, 32),
         ...(cleanTag ? { teamTag: cleanTag } : {}),
         ...(cleanPlayers ? { players: cleanPlayers } : {}),
+        ...(r?.hidden ? { hidden: true } : {}),
+        ...(r?.locked ? { locked: true } : {}),
         ...(tagFontPx >= 8 ? { tagFontPx } : {}),
         ...(r?.logoUrl ? { logoUrl: String(r.logoUrl) } : {}),
         ...normalizeMatchScore(r),

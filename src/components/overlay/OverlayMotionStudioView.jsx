@@ -40,6 +40,7 @@ import {
   Trophy,
   Type,
   Undo2,
+  Unlock,
   Upload,
   Users,
   X,
@@ -1897,6 +1898,9 @@ export default function OverlayMotionStudioView({
           slot: row.slot,
           teamName: row.teamName,
           ...(row.teamTag ? { teamTag: row.teamTag } : {}),
+          ...(row.players ? { players: row.players } : {}),
+          ...(row.hidden ? { hidden: true } : {}),
+          ...(row.locked ? { locked: true } : {}),
           ...(Number(row.tagFontPx) >= 8 ? { tagFontPx: Number(row.tagFontPx) } : {}),
           ...(row.logoUrl ? { logoUrl: row.logoUrl } : {}),
           ...(targetScores[row.id] || { rank: '', kills: 0, bonusPts: 0, eliminated: false }),
@@ -1966,6 +1970,9 @@ export default function OverlayMotionStudioView({
                 slot: row.slot,
                 teamName: row.teamName,
                 ...(row.teamTag ? { teamTag: row.teamTag } : {}),
+                ...(row.players ? { players: row.players } : {}),
+                ...(row.hidden ? { hidden: true } : {}),
+                ...(row.locked ? { locked: true } : {}),
                 ...(Number(row.tagFontPx) >= 8 ? { tagFontPx: Number(row.tagFontPx) } : {}),
                 ...(row.logoUrl ? { logoUrl: row.logoUrl } : {}),
                 ...(targetScores[row.id] || { rank: '', kills: 0, bonusPts: 0, eliminated: false }),
@@ -1999,9 +2006,11 @@ export default function OverlayMotionStudioView({
         const { matches, activeIdx } = getStandingsMatchState(base.standings);
         const hasScorePatch =
           'rank' in patch || 'kills' in patch || 'bonusPts' in patch || 'eliminated' in patch;
-        const nextRows = (base.standings?.rows || []).map((row) =>
-          row.id === rowId ? { ...row, ...patch } : row
-        );
+        const nextRows = (base.standings?.rows || []).map((row) => {
+          if (row.id !== rowId) return row;
+          if (row.locked && !('locked' in patch)) return row;
+          return { ...row, ...patch };
+        });
         let nextMatches = matches;
         if (hasScorePatch) {
           const updatedRow = nextRows.find((r) => r.id === rowId);
@@ -2149,6 +2158,8 @@ export default function OverlayMotionStudioView({
   const removeStandingsTeam = (rowId) => {
     const rows = config.standings?.rows || [];
     if (rows.length <= 1) return;
+    const target = rows.find((r) => r.id === rowId);
+    if (target?.locked) return;
     const { matches, activeIdx } = getStandingsMatchState(config.standings);
     const nextMatches = matches.map((m) => {
       if (!m?.scores?.[rowId]) return m;
@@ -2191,7 +2202,7 @@ export default function OverlayMotionStudioView({
 
   const handleOpenTeamLogoPicker = (row) => {
     if (isStandingsOnly && !config.standings?.allowAdminLogoEdit) return;
-    if (!row?.id || logoUploading) return;
+    if (!row?.id || row.locked || logoUploading) return;
     setLogoUploadError('');
     pendingLogoRowRef.current = {
       rowId: row.id,
@@ -2296,6 +2307,7 @@ export default function OverlayMotionStudioView({
           kills: 0,
           bonusPts: 0,
           eliminated: false,
+          locked: false,
         })),
       },
     });
@@ -3522,21 +3534,28 @@ export default function OverlayMotionStudioView({
         )
       : slotSortedRows;
 
-    const renderTeamInputs = (row, slotNum, { isEliminated, shouldShowIgnField, total, carryPts }) => (
+    const renderTeamInputs = (
+      row,
+      slotNum,
+      { isEliminated, isLocked, shouldShowIgnField, total, carryPts }
+    ) => (
       <div className="space-y-1.5 min-w-0 flex-1">
         <div className="flex items-center gap-1.5 min-w-0">
           {canEditTeamLogo && (
             <div className="relative shrink-0">
               <button
                 type="button"
+                disabled={isLocked}
                 onClick={() => handleOpenTeamLogoPicker(row)}
                 title={
-                  row.logoUrl
+                  isLocked
+                    ? 'Baris dikunci'
+                    : row.logoUrl
                     ? `Tukar & crop logo ${row.teamName || `Slot ${slotNum}`}`
                     : `Muat naik & crop logo ${row.teamName || `Slot ${slotNum}`}`
                 }
                 aria-label={`Logo pasukan slot ${slotNum}`}
-                className="w-8 h-8 rounded-lg bg-[#141418] border border-white/[0.12] hover:border-[#D7FF00] flex items-center justify-center overflow-hidden transition cursor-pointer"
+                className="w-8 h-8 rounded-lg bg-[#141418] border border-white/[0.12] hover:border-[#D7FF00] disabled:opacity-50 disabled:hover:border-white/[0.12] flex items-center justify-center overflow-hidden transition cursor-pointer disabled:cursor-not-allowed"
               >
                 {row.logoUrl ? (
                   <img
@@ -3548,7 +3567,7 @@ export default function OverlayMotionStudioView({
                   <ImagePlus className="w-3.5 h-3.5 text-zinc-400" />
                 )}
               </button>
-              {row.logoUrl && (
+              {row.logoUrl && !isLocked && (
                 <button
                   type="button"
                   aria-label={`Buang logo slot ${slotNum}`}
@@ -3566,6 +3585,7 @@ export default function OverlayMotionStudioView({
           )}
           <input
             type="text"
+            disabled={isLocked}
             value={row.teamTag || ''}
             maxLength={12}
             aria-label={`Tag pasukan slot ${slotNum}`}
@@ -3578,12 +3598,13 @@ export default function OverlayMotionStudioView({
                 { immediateRemote: false }
               )
             }
-            className={`${isAdminLinkMode ? 'w-[50px]' : 'w-[58px]'} shrink-0 bg-[#141418] border border-white/[0.08] rounded-lg px-1.5 py-1.5 text-[11px] font-mono font-bold uppercase text-center focus:outline-none focus:ring-1 focus:ring-[#D7FF00] placeholder:text-zinc-600 ${
+            className={`${isAdminLinkMode ? 'w-[50px]' : 'w-[58px]'} shrink-0 bg-[#141418] border border-white/[0.08] rounded-lg px-1.5 py-1.5 text-[11px] font-mono font-bold uppercase text-center focus:outline-none focus:ring-1 focus:ring-[#D7FF00] placeholder:text-zinc-600 disabled:opacity-60 disabled:cursor-not-allowed ${
               isEliminated ? 'text-zinc-400 line-through' : 'text-[#D7FF00]'
             }`}
           />
           <input
             type="text"
+            disabled={isLocked}
             value={row.teamName}
             maxLength={32}
             aria-label={`Nama penuh pasukan slot ${slotNum}`}
@@ -3598,7 +3619,7 @@ export default function OverlayMotionStudioView({
             }
             className={`flex-1 ${
               isAdminLinkMode ? 'min-w-0' : 'min-w-[96px]'
-            } bg-[#19191E] rounded-lg px-2 py-1.5 text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-[#D7FF00] placeholder:text-zinc-600 ${
+            } bg-[#19191E] rounded-lg px-2 py-1.5 text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-[#D7FF00] placeholder:text-zinc-600 disabled:opacity-60 disabled:cursor-not-allowed ${
               isEliminated ? 'text-zinc-400 line-through' : 'text-white'
             }`}
           />
@@ -3616,6 +3637,7 @@ export default function OverlayMotionStudioView({
         {shouldShowIgnField && (
           <input
             type="text"
+            disabled={isLocked}
             value={row.players || ''}
             maxLength={160}
             aria-label={`IGN player slot ${slotNum}`}
@@ -3628,7 +3650,7 @@ export default function OverlayMotionStudioView({
                 { immediateRemote: false }
               )
             }
-            className={`w-full bg-[#121216] border border-white/[0.06] focus:border-[#D7FF00]/50 rounded-lg px-2 py-1 text-[11px] font-mono focus:outline-none placeholder:text-zinc-600 ${
+            className={`w-full bg-[#121216] border border-white/[0.06] focus:border-[#D7FF00]/50 rounded-lg px-2 py-1 text-[11px] font-mono focus:outline-none placeholder:text-zinc-600 disabled:opacity-60 disabled:cursor-not-allowed ${
               isEliminated ? 'text-zinc-400 line-through' : 'text-zinc-300 focus:text-white'
             }`}
           />
@@ -3636,8 +3658,9 @@ export default function OverlayMotionStudioView({
       </div>
     );
 
-    const renderPlacementSelect = (row, compact = false) => (
+    const renderPlacementSelect = (row, { compact = false, isLocked = false } = {}) => (
       <select
+        disabled={isLocked}
         value={row.rank ?? ''}
         aria-label={`Placement ${row.teamName}`}
         onChange={(e) => {
@@ -3646,7 +3669,7 @@ export default function OverlayMotionStudioView({
         }}
         className={`w-full bg-[#19191E] rounded-lg ${
           compact ? 'py-1.5 px-1' : 'py-1.5 px-1'
-        } font-bold tabular-nums text-white focus:outline-none focus:ring-1 focus:ring-[#D7FF00] text-xs text-center cursor-pointer`}
+        } font-bold tabular-nums text-white focus:outline-none focus:ring-1 focus:ring-[#D7FF00] text-xs text-center cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed`}
       >
         <option value="" className="bg-zinc-950 text-white">
           --
@@ -3659,41 +3682,47 @@ export default function OverlayMotionStudioView({
       </select>
     );
 
-    const renderElimsStepper = (row, kills) => (
+    const renderElimsStepper = (row, kills, isLocked = false) => (
       <div className="flex items-center justify-center gap-1">
         <button
           type="button"
+          disabled={isLocked}
           aria-label={`Kurangkan kill ${row.teamName}`}
           onClick={() => updateStandingsRow(row.id, { kills: Math.max(0, kills - 1) })}
-          className="w-6 h-6 rounded-lg bg-[#23232A] hover:bg-[#2E2E37] text-zinc-200 flex items-center justify-center font-black text-xs transition active:scale-90 cursor-pointer shrink-0"
+          className="w-6 h-6 rounded-lg bg-[#23232A] hover:bg-[#2E2E37] text-zinc-200 flex items-center justify-center font-black text-xs transition active:scale-90 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed shrink-0"
         >
           -
         </button>
         <DraftNumberInput
           min={0}
           max={999}
+          disabled={isLocked}
           value={kills}
           aria-label={`Bilangan kill ${row.teamName}`}
           onCommit={(nextKills) => updateStandingsRow(row.id, { kills: nextKills })}
-          className="w-9 bg-[#19191E] rounded-lg text-center py-1 text-xs font-bold tabular-nums text-white focus:outline-none focus:ring-1 focus:ring-[#D7FF00] font-mono [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
+          className="w-9 bg-[#19191E] rounded-lg text-center py-1 text-xs font-bold tabular-nums text-white focus:outline-none focus:ring-1 focus:ring-[#D7FF00] font-mono [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none disabled:opacity-55 disabled:cursor-not-allowed"
         />
         <button
           type="button"
+          disabled={isLocked}
           aria-label={`Tambah kill ${row.teamName}`}
           onClick={() => updateStandingsRow(row.id, { kills: kills + 1 })}
-          className="w-6 h-6 rounded-lg bg-[#23232A] hover:bg-[#2E2E37] text-zinc-100 flex items-center justify-center font-black text-xs transition active:scale-90 cursor-pointer shrink-0"
+          className="w-6 h-6 rounded-lg bg-[#23232A] hover:bg-[#2E2E37] text-zinc-100 flex items-center justify-center font-black text-xs transition active:scale-90 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed shrink-0"
         >
           +
         </button>
       </div>
     );
 
-    const renderStatusButton = (row, rankNum, liveRank, isEliminated) => (
+    const renderStatusButton = (row, rankNum, liveRank, isEliminated, isLocked = false) => (
       <button
         type="button"
+        disabled={isLocked}
         aria-pressed={!isEliminated}
         title={
-          isEliminated
+          isLocked
+            ? 'Baris dikunci'
+            : isEliminated
             ? 'Status OUT (Eliminated) — klik untuk tukar semula ke IN (Alive)'
             : 'Status IN (Alive) — klik untuk tukar ke OUT (Eliminated) & paparkan notifikasi'
         }
@@ -3710,7 +3739,7 @@ export default function OverlayMotionStudioView({
             { extraStandingsPatch: { lastElimNotice: notice } }
           );
         }}
-        className={`min-w-[44px] px-2 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider transition active:scale-95 cursor-pointer border ${
+        className={`min-w-[44px] px-2 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider transition active:scale-95 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed border ${
           isEliminated
             ? 'bg-rose-500/20 border-rose-500/60 text-rose-300 hover:bg-rose-500/35'
             : 'bg-emerald-500/20 border-emerald-500/55 text-emerald-300 hover:bg-emerald-500/35'
@@ -3720,17 +3749,18 @@ export default function OverlayMotionStudioView({
       </button>
     );
 
-    const renderWwcdButton = (row, isWWCD) => (
+    const renderWwcdButton = (row, isWWCD, isLocked = false) => (
       <button
         type="button"
-        title="Togol WWCD (#1)"
+        disabled={isLocked}
+        title={isLocked ? 'Baris dikunci' : 'Togol WWCD (#1)'}
         onClick={() =>
           updateStandingsRow(row.id, {
             rank: isWWCD ? '' : 1,
             ...(isWWCD ? {} : { eliminated: false }),
           })
         }
-        className={`px-2 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider transition active:scale-95 cursor-pointer ${
+        className={`px-2 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider transition active:scale-95 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
           isWWCD
             ? 'bg-[#D7FF00] text-zinc-950 shadow-xs font-bold'
             : 'bg-zinc-800 text-zinc-400 hover:bg-zinc-700 hover:text-zinc-200'
@@ -3754,17 +3784,60 @@ export default function OverlayMotionStudioView({
       </span>
     );
 
-    const renderDeleteButton = (row, slotNum) => (
-      <button
-        type="button"
-        disabled={allRows.length <= 1}
-        onClick={() => removeStandingsTeam(row.id)}
-        title={`Padam ${row.teamName || `Slot #${slotNum}`}`}
-        aria-label={`Padam pasukan slot ${slotNum}`}
-        className="w-7 h-7 mx-auto rounded-lg bg-[#19191E] hover:bg-rose-500/20 text-zinc-500 hover:text-rose-300 disabled:opacity-30 flex items-center justify-center transition cursor-pointer disabled:cursor-not-allowed shrink-0"
-      >
-        <Trash2 className="w-3.5 h-3.5" />
-      </button>
+    const renderRowActions = (row, slotNum, { isHidden, isLocked }) => (
+      <div className="flex items-center justify-center gap-1 shrink-0">
+        <button
+          type="button"
+          disabled={isLocked}
+          aria-pressed={isHidden}
+          onClick={() => updateStandingsRow(row.id, { hidden: !isHidden })}
+          title={
+            isLocked
+              ? 'Buka kunci dahulu untuk ubah Hide'
+              : isHidden
+              ? 'Team disembunyikan daripada Side Ranking — klik untuk papar semula'
+              : 'Sembunyikan team daripada Side Ranking / Standings'
+          }
+          aria-label={isHidden ? `Papar slot ${slotNum}` : `Sembunyi slot ${slotNum}`}
+          className={`w-6 h-6 rounded-md border flex items-center justify-center transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+            isHidden
+              ? 'bg-zinc-700/80 border-white/25 text-zinc-100'
+              : 'bg-[#19191E] border-transparent text-zinc-500 hover:text-zinc-200 hover:border-white/10'
+          }`}
+        >
+          {isHidden ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+        </button>
+
+        <button
+          type="button"
+          aria-pressed={isLocked}
+          onClick={() => updateStandingsRow(row.id, { locked: !isLocked })}
+          title={
+            isLocked
+              ? 'Baris dikunci supaya tidak tersalah tekan — klik untuk buka kunci'
+              : 'Kunci baris team supaya tidak tersalah tekan'
+          }
+          aria-label={isLocked ? `Buka kunci slot ${slotNum}` : `Kunci slot ${slotNum}`}
+          className={`w-6 h-6 rounded-md border flex items-center justify-center transition cursor-pointer ${
+            isLocked
+              ? 'bg-amber-500/20 border-amber-500/45 text-amber-300 hover:bg-amber-500/30'
+              : 'bg-[#19191E] border-transparent text-zinc-500 hover:text-amber-300 hover:border-amber-500/30'
+          }`}
+        >
+          {isLocked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
+        </button>
+
+        <button
+          type="button"
+          disabled={isLocked || allRows.length <= 1}
+          onClick={() => removeStandingsTeam(row.id)}
+          title={isLocked ? 'Baris dikunci' : `Padam ${row.teamName || `Slot #${slotNum}`}`}
+          aria-label={`Padam pasukan slot ${slotNum}`}
+          className="w-6 h-6 rounded-md bg-[#19191E] hover:bg-rose-500/20 text-zinc-500 hover:text-rose-300 disabled:opacity-30 flex items-center justify-center transition cursor-pointer disabled:cursor-not-allowed"
+        >
+          <Trash2 className="w-3 h-3" />
+        </button>
+      </div>
     );
 
     return (
@@ -4153,33 +4226,43 @@ export default function OverlayMotionStudioView({
                   const liveRank = liveRankById.get(row.id) || slotNum;
                   const isWWCD = rankNum === 1;
                   const isEliminated = Boolean(row.eliminated);
+                  const isHidden = Boolean(row.hidden);
+                  const isLocked = Boolean(row.locked);
                   const shouldShowIgnField = showStandingsIgn || Boolean(q && row.players);
 
                   return (
                     <div
                       key={row.id}
                       className={`p-3 space-y-2 transition ${
-                        isEliminated
+                        isHidden
+                          ? 'bg-zinc-900/40 opacity-55'
+                          : isEliminated
                           ? 'bg-rose-950/15 opacity-75'
                           : isWWCD
                           ? 'bg-[#D7FF00]/[0.06]'
                           : ''
                       }`}
                     >
-                      <div className="flex items-start gap-2">
-                        <span
-                          title={`Slot #${slotNum} • Ranking Live: #${liveRank}`}
-                          className="pt-1.5 text-[11px] font-mono font-bold tabular-nums text-zinc-500 shrink-0"
-                        >
-                          #{String(slotNum).padStart(2, '0')}
-                        </span>
-                        {renderTeamInputs(row, slotNum, {
-                          isEliminated,
-                          shouldShowIgnField,
-                          total,
-                          carryPts,
-                        })}
-                        <div className="flex items-center gap-1 shrink-0 pt-0.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span
+                            title={`Slot #${slotNum} • Ranking Live: #${liveRank}`}
+                            className="text-[11px] font-mono font-bold tabular-nums text-zinc-500 shrink-0"
+                          >
+                            #{String(slotNum).padStart(2, '0')}
+                          </span>
+                          {isHidden && (
+                            <span className="px-1.5 py-0.5 rounded bg-zinc-800 text-[9px] font-mono uppercase text-zinc-300">
+                              Hide
+                            </span>
+                          )}
+                          {isLocked && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-[9px] font-mono uppercase text-amber-300">
+                              Lock
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
                           <div className="px-1.5 rounded-lg bg-[#141418] border border-white/[0.06] text-center">
                             {renderTotalPtsReadonly(
                               row,
@@ -4190,17 +4273,27 @@ export default function OverlayMotionStudioView({
                               isEliminated
                             )}
                           </div>
-                          {renderDeleteButton(row, slotNum)}
+                          {renderRowActions(row, slotNum, { isHidden, isLocked })}
                         </div>
                       </div>
 
+                      {renderTeamInputs(row, slotNum, {
+                        isEliminated,
+                        isLocked,
+                        shouldShowIgnField,
+                        total,
+                        carryPts,
+                      })}
+
                       <div className="flex flex-wrap items-center justify-between gap-1.5 pt-0.5">
-                        <div className="w-[62px] shrink-0">{renderPlacementSelect(row, true)}</div>
-                        <div className="shrink-0">{renderElimsStepper(row, kills)}</div>
-                        <div className="shrink-0">
-                          {renderStatusButton(row, rankNum, liveRank, isEliminated)}
+                        <div className="w-[62px] shrink-0">
+                          {renderPlacementSelect(row, { compact: true, isLocked })}
                         </div>
-                        <div className="shrink-0">{renderWwcdButton(row, isWWCD)}</div>
+                        <div className="shrink-0">{renderElimsStepper(row, kills, isLocked)}</div>
+                        <div className="shrink-0">
+                          {renderStatusButton(row, rankNum, liveRank, isEliminated, isLocked)}
+                        </div>
+                        <div className="shrink-0">{renderWwcdButton(row, isWWCD, isLocked)}</div>
                       </div>
                     </div>
                   );
@@ -4246,7 +4339,7 @@ export default function OverlayMotionStudioView({
                     <th className="py-2.5 px-1 w-[52px] text-center">Status</th>
                     <th className="py-2.5 px-1 w-[60px] text-center">WWCD</th>
                     <th className="py-2.5 px-1 w-[54px] text-center text-[#D7FF00]">Total Pts</th>
-                    <th className="py-2.5 px-1 w-9 text-center">Padam</th>
+                    <th className="py-2.5 px-1 w-[84px] text-center">Aksi</th>
                   </tr>
                 </thead>
               <tbody className="divide-y divide-white/5 font-mono tabular-nums">
@@ -4268,13 +4361,17 @@ export default function OverlayMotionStudioView({
                     const liveRank = liveRankById.get(row.id) || slotNum;
                     const isWWCD = rankNum === 1;
                     const isEliminated = Boolean(row.eliminated);
+                    const isHidden = Boolean(row.hidden);
+                    const isLocked = Boolean(row.locked);
                     const shouldShowIgnField = showStandingsIgn || Boolean(q && row.players);
 
                     return (
                       <tr
                         key={row.id}
                         className={`transition ${
-                          isEliminated
+                          isHidden
+                            ? 'bg-zinc-900/40 opacity-55'
+                            : isEliminated
                             ? 'bg-rose-950/15 opacity-75'
                             : isWWCD
                             ? 'bg-[#D7FF00]/[0.06] hover:bg-[#D7FF00]/[0.1]'
@@ -4295,6 +4392,7 @@ export default function OverlayMotionStudioView({
                         <td className="py-2 px-2 font-sans">
                           {renderTeamInputs(row, slotNum, {
                             isEliminated,
+                            isLocked,
                             shouldShowIgnField,
                             total,
                             carryPts,
@@ -4302,19 +4400,23 @@ export default function OverlayMotionStudioView({
                         </td>
 
                         {/* Placement Dropdown */}
-                        <td className="py-2 px-1 text-center">{renderPlacementSelect(row)}</td>
+                        <td className="py-2 px-1 text-center">
+                          {renderPlacementSelect(row, { isLocked })}
+                        </td>
 
                         {/* Elims Stepper */}
-                        <td className="py-2 px-1 text-center">{renderElimsStepper(row, kills)}</td>
+                        <td className="py-2 px-1 text-center">
+                          {renderElimsStepper(row, kills, isLocked)}
+                        </td>
 
                         {/* IN / OUT Status Toggle */}
                         <td className="py-2 px-1 text-center font-sans">
-                          {renderStatusButton(row, rankNum, liveRank, isEliminated)}
+                          {renderStatusButton(row, rankNum, liveRank, isEliminated, isLocked)}
                         </td>
 
                         {/* WWCD Button */}
                         <td className="py-2 px-1 text-center font-sans">
-                          {renderWwcdButton(row, isWWCD)}
+                          {renderWwcdButton(row, isWWCD, isLocked)}
                         </td>
 
                         {/* Total Pts (Locked Auto-Calculated) */}
@@ -4329,8 +4431,10 @@ export default function OverlayMotionStudioView({
                           )}
                         </td>
 
-                        {/* Delete Team Row */}
-                        <td className="py-2 px-1 text-center">{renderDeleteButton(row, slotNum)}</td>
+                        {/* Row Actions: Hide / Lock / Delete */}
+                        <td className="py-2 px-1 text-center">
+                          {renderRowActions(row, slotNum, { isHidden, isLocked })}
+                        </td>
                       </tr>
                     );
                   })

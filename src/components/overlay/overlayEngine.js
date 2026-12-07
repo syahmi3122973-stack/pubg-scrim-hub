@@ -1932,9 +1932,10 @@ export function computeStandingsSorted(standings) {
         bonusPts,
         totalPts,
         eliminated,
+        hidden: Boolean(r?.hidden),
       };
     })
-    .filter((row) => Boolean(row.teamName || row.teamTag))
+    .filter((row) => !row.hidden && Boolean(row.teamName || row.teamTag))
     .sort((a, b) => {
       if (b.totalPts !== a.totalPts) return b.totalPts - a.totalPts;
       if (b.wwcd !== a.wwcd) return b.wwcd - a.wwcd;
