@@ -2218,6 +2218,102 @@ function resolveOpacityVal(val, fallback) {
   return Number.isFinite(n) ? clamp(n, 0, 1) : fallback;
 }
 
+const normalizedLogoCache = new WeakMap();
+
+/**
+ * Trim transparent padding and normalize logos with solid square backgrounds
+ * so non-square uploads fill the logo box evenly without stretching or clipping.
+ */
+function getNormalizedLogoDrawable(logoImg) {
+  if (!logoImg || !logoImg.naturalWidth || !logoImg.naturalHeight) return logoImg;
+  const cached = normalizedLogoCache.get(logoImg);
+  if (cached) return cached;
+
+  try {
+    const sampleSize = 64;
+    const nw = logoImg.naturalWidth;
+    const nh = logoImg.naturalHeight;
+    const probe = document.createElement('canvas');
+    probe.width = sampleSize;
+    probe.height = sampleSize;
+    const pctx = probe.getContext('2d', { willReadFrequently: true });
+    if (!pctx) return logoImg;
+    pctx.drawImage(logoImg, 0, 0, sampleSize, sampleSize);
+    const { data } = pctx.getImageData(0, 0, sampleSize, sampleSize);
+
+    let minX = sampleSize;
+    let minY = sampleSize;
+    let maxX = -1;
+    let maxY = -1;
+    for (let y = 0; y < sampleSize; y++) {
+      for (let x = 0; x < sampleSize; x++) {
+        const a = data[(y * sampleSize + x) * 4 + 3];
+        if (a > 12) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+    if (maxX < minX || maxY < minY) {
+      normalizedLogoCache.set(logoImg, logoImg);
+      return logoImg;
+    }
+
+    const sx = Math.max(0, Math.floor((minX / sampleSize) * nw));
+    const sy = Math.max(0, Math.floor((minY / sampleSize) * nh));
+    const sw = Math.max(1, Math.min(nw - sx, Math.ceil(((maxX + 1) / sampleSize) * nw) - sx));
+    const sh = Math.max(1, Math.min(nh - sy, Math.ceil(((maxY + 1) / sampleSize) * nh) - sy));
+
+    const cx0 = Math.min(sampleSize - 1, minX + 1);
+    const cy0 = Math.min(sampleSize - 1, minY + 1);
+    const cx1 = Math.max(0, maxX - 1);
+    const cy1 = Math.max(0, maxY - 1);
+    const cornerPts = [
+      (cy0 * sampleSize + cx0) * 4,
+      (cy0 * sampleSize + cx1) * 4,
+      (cy1 * sampleSize + cx0) * 4,
+      (cy1 * sampleSize + cx1) * 4,
+    ];
+    const opaqueCorners = cornerPts.filter((idx) => data[idx + 3] > 215);
+
+    const outSize = 128;
+    const out = document.createElement('canvas');
+    out.width = outSize;
+    out.height = outSize;
+    const octx = out.getContext('2d');
+    if (!octx) return logoImg;
+    octx.imageSmoothingEnabled = true;
+    octx.imageSmoothingQuality = 'high';
+
+    if (opaqueCorners.length >= 3) {
+      let rSum = 0;
+      let gSum = 0;
+      let bSum = 0;
+      for (const idx of opaqueCorners) {
+        rSum += data[idx];
+        gSum += data[idx + 1];
+        bSum += data[idx + 2];
+      }
+      const n = opaqueCorners.length;
+      octx.fillStyle = `rgb(${Math.round(rSum / n)}, ${Math.round(gSum / n)}, ${Math.round(bSum / n)})`;
+      octx.fillRect(0, 0, outSize, outSize);
+    }
+
+    const trimAspect = sw / sh;
+    const dw = trimAspect >= 1 ? outSize : outSize * trimAspect;
+    const dh = trimAspect >= 1 ? outSize / trimAspect : outSize;
+    octx.drawImage(logoImg, sx, sy, sw, sh, (outSize - dw) / 2, (outSize - dh) / 2, dw, dh);
+
+    normalizedLogoCache.set(logoImg, out);
+    return out;
+  } catch {
+    normalizedLogoCache.set(logoImg, logoImg);
+    return logoImg;
+  }
+}
+
 function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
   const st = config?.standings || {};
   const allSorted = computeStandingsSorted(st);
@@ -2294,7 +2390,7 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
     getMaster1HudLayout(st, count);
 
   const logoW = showLogo
-    ? Math.max(20, Math.min(36, Math.round(rowH * 0.88), Math.round(teamBoxW * 0.28)))
+    ? Math.max(22, Math.min(48, Math.round(rowH), Math.round(teamBoxW * 0.35)))
     : 0;
   const teamX = tblLeft + rankW;
   const teamColX = teamX + logoW;
@@ -2467,16 +2563,19 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
     if (showLogo) {
       const logoImg = row.logoUrl ? getCachedImage(row.logoUrl) : null;
       if (logoImg) {
-        const pad = rowH >= 32 ? 6 : 4;
-        const box = Math.max(12, Math.min(logoW - 4, rowH - pad * 2));
-        const aspect = logoImg.naturalWidth / Math.max(1, logoImg.naturalHeight);
+        const drawable = getNormalizedLogoDrawable(logoImg);
+        const srcW = drawable.naturalWidth || drawable.width || 1;
+        const srcH = drawable.naturalHeight || drawable.height || 1;
+        const pad = 2;
+        const box = Math.max(14, Math.min(logoW - 2, rowH - pad * 2));
+        const aspect = srcW / Math.max(1, srcH);
         const dw = aspect >= 1 ? box : box * aspect;
         const dh = aspect >= 1 ? box / aspect : box;
         if (isDimmed) ctx.globalAlpha *= 0.45;
         ctx.shadowColor = 'rgba(0, 0, 0, 0.7)';
         ctx.shadowBlur = 4;
         ctx.drawImage(
-          logoImg,
+          drawable,
           teamX + logoW / 2 - dw / 2,
           rowTop + (rowH - dh) / 2,
           dw,
