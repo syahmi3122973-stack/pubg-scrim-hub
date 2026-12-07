@@ -618,6 +618,16 @@ export function normalizeOverlayConfig(raw) {
         }
         return acc;
       }, {}),
+      ...[
+        'ingameRankTextAlign',
+        'ingameTeamTextAlign',
+        'ingameElmTextAlign',
+        'ingamePtsTextAlign',
+      ].reduce((acc, key) => {
+        const v = raw.standings[key];
+        if (v === 'left' || v === 'center' || v === 'right') acc[key] = v;
+        return acc;
+      }, {}),
       ...(typeof raw.standings.ingameShowLogo === 'boolean'
         ? { ingameShowLogo: raw.standings.ingameShowLogo }
         : {}),

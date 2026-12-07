@@ -1,5 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
   ArrowDown,
   ArrowLeft,
   ArrowUp,
@@ -158,10 +161,10 @@ const MASTER1_ACCENT_PRESETS = [
 ];
 
 const MASTER1_COLUMN_SLOTS = [
-  { label: 'Rank', textKey: 'ingameRankTextColor', bgKey: 'ingameRankBgColor', hdrBgKey: 'ingameHeaderRankBgColor', widthKey: 'ingameRankW', fontKey: 'ingameRankFontPx', opacityKey: 'ingameRankBgOpacity', minW: 24, maxW: 100, defW: 34 },
-  { label: 'Team', textKey: 'ingameTeamTextColor', bgKey: 'ingameTeamBgColor', hdrBgKey: 'ingameHeaderTeamBgColor', widthKey: 'ingameTeamW', fontKey: 'ingameTeamFontPx', opacityKey: 'ingameTeamBgOpacity', minW: 90, maxW: 360, defW: 170 },
-  { label: 'ELM', textKey: 'ingameElmTextColor', bgKey: 'ingameElmBgColor', hdrBgKey: 'ingameHeaderElmBgColor', widthKey: 'ingameElmW', fontKey: 'ingameElmFontPx', opacityKey: 'ingameElmBgOpacity', minW: 36, maxW: 130, defW: 64 },
-  { label: 'PTS', textKey: 'ingamePtsTextColor', bgKey: 'ingamePtsBgColor', hdrBgKey: 'ingameHeaderPtsBgColor', widthKey: 'ingamePtsW', fontKey: 'ingamePtsFontPx', opacityKey: 'ingamePtsBgOpacity', minW: 36, maxW: 130, defW: 64 },
+  { label: 'Rank', textKey: 'ingameRankTextColor', bgKey: 'ingameRankBgColor', hdrBgKey: 'ingameHeaderRankBgColor', widthKey: 'ingameRankW', fontKey: 'ingameRankFontPx', opacityKey: 'ingameRankBgOpacity', alignKey: 'ingameRankTextAlign', defAlign: 'center', minW: 24, maxW: 100, defW: 34 },
+  { label: 'Team', textKey: 'ingameTeamTextColor', bgKey: 'ingameTeamBgColor', hdrBgKey: 'ingameHeaderTeamBgColor', widthKey: 'ingameTeamW', fontKey: 'ingameTeamFontPx', opacityKey: 'ingameTeamBgOpacity', alignKey: 'ingameTeamTextAlign', defAlign: 'left', minW: 90, maxW: 360, defW: 170 },
+  { label: 'ELM', textKey: 'ingameElmTextColor', bgKey: 'ingameElmBgColor', hdrBgKey: 'ingameHeaderElmBgColor', widthKey: 'ingameElmW', fontKey: 'ingameElmFontPx', opacityKey: 'ingameElmBgOpacity', alignKey: 'ingameElmTextAlign', defAlign: 'center', minW: 36, maxW: 130, defW: 64 },
+  { label: 'PTS', textKey: 'ingamePtsTextColor', bgKey: 'ingamePtsBgColor', hdrBgKey: 'ingameHeaderPtsBgColor', widthKey: 'ingamePtsW', fontKey: 'ingamePtsFontPx', opacityKey: 'ingamePtsBgOpacity', alignKey: 'ingamePtsTextAlign', defAlign: 'center', minW: 36, maxW: 130, defW: 64 },
 ];
 
 const MASTER1_FONT_PRESETS = [
@@ -3006,6 +3009,69 @@ export default function OverlayMotionStudioView({
           {fontUploadError && (
             <p className="text-[10px] text-rose-300 font-medium">{fontUploadError}</p>
           )}
+        </div>
+
+        {/* Text Alignment per Column: Kiri / Tengah / Kanan */}
+        <div className="pt-2 border-t border-white/[0.06] space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-medium text-zinc-200">
+              Susunan Teks (Kiri / Tengah / Kanan)
+            </span>
+            <button
+              type="button"
+              onClick={() =>
+                patchStandings({
+                  ingameRankTextAlign: 'center',
+                  ingameTeamTextAlign: 'left',
+                  ingameElmTextAlign: 'center',
+                  ingamePtsTextAlign: 'center',
+                })
+              }
+              className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[9px] font-bold text-zinc-200 cursor-pointer"
+              title="Reset susunan teks ke asal"
+            >
+              Reset
+            </button>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            {MASTER1_COLUMN_SLOTS.map((slot) => {
+              const curAlign = st[slot.alignKey] || slot.defAlign;
+              return (
+                <div
+                  key={slot.alignKey}
+                  className="flex items-center justify-between gap-1 rounded-md bg-[#0A0A0C] border border-white/[0.08] px-1.5 py-1"
+                >
+                  <span className="text-[10px] font-bold text-zinc-300">{slot.label}</span>
+                  <div className="inline-flex items-center gap-0.5">
+                    {[
+                      { val: 'left', Icon: AlignLeft, title: 'Kiri' },
+                      { val: 'center', Icon: AlignCenter, title: 'Tengah' },
+                      { val: 'right', Icon: AlignRight, title: 'Kanan' },
+                    ].map(({ val, Icon: AlignIcon, title }) => {
+                      const active = curAlign === val;
+                      return (
+                        <button
+                          key={val}
+                          type="button"
+                          title={`${slot.label}: ${title}`}
+                          aria-label={`Susunan ${slot.label} ${title}`}
+                          aria-pressed={active}
+                          onClick={() => patchStandings({ [slot.alignKey]: val })}
+                          className={`p-1 rounded transition cursor-pointer ${
+                            active
+                              ? 'bg-[#D7FF00] text-zinc-950'
+                              : 'text-zinc-400 hover:text-white hover:bg-white/10'
+                          }`}
+                        >
+                          <AlignIcon className="w-3 h-3" />
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </div>
 
         {/* Font Size per Text Column + Header */}
