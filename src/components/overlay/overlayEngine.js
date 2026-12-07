@@ -2155,6 +2155,16 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
   const elmCenterX = elmX + elmW / 2;
   const ptsCenterX = ptsX + ptsW / 2;
 
+  const resolveFontPx = (val, min, max, autoPx) => {
+    const n = Number(val);
+    return Number.isFinite(n) && n >= min ? clamp(Math.round(n), min, max) : autoPx;
+  };
+  const headerFontPx = resolveFontPx(st.ingameHeaderFontPx, 8, 24, clamp(Math.round(hdrH * 0.48), 10, 15));
+  const rankFontPx = resolveFontPx(st.ingameRankFontPx, 8, 28, clamp(Math.round(rowH * 0.43), 11, 20));
+  const teamFontPx = resolveFontPx(st.ingameTeamFontPx, 8, 28, clamp(Math.round(rowH * 0.44), 11, 21));
+  const elmFontPx = resolveFontPx(st.ingameElmFontPx, 8, 28, clamp(Math.round(rowH * 0.44), 11, 21));
+  const ptsFontPx = resolveFontPx(st.ingamePtsFontPx, 8, 28, clamp(Math.round(rowH * 0.44), 11, 21));
+
   ctx.save();
   ctx.globalAlpha = opacity;
   ctx.translate(cx, cy);
@@ -2172,7 +2182,7 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
   ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
   ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
   ctx.shadowBlur = 4;
-  ctx.font = `700 ${clamp(Math.round(hdrH * 0.48), 10, 15)}px ${fontFamily}`;
+  ctx.font = `700 ${headerFontPx}px ${fontFamily}`;
   ctx.textBaseline = 'middle';
   const hdrMidY = hdrTop + hdrH / 2;
   const teamPadLeft = showLogo ? 4 : 10;
@@ -2193,8 +2203,10 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
 
   const rankAlpha = bgOpacity > 0.04 ? Math.min(1, bgOpacity + 0.16) : bgOpacity;
   const statsAlpha = bgOpacity > 0.04 ? Math.min(1, bgOpacity * 1.04) : bgOpacity;
-  const rowDigitFont = `700 ${clamp(Math.round(rowH * 0.43), 11, 20)}px ${fontFamily}`;
-  const rowMainFont = `700 ${clamp(Math.round(rowH * 0.44), 11, 21)}px ${fontFamily}`;
+  const rankFont = `700 ${rankFontPx}px ${fontFamily}`;
+  const teamFont = `700 ${teamFontPx}px ${fontFamily}`;
+  const elmFont = `700 ${elmFontPx}px ${fontFamily}`;
+  const ptsFont = `700 ${ptsFontPx}px ${fontFamily}`;
 
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
@@ -2261,7 +2273,7 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
     ctx.shadowColor = isDarkHexColor(rankTextColor) ? 'transparent' : 'rgba(0, 0, 0, 0.85)';
     ctx.shadowBlur = isDarkHexColor(rankTextColor) ? 0 : textShadowBlur;
     ctx.fillStyle = isDimmed ? 'rgba(212, 212, 216, 0.45)' : rankTextColor;
-    ctx.font = rowDigitFont;
+    ctx.font = rankFont;
     ctx.fillText(String(i + 1), tblLeft + rankW / 2, ry, rankW - 6);
 
     // Optional Team Logo
@@ -2292,7 +2304,7 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
     ctx.shadowColor = isDarkHexColor(teamTextColor) ? 'transparent' : 'rgba(0, 0, 0, 0.85)';
     ctx.shadowBlur = isDarkHexColor(teamTextColor) ? 0 : textShadowBlur;
     ctx.fillStyle = isDimmed ? 'rgba(161, 161, 170, 0.58)' : teamTextColor;
-    ctx.font = rowMainFont;
+    ctx.font = teamFont;
     ctx.fillText(
       String(row.teamTag || row.teamName || '').trim().toUpperCase(),
       teamColX + teamPadLeft,
@@ -2302,12 +2314,13 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
 
     // ELM & PTS (tabular condensed PMGC style)
     ctx.textAlign = 'center';
-    ctx.font = rowMainFont;
+    ctx.font = elmFont;
     ctx.shadowColor = isDarkHexColor(elmTextColor) ? 'transparent' : 'rgba(0, 0, 0, 0.85)';
     ctx.shadowBlur = isDarkHexColor(elmTextColor) ? 0 : textShadowBlur;
     ctx.fillStyle = isDimmed ? 'rgba(161, 161, 170, 0.58)' : elmTextColor;
     ctx.fillText(padMasterStat(row.kills), elmCenterX, ry, Math.max(20, elmW - 8));
 
+    ctx.font = ptsFont;
     ctx.shadowColor = isDarkHexColor(ptsTextColor) ? 'transparent' : 'rgba(0, 0, 0, 0.85)';
     ctx.shadowBlur = isDarkHexColor(ptsTextColor) ? 0 : textShadowBlur;
     ctx.fillStyle = isDimmed ? 'rgba(161, 161, 170, 0.58)' : ptsTextColor;

@@ -595,6 +595,11 @@ export function normalizeOverlayConfig(raw) {
         ['ingameElmW', 36, 130, 64],
         ['ingamePtsW', 36, 130, 64],
         ['ingameRowH', 0, 54, 0],
+        ['ingameRankFontPx', 0, 28, 0],
+        ['ingameTeamFontPx', 0, 28, 0],
+        ['ingameElmFontPx', 0, 28, 0],
+        ['ingamePtsFontPx', 0, 28, 0],
+        ['ingameHeaderFontPx', 0, 24, 0],
       ].reduce((acc, [key, min, max, fallback]) => {
         const val = Number(raw.standings[key]);
         if (Number.isFinite(val) && val > 0) {

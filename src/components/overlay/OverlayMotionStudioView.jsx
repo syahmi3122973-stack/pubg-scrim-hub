@@ -154,10 +154,10 @@ const MASTER1_ACCENT_PRESETS = [
 ];
 
 const MASTER1_COLUMN_SLOTS = [
-  { label: 'Rank', textKey: 'ingameRankTextColor', bgKey: 'ingameRankBgColor', widthKey: 'ingameRankW', minW: 24, maxW: 100, defW: 34 },
-  { label: 'Team', textKey: 'ingameTeamTextColor', bgKey: 'ingameTeamBgColor', widthKey: 'ingameTeamW', minW: 90, maxW: 360, defW: 170 },
-  { label: 'ELM', textKey: 'ingameElmTextColor', bgKey: 'ingameElmBgColor', widthKey: 'ingameElmW', minW: 36, maxW: 130, defW: 64 },
-  { label: 'PTS', textKey: 'ingamePtsTextColor', bgKey: 'ingamePtsBgColor', widthKey: 'ingamePtsW', minW: 36, maxW: 130, defW: 64 },
+  { label: 'Rank', textKey: 'ingameRankTextColor', bgKey: 'ingameRankBgColor', widthKey: 'ingameRankW', fontKey: 'ingameRankFontPx', minW: 24, maxW: 100, defW: 34 },
+  { label: 'Team', textKey: 'ingameTeamTextColor', bgKey: 'ingameTeamBgColor', widthKey: 'ingameTeamW', fontKey: 'ingameTeamFontPx', minW: 90, maxW: 360, defW: 170 },
+  { label: 'ELM', textKey: 'ingameElmTextColor', bgKey: 'ingameElmBgColor', widthKey: 'ingameElmW', fontKey: 'ingameElmFontPx', minW: 36, maxW: 130, defW: 64 },
+  { label: 'PTS', textKey: 'ingamePtsTextColor', bgKey: 'ingamePtsBgColor', widthKey: 'ingamePtsW', fontKey: 'ingamePtsFontPx', minW: 36, maxW: 130, defW: 64 },
 ];
 
 function computeMasterStatsTintHex(accentHex) {
@@ -2449,6 +2449,7 @@ export default function OverlayMotionStudioView({
     const rawOp = Number(st.ingameBgOpacity);
     const bgOpacity = Number.isFinite(rawOp) ? Math.max(0, Math.min(1, rawOp)) : 0.78;
     const rowHVal = Number(st.ingameRowH) > 0 ? Math.round(Number(st.ingameRowH)) : 0;
+    const hdrFontVal = Number(st.ingameHeaderFontPx) >= 8 ? Math.round(Number(st.ingameHeaderFontPx)) : 0;
     const patchStandings = (patch, immediateRemote = true) =>
       updateConfig(
         (cur) => ({
@@ -2688,6 +2689,83 @@ export default function OverlayMotionStudioView({
               onChange={(e) => {
                 const v = Number(e.target.value);
                 patchStandings({ ingameRowH: v <= 21 ? 0 : v }, false);
+              }}
+              className="w-full accent-[#D7FF00]"
+            />
+          </div>
+        </div>
+
+        {/* Font Size per Text Column + Header */}
+        <div className="pt-2 border-t border-white/[0.06] space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-medium text-zinc-200">
+              Saiz Font Teks (Rank / Team / ELM / PTS)
+            </span>
+            <button
+              type="button"
+              onClick={() =>
+                patchStandings({
+                  ingameRankFontPx: 0,
+                  ingameTeamFontPx: 0,
+                  ingameElmFontPx: 0,
+                  ingamePtsFontPx: 0,
+                  ingameHeaderFontPx: 0,
+                })
+              }
+              className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[9px] font-bold text-zinc-200 cursor-pointer"
+              title="Reset semua saiz font ke Auto"
+            >
+              Reset
+            </button>
+          </div>
+          <div className="grid grid-cols-2 gap-x-2.5 gap-y-1.5">
+            {MASTER1_COLUMN_SLOTS.map((slot) => {
+              const curFont =
+                Number(st[slot.fontKey]) >= 8
+                  ? Math.max(8, Math.min(28, Math.round(Number(st[slot.fontKey]))))
+                  : 0;
+              return (
+                <div key={slot.fontKey}>
+                  <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
+                    <span>Font {slot.label}</span>
+                    <span className="font-mono tabular-nums text-[#D7FF00]">
+                      {curFont >= 8 ? `${curFont}px` : 'Auto'}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    aria-label={`Saiz font ${slot.label}`}
+                    min={7}
+                    max={28}
+                    step={1}
+                    value={curFont >= 8 ? curFont : 7}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      patchStandings({ [slot.fontKey]: v <= 7 ? 0 : v }, false);
+                    }}
+                    className="w-full accent-[#D7FF00]"
+                  />
+                </div>
+              );
+            })}
+          </div>
+          <div>
+            <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
+              <span>Font Header (RANK • TEAM • ELM • PTS)</span>
+              <span className="font-mono tabular-nums text-[#D7FF00]">
+                {hdrFontVal >= 8 ? `${hdrFontVal}px` : 'Auto'}
+              </span>
+            </div>
+            <input
+              type="range"
+              aria-label="Saiz font Header Side Ranking"
+              min={7}
+              max={24}
+              step={1}
+              value={hdrFontVal >= 8 ? hdrFontVal : 7}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                patchStandings({ ingameHeaderFontPx: v <= 7 ? 0 : v }, false);
               }}
               className="w-full accent-[#D7FF00]"
             />
