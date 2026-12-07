@@ -1751,6 +1751,7 @@ export default function OverlayMotionStudioView({
           id: row.id,
           slot: row.slot,
           teamName: row.teamName,
+          ...(row.teamTag ? { teamTag: row.teamTag } : {}),
           ...(row.logoUrl ? { logoUrl: row.logoUrl } : {}),
           ...(targetScores[row.id] || { rank: '', kills: 0, bonusPts: 0, eliminated: false }),
         })),
@@ -1818,6 +1819,7 @@ export default function OverlayMotionStudioView({
                 id: row.id,
                 slot: row.slot,
                 teamName: row.teamName,
+                ...(row.teamTag ? { teamTag: row.teamTag } : {}),
                 ...(row.logoUrl ? { logoUrl: row.logoUrl } : {}),
                 ...(targetScores[row.id] || { rank: '', kills: 0, bonusPts: 0, eliminated: false }),
               }))
@@ -1945,11 +1947,17 @@ export default function OverlayMotionStudioView({
         : importedName || existing?.teamName || `TEAM ${slotNo}`;
       const shouldResetEmpty = isExplicitRooms && !importedName;
       if (shouldResetEmpty) resetIds.add(rowId);
+      const keepTag =
+        !shouldResetEmpty &&
+        existing?.teamTag &&
+        (!importedName ||
+          importedName.trim().toLowerCase() === String(existing?.teamName || '').trim().toLowerCase());
 
       return {
         id: rowId,
         slot: slotNo,
-        teamName: nextTeamName.slice(0, 24),
+        teamName: nextTeamName.slice(0, 32),
+        ...(keepTag ? { teamTag: existing.teamTag } : {}),
         ...(existing?.logoUrl ? { logoUrl: existing.logoUrl } : {}),
         rank: shouldResetEmpty ? '' : existing?.rank ?? '',
         kills: shouldResetEmpty ? 0 : Math.max(0, Number(existing?.kills) || 0),
@@ -2589,7 +2597,9 @@ export default function OverlayMotionStudioView({
     const filteredRows = q
       ? slotSortedRows.filter(
           ({ row, slotNum }) =>
-            String(slotNum).includes(q) || String(row.teamName || '').toLowerCase().includes(q)
+            String(slotNum).includes(q) ||
+            String(row.teamName || '').toLowerCase().includes(q) ||
+            String(row.teamTag || '').toLowerCase().includes(q)
         )
       : slotSortedRows;
 
@@ -2922,11 +2932,11 @@ export default function OverlayMotionStudioView({
               onScroll={() => syncStandingsScroll('table')}
               className="overflow-x-auto touch-pan-x touch-pan-y studio-h-scroll focus:outline-none focus-visible:ring-1 focus-visible:ring-[#D7FF00]/60"
             >
-              <table className="w-full text-left text-xs min-w-[490px]">
+              <table className="w-full text-left text-xs min-w-[560px]">
                 <thead className="bg-[#16161B] text-zinc-400 uppercase text-[10px] font-bold tracking-wider">
                   <tr>
                     <th className="py-2.5 px-1.5 w-10 text-center">Slot</th>
-                    <th className="py-2.5 px-2 min-w-[120px]">Team Name</th>
+                    <th className="py-2.5 px-2 min-w-[184px]">Tag • Full Name</th>
                     <th className="py-2.5 px-1 w-[68px] text-center">Placement</th>
                     <th className="py-2.5 px-1 w-[96px] text-center">Elims</th>
                     <th className="py-2.5 px-1 w-[56px] text-center">Status</th>
@@ -3017,9 +3027,28 @@ export default function OverlayMotionStudioView({
                             )}
                             <input
                               type="text"
+                              value={row.teamTag || ''}
+                              maxLength={12}
+                              aria-label={`Tag pasukan slot ${slotNum}`}
+                              title="Tag pendek untuk Side Ranking (kosong = guna Full Name)"
+                              placeholder="TAG"
+                              onChange={(e) =>
+                                updateStandingsRow(
+                                  row.id,
+                                  { teamTag: e.target.value.toUpperCase() },
+                                  { immediateRemote: false }
+                                )
+                              }
+                              className={`w-[58px] shrink-0 bg-[#141418] border border-white/[0.08] rounded-lg px-1.5 py-1.5 text-[11px] font-mono font-bold uppercase text-center focus:outline-none focus:ring-1 focus:ring-[#D7FF00] placeholder:text-zinc-600 ${
+                                isEliminated ? 'text-zinc-400 line-through' : 'text-[#D7FF00]'
+                              }`}
+                            />
+                            <input
+                              type="text"
                               value={row.teamName}
-                              maxLength={24}
-                              aria-label={`Nama pasukan slot ${slotNum}`}
+                              maxLength={32}
+                              aria-label={`Nama penuh pasukan slot ${slotNum}`}
+                              title="Nama penuh pasukan untuk Poster"
                               placeholder={`Squad ${slotNum}...`}
                               onChange={(e) =>
                                 updateStandingsRow(
@@ -3028,7 +3057,7 @@ export default function OverlayMotionStudioView({
                                   { immediateRemote: false }
                                 )
                               }
-                              className={`w-full bg-[#19191E] rounded-lg px-2.5 py-1.5 text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-[#D7FF00] placeholder:text-zinc-600 ${
+                              className={`flex-1 min-w-[96px] bg-[#19191E] rounded-lg px-2 py-1.5 text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-[#D7FF00] placeholder:text-zinc-600 ${
                                 isEliminated ? 'text-zinc-400 line-through' : 'text-white'
                               }`}
                             />

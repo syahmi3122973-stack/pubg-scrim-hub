@@ -528,13 +528,17 @@ export function normalizeOverlayConfig(raw) {
 
   let standings;
   if (raw.standings && Array.isArray(raw.standings.rows) && raw.standings.rows.length > 0) {
-    const baseRows = raw.standings.rows.map((r, i) => ({
-      id: r?.id || `st-slot-${i + 1}`,
-      slot: Number(r?.slot) || i + 1,
-      teamName: String(r?.teamName || `SQUAD ${i + 1}`),
-      ...(r?.logoUrl ? { logoUrl: String(r.logoUrl) } : {}),
-      ...normalizeMatchScore(r),
-    }));
+    const baseRows = raw.standings.rows.map((r, i) => {
+      const cleanTag = String(r?.teamTag ?? '').trim().slice(0, 12);
+      return {
+        id: r?.id || `st-slot-${i + 1}`,
+        slot: Number(r?.slot) || i + 1,
+        teamName: String(r?.teamName || `SQUAD ${i + 1}`),
+        ...(cleanTag ? { teamTag: cleanTag } : {}),
+        ...(r?.logoUrl ? { logoUrl: String(r.logoUrl) } : {}),
+        ...normalizeMatchScore(r),
+      };
+    });
     const matches = normalizeStandingsMatches(raw.standings, baseRows);
     const activeMatchIdx = Math.max(
       0,

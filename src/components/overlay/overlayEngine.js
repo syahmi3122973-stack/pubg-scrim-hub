@@ -1898,6 +1898,7 @@ export function computeStandingsSorted(standings) {
         id,
         slot: Number(r?.slot) || idx + 1,
         teamName: String(r?.teamName || `SQUAD ${idx + 1}`),
+        teamTag: r?.teamTag ? String(r.teamTag).trim() : '',
         logoUrl: r?.logoUrl ? String(r.logoUrl) : '',
         rank: rankNum,
         wwcd,
@@ -2248,7 +2249,7 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
     ctx.fillStyle = isDimmed ? 'rgba(161, 161, 170, 0.58)' : teamTextColor;
     ctx.font = `700 ${rowH >= 32 ? 15.5 : 13.5}px ${fontFamily}`;
     ctx.fillText(
-      String(row.teamName || '').toUpperCase(),
+      String(row.teamTag || row.teamName || '').trim().toUpperCase(),
       teamColX + (showLogo ? 4 : 10),
       ry,
       teamColW - (showLogo ? 8 : 14)
@@ -2362,7 +2363,7 @@ export function renderInGameStandingsHud(ctx, config, src = {}) {
       : '#FFFFFF';
     ctx.font = '800 17px "Geist", system-ui, sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText(String(row.teamName || '').toUpperCase(), 1728, ry, 124);
+    ctx.fillText(String(row.teamTag || row.teamName || '').trim().toUpperCase(), 1728, ry, 124);
 
     ctx.fillStyle = row.eliminated
       ? 'rgba(212, 212, 216, 0.38)'
@@ -2671,7 +2672,12 @@ export function renderStandingsMatchFrameHud(ctx, config, src = {}) {
       // Team name inside yellow-to-white gradient pill
       ctx.fillStyle = '#070709';
       ctx.font = `800 ${Math.round(11 * s)}px "Geist", system-ui, sans-serif`;
-      ctx.fillText(String(row.teamName || '').toUpperCase(), col.teamX * s, ry, 98 * s);
+      ctx.fillText(
+        String(row.teamTag || row.teamName || '').trim().toUpperCase(),
+        col.teamX * s,
+        ry,
+        98 * s
+      );
 
       // Stat bar: WWCD, RANK POINTS, ELIMS, TOTAL POINTS
       ctx.fillStyle = '#070709';
