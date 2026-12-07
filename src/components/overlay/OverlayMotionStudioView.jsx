@@ -3509,6 +3509,7 @@ export default function OverlayMotionStudioView({
     const overallTotalById = new Map(liveSorted.map((item) => [item.id, item.totalPts]));
     const q = standingsSearch.trim().toLowerCase();
     const ignFilledCount = allRows.filter((r) => Boolean(r?.players && r.players.trim())).length;
+    const isAdminLinkMode = !allowSceneSwitch;
     const allowAdminLogoEdit = Boolean(config.standings?.allowAdminLogoEdit);
     const canEditTeamLogo = allowSceneSwitch ? isDerhakaMaster : allowAdminLogoEdit;
     const filteredRows = q
@@ -3520,6 +3521,251 @@ export default function OverlayMotionStudioView({
             String(row.players || '').toLowerCase().includes(q)
         )
       : slotSortedRows;
+
+    const renderTeamInputs = (row, slotNum, { isEliminated, shouldShowIgnField, total, carryPts }) => (
+      <div className="space-y-1.5 min-w-0 flex-1">
+        <div className="flex items-center gap-1.5 min-w-0">
+          {canEditTeamLogo && (
+            <div className="relative shrink-0">
+              <button
+                type="button"
+                onClick={() => handleOpenTeamLogoPicker(row)}
+                title={
+                  row.logoUrl
+                    ? `Tukar & crop logo ${row.teamName || `Slot ${slotNum}`}`
+                    : `Muat naik & crop logo ${row.teamName || `Slot ${slotNum}`}`
+                }
+                aria-label={`Logo pasukan slot ${slotNum}`}
+                className="w-8 h-8 rounded-lg bg-[#141418] border border-white/[0.12] hover:border-[#D7FF00] flex items-center justify-center overflow-hidden transition cursor-pointer"
+              >
+                {row.logoUrl ? (
+                  <img
+                    src={row.logoUrl}
+                    alt={row.teamName || `Slot ${slotNum}`}
+                    className="w-full h-full object-contain p-0.5 bg-black"
+                  />
+                ) : (
+                  <ImagePlus className="w-3.5 h-3.5 text-zinc-400" />
+                )}
+              </button>
+              {row.logoUrl && (
+                <button
+                  type="button"
+                  aria-label={`Buang logo slot ${slotNum}`}
+                  title="Buang logo pasukan"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    updateStandingsRow(row.id, { logoUrl: '' });
+                  }}
+                  className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-zinc-900 border border-white/20 text-zinc-300 hover:bg-rose-600 hover:text-white flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-2.5 h-2.5" />
+                </button>
+              )}
+            </div>
+          )}
+          <input
+            type="text"
+            value={row.teamTag || ''}
+            maxLength={12}
+            aria-label={`Tag pasukan slot ${slotNum}`}
+            title="Tag pendek untuk Side Ranking (kosong = guna Full Name)"
+            placeholder="TAG"
+            onChange={(e) =>
+              updateStandingsRow(
+                row.id,
+                { teamTag: e.target.value.toUpperCase() },
+                { immediateRemote: false }
+              )
+            }
+            className={`${isAdminLinkMode ? 'w-[50px]' : 'w-[58px]'} shrink-0 bg-[#141418] border border-white/[0.08] rounded-lg px-1.5 py-1.5 text-[11px] font-mono font-bold uppercase text-center focus:outline-none focus:ring-1 focus:ring-[#D7FF00] placeholder:text-zinc-600 ${
+              isEliminated ? 'text-zinc-400 line-through' : 'text-[#D7FF00]'
+            }`}
+          />
+          <input
+            type="text"
+            value={row.teamName}
+            maxLength={32}
+            aria-label={`Nama penuh pasukan slot ${slotNum}`}
+            title="Nama penuh pasukan untuk Poster"
+            placeholder={`Squad ${slotNum}...`}
+            onChange={(e) =>
+              updateStandingsRow(
+                row.id,
+                { teamName: e.target.value },
+                { immediateRemote: false }
+              )
+            }
+            className={`flex-1 ${
+              isAdminLinkMode ? 'min-w-0' : 'min-w-[96px]'
+            } bg-[#19191E] rounded-lg px-2 py-1.5 text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-[#D7FF00] placeholder:text-zinc-600 ${
+              isEliminated ? 'text-zinc-400 line-through' : 'text-white'
+            }`}
+          />
+          {carryPts !== 0 && (
+            <span
+              title={`Carry-on: ${carryPts} PTS • Match ${activeMatchIdx + 1}: ${
+                total >= 0 ? `+${total}` : total
+              } PTS`}
+              className="px-1.5 py-0.5 rounded bg-white/[0.06] text-[9px] font-mono font-bold text-zinc-300 shrink-0 tabular-nums"
+            >
+              {total === 0 ? `B${carryPts}` : `+${total}`}
+            </span>
+          )}
+        </div>
+        {shouldShowIgnField && (
+          <input
+            type="text"
+            value={row.players || ''}
+            maxLength={160}
+            aria-label={`IGN player slot ${slotNum}`}
+            title="Senarai IGN player bagi pasukan ini (asingkan dengan koma)"
+            placeholder="IGN: player1, player2, player3, player4"
+            onChange={(e) =>
+              updateStandingsRow(
+                row.id,
+                { players: e.target.value },
+                { immediateRemote: false }
+              )
+            }
+            className={`w-full bg-[#121216] border border-white/[0.06] focus:border-[#D7FF00]/50 rounded-lg px-2 py-1 text-[11px] font-mono focus:outline-none placeholder:text-zinc-600 ${
+              isEliminated ? 'text-zinc-400 line-through' : 'text-zinc-300 focus:text-white'
+            }`}
+          />
+        )}
+      </div>
+    );
+
+    const renderPlacementSelect = (row, compact = false) => (
+      <select
+        value={row.rank ?? ''}
+        aria-label={`Placement ${row.teamName}`}
+        onChange={(e) => {
+          const val = e.target.value === '' ? '' : Number(e.target.value);
+          updateStandingsRow(row.id, { rank: val });
+        }}
+        className={`w-full bg-[#19191E] rounded-lg ${
+          compact ? 'py-1.5 px-1' : 'py-1.5 px-1'
+        } font-bold tabular-nums text-white focus:outline-none focus:ring-1 focus:ring-[#D7FF00] text-xs text-center cursor-pointer`}
+      >
+        <option value="" className="bg-zinc-950 text-white">
+          --
+        </option>
+        {Array.from({ length: Math.max(19, allRows.length) }, (_, i) => i + 1).map((num) => (
+          <option key={num} value={num} className="bg-zinc-950 text-white">
+            #{num}
+          </option>
+        ))}
+      </select>
+    );
+
+    const renderElimsStepper = (row, kills) => (
+      <div className="flex items-center justify-center gap-1">
+        <button
+          type="button"
+          aria-label={`Kurangkan kill ${row.teamName}`}
+          onClick={() => updateStandingsRow(row.id, { kills: Math.max(0, kills - 1) })}
+          className="w-6 h-6 rounded-lg bg-[#23232A] hover:bg-[#2E2E37] text-zinc-200 flex items-center justify-center font-black text-xs transition active:scale-90 cursor-pointer shrink-0"
+        >
+          -
+        </button>
+        <DraftNumberInput
+          min={0}
+          max={999}
+          value={kills}
+          aria-label={`Bilangan kill ${row.teamName}`}
+          onCommit={(nextKills) => updateStandingsRow(row.id, { kills: nextKills })}
+          className="w-9 bg-[#19191E] rounded-lg text-center py-1 text-xs font-bold tabular-nums text-white focus:outline-none focus:ring-1 focus:ring-[#D7FF00] font-mono [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
+        />
+        <button
+          type="button"
+          aria-label={`Tambah kill ${row.teamName}`}
+          onClick={() => updateStandingsRow(row.id, { kills: kills + 1 })}
+          className="w-6 h-6 rounded-lg bg-[#23232A] hover:bg-[#2E2E37] text-zinc-100 flex items-center justify-center font-black text-xs transition active:scale-90 cursor-pointer shrink-0"
+        >
+          +
+        </button>
+      </div>
+    );
+
+    const renderStatusButton = (row, rankNum, liveRank, isEliminated) => (
+      <button
+        type="button"
+        aria-pressed={!isEliminated}
+        title={
+          isEliminated
+            ? 'Status OUT (Eliminated) — klik untuk tukar semula ke IN (Alive)'
+            : 'Status IN (Alive) — klik untuk tukar ke OUT (Eliminated) & paparkan notifikasi'
+        }
+        onClick={() => {
+          if (isEliminated) {
+            updateStandingsRow(row.id, { eliminated: false });
+            return;
+          }
+          const elimRank = rankNum > 0 ? rankNum : liveRank;
+          const notice = triggerEliminatedNotice(row, elimRank);
+          updateStandingsRow(
+            row.id,
+            { eliminated: true },
+            { extraStandingsPatch: { lastElimNotice: notice } }
+          );
+        }}
+        className={`min-w-[44px] px-2 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider transition active:scale-95 cursor-pointer border ${
+          isEliminated
+            ? 'bg-rose-500/20 border-rose-500/60 text-rose-300 hover:bg-rose-500/35'
+            : 'bg-emerald-500/20 border-emerald-500/55 text-emerald-300 hover:bg-emerald-500/35'
+        }`}
+      >
+        {isEliminated ? 'OUT' : 'IN'}
+      </button>
+    );
+
+    const renderWwcdButton = (row, isWWCD) => (
+      <button
+        type="button"
+        title="Togol WWCD (#1)"
+        onClick={() =>
+          updateStandingsRow(row.id, {
+            rank: isWWCD ? '' : 1,
+            ...(isWWCD ? {} : { eliminated: false }),
+          })
+        }
+        className={`px-2 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider transition active:scale-95 cursor-pointer ${
+          isWWCD
+            ? 'bg-[#D7FF00] text-zinc-950 shadow-xs font-bold'
+            : 'bg-zinc-800 text-zinc-400 hover:bg-zinc-700 hover:text-zinc-200'
+        }`}
+      >
+        {isWWCD ? 'WWCD' : 'Normal'}
+      </button>
+    );
+
+    const renderTotalPtsReadonly = (row, slotNum, total, carryPts, overallTotal, isEliminated) => (
+      <span
+        title={`Jumlah PTS dikira automatik (${
+          carryPts ? `Bawa ${carryPts} + ` : ''
+        }Match ${activeMatchIdx + 1}: ${total}) — dikunci`}
+        aria-label={`Jumlah PTS ${row.teamName || `Slot ${slotNum}`}: ${overallTotal}`}
+        className={`inline-flex items-center justify-center min-w-[2.25rem] py-1 font-black tabular-nums text-sm select-none ${
+          isEliminated ? 'text-rose-300/70' : 'text-[#D7FF00]'
+        }`}
+      >
+        {overallTotal}
+      </span>
+    );
+
+    const renderDeleteButton = (row, slotNum) => (
+      <button
+        type="button"
+        disabled={allRows.length <= 1}
+        onClick={() => removeStandingsTeam(row.id)}
+        title={`Padam ${row.teamName || `Slot #${slotNum}`}`}
+        aria-label={`Padam pasukan slot ${slotNum}`}
+        className="w-7 h-7 mx-auto rounded-lg bg-[#19191E] hover:bg-rose-500/20 text-zinc-500 hover:text-rose-300 disabled:opacity-30 flex items-center justify-center transition cursor-pointer disabled:cursor-not-allowed shrink-0"
+      >
+        <Trash2 className="w-3.5 h-3.5" />
+      </button>
+    );
 
     return (
       <div className="bg-[#111114] rounded-3xl p-4 sm:p-5 space-y-4 border border-white/[0.06]">
@@ -3847,7 +4093,7 @@ export default function OverlayMotionStudioView({
 
         {/* Quick Score Input Grid Table (Exact Quick Score Columns + IN/OUT Status) */}
         <div className="relative rounded-2xl border border-white/[0.06] bg-[#0D0D10] overflow-x-clip">
-          {standingsScrollUi.overflows && (
+          {!isAdminLinkMode && standingsScrollUi.overflows && (
             <div className="sticky top-0 z-20 flex items-center gap-1.5 px-2 py-1.5 bg-[#121216]/95 backdrop-blur-sm border-b border-white/[0.08]">
               <button
                 type="button"
@@ -3887,14 +4133,90 @@ export default function OverlayMotionStudioView({
               </button>
             </div>
           )}
-          <div className="relative">
-            {standingsScrollUi.canLeft && (
+
+          {/* Mobile / Narrow Fit-to-Screen Layout for Link Admin (Zero Horizontal Scroll) */}
+          {isAdminLinkMode && (
+            <div className="md:hidden divide-y divide-white/[0.06]">
+              {filteredRows.length === 0 ? (
+                <div className="py-8 px-4 text-center font-sans text-xs text-zinc-400">
+                  Tiada team padan dengan &ldquo;{standingsSearch}&rdquo;.
+                </div>
+              ) : (
+                filteredRows.map(({ row, slotNum }) => {
+                  const rankNum = row.rank === '' || row.rank === null ? 0 : Number(row.rank);
+                  const placePts = getPlacementPoints(rankNum);
+                  const kills = Math.max(0, Number(row.kills) || 0);
+                  const bonusPts = Number(row.bonusPts) || 0;
+                  const total = placePts + kills + bonusPts;
+                  const overallTotal = overallTotalById.get(row.id) ?? total;
+                  const carryPts = overallTotal - total;
+                  const liveRank = liveRankById.get(row.id) || slotNum;
+                  const isWWCD = rankNum === 1;
+                  const isEliminated = Boolean(row.eliminated);
+                  const shouldShowIgnField = showStandingsIgn || Boolean(q && row.players);
+
+                  return (
+                    <div
+                      key={row.id}
+                      className={`p-3 space-y-2 transition ${
+                        isEliminated
+                          ? 'bg-rose-950/15 opacity-75'
+                          : isWWCD
+                          ? 'bg-[#D7FF00]/[0.06]'
+                          : ''
+                      }`}
+                    >
+                      <div className="flex items-start gap-2">
+                        <span
+                          title={`Slot #${slotNum} • Ranking Live: #${liveRank}`}
+                          className="pt-1.5 text-[11px] font-mono font-bold tabular-nums text-zinc-500 shrink-0"
+                        >
+                          #{String(slotNum).padStart(2, '0')}
+                        </span>
+                        {renderTeamInputs(row, slotNum, {
+                          isEliminated,
+                          shouldShowIgnField,
+                          total,
+                          carryPts,
+                        })}
+                        <div className="flex items-center gap-1 shrink-0 pt-0.5">
+                          <div className="px-1.5 rounded-lg bg-[#141418] border border-white/[0.06] text-center">
+                            {renderTotalPtsReadonly(
+                              row,
+                              slotNum,
+                              total,
+                              carryPts,
+                              overallTotal,
+                              isEliminated
+                            )}
+                          </div>
+                          {renderDeleteButton(row, slotNum)}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-1.5 pt-0.5">
+                        <div className="w-[62px] shrink-0">{renderPlacementSelect(row, true)}</div>
+                        <div className="shrink-0">{renderElimsStepper(row, kills)}</div>
+                        <div className="shrink-0">
+                          {renderStatusButton(row, rankNum, liveRank, isEliminated)}
+                        </div>
+                        <div className="shrink-0">{renderWwcdButton(row, isWWCD)}</div>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          )}
+
+          <div className={`relative ${isAdminLinkMode ? 'hidden md:block' : ''}`}>
+            {!isAdminLinkMode && standingsScrollUi.canLeft && (
               <div
                 aria-hidden="true"
                 className="pointer-events-none absolute inset-y-0 left-0 w-4 z-10 bg-gradient-to-r from-[#0D0D10]/90 to-transparent"
               />
             )}
-            {standingsScrollUi.canRight && (
+            {!isAdminLinkMode && standingsScrollUi.canRight && (
               <div
                 aria-hidden="true"
                 className="pointer-events-none absolute inset-y-0 right-0 w-5 z-10 bg-gradient-to-l from-[#0D0D10]/95 to-transparent"
@@ -3905,22 +4227,26 @@ export default function OverlayMotionStudioView({
               tabIndex={0}
               role="region"
               aria-label="Jadual Standings Live"
-              onScroll={() => syncStandingsScroll('table')}
-              className="overflow-x-auto touch-pan-x touch-pan-y studio-h-scroll focus:outline-none focus-visible:ring-1 focus-visible:ring-[#D7FF00]/60"
+              onScroll={isAdminLinkMode ? undefined : () => syncStandingsScroll('table')}
+              className={`${
+                isAdminLinkMode ? 'overflow-x-visible' : 'overflow-x-auto studio-h-scroll'
+              } touch-pan-x touch-pan-y focus:outline-none focus-visible:ring-1 focus-visible:ring-[#D7FF00]/60`}
             >
-              <table className="w-full text-left text-xs min-w-[600px]">
+              <table
+                className={`w-full text-left text-xs ${isAdminLinkMode ? '' : 'min-w-[600px]'}`}
+              >
                 <thead className="bg-[#16161B] text-zinc-400 uppercase text-[10px] font-bold tracking-wider">
                   <tr>
-                    <th className="py-2.5 px-1.5 w-10 text-center">Slot</th>
-                    <th className="py-2.5 px-2 min-w-[184px]">
+                    <th className="py-2.5 px-1.5 w-9 text-center">Slot</th>
+                    <th className={`py-2.5 px-2 ${isAdminLinkMode ? '' : 'min-w-[184px]'}`}>
                       Tag • Full Name{showStandingsIgn ? ' • IGN' : ''}
                     </th>
-                    <th className="py-2.5 px-1 w-[68px] text-center">Placement</th>
-                    <th className="py-2.5 px-1 w-[96px] text-center">Elims</th>
-                    <th className="py-2.5 px-1 w-[56px] text-center">Status</th>
-                    <th className="py-2.5 px-1 w-[64px] text-center">WWCD</th>
-                    <th className="py-2.5 px-1.5 w-[58px] text-center text-[#D7FF00]">Total Pts</th>
-                    <th className="py-2.5 px-1 w-10 text-center">Padam</th>
+                    <th className="py-2.5 px-1 w-[62px] text-center">Placement</th>
+                    <th className="py-2.5 px-1 w-[92px] text-center">Elims</th>
+                    <th className="py-2.5 px-1 w-[52px] text-center">Status</th>
+                    <th className="py-2.5 px-1 w-[60px] text-center">WWCD</th>
+                    <th className="py-2.5 px-1 w-[54px] text-center text-[#D7FF00]">Total Pts</th>
+                    <th className="py-2.5 px-1 w-9 text-center">Padam</th>
                   </tr>
                 </thead>
               <tbody className="divide-y divide-white/5 font-mono tabular-nums">
@@ -3958,269 +4284,53 @@ export default function OverlayMotionStudioView({
                         {/* Slot # */}
                         <td
                           title={`Slot #${slotNum} • Ranking Live: #${liveRank}`}
-                          className={`py-2 px-2.5 text-center text-zinc-500 font-bold tabular-nums ${
+                          className={`py-2 px-1.5 text-center text-zinc-500 font-bold tabular-nums ${
                             shouldShowIgnField ? 'align-top pt-3.5' : ''
                           }`}
                         >
                           #{String(slotNum).padStart(2, '0')}
                         </td>
 
-                        {/* Team Name + Logo Picker (Master1) + Player IGN */}
-                        <td className="py-2 px-2.5 font-sans">
-                          <div className="space-y-1.5">
-                            <div className="flex items-center gap-1.5">
-                              {canEditTeamLogo && (
-                                <div className="relative shrink-0">
-                                  <button
-                                    type="button"
-                                    onClick={() => handleOpenTeamLogoPicker(row)}
-                                    title={
-                                      row.logoUrl
-                                        ? `Tukar & crop logo ${row.teamName || `Slot ${slotNum}`}`
-                                        : `Muat naik & crop logo ${row.teamName || `Slot ${slotNum}`}`
-                                    }
-                                    aria-label={`Logo pasukan slot ${slotNum}`}
-                                    className="w-8 h-8 rounded-lg bg-[#141418] border border-white/[0.12] hover:border-[#D7FF00] flex items-center justify-center overflow-hidden transition cursor-pointer"
-                                  >
-                                    {row.logoUrl ? (
-                                      <img
-                                        src={row.logoUrl}
-                                        alt={row.teamName || `Slot ${slotNum}`}
-                                        className="w-full h-full object-contain p-0.5 bg-black"
-                                      />
-                                    ) : (
-                                      <ImagePlus className="w-3.5 h-3.5 text-zinc-400" />
-                                    )}
-                                  </button>
-                                  {row.logoUrl && (
-                                    <button
-                                      type="button"
-                                      aria-label={`Buang logo slot ${slotNum}`}
-                                      title="Buang logo pasukan"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        updateStandingsRow(row.id, { logoUrl: '' });
-                                      }}
-                                      className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-zinc-900 border border-white/20 text-zinc-300 hover:bg-rose-600 hover:text-white flex items-center justify-center cursor-pointer"
-                                    >
-                                      <X className="w-2.5 h-2.5" />
-                                    </button>
-                                  )}
-                                </div>
-                              )}
-                              <input
-                                type="text"
-                                value={row.teamTag || ''}
-                                maxLength={12}
-                                aria-label={`Tag pasukan slot ${slotNum}`}
-                                title="Tag pendek untuk Side Ranking (kosong = guna Full Name)"
-                                placeholder="TAG"
-                                onChange={(e) =>
-                                  updateStandingsRow(
-                                    row.id,
-                                    { teamTag: e.target.value.toUpperCase() },
-                                    { immediateRemote: false }
-                                  )
-                                }
-                                className={`w-[58px] shrink-0 bg-[#141418] border border-white/[0.08] rounded-lg px-1.5 py-1.5 text-[11px] font-mono font-bold uppercase text-center focus:outline-none focus:ring-1 focus:ring-[#D7FF00] placeholder:text-zinc-600 ${
-                                  isEliminated ? 'text-zinc-400 line-through' : 'text-[#D7FF00]'
-                                }`}
-                              />
-                              <input
-                                type="text"
-                                value={row.teamName}
-                                maxLength={32}
-                                aria-label={`Nama penuh pasukan slot ${slotNum}`}
-                                title="Nama penuh pasukan untuk Poster"
-                                placeholder={`Squad ${slotNum}...`}
-                                onChange={(e) =>
-                                  updateStandingsRow(
-                                    row.id,
-                                    { teamName: e.target.value },
-                                    { immediateRemote: false }
-                                  )
-                                }
-                                className={`flex-1 min-w-[96px] bg-[#19191E] rounded-lg px-2 py-1.5 text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-[#D7FF00] placeholder:text-zinc-600 ${
-                                  isEliminated ? 'text-zinc-400 line-through' : 'text-white'
-                                }`}
-                              />
-                              {carryPts !== 0 && (
-                                <span
-                                  title={`Carry-on: ${carryPts} PTS • Match ${activeMatchIdx + 1}: ${
-                                    total >= 0 ? `+${total}` : total
-                                  } PTS`}
-                                  className="px-1.5 py-0.5 rounded bg-white/[0.06] text-[9px] font-mono font-bold text-zinc-300 shrink-0 tabular-nums"
-                                >
-                                  {total === 0 ? `B${carryPts}` : `+${total}`}
-                                </span>
-                              )}
-                            </div>
-                            {shouldShowIgnField && (
-                              <input
-                                type="text"
-                                value={row.players || ''}
-                                maxLength={160}
-                                aria-label={`IGN player slot ${slotNum}`}
-                                title="Senarai IGN player bagi pasukan ini (asingkan dengan koma)"
-                                placeholder="IGN: player1, player2, player3, player4"
-                                onChange={(e) =>
-                                  updateStandingsRow(
-                                    row.id,
-                                    { players: e.target.value },
-                                    { immediateRemote: false }
-                                  )
-                                }
-                                className={`w-full bg-[#121216] border border-white/[0.06] focus:border-[#D7FF00]/50 rounded-lg px-2 py-1 text-[11px] font-mono focus:outline-none placeholder:text-zinc-600 ${
-                                  isEliminated
-                                    ? 'text-zinc-400 line-through'
-                                    : 'text-zinc-300 focus:text-white'
-                                }`}
-                              />
-                            )}
-                          </div>
+                        {/* Team Name + Logo Picker + Player IGN */}
+                        <td className="py-2 px-2 font-sans">
+                          {renderTeamInputs(row, slotNum, {
+                            isEliminated,
+                            shouldShowIgnField,
+                            total,
+                            carryPts,
+                          })}
                         </td>
 
                         {/* Placement Dropdown */}
-                        <td className="py-2 px-1.5 text-center">
-                          <select
-                            value={row.rank ?? ''}
-                            aria-label={`Placement ${row.teamName}`}
-                            onChange={(e) => {
-                              const val = e.target.value === '' ? '' : Number(e.target.value);
-                              updateStandingsRow(row.id, { rank: val });
-                            }}
-                            className="w-full bg-[#19191E] rounded-lg py-1.5 px-1 font-bold tabular-nums text-white focus:outline-none focus:ring-1 focus:ring-[#D7FF00] text-xs text-center cursor-pointer"
-                          >
-                            <option value="" className="bg-zinc-950 text-white">
-                              --
-                            </option>
-                            {Array.from(
-                              { length: Math.max(19, allRows.length) },
-                              (_, i) => i + 1
-                            ).map((num) => (
-                              <option key={num} value={num} className="bg-zinc-950 text-white">
-                                #{num}
-                              </option>
-                            ))}
-                          </select>
-                        </td>
+                        <td className="py-2 px-1 text-center">{renderPlacementSelect(row)}</td>
 
                         {/* Elims Stepper */}
-                        <td className="py-2 px-1.5 text-center">
-                          <div className="flex items-center justify-center gap-1">
-                            <button
-                              type="button"
-                              aria-label={`Kurangkan kill ${row.teamName}`}
-                              onClick={() =>
-                                updateStandingsRow(row.id, { kills: Math.max(0, kills - 1) })
-                              }
-                              className="w-6 h-6 rounded-lg bg-[#23232A] hover:bg-[#2E2E37] text-zinc-200 flex items-center justify-center font-black text-xs transition active:scale-90 cursor-pointer"
-                            >
-                              -
-                            </button>
-                            <DraftNumberInput
-                              min={0}
-                              max={999}
-                              value={kills}
-                              aria-label={`Bilangan kill ${row.teamName}`}
-                              onCommit={(nextKills) =>
-                                updateStandingsRow(row.id, { kills: nextKills })
-                              }
-                              className="w-10 bg-[#19191E] rounded-lg text-center py-1 text-xs font-bold tabular-nums text-white focus:outline-none focus:ring-1 focus:ring-[#D7FF00] font-mono [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
-                            />
-                            <button
-                              type="button"
-                              aria-label={`Tambah kill ${row.teamName}`}
-                              onClick={() => updateStandingsRow(row.id, { kills: kills + 1 })}
-                              className="w-6 h-6 rounded-lg bg-[#23232A] hover:bg-[#2E2E37] text-zinc-100 flex items-center justify-center font-black text-xs transition active:scale-90 cursor-pointer"
-                            >
-                              +
-                            </button>
-                          </div>
-                        </td>
+                        <td className="py-2 px-1 text-center">{renderElimsStepper(row, kills)}</td>
 
-                        {/* IN / OUT Status Toggle (Hijau = IN, Merah = OUT + Trigger Elim Notice) */}
-                        <td className="py-2 px-1.5 text-center font-sans">
-                          <button
-                            type="button"
-                            aria-pressed={!isEliminated}
-                            title={
-                              isEliminated
-                                ? 'Status OUT (Eliminated) — klik untuk tukar semula ke IN (Alive)'
-                                : 'Status IN (Alive) — klik untuk tukar ke OUT (Eliminated) & paparkan notifikasi'
-                            }
-                            onClick={() => {
-                              if (isEliminated) {
-                                updateStandingsRow(row.id, { eliminated: false });
-                                return;
-                              }
-                              const elimRank = rankNum > 0 ? rankNum : liveRank;
-                              const notice = triggerEliminatedNotice(row, elimRank);
-                              updateStandingsRow(
-                                row.id,
-                                { eliminated: true },
-                                { extraStandingsPatch: { lastElimNotice: notice } }
-                              );
-                            }}
-                            className={`min-w-[46px] px-2 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider transition active:scale-95 cursor-pointer border ${
-                              isEliminated
-                                ? 'bg-rose-500/20 border-rose-500/60 text-rose-300 hover:bg-rose-500/35'
-                                : 'bg-emerald-500/20 border-emerald-500/55 text-emerald-300 hover:bg-emerald-500/35'
-                            }`}
-                          >
-                            {isEliminated ? 'OUT' : 'IN'}
-                          </button>
+                        {/* IN / OUT Status Toggle */}
+                        <td className="py-2 px-1 text-center font-sans">
+                          {renderStatusButton(row, rankNum, liveRank, isEliminated)}
                         </td>
 
                         {/* WWCD Button */}
-                        <td className="py-2 px-1.5 text-center font-sans">
-                          <button
-                            type="button"
-                            title="Togol WWCD (#1)"
-                            onClick={() =>
-                              updateStandingsRow(row.id, {
-                                rank: isWWCD ? '' : 1,
-                                ...(isWWCD ? {} : { eliminated: false }),
-                              })
-                            }
-                            className={`px-2 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider transition active:scale-95 cursor-pointer ${
-                              isWWCD
-                                ? 'bg-[#D7FF00] text-zinc-950 shadow-xs font-bold'
-                                : 'bg-zinc-800 text-zinc-400 hover:bg-zinc-700 hover:text-zinc-200'
-                            }`}
-                          >
-                            {isWWCD ? 'WWCD' : 'Normal'}
-                          </button>
+                        <td className="py-2 px-1 text-center font-sans">
+                          {renderWwcdButton(row, isWWCD)}
                         </td>
 
                         {/* Total Pts (Locked Auto-Calculated) */}
-                        <td className="py-2 px-2 text-center">
-                          <span
-                            title={`Jumlah PTS dikira automatik (${
-                              carryPts ? `Bawa ${carryPts} + ` : ''
-                            }Match ${activeMatchIdx + 1}: ${total}) — dikunci`}
-                            aria-label={`Jumlah PTS ${row.teamName || `Slot ${slotNum}`}: ${overallTotal}`}
-                            className={`inline-flex items-center justify-center min-w-[2.5rem] py-1 font-black tabular-nums text-sm select-none ${
-                              isEliminated ? 'text-rose-300/70' : 'text-[#D7FF00]'
-                            }`}
-                          >
-                            {overallTotal}
-                          </span>
+                        <td className="py-2 px-1 text-center">
+                          {renderTotalPtsReadonly(
+                            row,
+                            slotNum,
+                            total,
+                            carryPts,
+                            overallTotal,
+                            isEliminated
+                          )}
                         </td>
 
                         {/* Delete Team Row */}
-                        <td className="py-2 px-1 text-center">
-                          <button
-                            type="button"
-                            disabled={allRows.length <= 1}
-                            onClick={() => removeStandingsTeam(row.id)}
-                            title={`Padam ${row.teamName || `Slot #${slotNum}`}`}
-                            aria-label={`Padam pasukan slot ${slotNum}`}
-                            className="w-7 h-7 mx-auto rounded-lg bg-[#19191E] hover:bg-rose-500/20 text-zinc-500 hover:text-rose-300 disabled:opacity-30 flex items-center justify-center transition cursor-pointer disabled:cursor-not-allowed"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </td>
+                        <td className="py-2 px-1 text-center">{renderDeleteButton(row, slotNum)}</td>
                       </tr>
                     );
                   })
@@ -4499,7 +4609,7 @@ export default function OverlayMotionStudioView({
           </button>
         </header>
 
-        <main className="flex-1 w-full max-w-3xl mx-auto p-3 sm:p-5 space-y-3">
+        <main className="flex-1 w-full max-w-5xl mx-auto p-2.5 sm:p-5 space-y-3 overflow-x-hidden">
           {dbSyncState.status === 'error' && (
             <div className="rounded-xl bg-rose-500/12 border border-rose-500/35 px-3 py-2 flex items-center justify-between gap-2 text-xs text-rose-200">
               <span className="truncate">
