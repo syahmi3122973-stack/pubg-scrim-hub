@@ -553,6 +553,12 @@ export function normalizeOverlayConfig(raw) {
       ...(raw.standings.ingameAccentColor
         ? { ingameAccentColor: String(raw.standings.ingameAccentColor).slice(0, 16) }
         : {}),
+      ...(typeof raw.standings.ingameShowLogo === 'boolean'
+        ? { ingameShowLogo: raw.standings.ingameShowLogo }
+        : {}),
+      ...(Number.isFinite(Number(raw.standings.ingameBgOpacity))
+        ? { ingameBgOpacity: clampNum(raw.standings.ingameBgOpacity, 0, 1, 0.78) }
+        : {}),
       ...(raw.standings.posterDate
         ? { posterDate: String(raw.standings.posterDate).slice(0, 28) }
         : {}),

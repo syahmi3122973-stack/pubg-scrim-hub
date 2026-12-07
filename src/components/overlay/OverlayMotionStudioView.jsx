@@ -2322,48 +2322,93 @@ export default function OverlayMotionStudioView({
 
   const renderMaster1AccentColorCard = () => {
     const curHex = String(config.standings?.ingameAccentColor || '#250B3B').toLowerCase();
-    const setColor = (hex, immediateRemote = true) =>
+    const showLogo = config.standings?.ingameShowLogo !== false;
+    const rawOp = Number(config.standings?.ingameBgOpacity);
+    const bgOpacity = Number.isFinite(rawOp) ? Math.max(0, Math.min(1, rawOp)) : 0.78;
+    const patchStandings = (patch, immediateRemote = true) =>
       updateConfig(
         (cur) => ({
           ...(cur || config),
-          standings: { ...(cur || config).standings, ingameAccentColor: hex },
+          standings: { ...(cur || config).standings, ...patch },
         }),
         { immediateRemote }
       );
     return (
-      <div className="rounded-lg bg-[#121216] border border-white/[0.08] p-2.5 space-y-2">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-[11px] font-medium text-zinc-200">
-            Warna Kotak ELM &amp; PTS (Side Ranking)
-          </span>
-          <span className="font-mono text-[10px] uppercase text-zinc-400">
-            {config.standings?.ingameAccentColor || '#250B3B'}
-          </span>
+      <div className="rounded-lg bg-[#121216] border border-white/[0.08] p-2.5 space-y-3">
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-medium text-zinc-200">
+              Warna Side Ranking (Rank &amp; ELM/PTS)
+            </span>
+            <span className="font-mono text-[10px] uppercase text-zinc-400">
+              {config.standings?.ingameAccentColor || '#250B3B'}
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <input
+              type="color"
+              aria-label="Pilih warna kotak Side Ranking"
+              value={config.standings?.ingameAccentColor || '#250B3B'}
+              onChange={(e) => patchStandings({ ingameAccentColor: e.target.value }, false)}
+              className="w-8 h-7 rounded bg-transparent border border-white/15 cursor-pointer shrink-0"
+            />
+            {MASTER1_ACCENT_PRESETS.map((p) => {
+              const active = curHex === p.hex.toLowerCase();
+              return (
+                <button
+                  key={p.hex}
+                  type="button"
+                  title={p.label}
+                  aria-label={`Warna ${p.label}`}
+                  onClick={() => patchStandings({ ingameAccentColor: p.hex }, true)}
+                  className={`w-6 h-6 rounded-md border transition cursor-pointer ${
+                    active ? 'border-[#D7FF00] scale-110' : 'border-white/20 hover:border-white/60'
+                  }`}
+                  style={{ backgroundColor: p.hex }}
+                />
+              );
+            })}
+          </div>
         </div>
-        <div className="flex items-center gap-1.5 flex-wrap">
+
+        {/* Background Transparency Control */}
+        <div className="pt-2 border-t border-white/[0.06]">
+          <div className="flex justify-between text-[11px] text-zinc-300 mb-1">
+            <span>Transparency Latar</span>
+            <span className="font-mono tabular-nums text-[#D7FF00]">
+              {Math.round(bgOpacity * 100)}%
+            </span>
+          </div>
           <input
-            type="color"
-            aria-label="Pilih warna kotak Side Ranking"
-            value={config.standings?.ingameAccentColor || '#250B3B'}
-            onChange={(e) => setColor(e.target.value, false)}
-            className="w-8 h-7 rounded bg-transparent border border-white/15 cursor-pointer shrink-0"
+            type="range"
+            aria-label="Transparency latar Side Ranking"
+            min={0}
+            max={1}
+            step={0.05}
+            value={bgOpacity}
+            onChange={(e) => patchStandings({ ingameBgOpacity: Number(e.target.value) }, false)}
+            className="w-full accent-[#D7FF00]"
           />
-          {MASTER1_ACCENT_PRESETS.map((p) => {
-            const active = curHex === p.hex.toLowerCase();
-            return (
-              <button
-                key={p.hex}
-                type="button"
-                title={p.label}
-                aria-label={`Warna ${p.label}`}
-                onClick={() => setColor(p.hex, true)}
-                className={`w-6 h-6 rounded-md border transition cursor-pointer ${
-                  active ? 'border-[#D7FF00] scale-110' : 'border-white/20 hover:border-white/60'
-                }`}
-                style={{ backgroundColor: p.hex }}
-              />
-            );
-          })}
+        </div>
+
+        {/* Toggle Logo On / Off */}
+        <div className="pt-2 border-t border-white/[0.06] flex items-center justify-between gap-2">
+          <span className="text-[11px] font-medium text-zinc-200">
+            Logo Pasukan di Side Ranking
+          </span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={showLogo}
+            onClick={() => patchStandings({ ingameShowLogo: !showLogo }, true)}
+            className={`px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider border transition cursor-pointer ${
+              showLogo
+                ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300'
+                : 'bg-zinc-800 border-white/10 text-zinc-400 hover:text-zinc-200'
+            }`}
+          >
+            {showLogo ? 'ON' : 'OFF'}
+          </button>
         </div>
       </div>
     );
