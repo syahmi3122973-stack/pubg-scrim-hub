@@ -2597,6 +2597,12 @@ export default function OverlayMotionStudioView({
     const rowHVal = Number(st.ingameRowH) > 0 ? Math.round(Number(st.ingameRowH)) : 0;
     const hdrHVal = Number(st.ingameHeaderH) >= 16 ? Math.round(Number(st.ingameHeaderH)) : 0;
     const hdrFontVal = Number(st.ingameHeaderFontPx) >= 8 ? Math.round(Number(st.ingameHeaderFontPx)) : 0;
+    const rawDivPx = st.ingameDividerPx;
+    const dividerPxVal =
+      rawDivPx !== null && rawDivPx !== undefined && rawDivPx !== '' && Number.isFinite(Number(rawDivPx))
+        ? Math.max(0, Math.min(4, Number(rawDivPx)))
+        : 1;
+    const dividerOpVal = resolveColOp('ingameDividerOpacity', 0.11);
     const patchStandings = (patch, immediateRemote = true) =>
       updateConfig(
         (cur) => ({
@@ -3366,6 +3372,70 @@ export default function OverlayMotionStudioView({
               }
               className="w-full accent-[#D7FF00]"
             />
+          </div>
+        </div>
+
+        {/* Horizontal White Divider: Thickness & Brightness */}
+        <div className="pt-2 border-t border-white/[0.06] space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-medium text-zinc-200">
+              Garis Putih Melintang (Ketebalan &amp; Kecerahan)
+            </span>
+            <button
+              type="button"
+              onClick={() =>
+                patchStandings({
+                  ingameDividerPx: 1,
+                  ingameDividerOpacity: 0.11,
+                })
+              }
+              className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[9px] font-bold text-zinc-200 cursor-pointer"
+              title="Reset garis putih ke asal (1px • 11%)"
+            >
+              Reset
+            </button>
+          </div>
+          <div className="grid grid-cols-2 gap-x-2.5">
+            <div>
+              <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
+                <span>Ketebalan</span>
+                <span className="font-mono tabular-nums text-[#D7FF00]">
+                  {dividerPxVal === 0 ? 'Tiada' : `${dividerPxVal}px`}
+                </span>
+              </div>
+              <input
+                type="range"
+                aria-label="Ketebalan garis putih Side Ranking"
+                min={0}
+                max={4}
+                step={0.5}
+                value={dividerPxVal}
+                onChange={(e) =>
+                  patchStandings({ ingameDividerPx: Number(e.target.value) }, false)
+                }
+                className="w-full accent-[#D7FF00]"
+              />
+            </div>
+            <div>
+              <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
+                <span>Kecerahan</span>
+                <span className="font-mono tabular-nums text-[#D7FF00]">
+                  {Math.round(dividerOpVal * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                aria-label="Kecerahan garis putih Side Ranking"
+                min={0}
+                max={1}
+                step={0.02}
+                value={dividerOpVal}
+                onChange={(e) =>
+                  patchStandings({ ingameDividerOpacity: Number(e.target.value) }, false)
+                }
+                className="w-full accent-[#D7FF00]"
+              />
+            </div>
           </div>
         </div>
 

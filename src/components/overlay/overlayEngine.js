@@ -2282,6 +2282,12 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
     st.ingamePtsBgOpacity,
     bgOpacity > 0.04 ? Math.min(1, bgOpacity * 1.04) : bgOpacity
   );
+  const rawDividerPx = st.ingameDividerPx;
+  const dividerPx =
+    rawDividerPx !== null && rawDividerPx !== undefined && rawDividerPx !== '' && Number.isFinite(Number(rawDividerPx))
+      ? clamp(Number(rawDividerPx), 0, 6)
+      : 1;
+  const dividerOpacity = resolveOpacityVal(st.ingameDividerOpacity, 0.11);
 
   const fontFamily = resolveMasterFontFamily(st);
   const { rankW, teamBoxW, elmW, ptsW, tblW, tblLeft, rowH, hdrH, hdrTop, rowsTop, rowsBot } =
@@ -2416,9 +2422,13 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
     }
 
     // Subtle crisp horizontal hairline border only
-    if (Math.max(rankAlpha, teamAlpha, elmAlpha, ptsAlpha) > 0.04) {
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.11)';
-      ctx.fillRect(tblLeft, rowTop + rowH - 1, tblW, 1);
+    if (
+      Math.max(rankAlpha, teamAlpha, elmAlpha, ptsAlpha) > 0.04 &&
+      dividerPx > 0.05 &&
+      dividerOpacity > 0.005
+    ) {
+      ctx.fillStyle = `rgba(255, 255, 255, ${dividerOpacity})`;
+      ctx.fillRect(tblLeft, rowTop + rowH - dividerPx, tblW, dividerPx);
     }
 
     ctx.save();

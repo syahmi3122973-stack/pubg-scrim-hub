@@ -638,14 +638,21 @@ export function normalizeOverlayConfig(raw) {
         'ingameElmBgOpacity',
         'ingamePtsBgOpacity',
         'ingameHeaderBgOpacity',
+        'ingameDividerOpacity',
       ].reduce((acc, key) => {
         const rv = raw.standings[key];
         if (rv !== null && rv !== undefined && rv !== '') {
           const num = Number(rv);
-          if (Number.isFinite(num)) acc[key] = clampNum(num, 0, 1, 0.78);
+          if (Number.isFinite(num)) acc[key] = clampNum(num, 0, 1, key === 'ingameDividerOpacity' ? 0.11 : 0.78);
         }
         return acc;
       }, {}),
+      ...(() => {
+        const rv = raw.standings.ingameDividerPx;
+        if (rv === null || rv === undefined || rv === '') return {};
+        const num = Number(rv);
+        return Number.isFinite(num) ? { ingameDividerPx: clampNum(num, 0, 6, 1) } : {};
+      })(),
       ...(raw.standings.ingameFontFamily
         ? { ingameFontFamily: String(raw.standings.ingameFontFamily).slice(0, 64) }
         : {}),
