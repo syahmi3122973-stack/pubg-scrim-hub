@@ -633,6 +633,9 @@ export function normalizeOverlayConfig(raw) {
       ...(typeof raw.standings.ingameShowLogo === 'boolean'
         ? { ingameShowLogo: raw.standings.ingameShowLogo }
         : {}),
+      ...(typeof raw.standings.allowAdminLogoEdit === 'boolean'
+        ? { allowAdminLogoEdit: raw.standings.allowAdminLogoEdit }
+        : {}),
       ...[
         'ingameBgOpacity',
         'ingameRankBgOpacity',

@@ -2190,6 +2190,7 @@ export default function OverlayMotionStudioView({
   };
 
   const handleOpenTeamLogoPicker = (row) => {
+    if (isStandingsOnly && !config.standings?.allowAdminLogoEdit) return;
     if (!row?.id || logoUploading) return;
     setLogoUploadError('');
     pendingLogoRowRef.current = {
@@ -2202,6 +2203,7 @@ export default function OverlayMotionStudioView({
   const handleTeamLogoFileSelected = (e) => {
     const file = e.target.files?.[0];
     e.target.value = '';
+    if (isStandingsOnly && !config.standings?.allowAdminLogoEdit) return;
     const target = pendingLogoRowRef.current;
     if (!file || !target?.rowId) return;
     if (!file.type.startsWith('image/')) {
@@ -2227,6 +2229,7 @@ export default function OverlayMotionStudioView({
   };
 
   const handleConfirmTeamLogoCrop = async (croppedFile) => {
+    if (isStandingsOnly && !config.standings?.allowAdminLogoEdit) return;
     if (!logoCropTarget?.rowId || !croppedFile) return;
     setLogoUploading(true);
     setLogoUploadError('');
@@ -3506,6 +3509,8 @@ export default function OverlayMotionStudioView({
     const overallTotalById = new Map(liveSorted.map((item) => [item.id, item.totalPts]));
     const q = standingsSearch.trim().toLowerCase();
     const ignFilledCount = allRows.filter((r) => Boolean(r?.players && r.players.trim())).length;
+    const allowAdminLogoEdit = Boolean(config.standings?.allowAdminLogoEdit);
+    const canEditTeamLogo = allowSceneSwitch ? isDerhakaMaster : allowAdminLogoEdit;
     const filteredRows = q
       ? slotSortedRows.filter(
           ({ row, slotNum }) =>
@@ -3556,6 +3561,42 @@ export default function OverlayMotionStudioView({
                   <Link2 className="w-3.5 h-3.5 text-[#D7FF00]" />
                 )}
                 <span>{copiedStandingsUrl ? 'Disalin!' : 'Link Admin'}</span>
+              </button>
+            )}
+            {allowSceneSwitch && isDerhakaMaster && (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={allowAdminLogoEdit}
+                onClick={() =>
+                  updateConfig((cur) => {
+                    const base = cur || config;
+                    return {
+                      ...base,
+                      standings: {
+                        ...base.standings,
+                        allowAdminLogoEdit: !base.standings?.allowAdminLogoEdit,
+                      },
+                    };
+                  })
+                }
+                title={
+                  allowAdminLogoEdit
+                    ? 'Akses ubah logo team di Link Admin: DIBUKA — klik untuk tutup'
+                    : 'Akses ubah logo team di Link Admin: DITUTUP — klik untuk benarkan admin ubah logo'
+                }
+                className={`px-2.5 py-1.5 rounded-xl text-xs font-medium transition flex items-center gap-1.5 active:scale-95 cursor-pointer border ${
+                  allowAdminLogoEdit
+                    ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/25'
+                    : 'bg-[#19191E] border-white/[0.08] text-zinc-400 hover:text-zinc-200 hover:border-white/20'
+                }`}
+              >
+                {allowAdminLogoEdit ? (
+                  <ImagePlus className="w-3.5 h-3.5 text-emerald-300" />
+                ) : (
+                  <Lock className="w-3.5 h-3.5 text-zinc-400" />
+                )}
+                <span>Logo Admin: {allowAdminLogoEdit ? 'ON' : 'OFF'}</span>
               </button>
             )}
             <button
@@ -3928,7 +3969,7 @@ export default function OverlayMotionStudioView({
                         <td className="py-2 px-2.5 font-sans">
                           <div className="space-y-1.5">
                             <div className="flex items-center gap-1.5">
-                              {isDerhakaMaster && (
+                              {canEditTeamLogo && (
                                 <div className="relative shrink-0">
                                   <button
                                     type="button"
@@ -4152,27 +4193,19 @@ export default function OverlayMotionStudioView({
                           </button>
                         </td>
 
-                        {/* Total Pts (Editable Carry-On Total) */}
+                        {/* Total Pts (Locked Auto-Calculated) */}
                         <td className="py-2 px-2 text-center">
-                          <DraftNumberInput
-                            min={0}
-                            max={999}
-                            value={overallTotal}
-                            title={`Jumlah PTS Carry-On (${carryPts ? `Bawa ${carryPts} + ` : ''}Match ${
-                              activeMatchIdx + 1
-                            } ${total}) — klik untuk sunting`}
-                            aria-label={`Jumlah PTS ${row.teamName}`}
-                            onCommit={(targetTotal) =>
-                              updateStandingsRow(
-                                row.id,
-                                { bonusPts: targetTotal - carryPts - (placePts + kills) },
-                                { immediateRemote: false }
-                              )
-                            }
-                            className={`w-12 mx-auto bg-transparent hover:bg-[#19191E] focus:bg-[#19191E] rounded-lg py-1 font-black tabular-nums text-sm text-center focus:outline-none focus:ring-1 focus:ring-[#D7FF00] [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none ${
+                          <span
+                            title={`Jumlah PTS dikira automatik (${
+                              carryPts ? `Bawa ${carryPts} + ` : ''
+                            }Match ${activeMatchIdx + 1}: ${total}) — dikunci`}
+                            aria-label={`Jumlah PTS ${row.teamName || `Slot ${slotNum}`}: ${overallTotal}`}
+                            className={`inline-flex items-center justify-center min-w-[2.5rem] py-1 font-black tabular-nums text-sm select-none ${
                               isEliminated ? 'text-rose-300/70' : 'text-[#D7FF00]'
                             }`}
-                          />
+                          >
+                            {overallTotal}
+                          </span>
                         </td>
 
                         {/* Delete Team Row */}
@@ -4204,7 +4237,7 @@ export default function OverlayMotionStudioView({
           <span>Live OBS • Status IN (Hijau) / OUT (Merah)</span>
         </div>
 
-        {isDerhakaMaster && logoUploadError && (
+        {canEditTeamLogo && logoUploadError && (
           <div
             role="alert"
             className="px-3 py-2 rounded-xl bg-rose-500/12 border border-rose-500/30 text-xs text-rose-300 flex items-center justify-between gap-2"
@@ -4220,7 +4253,7 @@ export default function OverlayMotionStudioView({
           </div>
         )}
 
-        {isDerhakaMaster && (
+        {canEditTeamLogo && (
           <input
             ref={teamLogoInputRef}
             type="file"
