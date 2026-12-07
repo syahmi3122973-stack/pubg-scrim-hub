@@ -164,19 +164,11 @@ function patchMasterStandingsFlags(targetConfig, masterStandings) {
     ...targetConfig,
     standings: {
       ...curSt,
-      ...(typeof masterStandings.allowAdminLogoEdit === 'boolean'
-        ? { allowAdminLogoEdit: masterStandings.allowAdminLogoEdit }
-        : {}),
-      ...(typeof masterStandings.allowAdminStatusEdit === 'boolean'
-        ? { allowAdminStatusEdit: masterStandings.allowAdminStatusEdit }
-        : {}),
-      ...(typeof masterStandings.allowAdminWwcdEdit === 'boolean'
-        ? { allowAdminWwcdEdit: masterStandings.allowAdminWwcdEdit }
-        : {}),
+      allowAdminLogoEdit: Boolean(masterStandings.allowAdminLogoEdit),
+      allowAdminStatusEdit: Boolean(masterStandings.allowAdminStatusEdit),
+      allowAdminWwcdEdit: Boolean(masterStandings.allowAdminWwcdEdit),
       adminLinkToken: masterStandings.adminLinkToken ? String(masterStandings.adminLinkToken) : '',
-      ...(typeof masterStandings.adminLinkRevoked === 'boolean'
-        ? { adminLinkRevoked: masterStandings.adminLinkRevoked }
-        : {}),
+      adminLinkRevoked: Boolean(masterStandings.adminLinkRevoked),
       ...(masterStandings.ingameHudVariant
         ? { ingameHudVariant: masterStandings.ingameHudVariant }
         : {}),
@@ -742,8 +734,8 @@ export default function OverlayMotionStudioView({
         if (seq !== saveSeqRef.current) {
           return { ok: false, stale: true };
         }
-        if (latestDb?.ok && latestDb.data?.config?.sponsors) {
-          const masterCfg = normalizeOverlayConfig(latestDb.data.config);
+        if (!latestDb?._fetchError && latestDb?.config?.sponsors) {
+          const masterCfg = normalizeOverlayConfig(latestDb.config);
           const masterSt = masterCfg.standings || {};
           const activeToken = String(masterSt.adminLinkToken || '').trim();
           const linkBlocked =
@@ -902,6 +894,18 @@ export default function OverlayMotionStudioView({
         if (route.isObs || isStandingsOnly) {
           setDbSyncState({ status: 'synced', error: null });
         }
+      } else if (msg.type === 'MASTER_FLAGS_PATCH' && msg.payload && isStandingsOnly) {
+        lastRemoteBroadcastAtRef.current = Date.now();
+        if (latestConfigRef.current?.standings) {
+          const patchedCfg = patchMasterStandingsFlags(latestConfigRef.current, msg.payload);
+          if (patchedCfg !== latestConfigRef.current) {
+            latestConfigRef.current = patchedCfg;
+            setConfig(patchedCfg);
+            saveRoomLocalBackup(roomId, patchedCfg, {
+              synced: !hasPendingDbSaveRef.current,
+            });
+          }
+        }
       } else if (msg.type === 'TRIGGER_STINGER') {
         setStingerRunKey((k) => k + 1);
       } else if (msg.type === 'ELIM_NOTIFY' && msg.payload) {
@@ -971,11 +975,14 @@ export default function OverlayMotionStudioView({
           hasDirtyStandingsBackup && (!dbCfg || !dbUpdatedAt || localUpdatedAt > dbUpdatedAt)
         );
         if (localIsNewer) {
-          latestConfigRef.current = localStandingsBackup.config;
+          const initialMergedLocal = dbCfg?.standings
+            ? patchMasterStandingsFlags(localStandingsBackup.config, dbCfg.standings)
+            : localStandingsBackup.config;
+          latestConfigRef.current = initialMergedLocal;
           lastSavedJsonRef.current = '';
           hasPendingDbSaveRef.current = true;
-          setConfig(localStandingsBackup.config);
-          await flushConfigToDb(localStandingsBackup.config, undefined, { force: true });
+          setConfig(initialMergedLocal);
+          await flushConfigToDb(initialMergedLocal, undefined, { force: true });
         } else if (
           dbCfg &&
           !hasPendingDbSaveRef.current &&
@@ -1129,6 +1136,8 @@ export default function OverlayMotionStudioView({
             roomId,
             timestamp: Date.now(),
           });
+        } else if (isStandingsOnly && hasHydratedRef.current) {
+          hydrateFromDb({ pushLocalIfEmpty: false, allowRetry: false });
         }
       },
       { includePresets: false }
@@ -1203,10 +1212,10 @@ export default function OverlayMotionStudioView({
     const standingsPollTimer = isStandingsOnly
       ? setInterval(() => {
           if (cancelled || document.visibilityState === 'hidden') return;
-          if (!hasPendingDbSaveRef.current && Date.now() - lastLocalEditAtRef.current > 2500) {
+          if (!hasPendingDbSaveRef.current) {
             hydrateFromDb({ pushLocalIfEmpty: false, allowRetry: false });
           }
-        }, 8000)
+        }, 3500)
       : null;
 
     return () => {
@@ -1328,6 +1337,23 @@ export default function OverlayMotionStudioView({
       if (flushNow) {
         hasPendingDbSaveRef.current = true;
         setDbSyncState({ status: 'syncing', error: null });
+        if (!isStandingsOnly && next?.standings) {
+          sendRemoteSyncMessage(remoteChannelRef.current, {
+            type: 'MASTER_FLAGS_PATCH',
+            roomId,
+            payload: {
+              allowAdminLogoEdit: Boolean(next.standings.allowAdminLogoEdit),
+              allowAdminStatusEdit: Boolean(next.standings.allowAdminStatusEdit),
+              allowAdminWwcdEdit: Boolean(next.standings.allowAdminWwcdEdit),
+              adminLinkToken: next.standings.adminLinkToken || '',
+              adminLinkRevoked: Boolean(next.standings.adminLinkRevoked),
+              ...(next.standings.ingameHudVariant
+                ? { ingameHudVariant: next.standings.ingameHudVariant }
+                : {}),
+            },
+            timestamp: Date.now(),
+          });
+        }
         sendRemoteSyncMessage(remoteChannelRef.current, msg);
         flushConfigToDb(next, undefined, { force: true });
       } else if (immediateRemote) {
