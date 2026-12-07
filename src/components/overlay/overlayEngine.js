@@ -2318,16 +2318,36 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
   ctx.scale(scale, scale);
   ctx.translate(-STAGE_WIDTH / 2, -STAGE_HEIGHT / 2);
 
+  // Snap cell boundaries to integer device pixels so adjacent translucent boxes
+  // never produce subpixel anti-aliased vertical seams on 1440p or moved stages.
+  const mat = typeof ctx.getTransform === 'function' ? ctx.getTransform() : null;
+  const canSnapDev = Boolean(mat && mat.b === 0 && mat.c === 0);
+  const fillSnappedRect = (lx, ly, lw, lh) => {
+    if (!canSnapDev) {
+      ctx.fillRect(lx, ly, lw, lh);
+      return;
+    }
+    const dx = Math.round(lx * mat.a + mat.e);
+    const dy = Math.round(ly * mat.d + mat.f);
+    const dx2 = Math.round((lx + lw) * mat.a + mat.e);
+    const dy2 = Math.round((ly + lh) * mat.d + mat.f);
+    if (dx2 <= dx || dy2 <= dy) return;
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillRect(dx, dy, dx2 - dx, dy2 - dy);
+    ctx.restore();
+  };
+
   // Header bar (individual customizable Rank, Team, ELM, PTS header cells)
   if (hdrAlpha > 0.01) {
     ctx.fillStyle = `rgba(${hdrRankR}, ${hdrRankG}, ${hdrRankB}, ${hdrAlpha})`;
-    ctx.fillRect(tblLeft, hdrTop, rankW, hdrH);
+    fillSnappedRect(tblLeft, hdrTop, rankW, hdrH);
     ctx.fillStyle = `rgba(${hdrTeamR}, ${hdrTeamG}, ${hdrTeamB}, ${hdrAlpha})`;
-    ctx.fillRect(teamX, hdrTop, teamBoxW, hdrH);
+    fillSnappedRect(teamX, hdrTop, teamBoxW, hdrH);
     ctx.fillStyle = `rgba(${hdrElmR}, ${hdrElmG}, ${hdrElmB}, ${hdrAlpha})`;
-    ctx.fillRect(elmX, hdrTop, elmW, hdrH);
+    fillSnappedRect(elmX, hdrTop, elmW, hdrH);
     ctx.fillStyle = `rgba(${hdrPtsR}, ${hdrPtsG}, ${hdrPtsB}, ${hdrAlpha})`;
-    ctx.fillRect(ptsX, hdrTop, ptsW, hdrH);
+    fillSnappedRect(ptsX, hdrTop, ptsW, hdrH);
   }
 
   const resolveAlign = (val, fallback) =>
@@ -2394,7 +2414,7 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
       ctx.fillStyle = isDimmed
         ? `rgba(${Math.round(rankBgR * 0.45)}, ${Math.round(rankBgG * 0.45)}, ${Math.round(rankBgB * 0.45)}, ${rankAlpha})`
         : `rgba(${rankBgR}, ${rankBgG}, ${rankBgB}, ${rankAlpha})`;
-      ctx.fillRect(tblLeft, rowTop, rankW, rowH);
+      fillSnappedRect(tblLeft, rowTop, rankW, rowH);
     }
 
     // 2. Center Logo + Team Name Box
@@ -2402,7 +2422,7 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
       ctx.fillStyle = isDimmed
         ? `rgba(${Math.round(teamBgR * 0.55)}, ${Math.round(teamBgG * 0.55)}, ${Math.round(teamBgB * 0.55)}, ${Math.min(1, teamAlpha + 0.08)})`
         : `rgba(${teamBgR}, ${teamBgG}, ${teamBgB}, ${teamAlpha})`;
-      ctx.fillRect(teamX, rowTop, teamBoxW, rowH);
+      fillSnappedRect(teamX, rowTop, teamBoxW, rowH);
     }
 
     // 3. ELM Box
@@ -2410,7 +2430,7 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
       ctx.fillStyle = isDimmed
         ? `rgba(${Math.round(elmBgR * 0.45)}, ${Math.round(elmBgG * 0.45)}, ${Math.round(elmBgB * 0.45)}, ${Math.min(1, elmAlpha + 0.06)})`
         : `rgba(${elmBgR}, ${elmBgG}, ${elmBgB}, ${elmAlpha})`;
-      ctx.fillRect(elmX, rowTop, elmW, rowH);
+      fillSnappedRect(elmX, rowTop, elmW, rowH);
     }
 
     // 4. PTS Box
@@ -2418,7 +2438,7 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
       ctx.fillStyle = isDimmed
         ? `rgba(${Math.round(ptsBgR * 0.45)}, ${Math.round(ptsBgG * 0.45)}, ${Math.round(ptsBgB * 0.45)}, ${Math.min(1, ptsAlpha + 0.06)})`
         : `rgba(${ptsBgR}, ${ptsBgG}, ${ptsBgB}, ${ptsAlpha})`;
-      ctx.fillRect(ptsX, rowTop, ptsW, rowH);
+      fillSnappedRect(ptsX, rowTop, ptsW, rowH);
     }
 
     // Subtle crisp horizontal hairline border only
