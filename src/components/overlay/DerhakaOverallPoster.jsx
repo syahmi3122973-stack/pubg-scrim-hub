@@ -209,6 +209,23 @@ export default function DerhakaOverallPoster({
     [standings?.rows]
   );
   const sortedStandings = useMemo(() => computeStandingsSorted(standings), [standings]);
+  const rosterIgnSuggestions = useMemo(() => {
+    const seen = new Set();
+    const list = [];
+    for (const row of rows) {
+      const raw = String(row?.players || '').trim();
+      if (!raw) continue;
+      for (const part of raw.split(/[,/|]+/)) {
+        const ign = part.trim().slice(0, 32);
+        if (!ign) continue;
+        const key = ign.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        list.push({ ign, team: String(row?.teamName || '').trim() });
+      }
+    }
+    return list;
+  }, [rows]);
   const topLeftRows = useMemo(() => sortedStandings.slice(0, 10), [sortedStandings]);
   const topRightRows = useMemo(() => sortedStandings.slice(10, 20), [sortedStandings]);
   const displayDate = String(standings?.posterDate || '').trim() || defaultDate;
@@ -387,6 +404,7 @@ export default function DerhakaOverallPoster({
                         <input
                           type="text"
                           maxLength={32}
+                          list={rosterIgnSuggestions.length > 0 ? 'derhaka-roster-ign-list' : undefined}
                           aria-label={`Nama IGN MVP Match ${idx + 1}`}
                           value={m?.mvpIgn || ''}
                           onChange={(e) => onUpdateMatchMvp?.(idx, { mvpIgn: e.target.value })}
@@ -445,6 +463,15 @@ export default function DerhakaOverallPoster({
             </table>
           </div>
         </div>
+        {rosterIgnSuggestions.length > 0 && (
+          <datalist id="derhaka-roster-ign-list">
+            {rosterIgnSuggestions.map(({ ign, team }) => (
+              <option key={ign} value={ign}>
+                {team ? `${ign} — ${team}` : ign}
+              </option>
+            ))}
+          </datalist>
+        )}
       </section>
 
       {/* Live Overall Result Poster Preview & PNG Export */}
