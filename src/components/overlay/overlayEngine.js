@@ -1921,6 +1921,7 @@ export function computeStandingsSorted(standings) {
         slot: Number(r?.slot) || idx + 1,
         teamName: String(r?.teamName || `SQUAD ${idx + 1}`),
         teamTag: r?.teamTag ? String(r.teamTag).trim() : '',
+        tagFontPx: Number(r?.tagFontPx) >= 8 ? clamp(Math.round(Number(r.tagFontPx)), 8, 28) : 0,
         logoUrl: r?.logoUrl ? String(r.logoUrl) : '',
         rank: rankNum,
         wwcd,
@@ -2423,12 +2424,12 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
       }
     }
 
-    // Team Name (left-aligned condensed PMGC style)
+    // Team Name (left-aligned condensed PMGC style, supporting per-team custom font size)
     ctx.textAlign = 'left';
     ctx.shadowColor = isDarkHexColor(teamTextColor) ? 'transparent' : 'rgba(0, 0, 0, 0.85)';
     ctx.shadowBlur = isDarkHexColor(teamTextColor) ? 0 : textShadowBlur;
     ctx.fillStyle = isDimmed ? 'rgba(161, 161, 170, 0.58)' : teamTextColor;
-    ctx.font = teamFont;
+    ctx.font = row.tagFontPx >= 8 ? `700 ${clamp(row.tagFontPx, 8, 28)}px ${fontFamily}` : teamFont;
     ctx.fillText(
       String(row.teamTag || row.teamName || '').trim().toUpperCase(),
       teamColX + teamPadLeft,

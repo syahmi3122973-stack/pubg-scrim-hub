@@ -387,6 +387,7 @@ export default function OverlayMotionStudioView({
   const [logoUploadError, setLogoUploadError] = useState('');
   const [fontUploading, setFontUploading] = useState(false);
   const [fontUploadError, setFontUploadError] = useState('');
+  const [selectedTeamFontRowId, setSelectedTeamFontRowId] = useState('');
   const [isImportWaModalOpen, setIsImportWaModalOpen] = useState(false);
   const [importWaText, setImportWaText] = useState('');
   const [importWaError, setImportWaError] = useState('');
@@ -1792,6 +1793,7 @@ export default function OverlayMotionStudioView({
           slot: row.slot,
           teamName: row.teamName,
           ...(row.teamTag ? { teamTag: row.teamTag } : {}),
+          ...(Number(row.tagFontPx) >= 8 ? { tagFontPx: Number(row.tagFontPx) } : {}),
           ...(row.logoUrl ? { logoUrl: row.logoUrl } : {}),
           ...(targetScores[row.id] || { rank: '', kills: 0, bonusPts: 0, eliminated: false }),
         })),
@@ -1860,6 +1862,7 @@ export default function OverlayMotionStudioView({
                 slot: row.slot,
                 teamName: row.teamName,
                 ...(row.teamTag ? { teamTag: row.teamTag } : {}),
+                ...(Number(row.tagFontPx) >= 8 ? { tagFontPx: Number(row.tagFontPx) } : {}),
                 ...(row.logoUrl ? { logoUrl: row.logoUrl } : {}),
                 ...(targetScores[row.id] || { rank: '', kills: 0, bonusPts: 0, eliminated: false }),
               }))
@@ -1988,12 +1991,14 @@ export default function OverlayMotionStudioView({
       const shouldResetEmpty = isExplicitRooms && !importedName;
       if (shouldResetEmpty) resetIds.add(rowId);
       const existingTag = String(existing?.teamTag || '').trim();
+      const existingTagFont = Number(existing?.tagFontPx) >= 8 ? Number(existing.tagFontPx) : 0;
 
       return {
         id: rowId,
         slot: slotNo,
         teamName: nextTeamName.slice(0, 32),
         ...(existingTag ? { teamTag: existingTag } : {}),
+        ...(existingTagFont >= 8 ? { tagFontPx: existingTagFont } : {}),
         ...(existing?.logoUrl ? { logoUrl: existing.logoUrl } : {}),
         rank: shouldResetEmpty ? '' : existing?.rank ?? '',
         kills: shouldResetEmpty ? 0 : Math.max(0, Number(existing?.kills) || 0),
@@ -2893,6 +2898,104 @@ export default function OverlayMotionStudioView({
               className="w-full accent-[#D7FF00]"
             />
           </div>
+
+          {/* Per-Team Custom Font Size via Single Compact Dropdown */}
+          {(() => {
+            const teamRows = [...(st.rows || [])]
+              .map((r, idx) => ({ r, slotNum: Number(r?.slot) || idx + 1 }))
+              .sort((a, b) => a.slotNum - b.slotNum);
+            if (teamRows.length === 0) return null;
+            const activeTarget =
+              teamRows.find((it) => it.r.id === selectedTeamFontRowId) || teamRows[0];
+            const targetRow = activeTarget.r;
+            const curTeamFont =
+              Number(targetRow?.tagFontPx) >= 8
+                ? Math.max(8, Math.min(28, Math.round(Number(targetRow.tagFontPx))))
+                : 0;
+            const customCount = teamRows.filter((it) => Number(it.r?.tagFontPx) >= 8).length;
+            return (
+              <div className="pt-2 border-t border-white/[0.06] space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-medium text-zinc-200">
+                    Saiz Font Ikut Team{' '}
+                    {customCount > 0 && (
+                      <span className="text-[#D7FF00] font-mono">({customCount} custom)</span>
+                    )}
+                  </span>
+                  {customCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateConfig((cur) => {
+                          const base = cur || config;
+                          return {
+                            ...base,
+                            standings: {
+                              ...base.standings,
+                              rows: (base.standings?.rows || []).map(({ tagFontPx: _drop, ...rest }) => rest),
+                            },
+                          };
+                        })
+                      }
+                      className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[9px] font-bold text-zinc-200 cursor-pointer"
+                      title="Reset saiz font semua team kepada Default"
+                    >
+                      Reset Semua
+                    </button>
+                  )}
+                </div>
+                <select
+                  aria-label="Pilih team untuk ubah saiz font"
+                  value={targetRow.id}
+                  onChange={(e) => setSelectedTeamFontRowId(e.target.value)}
+                  className="w-full bg-[#0A0A0C] border border-white/[0.10] rounded-lg px-2 py-1.5 text-[11px] font-semibold text-white focus:outline-none focus:border-[#D7FF00] cursor-pointer"
+                >
+                  {teamRows.map(({ r, slotNum }) => {
+                    const tag = String(r?.teamTag || '').trim();
+                    const full = String(r?.teamName || `SQUAD ${slotNum}`).trim();
+                    const labelName =
+                      tag && tag.toUpperCase() !== full.toUpperCase()
+                        ? `${tag.toUpperCase()} — ${full}`
+                        : full;
+                    const customPx = Number(r?.tagFontPx) >= 8 ? ` (${Math.round(Number(r.tagFontPx))}px)` : '';
+                    return (
+                      <option key={r.id} value={r.id} className="bg-zinc-950 text-white">
+                        #{String(slotNum).padStart(2, '0')} {labelName}
+                        {customPx}
+                      </option>
+                    );
+                  })}
+                </select>
+                <div>
+                  <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
+                    <span className="truncate">
+                      Saiz {String(targetRow.teamTag || targetRow.teamName || `Slot ${activeTarget.slotNum}`).toUpperCase()}
+                    </span>
+                    <span className="font-mono tabular-nums text-[#D7FF00] shrink-0">
+                      {curTeamFont >= 8 ? `${curTeamFont}px` : 'Default'}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    aria-label={`Saiz font ${targetRow.teamName || `Slot ${activeTarget.slotNum}`}`}
+                    min={7}
+                    max={28}
+                    step={1}
+                    value={curTeamFont >= 8 ? curTeamFont : 7}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      updateStandingsRow(
+                        targetRow.id,
+                        { tagFontPx: v <= 7 ? 0 : v },
+                        { immediateRemote: false }
+                      );
+                    }}
+                    className="w-full accent-[#D7FF00]"
+                  />
+                </div>
+              </div>
+            );
+          })()}
         </div>
 
         {/* Background Transparency Control (Master + Per-Column Row Opacity) */}

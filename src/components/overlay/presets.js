@@ -549,11 +549,16 @@ export function normalizeOverlayConfig(raw) {
   if (raw.standings && Array.isArray(raw.standings.rows) && raw.standings.rows.length > 0) {
     const baseRows = raw.standings.rows.map((r, i) => {
       const cleanTag = String(r?.teamTag ?? '').trim().slice(0, 12);
+      const rawTagFont = Number(r?.tagFontPx);
+      const tagFontPx = Number.isFinite(rawTagFont) && rawTagFont >= 8
+        ? Math.round(clampNum(rawTagFont, 8, 28, 16))
+        : 0;
       return {
         id: r?.id || `st-slot-${i + 1}`,
         slot: Number(r?.slot) || i + 1,
         teamName: String(r?.teamName || `SQUAD ${i + 1}`),
         ...(cleanTag ? { teamTag: cleanTag } : {}),
+        ...(tagFontPx >= 8 ? { tagFontPx } : {}),
         ...(r?.logoUrl ? { logoUrl: String(r.logoUrl) } : {}),
         ...normalizeMatchScore(r),
       };
