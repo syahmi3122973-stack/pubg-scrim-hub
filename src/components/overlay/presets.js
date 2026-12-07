@@ -576,13 +576,32 @@ export function normalizeOverlayConfig(raw) {
       ...(raw.standings.ingameAccentColor
         ? { ingameAccentColor: String(raw.standings.ingameAccentColor).slice(0, 16) }
         : {}),
-      ...['ingameRankTextColor', 'ingameTeamTextColor', 'ingameElmTextColor', 'ingamePtsTextColor'].reduce(
-        (acc, key) => {
-          if (raw.standings[key]) acc[key] = String(raw.standings[key]).slice(0, 16);
-          return acc;
-        },
-        {}
-      ),
+      ...[
+        'ingameRankTextColor',
+        'ingameTeamTextColor',
+        'ingameElmTextColor',
+        'ingamePtsTextColor',
+        'ingameRankBgColor',
+        'ingameTeamBgColor',
+        'ingameElmBgColor',
+        'ingamePtsBgColor',
+      ].reduce((acc, key) => {
+        if (raw.standings[key]) acc[key] = String(raw.standings[key]).slice(0, 16);
+        return acc;
+      }, {}),
+      ...[
+        ['ingameRankW', 24, 100, 34],
+        ['ingameTeamW', 90, 360, 170],
+        ['ingameElmW', 36, 130, 64],
+        ['ingamePtsW', 36, 130, 64],
+        ['ingameRowH', 0, 54, 0],
+      ].reduce((acc, [key, min, max, fallback]) => {
+        const val = Number(raw.standings[key]);
+        if (Number.isFinite(val) && val > 0) {
+          acc[key] = Math.round(clampNum(val, min, max, fallback));
+        }
+        return acc;
+      }, {}),
       ...(typeof raw.standings.ingameShowLogo === 'boolean'
         ? { ingameShowLogo: raw.standings.ingameShowLogo }
         : {}),

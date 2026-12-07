@@ -2083,8 +2083,13 @@ function isDarkHexColor(hex) {
   return 0.299 * r + 0.587 * g + 0.114 * b < 72;
 }
 
+function rgbToHex(r, g, b) {
+  return `#${[r, g, b].map((v) => clamp(Math.round(v), 0, 255).toString(16).padStart(2, '0')).join('')}`;
+}
+
 function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
-  const allSorted = computeStandingsSorted(config?.standings);
+  const st = config?.standings || {};
+  const allSorted = computeStandingsSorted(st);
   const rows = allSorted.slice(0, 22);
   const count = Math.max(1, rows.length);
   const { fx, now } = getStandingsMotionState(ctx, rows);
@@ -2092,34 +2097,63 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
   const cy = STAGE_HEIGHT * (clamp(src?.yPct ?? 50, 4, 96) / 100);
   const scale = clamp(src?.scale ?? 1, 0.25, 2);
   const opacity = clamp(src?.opacity ?? 1, 0.05, 1);
-  const accentFill = resolveHexColor(config?.standings?.ingameAccentColor, '#250B3B');
+
+  const accentFill = resolveHexColor(st.ingameAccentColor, '#250B3B');
   const [ar, ag, ab] = parseMasterAccentRgb(accentFill);
-  const rankTextColor = resolveHexColor(config?.standings?.ingameRankTextColor, '#FFFFFF');
-  const teamTextColor = resolveHexColor(config?.standings?.ingameTeamTextColor, '#FFFFFF');
-  const elmTextColor = resolveHexColor(config?.standings?.ingameElmTextColor, '#FFFFFF');
-  const ptsTextColor = resolveHexColor(config?.standings?.ingamePtsTextColor, '#FFFFFF');
-  const showLogo = config?.standings?.ingameShowLogo !== false;
-  const rawBgOp = Number(config?.standings?.ingameBgOpacity);
+  const defaultStatsHex = rgbToHex(ar * 0.72 + 8, ag * 0.72 + 8, ab * 0.72 + 12);
+
+  const [rankBgR, rankBgG, rankBgB] = parseMasterAccentRgb(
+    resolveHexColor(st.ingameRankBgColor, accentFill)
+  );
+  const [teamBgR, teamBgG, teamBgB] = parseMasterAccentRgb(
+    resolveHexColor(st.ingameTeamBgColor, '#0B0D12')
+  );
+  const [elmBgR, elmBgG, elmBgB] = parseMasterAccentRgb(
+    resolveHexColor(st.ingameElmBgColor, defaultStatsHex)
+  );
+  const [ptsBgR, ptsBgG, ptsBgB] = parseMasterAccentRgb(
+    resolveHexColor(st.ingamePtsBgColor, defaultStatsHex)
+  );
+
+  const rankTextColor = resolveHexColor(st.ingameRankTextColor, '#FFFFFF');
+  const teamTextColor = resolveHexColor(st.ingameTeamTextColor, '#FFFFFF');
+  const elmTextColor = resolveHexColor(st.ingameElmTextColor, '#FFFFFF');
+  const ptsTextColor = resolveHexColor(st.ingamePtsTextColor, '#FFFFFF');
+  const showLogo = st.ingameShowLogo !== false;
+  const rawBgOp = Number(st.ingameBgOpacity);
   const bgOpacity = Number.isFinite(rawBgOp) ? clamp(rawBgOp, 0, 1) : 0.78;
 
   const fontFamily =
     '"Bahnschrift Condensed", "DIN Condensed", "Barlow Condensed", "Arial Narrow", "Geist", sans-serif';
-  const tblLeft = 1588;
-  const tblW = 332;
-  const rankW = 34;
-  const logoW = showLogo ? 32 : 0;
-  const statW = 64;
-  const statsTotalW = statW * 2;
-  const teamColX = tblLeft + rankW + logoW;
-  const teamColW = tblW - rankW - logoW - statsTotalW;
-  const elmCenterX = tblLeft + tblW - statW * 1.5;
-  const ptsCenterX = tblLeft + tblW - statW * 0.5;
+  const rankW = clamp(Math.round(Number(st.ingameRankW) || 34), 24, 100);
+  const teamBoxW = clamp(Math.round(Number(st.ingameTeamW) || 170), 90, 360);
+  const elmW = clamp(Math.round(Number(st.ingameElmW) || 64), 36, 130);
+  const ptsW = clamp(Math.round(Number(st.ingamePtsW) || 64), 36, 130);
+  const tblW = rankW + teamBoxW + elmW + ptsW;
+  const tblLeft = STAGE_WIDTH - tblW;
 
-  const hdrTop = 244;
-  const hdrH = 26;
+  const rawRowH = Number(st.ingameRowH);
+  const rowH =
+    Number.isFinite(rawRowH) && rawRowH >= 22
+      ? clamp(Math.round(rawRowH), 22, 54)
+      : count <= 18
+      ? 36
+      : Math.max(27, Math.floor(684 / count));
+  const hdrH = Math.max(22, Math.min(32, Math.round(rowH * 0.74)));
+  const hdrTop = Math.min(244, Math.max(12, STAGE_HEIGHT - 10 - hdrH - count * rowH));
   const rowsTop = hdrTop + hdrH;
-  const rowH = count <= 18 ? 36 : Math.max(27, Math.floor(684 / count));
   const rowsBot = rowsTop + count * rowH;
+
+  const logoW = showLogo
+    ? Math.max(20, Math.min(36, Math.round(rowH * 0.88), Math.round(teamBoxW * 0.28)))
+    : 0;
+  const teamX = tblLeft + rankW;
+  const teamColX = teamX + logoW;
+  const teamColW = Math.max(32, teamBoxW - logoW);
+  const elmX = teamX + teamBoxW;
+  const ptsX = elmX + elmW;
+  const elmCenterX = elmX + elmW / 2;
+  const ptsCenterX = ptsX + ptsW / 2;
 
   ctx.save();
   ctx.globalAlpha = opacity;
@@ -2138,16 +2172,17 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
   ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
   ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
   ctx.shadowBlur = 4;
-  ctx.font = `700 12.5px ${fontFamily}`;
+  ctx.font = `700 ${clamp(Math.round(hdrH * 0.48), 10, 15)}px ${fontFamily}`;
   ctx.textBaseline = 'middle';
   const hdrMidY = hdrTop + hdrH / 2;
+  const teamPadLeft = showLogo ? 4 : 10;
   ctx.textAlign = 'center';
   ctx.fillText('RANK', tblLeft + rankW / 2, hdrMidY, rankW - 4);
   ctx.textAlign = 'left';
-  ctx.fillText('TEAM', tblLeft + rankW + (showLogo ? 34 : 10), hdrMidY, teamColW);
+  ctx.fillText('TEAM', teamColX + teamPadLeft, hdrMidY, Math.max(24, teamColW - teamPadLeft - 4));
   ctx.textAlign = 'center';
-  ctx.fillText('ELM', elmCenterX, hdrMidY, statW - 6);
-  ctx.fillText('PTS', ptsCenterX, hdrMidY, statW - 6);
+  ctx.fillText('ELM', elmCenterX, hdrMidY, elmW - 6);
+  ctx.fillText('PTS', ptsCenterX, hdrMidY, ptsW - 6);
   ctx.restore();
 
   // Clip sliding rows cleanly within table body
@@ -2158,6 +2193,8 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
 
   const rankAlpha = bgOpacity > 0.04 ? Math.min(1, bgOpacity + 0.16) : bgOpacity;
   const statsAlpha = bgOpacity > 0.04 ? Math.min(1, bgOpacity * 1.04) : bgOpacity;
+  const rowDigitFont = `700 ${clamp(Math.round(rowH * 0.43), 11, 20)}px ${fontFamily}`;
+  const rowMainFont = `700 ${clamp(Math.round(rowH * 0.44), 11, 21)}px ${fontFamily}`;
 
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
@@ -2176,35 +2213,43 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
     const ry = rowTop + rowH / 2 + 0.5;
     const isDimmed = Boolean(row.eliminated);
 
-    // 1. Left Rank Strip (accent color with controlled transparency)
+    // 1. Left Rank Strip
     if (rankAlpha > 0.01) {
       ctx.fillStyle = isDimmed
-        ? `rgba(${Math.round(ar * 0.45)}, ${Math.round(ag * 0.45)}, ${Math.round(ab * 0.45)}, ${rankAlpha})`
-        : `rgba(${ar}, ${ag}, ${ab}, ${rankAlpha})`;
+        ? `rgba(${Math.round(rankBgR * 0.45)}, ${Math.round(rankBgG * 0.45)}, ${Math.round(rankBgB * 0.45)}, ${rankAlpha})`
+        : `rgba(${rankBgR}, ${rankBgG}, ${rankBgB}, ${rankAlpha})`;
       ctx.fillRect(tblLeft, rowTop, rankW, rowH);
     }
 
-    // 2. Center Logo + Team Name translucent dark glass (shows PUBG map softly underneath)
+    // 2. Center Logo + Team Name Box
     if (bgOpacity > 0.01) {
       ctx.fillStyle = isDimmed
-        ? `rgba(7, 8, 12, ${Math.min(1, bgOpacity + 0.08)})`
-        : `rgba(11, 13, 18, ${bgOpacity})`;
-      ctx.fillRect(tblLeft + rankW, rowTop, logoW + teamColW, rowH);
+        ? `rgba(${Math.round(teamBgR * 0.55)}, ${Math.round(teamBgG * 0.55)}, ${Math.round(teamBgB * 0.55)}, ${Math.min(1, bgOpacity + 0.08)})`
+        : `rgba(${teamBgR}, ${teamBgG}, ${teamBgB}, ${bgOpacity})`;
+      ctx.fillRect(teamX, rowTop, teamBoxW, rowH);
     }
 
-    // 3. Right ELM & PTS cells (deep tinted glass following chosen accent color + transparency)
+    // 3. ELM Box
     if (statsAlpha > 0.01) {
       ctx.fillStyle = isDimmed
-        ? `rgba(10, 11, 16, ${Math.min(1, statsAlpha + 0.06)})`
-        : `rgba(${Math.round(ar * 0.72 + 8)}, ${Math.round(ag * 0.72 + 8)}, ${Math.round(ab * 0.72 + 12)}, ${statsAlpha})`;
-      ctx.fillRect(tblLeft + tblW - statsTotalW, rowTop, statsTotalW, rowH);
+        ? `rgba(${Math.round(elmBgR * 0.45)}, ${Math.round(elmBgG * 0.45)}, ${Math.round(elmBgB * 0.45)}, ${Math.min(1, statsAlpha + 0.06)})`
+        : `rgba(${elmBgR}, ${elmBgG}, ${elmBgB}, ${statsAlpha})`;
+      ctx.fillRect(elmX, rowTop, elmW, rowH);
+    }
+
+    // 4. PTS Box
+    if (statsAlpha > 0.01) {
+      ctx.fillStyle = isDimmed
+        ? `rgba(${Math.round(ptsBgR * 0.45)}, ${Math.round(ptsBgG * 0.45)}, ${Math.round(ptsBgB * 0.45)}, ${Math.min(1, statsAlpha + 0.06)})`
+        : `rgba(${ptsBgR}, ${ptsBgG}, ${ptsBgB}, ${statsAlpha})`;
+      ctx.fillRect(ptsX, rowTop, ptsW, rowH);
     }
 
     // Subtle crisp hairline borders matching PMGC broadcast look
     if (bgOpacity > 0.04) {
       ctx.fillStyle = 'rgba(255, 255, 255, 0.11)';
       ctx.fillRect(tblLeft, rowTop + rowH - 1, tblW, 1);
-      ctx.fillRect(tblLeft + tblW - statW, rowTop, 1, rowH);
+      ctx.fillRect(ptsX, rowTop, 1, rowH);
     }
 
     ctx.save();
@@ -2216,15 +2261,15 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
     ctx.shadowColor = isDarkHexColor(rankTextColor) ? 'transparent' : 'rgba(0, 0, 0, 0.85)';
     ctx.shadowBlur = isDarkHexColor(rankTextColor) ? 0 : textShadowBlur;
     ctx.fillStyle = isDimmed ? 'rgba(212, 212, 216, 0.45)' : rankTextColor;
-    ctx.font = `700 ${rowH >= 32 ? 15 : 13}px ${fontFamily}`;
+    ctx.font = rowDigitFont;
     ctx.fillText(String(i + 1), tblLeft + rankW / 2, ry, rankW - 6);
 
     // Optional Team Logo
     if (showLogo) {
       const logoImg = row.logoUrl ? getCachedImage(row.logoUrl) : null;
       if (logoImg) {
-        const pad = rowH >= 32 ? 6 : 5;
-        const box = rowH - pad * 2;
+        const pad = rowH >= 32 ? 6 : 4;
+        const box = Math.max(12, Math.min(logoW - 4, rowH - pad * 2));
         const aspect = logoImg.naturalWidth / Math.max(1, logoImg.naturalHeight);
         const dw = aspect >= 1 ? box : box * aspect;
         const dh = aspect >= 1 ? box / aspect : box;
@@ -2233,7 +2278,7 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
         ctx.shadowBlur = 4;
         ctx.drawImage(
           logoImg,
-          tblLeft + rankW + logoW / 2 - dw / 2,
+          teamX + logoW / 2 - dw / 2,
           rowTop + (rowH - dh) / 2,
           dw,
           dh
@@ -2247,26 +2292,26 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
     ctx.shadowColor = isDarkHexColor(teamTextColor) ? 'transparent' : 'rgba(0, 0, 0, 0.85)';
     ctx.shadowBlur = isDarkHexColor(teamTextColor) ? 0 : textShadowBlur;
     ctx.fillStyle = isDimmed ? 'rgba(161, 161, 170, 0.58)' : teamTextColor;
-    ctx.font = `700 ${rowH >= 32 ? 15.5 : 13.5}px ${fontFamily}`;
+    ctx.font = rowMainFont;
     ctx.fillText(
       String(row.teamTag || row.teamName || '').trim().toUpperCase(),
-      teamColX + (showLogo ? 4 : 10),
+      teamColX + teamPadLeft,
       ry,
-      teamColW - (showLogo ? 8 : 14)
+      Math.max(24, teamColW - teamPadLeft - 4)
     );
 
     // ELM & PTS (tabular condensed PMGC style)
     ctx.textAlign = 'center';
-    ctx.font = `700 ${rowH >= 32 ? 15.5 : 13.5}px ${fontFamily}`;
+    ctx.font = rowMainFont;
     ctx.shadowColor = isDarkHexColor(elmTextColor) ? 'transparent' : 'rgba(0, 0, 0, 0.85)';
     ctx.shadowBlur = isDarkHexColor(elmTextColor) ? 0 : textShadowBlur;
     ctx.fillStyle = isDimmed ? 'rgba(161, 161, 170, 0.58)' : elmTextColor;
-    ctx.fillText(padMasterStat(row.kills), elmCenterX, ry, statW - 8);
+    ctx.fillText(padMasterStat(row.kills), elmCenterX, ry, Math.max(20, elmW - 8));
 
     ctx.shadowColor = isDarkHexColor(ptsTextColor) ? 'transparent' : 'rgba(0, 0, 0, 0.85)';
     ctx.shadowBlur = isDarkHexColor(ptsTextColor) ? 0 : textShadowBlur;
     ctx.fillStyle = isDimmed ? 'rgba(161, 161, 170, 0.58)' : ptsTextColor;
-    ctx.fillText(padMasterStat(row.totalPts), ptsCenterX, ry, statW - 8);
+    ctx.fillText(padMasterStat(row.totalPts), ptsCenterX, ry, Math.max(20, ptsW - 8));
     ctx.restore();
 
     if (row.eliminated && motion?.justEliminated) {

@@ -153,12 +153,22 @@ const MASTER1_ACCENT_PRESETS = [
   { label: 'Hitam', hex: '#18181B' },
 ];
 
-const MASTER1_TEXT_SLOTS = [
-  { key: 'ingameRankTextColor', label: 'Rank' },
-  { key: 'ingameTeamTextColor', label: 'Team' },
-  { key: 'ingameElmTextColor', label: 'ELM' },
-  { key: 'ingamePtsTextColor', label: 'PTS' },
+const MASTER1_COLUMN_SLOTS = [
+  { label: 'Rank', textKey: 'ingameRankTextColor', bgKey: 'ingameRankBgColor', widthKey: 'ingameRankW', minW: 24, maxW: 100, defW: 34 },
+  { label: 'Team', textKey: 'ingameTeamTextColor', bgKey: 'ingameTeamBgColor', widthKey: 'ingameTeamW', minW: 90, maxW: 360, defW: 170 },
+  { label: 'ELM', textKey: 'ingameElmTextColor', bgKey: 'ingameElmBgColor', widthKey: 'ingameElmW', minW: 36, maxW: 130, defW: 64 },
+  { label: 'PTS', textKey: 'ingamePtsTextColor', bgKey: 'ingamePtsBgColor', widthKey: 'ingamePtsW', minW: 36, maxW: 130, defW: 64 },
 ];
+
+function computeMasterStatsTintHex(accentHex) {
+  const m = String(accentHex || '').trim().match(/^#?([0-9a-f]{6})$/i);
+  if (!m) return '#221032';
+  const n = parseInt(m[1], 16);
+  const r = Math.min(255, Math.round(((n >> 16) & 255) * 0.72 + 8));
+  const g = Math.min(255, Math.round(((n >> 8) & 255) * 0.72 + 8));
+  const b = Math.min(255, Math.round((n & 255) * 0.72 + 12));
+  return `#${[r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+}
 
 const PMGC_ELIM_COLOR_PRESETS = [
   { label: 'Merah PMGC', hex: '#CF1C27' },
@@ -2423,10 +2433,22 @@ export default function OverlayMotionStudioView({
   ];
 
   const renderMaster1AccentColorCard = () => {
-    const curHex = String(config.standings?.ingameAccentColor || '#250B3B').toLowerCase();
-    const showLogo = config.standings?.ingameShowLogo !== false;
-    const rawOp = Number(config.standings?.ingameBgOpacity);
+    const st = config.standings || {};
+    const accentHex = /^#[0-9a-f]{6}$/i.test(String(st.ingameAccentColor || ''))
+      ? String(st.ingameAccentColor)
+      : '#250B3B';
+    const curHex = accentHex.toLowerCase();
+    const defaultStatsHex = computeMasterStatsTintHex(accentHex);
+    const defaultBoxColors = {
+      ingameRankBgColor: accentHex,
+      ingameTeamBgColor: '#0B0D12',
+      ingameElmBgColor: defaultStatsHex,
+      ingamePtsBgColor: defaultStatsHex,
+    };
+    const showLogo = st.ingameShowLogo !== false;
+    const rawOp = Number(st.ingameBgOpacity);
     const bgOpacity = Number.isFinite(rawOp) ? Math.max(0, Math.min(1, rawOp)) : 0.78;
+    const rowHVal = Number(st.ingameRowH) > 0 ? Math.round(Number(st.ingameRowH)) : 0;
     const patchStandings = (patch, immediateRemote = true) =>
       updateConfig(
         (cur) => ({
@@ -2440,18 +2462,28 @@ export default function OverlayMotionStudioView({
         <div className="space-y-1.5">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-medium text-zinc-200">
-              Warna Side Ranking (Rank &amp; ELM/PTS)
+              Tema Warna Utama Side Ranking
             </span>
             <span className="font-mono text-[10px] uppercase text-zinc-400">
-              {config.standings?.ingameAccentColor || '#250B3B'}
+              {accentHex}
             </span>
           </div>
           <div className="flex items-center gap-1.5 flex-wrap">
             <input
               type="color"
-              aria-label="Pilih warna kotak Side Ranking"
-              value={config.standings?.ingameAccentColor || '#250B3B'}
-              onChange={(e) => patchStandings({ ingameAccentColor: e.target.value }, false)}
+              aria-label="Pilih warna utama Side Ranking"
+              value={accentHex}
+              onChange={(e) =>
+                patchStandings(
+                  {
+                    ingameAccentColor: e.target.value,
+                    ingameRankBgColor: '',
+                    ingameElmBgColor: '',
+                    ingamePtsBgColor: '',
+                  },
+                  false
+                )
+              }
               className="w-8 h-7 rounded bg-transparent border border-white/15 cursor-pointer shrink-0"
             />
             {MASTER1_ACCENT_PRESETS.map((p) => {
@@ -2462,12 +2494,69 @@ export default function OverlayMotionStudioView({
                   type="button"
                   title={p.label}
                   aria-label={`Warna ${p.label}`}
-                  onClick={() => patchStandings({ ingameAccentColor: p.hex }, true)}
+                  onClick={() =>
+                    patchStandings(
+                      {
+                        ingameAccentColor: p.hex,
+                        ingameRankBgColor: '',
+                        ingameElmBgColor: '',
+                        ingamePtsBgColor: '',
+                      },
+                      true
+                    )
+                  }
                   className={`w-6 h-6 rounded-md border transition cursor-pointer ${
                     active ? 'border-[#D7FF00] scale-110' : 'border-white/20 hover:border-white/60'
                   }`}
                   style={{ backgroundColor: p.hex }}
                 />
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Per-Column Row Box Colors: Rank, Team, ELM, PTS */}
+        <div className="pt-2 border-t border-white/[0.06] space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-medium text-zinc-200">
+              Warna Kotak Baris (Rank / Team / ELM / PTS)
+            </span>
+            <button
+              type="button"
+              onClick={() =>
+                patchStandings({
+                  ingameRankBgColor: '',
+                  ingameTeamBgColor: '',
+                  ingameElmBgColor: '',
+                  ingamePtsBgColor: '',
+                })
+              }
+              className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[9px] font-bold text-zinc-200 cursor-pointer"
+              title="Reset warna kotak ke tema utama"
+            >
+              Reset
+            </button>
+          </div>
+          <div className="grid grid-cols-4 gap-1.5">
+            {MASTER1_COLUMN_SLOTS.map((slot) => {
+              const rawVal = st[slot.bgKey];
+              const colorVal = /^#[0-9a-f]{6}$/i.test(String(rawVal || ''))
+                ? String(rawVal)
+                : defaultBoxColors[slot.bgKey];
+              return (
+                <label
+                  key={slot.bgKey}
+                  className="flex flex-col items-center gap-1 rounded-md bg-[#0A0A0C] border border-white/[0.08] px-1.5 py-1.5 cursor-pointer hover:border-white/25 transition"
+                >
+                  <input
+                    type="color"
+                    aria-label={`Warna kotak ${slot.label}`}
+                    value={colorVal}
+                    onChange={(e) => patchStandings({ [slot.bgKey]: e.target.value }, false)}
+                    className="w-7 h-5 rounded bg-transparent border-0 cursor-pointer"
+                  />
+                  <span className="text-[10px] font-bold text-zinc-300">{slot.label}</span>
+                </label>
               );
             })}
           </div>
@@ -2512,24 +2601,96 @@ export default function OverlayMotionStudioView({
             </div>
           </div>
           <div className="grid grid-cols-4 gap-1.5">
-            {MASTER1_TEXT_SLOTS.map((slot) => {
-              const colorVal = config.standings?.[slot.key] || '#FFFFFF';
+            {MASTER1_COLUMN_SLOTS.map((slot) => {
+              const colorVal = st[slot.textKey] || '#FFFFFF';
               return (
                 <label
-                  key={slot.key}
+                  key={slot.textKey}
                   className="flex flex-col items-center gap-1 rounded-md bg-[#0A0A0C] border border-white/[0.08] px-1.5 py-1.5 cursor-pointer hover:border-white/25 transition"
                 >
                   <input
                     type="color"
                     aria-label={`Warna teks ${slot.label}`}
                     value={colorVal}
-                    onChange={(e) => patchStandings({ [slot.key]: e.target.value }, false)}
+                    onChange={(e) => patchStandings({ [slot.textKey]: e.target.value }, false)}
                     className="w-7 h-5 rounded bg-transparent border-0 cursor-pointer"
                   />
                   <span className="text-[10px] font-bold text-zinc-300">{slot.label}</span>
                 </label>
               );
             })}
+          </div>
+        </div>
+
+        {/* Column Box Sizes: RANK, TEAM, ELM, PTS + Row Height */}
+        <div className="pt-2 border-t border-white/[0.06] space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-medium text-zinc-200">
+              Saiz Kotak (RANK / TEAM / ELM / PTS)
+            </span>
+            <button
+              type="button"
+              onClick={() =>
+                patchStandings({
+                  ingameRankW: 0,
+                  ingameTeamW: 0,
+                  ingameElmW: 0,
+                  ingamePtsW: 0,
+                  ingameRowH: 0,
+                })
+              }
+              className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[9px] font-bold text-zinc-200 cursor-pointer"
+              title="Reset semua saiz kotak ke asal"
+            >
+              Reset
+            </button>
+          </div>
+          <div className="grid grid-cols-2 gap-x-2.5 gap-y-1.5">
+            {MASTER1_COLUMN_SLOTS.map((slot) => {
+              const curW =
+                Number(st[slot.widthKey]) > 0
+                  ? Math.max(slot.minW, Math.min(slot.maxW, Math.round(Number(st[slot.widthKey]))))
+                  : slot.defW;
+              return (
+                <div key={slot.widthKey}>
+                  <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
+                    <span>Lebar {slot.label}</span>
+                    <span className="font-mono tabular-nums text-[#D7FF00]">{curW}px</span>
+                  </div>
+                  <input
+                    type="range"
+                    aria-label={`Lebar kotak ${slot.label}`}
+                    min={slot.minW}
+                    max={slot.maxW}
+                    step={2}
+                    value={curW}
+                    onChange={(e) => patchStandings({ [slot.widthKey]: Number(e.target.value) }, false)}
+                    className="w-full accent-[#D7FF00]"
+                  />
+                </div>
+              );
+            })}
+          </div>
+          <div>
+            <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
+              <span>Tinggi Baris (Row Height)</span>
+              <span className="font-mono tabular-nums text-[#D7FF00]">
+                {rowHVal >= 22 ? `${rowHVal}px` : 'Auto'}
+              </span>
+            </div>
+            <input
+              type="range"
+              aria-label="Tinggi baris Side Ranking"
+              min={20}
+              max={54}
+              step={1}
+              value={rowHVal >= 22 ? rowHVal : 20}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                patchStandings({ ingameRowH: v <= 21 ? 0 : v }, false);
+              }}
+              className="w-full accent-[#D7FF00]"
+            />
           </div>
         </div>
 
