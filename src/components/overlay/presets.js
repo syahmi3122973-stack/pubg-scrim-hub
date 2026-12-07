@@ -553,6 +553,13 @@ export function normalizeOverlayConfig(raw) {
       ...(raw.standings.ingameAccentColor
         ? { ingameAccentColor: String(raw.standings.ingameAccentColor).slice(0, 16) }
         : {}),
+      ...['ingameRankTextColor', 'ingameTeamTextColor', 'ingameElmTextColor', 'ingamePtsTextColor'].reduce(
+        (acc, key) => {
+          if (raw.standings[key]) acc[key] = String(raw.standings[key]).slice(0, 16);
+          return acc;
+        },
+        {}
+      ),
       ...(typeof raw.standings.ingameShowLogo === 'boolean'
         ? { ingameShowLogo: raw.standings.ingameShowLogo }
         : {}),

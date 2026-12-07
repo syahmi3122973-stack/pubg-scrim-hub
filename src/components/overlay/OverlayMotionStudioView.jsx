@@ -150,6 +150,13 @@ const MASTER1_ACCENT_PRESETS = [
   { label: 'Hitam', hex: '#18181B' },
 ];
 
+const MASTER1_TEXT_SLOTS = [
+  { key: 'ingameRankTextColor', label: 'Rank' },
+  { key: 'ingameTeamTextColor', label: 'Team' },
+  { key: 'ingameElmTextColor', label: 'ELM' },
+  { key: 'ingamePtsTextColor', label: 'PTS' },
+];
+
 const PMGC_ELIM_COLOR_PRESETS = [
   { label: 'Merah PMGC', hex: '#CF1C27' },
   { label: 'Ungu', hex: '#6D28D9' },
@@ -2366,6 +2373,66 @@ export default function OverlayMotionStudioView({
                   }`}
                   style={{ backgroundColor: p.hex }}
                 />
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Per-Column Text Colors: Rank, Team, ELM, PTS */}
+        <div className="pt-2 border-t border-white/[0.06] space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-medium text-zinc-200">
+              Warna Teks (Rank / Team / ELM / PTS)
+            </span>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() =>
+                  patchStandings({
+                    ingameRankTextColor: '#FFFFFF',
+                    ingameTeamTextColor: '#FFFFFF',
+                    ingameElmTextColor: '#FFFFFF',
+                    ingamePtsTextColor: '#FFFFFF',
+                  })
+                }
+                className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[9px] font-bold text-white cursor-pointer"
+                title="Set semua teks ke Putih"
+              >
+                Putih
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  patchStandings({
+                    ingameRankTextColor: '#09090B',
+                    ingameElmTextColor: '#09090B',
+                    ingamePtsTextColor: '#09090B',
+                  })
+                }
+                className="px-1.5 py-0.5 rounded bg-amber-400/20 hover:bg-amber-400/35 text-[9px] font-bold text-amber-200 cursor-pointer"
+                title="Set teks Rank, ELM & PTS ke Hitam (sesuai kotak cerah)"
+              >
+                Hitam (Kotak)
+              </button>
+            </div>
+          </div>
+          <div className="grid grid-cols-4 gap-1.5">
+            {MASTER1_TEXT_SLOTS.map((slot) => {
+              const colorVal = config.standings?.[slot.key] || '#FFFFFF';
+              return (
+                <label
+                  key={slot.key}
+                  className="flex flex-col items-center gap-1 rounded-md bg-[#0A0A0C] border border-white/[0.08] px-1.5 py-1.5 cursor-pointer hover:border-white/25 transition"
+                >
+                  <input
+                    type="color"
+                    aria-label={`Warna teks ${slot.label}`}
+                    value={colorVal}
+                    onChange={(e) => patchStandings({ [slot.key]: e.target.value }, false)}
+                    className="w-7 h-5 rounded bg-transparent border-0 cursor-pointer"
+                  />
+                  <span className="text-[10px] font-bold text-zinc-300">{slot.label}</span>
+                </label>
               );
             })}
           </div>

@@ -2072,6 +2072,16 @@ function parseMasterAccentRgb(hex) {
   return [37, 11, 59];
 }
 
+function resolveHexColor(val, fallback = '#FFFFFF') {
+  const s = String(val || '').trim();
+  return /^#[0-9a-f]{6}$/i.test(s) ? s : fallback;
+}
+
+function isDarkHexColor(hex) {
+  const [r, g, b] = parseMasterAccentRgb(hex);
+  return 0.299 * r + 0.587 * g + 0.114 * b < 72;
+}
+
 function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
   const allSorted = computeStandingsSorted(config?.standings);
   const rows = allSorted.slice(0, 22);
@@ -2081,9 +2091,12 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
   const cy = STAGE_HEIGHT * (clamp(src?.yPct ?? 50, 4, 96) / 100);
   const scale = clamp(src?.scale ?? 1, 0.25, 2);
   const opacity = clamp(src?.opacity ?? 1, 0.05, 1);
-  const rawAccent = String(config?.standings?.ingameAccentColor || '#250B3B').trim();
-  const accentFill = /^#[0-9a-f]{6}$/i.test(rawAccent) ? rawAccent : '#250B3B';
+  const accentFill = resolveHexColor(config?.standings?.ingameAccentColor, '#250B3B');
   const [ar, ag, ab] = parseMasterAccentRgb(accentFill);
+  const rankTextColor = resolveHexColor(config?.standings?.ingameRankTextColor, '#FFFFFF');
+  const teamTextColor = resolveHexColor(config?.standings?.ingameTeamTextColor, '#FFFFFF');
+  const elmTextColor = resolveHexColor(config?.standings?.ingameElmTextColor, '#FFFFFF');
+  const ptsTextColor = resolveHexColor(config?.standings?.ingamePtsTextColor, '#FFFFFF');
   const showLogo = config?.standings?.ingameShowLogo !== false;
   const rawBgOp = Number(config?.standings?.ingameBgOpacity);
   const bgOpacity = Number.isFinite(rawBgOp) ? clamp(rawBgOp, 0, 1) : 0.78;
@@ -2195,12 +2208,13 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
 
     ctx.save();
     ctx.textBaseline = 'middle';
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
-    ctx.shadowBlur = bgOpacity < 0.35 ? 6 : 3;
+    const textShadowBlur = bgOpacity < 0.35 ? 6 : 3;
 
     // Rank digit (1..N)
     ctx.textAlign = 'center';
-    ctx.fillStyle = isDimmed ? 'rgba(212, 212, 216, 0.45)' : '#FFFFFF';
+    ctx.shadowColor = isDarkHexColor(rankTextColor) ? 'transparent' : 'rgba(0, 0, 0, 0.85)';
+    ctx.shadowBlur = isDarkHexColor(rankTextColor) ? 0 : textShadowBlur;
+    ctx.fillStyle = isDimmed ? 'rgba(212, 212, 216, 0.45)' : rankTextColor;
     ctx.font = `700 ${rowH >= 32 ? 15 : 13}px ${fontFamily}`;
     ctx.fillText(String(i + 1), tblLeft + rankW / 2, ry, rankW - 6);
 
@@ -2214,6 +2228,8 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
         const dw = aspect >= 1 ? box : box * aspect;
         const dh = aspect >= 1 ? box / aspect : box;
         if (isDimmed) ctx.globalAlpha *= 0.45;
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.7)';
+        ctx.shadowBlur = 4;
         ctx.drawImage(
           logoImg,
           tblLeft + rankW + logoW / 2 - dw / 2,
@@ -2225,9 +2241,11 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
       }
     }
 
-    // Team Name (left-aligned condensed white PMGC style)
+    // Team Name (left-aligned condensed PMGC style)
     ctx.textAlign = 'left';
-    ctx.fillStyle = isDimmed ? 'rgba(161, 161, 170, 0.58)' : '#FFFFFF';
+    ctx.shadowColor = isDarkHexColor(teamTextColor) ? 'transparent' : 'rgba(0, 0, 0, 0.85)';
+    ctx.shadowBlur = isDarkHexColor(teamTextColor) ? 0 : textShadowBlur;
+    ctx.fillStyle = isDimmed ? 'rgba(161, 161, 170, 0.58)' : teamTextColor;
     ctx.font = `700 ${rowH >= 32 ? 15.5 : 13.5}px ${fontFamily}`;
     ctx.fillText(
       String(row.teamName || '').toUpperCase(),
@@ -2236,11 +2254,17 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
       teamColW - (showLogo ? 8 : 14)
     );
 
-    // ELM & PTS (tabular condensed white PMGC style)
+    // ELM & PTS (tabular condensed PMGC style)
     ctx.textAlign = 'center';
-    ctx.fillStyle = isDimmed ? 'rgba(161, 161, 170, 0.58)' : '#FFFFFF';
     ctx.font = `700 ${rowH >= 32 ? 15.5 : 13.5}px ${fontFamily}`;
+    ctx.shadowColor = isDarkHexColor(elmTextColor) ? 'transparent' : 'rgba(0, 0, 0, 0.85)';
+    ctx.shadowBlur = isDarkHexColor(elmTextColor) ? 0 : textShadowBlur;
+    ctx.fillStyle = isDimmed ? 'rgba(161, 161, 170, 0.58)' : elmTextColor;
     ctx.fillText(padMasterStat(row.kills), elmCenterX, ry, statW - 8);
+
+    ctx.shadowColor = isDarkHexColor(ptsTextColor) ? 'transparent' : 'rgba(0, 0, 0, 0.85)';
+    ctx.shadowBlur = isDarkHexColor(ptsTextColor) ? 0 : textShadowBlur;
+    ctx.fillStyle = isDimmed ? 'rgba(161, 161, 170, 0.58)' : ptsTextColor;
     ctx.fillText(padMasterStat(row.totalPts), ptsCenterX, ry, statW - 8);
     ctx.restore();
 
