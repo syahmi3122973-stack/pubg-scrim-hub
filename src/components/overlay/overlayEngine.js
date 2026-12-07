@@ -2133,6 +2133,86 @@ function getMaster1HudLayout(st, rowCount) {
   return { count, rankW, teamBoxW, elmW, ptsW, tblW, tblLeft, rowH, hdrH, hdrTop, rowsTop, rowsBot, totalH };
 }
 
+const loadedGoogleFonts = new Set();
+const loadedCustomFonts = new Map();
+
+const MASTER_GOOGLE_FONT_QUERIES = {
+  'Barlow Condensed': 'Barlow+Condensed:wght@600;700;800',
+  Teko: 'Teko:wght@500;600;700',
+  Rajdhani: 'Rajdhani:wght@600;700',
+  'Chakra Petch': 'Chakra+Petch:wght@600;700',
+  Oswald: 'Oswald:wght@500;600;700',
+  'Bebas Neue': 'Bebas+Neue',
+  'Russo One': 'Russo+One',
+};
+
+function hashFontKey(str) {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(36);
+}
+
+function resolveMasterFontFamily(st) {
+  const defaultStack =
+    '"Bahnschrift Condensed", "DIN Condensed", "Barlow Condensed", "Arial Narrow", "Geist", sans-serif';
+  const rawKey = String(st?.ingameFontFamily || 'default').trim();
+  const customUrl = String(st?.ingameCustomFontUrl || '').trim();
+
+  if (typeof document !== 'undefined') {
+    const query = MASTER_GOOGLE_FONT_QUERIES[rawKey];
+    if (query && !loadedGoogleFonts.has(rawKey)) {
+      loadedGoogleFonts.add(rawKey);
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = `https://fonts.googleapis.com/css2?family=${query}&display=swap`;
+      document.head.appendChild(link);
+    }
+
+    if (rawKey === 'custom' && customUrl) {
+      let entry = loadedCustomFonts.get(customUrl);
+      if (!entry) {
+        const familyName = `MasterCustom_${hashFontKey(customUrl)}`;
+        entry = { familyName, ready: false };
+        loadedCustomFonts.set(customUrl, entry);
+        if (typeof FontFace !== 'undefined') {
+          try {
+            const safeUrl = customUrl.replace(/"/g, '%22');
+            const face = new FontFace(familyName, `url("${safeUrl}")`);
+            face
+              .load()
+              .then((loaded) => {
+                document.fonts.add(loaded);
+                entry.ready = true;
+              })
+              .catch(() => {});
+          } catch {
+            // Ignore invalid FontFace load and keep fallback font
+          }
+        }
+      }
+      if (entry.ready) {
+        return `"${entry.familyName}", ${defaultStack}`;
+      }
+      return defaultStack;
+    }
+  }
+
+  if (!rawKey || rawKey === 'default' || rawKey === 'custom') {
+    return defaultStack;
+  }
+  const safeFamily = rawKey.replace(/["\\;{}]/g, '').trim();
+  return safeFamily ? `"${safeFamily}", ${defaultStack}` : defaultStack;
+}
+
+function resolveOpacityVal(val, fallback) {
+  if (val === null || val === undefined || val === '') return fallback;
+  const n = Number(val);
+  return Number.isFinite(n) ? clamp(n, 0, 1) : fallback;
+}
+
 function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
   const st = config?.standings || {};
   const allSorted = computeStandingsSorted(st);
@@ -2166,11 +2246,26 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
   const elmTextColor = resolveHexColor(st.ingameElmTextColor, '#FFFFFF');
   const ptsTextColor = resolveHexColor(st.ingamePtsTextColor, '#FFFFFF');
   const showLogo = st.ingameShowLogo !== false;
-  const rawBgOp = Number(st.ingameBgOpacity);
-  const bgOpacity = Number.isFinite(rawBgOp) ? clamp(rawBgOp, 0, 1) : 0.78;
+  const bgOpacity = resolveOpacityVal(st.ingameBgOpacity, 0.78);
+  const hdrAlpha = resolveOpacityVal(
+    st.ingameHeaderBgOpacity,
+    bgOpacity > 0.04 ? Math.min(1, bgOpacity + 0.14) : bgOpacity
+  );
+  const rankAlpha = resolveOpacityVal(
+    st.ingameRankBgOpacity,
+    bgOpacity > 0.04 ? Math.min(1, bgOpacity + 0.16) : bgOpacity
+  );
+  const teamAlpha = resolveOpacityVal(st.ingameTeamBgOpacity, bgOpacity);
+  const elmAlpha = resolveOpacityVal(
+    st.ingameElmBgOpacity,
+    bgOpacity > 0.04 ? Math.min(1, bgOpacity * 1.04) : bgOpacity
+  );
+  const ptsAlpha = resolveOpacityVal(
+    st.ingamePtsBgOpacity,
+    bgOpacity > 0.04 ? Math.min(1, bgOpacity * 1.04) : bgOpacity
+  );
 
-  const fontFamily =
-    '"Bahnschrift Condensed", "DIN Condensed", "Barlow Condensed", "Arial Narrow", "Geist", sans-serif';
+  const fontFamily = resolveMasterFontFamily(st);
   const { rankW, teamBoxW, elmW, ptsW, tblW, tblLeft, rowH, hdrH, hdrTop, rowsTop, rowsBot } =
     getMaster1HudLayout(st, count);
 
@@ -2202,7 +2297,6 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
   ctx.translate(-STAGE_WIDTH / 2, -STAGE_HEIGHT / 2);
 
   // Header bar (pure translucent black charcoal without bottom accent line)
-  const hdrAlpha = bgOpacity > 0.04 ? Math.min(1, bgOpacity + 0.14) : bgOpacity;
   if (hdrAlpha > 0.01) {
     ctx.fillStyle = `rgba(9, 11, 16, ${hdrAlpha})`;
     ctx.fillRect(tblLeft, hdrTop, tblW, hdrH);
@@ -2231,8 +2325,6 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
   ctx.rect(tblLeft, rowsTop, tblW, rowsBot - rowsTop);
   ctx.clip();
 
-  const rankAlpha = bgOpacity > 0.04 ? Math.min(1, bgOpacity + 0.16) : bgOpacity;
-  const statsAlpha = bgOpacity > 0.04 ? Math.min(1, bgOpacity * 1.04) : bgOpacity;
   const rankFont = `700 ${rankFontPx}px ${fontFamily}`;
   const teamFont = `700 ${teamFontPx}px ${fontFamily}`;
   const elmFont = `700 ${elmFontPx}px ${fontFamily}`;
@@ -2264,39 +2356,41 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
     }
 
     // 2. Center Logo + Team Name Box
-    if (bgOpacity > 0.01) {
+    if (teamAlpha > 0.01) {
       ctx.fillStyle = isDimmed
-        ? `rgba(${Math.round(teamBgR * 0.55)}, ${Math.round(teamBgG * 0.55)}, ${Math.round(teamBgB * 0.55)}, ${Math.min(1, bgOpacity + 0.08)})`
-        : `rgba(${teamBgR}, ${teamBgG}, ${teamBgB}, ${bgOpacity})`;
+        ? `rgba(${Math.round(teamBgR * 0.55)}, ${Math.round(teamBgG * 0.55)}, ${Math.round(teamBgB * 0.55)}, ${Math.min(1, teamAlpha + 0.08)})`
+        : `rgba(${teamBgR}, ${teamBgG}, ${teamBgB}, ${teamAlpha})`;
       ctx.fillRect(teamX, rowTop, teamBoxW, rowH);
     }
 
     // 3. ELM Box
-    if (statsAlpha > 0.01) {
+    if (elmAlpha > 0.01) {
       ctx.fillStyle = isDimmed
-        ? `rgba(${Math.round(elmBgR * 0.45)}, ${Math.round(elmBgG * 0.45)}, ${Math.round(elmBgB * 0.45)}, ${Math.min(1, statsAlpha + 0.06)})`
-        : `rgba(${elmBgR}, ${elmBgG}, ${elmBgB}, ${statsAlpha})`;
+        ? `rgba(${Math.round(elmBgR * 0.45)}, ${Math.round(elmBgG * 0.45)}, ${Math.round(elmBgB * 0.45)}, ${Math.min(1, elmAlpha + 0.06)})`
+        : `rgba(${elmBgR}, ${elmBgG}, ${elmBgB}, ${elmAlpha})`;
       ctx.fillRect(elmX, rowTop, elmW, rowH);
     }
 
     // 4. PTS Box
-    if (statsAlpha > 0.01) {
+    if (ptsAlpha > 0.01) {
       ctx.fillStyle = isDimmed
-        ? `rgba(${Math.round(ptsBgR * 0.45)}, ${Math.round(ptsBgG * 0.45)}, ${Math.round(ptsBgB * 0.45)}, ${Math.min(1, statsAlpha + 0.06)})`
-        : `rgba(${ptsBgR}, ${ptsBgG}, ${ptsBgB}, ${statsAlpha})`;
+        ? `rgba(${Math.round(ptsBgR * 0.45)}, ${Math.round(ptsBgG * 0.45)}, ${Math.round(ptsBgB * 0.45)}, ${Math.min(1, ptsAlpha + 0.06)})`
+        : `rgba(${ptsBgR}, ${ptsBgG}, ${ptsBgB}, ${ptsAlpha})`;
       ctx.fillRect(ptsX, rowTop, ptsW, rowH);
     }
 
     // Subtle crisp hairline borders matching PMGC broadcast look
-    if (bgOpacity > 0.04) {
+    if (Math.max(rankAlpha, teamAlpha, elmAlpha, ptsAlpha) > 0.04) {
       ctx.fillStyle = 'rgba(255, 255, 255, 0.11)';
       ctx.fillRect(tblLeft, rowTop + rowH - 1, tblW, 1);
-      ctx.fillRect(ptsX, rowTop, 1, rowH);
+      if (Math.max(elmAlpha, ptsAlpha) > 0.04) {
+        ctx.fillRect(ptsX, rowTop, 1, rowH);
+      }
     }
 
     ctx.save();
     ctx.textBaseline = 'middle';
-    const textShadowBlur = bgOpacity < 0.35 ? 6 : 3;
+    const textShadowBlur = Math.min(rankAlpha, teamAlpha, elmAlpha, ptsAlpha) < 0.35 ? 6 : 3;
 
     // Rank digit (1..N)
     ctx.textAlign = 'center';

@@ -98,6 +98,7 @@ import {
   saveStoredConfig,
   saveUserPresets,
   sendRemoteSyncMessage,
+  uploadOverlayFontToStorage,
   uploadOverlayVideoToStorage,
   uploadTeamLogoToStorage,
 } from './sync';
@@ -154,10 +155,23 @@ const MASTER1_ACCENT_PRESETS = [
 ];
 
 const MASTER1_COLUMN_SLOTS = [
-  { label: 'Rank', textKey: 'ingameRankTextColor', bgKey: 'ingameRankBgColor', widthKey: 'ingameRankW', fontKey: 'ingameRankFontPx', minW: 24, maxW: 100, defW: 34 },
-  { label: 'Team', textKey: 'ingameTeamTextColor', bgKey: 'ingameTeamBgColor', widthKey: 'ingameTeamW', fontKey: 'ingameTeamFontPx', minW: 90, maxW: 360, defW: 170 },
-  { label: 'ELM', textKey: 'ingameElmTextColor', bgKey: 'ingameElmBgColor', widthKey: 'ingameElmW', fontKey: 'ingameElmFontPx', minW: 36, maxW: 130, defW: 64 },
-  { label: 'PTS', textKey: 'ingamePtsTextColor', bgKey: 'ingamePtsBgColor', widthKey: 'ingamePtsW', fontKey: 'ingamePtsFontPx', minW: 36, maxW: 130, defW: 64 },
+  { label: 'Rank', textKey: 'ingameRankTextColor', bgKey: 'ingameRankBgColor', widthKey: 'ingameRankW', fontKey: 'ingameRankFontPx', opacityKey: 'ingameRankBgOpacity', minW: 24, maxW: 100, defW: 34 },
+  { label: 'Team', textKey: 'ingameTeamTextColor', bgKey: 'ingameTeamBgColor', widthKey: 'ingameTeamW', fontKey: 'ingameTeamFontPx', opacityKey: 'ingameTeamBgOpacity', minW: 90, maxW: 360, defW: 170 },
+  { label: 'ELM', textKey: 'ingameElmTextColor', bgKey: 'ingameElmBgColor', widthKey: 'ingameElmW', fontKey: 'ingameElmFontPx', opacityKey: 'ingameElmBgOpacity', minW: 36, maxW: 130, defW: 64 },
+  { label: 'PTS', textKey: 'ingamePtsTextColor', bgKey: 'ingamePtsBgColor', widthKey: 'ingamePtsW', fontKey: 'ingamePtsFontPx', opacityKey: 'ingamePtsBgOpacity', minW: 36, maxW: 130, defW: 64 },
+];
+
+const MASTER1_FONT_PRESETS = [
+  { id: 'default', label: 'Default Condensed (PMGC)' },
+  { id: 'Barlow Condensed', label: 'Barlow Condensed' },
+  { id: 'Teko', label: 'Teko (Tinggi • Padat)' },
+  { id: 'Rajdhani', label: 'Rajdhani (Esports)' },
+  { id: 'Chakra Petch', label: 'Chakra Petch (Cyber)' },
+  { id: 'Oswald', label: 'Oswald (Broadcast)' },
+  { id: 'Bebas Neue', label: 'Bebas Neue (All Caps)' },
+  { id: 'Russo One', label: 'Russo One (Tebal)' },
+  { id: 'Geist', label: 'Geist (Moden)' },
+  { id: 'Impact', label: 'Impact' },
 ];
 
 function computeMasterStatsTintHex(accentHex) {
@@ -371,6 +385,8 @@ export default function OverlayMotionStudioView({
   const [logoCropTarget, setLogoCropTarget] = useState(null);
   const [logoUploading, setLogoUploading] = useState(false);
   const [logoUploadError, setLogoUploadError] = useState('');
+  const [fontUploading, setFontUploading] = useState(false);
+  const [fontUploadError, setFontUploadError] = useState('');
   const [isImportWaModalOpen, setIsImportWaModalOpen] = useState(false);
   const [importWaText, setImportWaText] = useState('');
   const [importWaError, setImportWaError] = useState('');
@@ -416,6 +432,7 @@ export default function OverlayMotionStudioView({
   const imageUploadInputRef = useRef(null);
   const videoUploadInputRef = useRef(null);
   const teamLogoInputRef = useRef(null);
+  const fontUploadInputRef = useRef(null);
   const pendingLogoRowRef = useRef(null);
   const addSourceMenuRef = useRef(null);
   const standingsTopScrollRef = useRef(null);
@@ -2446,8 +2463,30 @@ export default function OverlayMotionStudioView({
       ingamePtsBgColor: defaultStatsHex,
     };
     const showLogo = st.ingameShowLogo !== false;
-    const rawOp = Number(st.ingameBgOpacity);
-    const bgOpacity = Number.isFinite(rawOp) ? Math.max(0, Math.min(1, rawOp)) : 0.78;
+    const rawOp = st.ingameBgOpacity;
+    const bgOpacity =
+      rawOp !== null && rawOp !== undefined && rawOp !== '' && Number.isFinite(Number(rawOp))
+        ? Math.max(0, Math.min(1, Number(rawOp)))
+        : 0.78;
+    const resolveColOp = (key, fallbackVal) => {
+      const rv = st[key];
+      return rv !== null && rv !== undefined && rv !== '' && Number.isFinite(Number(rv))
+        ? Math.max(0, Math.min(1, Number(rv)))
+        : fallbackVal;
+    };
+    const defaultColOp = {
+      ingameRankBgOpacity: bgOpacity > 0.04 ? Math.min(1, bgOpacity + 0.16) : bgOpacity,
+      ingameTeamBgOpacity: bgOpacity,
+      ingameElmBgOpacity: bgOpacity > 0.04 ? Math.min(1, bgOpacity * 1.04) : bgOpacity,
+      ingamePtsBgOpacity: bgOpacity > 0.04 ? Math.min(1, bgOpacity * 1.04) : bgOpacity,
+    };
+    const hdrOpVal = resolveColOp(
+      'ingameHeaderBgOpacity',
+      bgOpacity > 0.04 ? Math.min(1, bgOpacity + 0.14) : bgOpacity
+    );
+    const activeFontFamily = st.ingameFontFamily || 'default';
+    const customFontUrl = st.ingameCustomFontUrl || '';
+    const customFontName = st.ingameCustomFontName || 'Custom Font';
     const rowHVal = Number(st.ingameRowH) > 0 ? Math.round(Number(st.ingameRowH)) : 0;
     const hdrFontVal = Number(st.ingameHeaderFontPx) >= 8 ? Math.round(Number(st.ingameHeaderFontPx)) : 0;
     const patchStandings = (patch, immediateRemote = true) =>
@@ -2458,6 +2497,26 @@ export default function OverlayMotionStudioView({
         }),
         { immediateRemote }
       );
+    const handleCustomFontSelected = async (e) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file || fontUploading) return;
+      setFontUploadError('');
+      setFontUploading(true);
+      try {
+        const url = await uploadOverlayFontToStorage(file, roomId);
+        const cleanName = String(file.name || 'Custom Font').replace(/\.[^.]+$/, '').slice(0, 40);
+        patchStandings({
+          ingameFontFamily: 'custom',
+          ingameCustomFontUrl: url,
+          ingameCustomFontName: cleanName || 'Custom Font',
+        });
+      } catch (err) {
+        setFontUploadError(err?.message || 'Gagal memuat naik fail font.');
+      } finally {
+        setFontUploading(false);
+      }
+    };
     return (
       <div className="rounded-lg bg-[#121216] border border-white/[0.08] p-2.5 space-y-3">
         <div className="space-y-1.5">
@@ -2695,6 +2754,70 @@ export default function OverlayMotionStudioView({
           </div>
         </div>
 
+        {/* Font Family Picker + Custom Font File Upload */}
+        <div className="pt-2 border-t border-white/[0.06] space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-medium text-zinc-200">
+              Jenis Font (Custom Font)
+            </span>
+            {customFontUrl && (
+              <button
+                type="button"
+                onClick={() =>
+                  patchStandings({
+                    ingameFontFamily: activeFontFamily === 'custom' ? 'default' : activeFontFamily,
+                    ingameCustomFontUrl: '',
+                    ingameCustomFontName: '',
+                  })
+                }
+                className="px-1.5 py-0.5 rounded bg-rose-500/15 hover:bg-rose-500/30 text-[9px] font-bold text-rose-300 cursor-pointer"
+                title="Buang fail font custom"
+              >
+                Buang Custom
+              </button>
+            )}
+          </div>
+          <div className="flex items-center gap-1.5">
+            <select
+              aria-label="Pilih jenis font Side Ranking"
+              value={activeFontFamily}
+              onChange={(e) => patchStandings({ ingameFontFamily: e.target.value })}
+              className="flex-1 min-w-0 bg-[#0A0A0C] border border-white/[0.10] rounded-lg px-2 py-1.5 text-[11px] font-semibold text-white focus:outline-none focus:border-[#D7FF00] cursor-pointer"
+            >
+              {customFontUrl && (
+                <option value="custom" className="bg-zinc-950 text-[#D7FF00]">
+                  ★ Custom: {customFontName}
+                </option>
+              )}
+              {MASTER1_FONT_PRESETS.map((f) => (
+                <option key={f.id} value={f.id} className="bg-zinc-950 text-white">
+                  {f.label}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              disabled={fontUploading}
+              onClick={() => fontUploadInputRef.current?.click()}
+              title="Muat naik fail font sendiri (.ttf, .otf, .woff, .woff2)"
+              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-[#D7FF00]/15 hover:bg-[#D7FF00]/25 border border-[#D7FF00]/35 text-[10px] font-bold text-[#D7FF00] transition cursor-pointer disabled:opacity-50 shrink-0"
+            >
+              <Upload className="w-3 h-3" />
+              <span>{fontUploading ? 'Memuat…' : 'Upload Font'}</span>
+            </button>
+            <input
+              ref={fontUploadInputRef}
+              type="file"
+              accept=".ttf,.otf,.woff,.woff2,font/ttf,font/otf,font/woff,font/woff2"
+              hidden
+              onChange={handleCustomFontSelected}
+            />
+          </div>
+          {fontUploadError && (
+            <p className="text-[10px] text-rose-300 font-medium">{fontUploadError}</p>
+          )}
+        </div>
+
         {/* Font Size per Text Column + Header */}
         <div className="pt-2 border-t border-white/[0.06] space-y-2">
           <div className="flex items-center justify-between gap-2">
@@ -2772,24 +2895,85 @@ export default function OverlayMotionStudioView({
           </div>
         </div>
 
-        {/* Background Transparency Control */}
-        <div className="pt-2 border-t border-white/[0.06]">
-          <div className="flex justify-between text-[11px] text-zinc-300 mb-1">
-            <span>Transparency Latar</span>
-            <span className="font-mono tabular-nums text-[#D7FF00]">
-              {Math.round(bgOpacity * 100)}%
-            </span>
+        {/* Background Transparency Control (Master + Per-Column Row Opacity) */}
+        <div className="pt-2 border-t border-white/[0.06] space-y-2">
+          <div>
+            <div className="flex justify-between text-[11px] text-zinc-300 mb-1">
+              <span>Transparency Semua Kotak</span>
+              <span className="font-mono tabular-nums text-[#D7FF00]">
+                {Math.round(bgOpacity * 100)}%
+              </span>
+            </div>
+            <input
+              type="range"
+              aria-label="Transparency semua kotak Side Ranking"
+              min={0}
+              max={1}
+              step={0.05}
+              value={bgOpacity}
+              onChange={(e) =>
+                patchStandings(
+                  {
+                    ingameBgOpacity: Number(e.target.value),
+                    ingameRankBgOpacity: null,
+                    ingameTeamBgOpacity: null,
+                    ingameElmBgOpacity: null,
+                    ingamePtsBgOpacity: null,
+                    ingameHeaderBgOpacity: null,
+                  },
+                  false
+                )
+              }
+              className="w-full accent-[#D7FF00]"
+            />
           </div>
-          <input
-            type="range"
-            aria-label="Transparency latar Side Ranking"
-            min={0}
-            max={1}
-            step={0.05}
-            value={bgOpacity}
-            onChange={(e) => patchStandings({ ingameBgOpacity: Number(e.target.value) }, false)}
-            className="w-full accent-[#D7FF00]"
-          />
+          <div className="grid grid-cols-2 gap-x-2.5 gap-y-1.5">
+            {MASTER1_COLUMN_SLOTS.map((slot) => {
+              const colOp = resolveColOp(slot.opacityKey, defaultColOp[slot.opacityKey]);
+              return (
+                <div key={slot.opacityKey}>
+                  <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
+                    <span>Kotak {slot.label}</span>
+                    <span className="font-mono tabular-nums text-[#D7FF00]">
+                      {Math.round(colOp * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    aria-label={`Transparency kotak ${slot.label}`}
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={colOp}
+                    onChange={(e) =>
+                      patchStandings({ [slot.opacityKey]: Number(e.target.value) }, false)
+                    }
+                    className="w-full accent-[#D7FF00]"
+                  />
+                </div>
+              );
+            })}
+          </div>
+          <div>
+            <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
+              <span>Kotak Header (RANK • TEAM • ELM • PTS)</span>
+              <span className="font-mono tabular-nums text-[#D7FF00]">
+                {Math.round(hdrOpVal * 100)}%
+              </span>
+            </div>
+            <input
+              type="range"
+              aria-label="Transparency kotak Header Side Ranking"
+              min={0}
+              max={1}
+              step={0.05}
+              value={hdrOpVal}
+              onChange={(e) =>
+                patchStandings({ ingameHeaderBgOpacity: Number(e.target.value) }, false)
+              }
+              className="w-full accent-[#D7FF00]"
+            />
+          </div>
         </div>
 
         {/* Toggle Logo On / Off */}

@@ -610,8 +610,29 @@ export function normalizeOverlayConfig(raw) {
       ...(typeof raw.standings.ingameShowLogo === 'boolean'
         ? { ingameShowLogo: raw.standings.ingameShowLogo }
         : {}),
-      ...(Number.isFinite(Number(raw.standings.ingameBgOpacity))
-        ? { ingameBgOpacity: clampNum(raw.standings.ingameBgOpacity, 0, 1, 0.78) }
+      ...[
+        'ingameBgOpacity',
+        'ingameRankBgOpacity',
+        'ingameTeamBgOpacity',
+        'ingameElmBgOpacity',
+        'ingamePtsBgOpacity',
+        'ingameHeaderBgOpacity',
+      ].reduce((acc, key) => {
+        const rv = raw.standings[key];
+        if (rv !== null && rv !== undefined && rv !== '') {
+          const num = Number(rv);
+          if (Number.isFinite(num)) acc[key] = clampNum(num, 0, 1, 0.78);
+        }
+        return acc;
+      }, {}),
+      ...(raw.standings.ingameFontFamily
+        ? { ingameFontFamily: String(raw.standings.ingameFontFamily).slice(0, 64) }
+        : {}),
+      ...(raw.standings.ingameCustomFontUrl
+        ? { ingameCustomFontUrl: String(raw.standings.ingameCustomFontUrl).slice(0, 400) }
+        : {}),
+      ...(raw.standings.ingameCustomFontName
+        ? { ingameCustomFontName: String(raw.standings.ingameCustomFontName).slice(0, 64) }
         : {}),
       ...(raw.standings.posterDate
         ? { posterDate: String(raw.standings.posterDate).slice(0, 28) }

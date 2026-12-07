@@ -11,6 +11,7 @@ const ALLOWED_FOLDERS = new Set([
   'rules',
   'overlay-images',
   'overlay-videos',
+  'overlay-fonts',
 ]);
 
 const ALLOWED_EXTS = new Set([
@@ -23,6 +24,10 @@ const ALLOWED_EXTS = new Set([
   'pdf',
   'mp4',
   'webm',
+  'ttf',
+  'otf',
+  'woff',
+  'woff2',
 ]);
 
 const SUPABASE_URL =

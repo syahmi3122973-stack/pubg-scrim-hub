@@ -581,6 +581,29 @@ export async function uploadOverlayVideoToStorage(file, roomId = 'shared') {
   return { url, localOnly: false };
 }
 
+/** Upload a custom .ttf/.otf/.woff/.woff2 font file to R2/Storage for Side Ranking HUD. */
+export async function uploadOverlayFontToStorage(file, roomId = 'shared') {
+  if (!file) throw new Error('Tiada fail font dipilih.');
+  const extMatch = String(file.name || '').toLowerCase().match(/\.([a-z0-9]+)$/);
+  const ext = extMatch ? extMatch[1] : '';
+  if (!['ttf', 'otf', 'woff', 'woff2'].includes(ext)) {
+    throw new Error('Format font mestilah .TTF, .OTF, .WOFF atau .WOFF2.');
+  }
+  const sizeMb = file.size / (1024 * 1024);
+  if (sizeMb > 10) {
+    throw new Error('Saiz fail font melebihi had 10MB.');
+  }
+  const mimeMap = {
+    ttf: 'font/ttf',
+    otf: 'font/otf',
+    woff: 'font/woff',
+    woff2: 'font/woff2',
+  };
+  const url = await uploadAssetToStorage('overlay-fonts', file, ext, mimeMap[ext], roomId, true);
+  if (!url) throw new Error('Gagal memuat naik fail font.');
+  return url;
+}
+
 export function buildObsUrl(
   config,
   layer = 'all',
