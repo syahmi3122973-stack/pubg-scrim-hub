@@ -2360,52 +2360,21 @@ function getNormalizedLogoDrawable(logoImg) {
   }
 }
 
-function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
-  const st = config?.standings || {};
-  const allSorted = computeStandingsSorted(st);
-  const rows = allSorted.slice(0, 22);
-  const count = Math.max(1, rows.length);
-  const { fx, now } = getStandingsMotionState(ctx, rows);
-  const cx = STAGE_WIDTH * (clamp(src?.xPct ?? 50, -60, 160) / 100);
-  const cy = STAGE_HEIGHT * (clamp(src?.yPct ?? 50, -60, 160) / 100);
-  const scale = clamp(src?.scale ?? 1, 0.25, 2.5);
-  const opacity = clamp(src?.opacity ?? 1, 0.05, 1);
-
+/** Compute shared Side Ranking (Master 1 HUD) colors, opacities, typography, dividers & column sizing. */
+export function getMaster1HudStyle(st = {}, rowCount = 19) {
   const accentFill = resolveHexColor(st.ingameAccentColor, '#250B3B');
   const [ar, ag, ab] = parseMasterAccentRgb(accentFill);
   const defaultStatsHex = rgbToHex(ar * 0.72 + 8, ag * 0.72 + 8, ab * 0.72 + 12);
 
-  const [rankBgR, rankBgG, rankBgB] = parseMasterAccentRgb(
-    resolveHexColor(st.ingameRankBgColor, accentFill)
-  );
-  const [teamBgR, teamBgG, teamBgB] = parseMasterAccentRgb(
-    resolveHexColor(st.ingameTeamBgColor, '#0B0D12')
-  );
-  const [elmBgR, elmBgG, elmBgB] = parseMasterAccentRgb(
-    resolveHexColor(st.ingameElmBgColor, defaultStatsHex)
-  );
-  const [ptsBgR, ptsBgG, ptsBgB] = parseMasterAccentRgb(
-    resolveHexColor(st.ingamePtsBgColor, defaultStatsHex)
-  );
-  const [hdrRankR, hdrRankG, hdrRankB] = parseMasterAccentRgb(
-    resolveHexColor(st.ingameHeaderRankBgColor, '#090B10')
-  );
-  const [hdrTeamR, hdrTeamG, hdrTeamB] = parseMasterAccentRgb(
-    resolveHexColor(st.ingameHeaderTeamBgColor, '#090B10')
-  );
-  const [hdrElmR, hdrElmG, hdrElmB] = parseMasterAccentRgb(
-    resolveHexColor(st.ingameHeaderElmBgColor, '#090B10')
-  );
-  const [hdrPtsR, hdrPtsG, hdrPtsB] = parseMasterAccentRgb(
-    resolveHexColor(st.ingameHeaderPtsBgColor, '#090B10')
-  );
-  const hdrTextColor = resolveHexColor(st.ingameHeaderTextColor, '#FFFFFF');
+  const rankBgRgb = parseMasterAccentRgb(resolveHexColor(st.ingameRankBgColor, accentFill));
+  const teamBgRgb = parseMasterAccentRgb(resolveHexColor(st.ingameTeamBgColor, '#0B0D12'));
+  const elmBgRgb = parseMasterAccentRgb(resolveHexColor(st.ingameElmBgColor, defaultStatsHex));
+  const ptsBgRgb = parseMasterAccentRgb(resolveHexColor(st.ingamePtsBgColor, defaultStatsHex));
+  const hdrRankRgb = parseMasterAccentRgb(resolveHexColor(st.ingameHeaderRankBgColor, '#090B10'));
+  const hdrTeamRgb = parseMasterAccentRgb(resolveHexColor(st.ingameHeaderTeamBgColor, '#090B10'));
+  const hdrElmRgb = parseMasterAccentRgb(resolveHexColor(st.ingameHeaderElmBgColor, '#090B10'));
+  const hdrPtsRgb = parseMasterAccentRgb(resolveHexColor(st.ingameHeaderPtsBgColor, '#090B10'));
 
-  const rankTextColor = resolveHexColor(st.ingameRankTextColor, '#FFFFFF');
-  const teamTextColor = resolveHexColor(st.ingameTeamTextColor, '#FFFFFF');
-  const elmTextColor = resolveHexColor(st.ingameElmTextColor, '#FFFFFF');
-  const ptsTextColor = resolveHexColor(st.ingamePtsTextColor, '#FFFFFF');
-  const showLogo = st.ingameShowLogo !== false;
   const bgOpacity = resolveOpacityVal(st.ingameBgOpacity, 0.78);
   const hdrAlpha = resolveOpacityVal(
     st.ingameHeaderBgOpacity,
@@ -2424,16 +2393,108 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
     st.ingamePtsBgOpacity,
     bgOpacity > 0.04 ? Math.min(1, bgOpacity * 1.04) : bgOpacity
   );
+
   const rawDividerPx = st.ingameDividerPx;
   const dividerPx =
     rawDividerPx !== null && rawDividerPx !== undefined && rawDividerPx !== '' && Number.isFinite(Number(rawDividerPx))
       ? clamp(Number(rawDividerPx), 0, 6)
       : 1;
   const dividerOpacity = resolveOpacityVal(st.ingameDividerOpacity, 0.11);
+  const resolveAlign = (val, fallback) =>
+    val === 'left' || val === 'center' || val === 'right' ? val : fallback;
+  const rgba = (rgb, a) => `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${a})`;
+  const dimRgba = (rgb, scale, a) =>
+    `rgba(${Math.round(rgb[0] * scale)}, ${Math.round(rgb[1] * scale)}, ${Math.round(rgb[2] * scale)}, ${a})`;
 
-  const fontFamily = resolveMasterFontFamily(st);
+  return {
+    fontFamily: resolveMasterFontFamily(st),
+    showLogo: st.ingameShowLogo !== false,
+    layout: getMaster1HudLayout(st, rowCount),
+    dividerPx,
+    dividerOpacity,
+    text: {
+      hdr: resolveHexColor(st.ingameHeaderTextColor, '#FFFFFF'),
+      hasExplicitHdr: Boolean(st.ingameHeaderTextColor),
+      rank: resolveHexColor(st.ingameRankTextColor, '#FFFFFF'),
+      team: resolveHexColor(st.ingameTeamTextColor, '#FFFFFF'),
+      elm: resolveHexColor(st.ingameElmTextColor, '#FFFFFF'),
+      pts: resolveHexColor(st.ingamePtsTextColor, '#FFFFFF'),
+    },
+    align: {
+      rank: resolveAlign(st.ingameRankTextAlign, 'center'),
+      team: resolveAlign(st.ingameTeamTextAlign, 'left'),
+      elm: resolveAlign(st.ingameElmTextAlign, 'center'),
+      pts: resolveAlign(st.ingamePtsTextAlign, 'center'),
+    },
+    rgb: {
+      rankBg: rankBgRgb,
+      teamBg: teamBgRgb,
+      elmBg: elmBgRgb,
+      ptsBg: ptsBgRgb,
+      hdrRank: hdrRankRgb,
+      hdrTeam: hdrTeamRgb,
+      hdrElm: hdrElmRgb,
+      hdrPts: hdrPtsRgb,
+    },
+    alpha: {
+      hdr: hdrAlpha,
+      rank: rankAlpha,
+      team: teamAlpha,
+      elm: elmAlpha,
+      pts: ptsAlpha,
+    },
+    css: {
+      hdrRank: rgba(hdrRankRgb, Math.max(0.25, hdrAlpha)),
+      hdrTeam: rgba(hdrTeamRgb, Math.max(0.25, hdrAlpha)),
+      hdrElm: rgba(hdrElmRgb, Math.max(0.25, hdrAlpha)),
+      hdrPts: rgba(hdrPtsRgb, Math.max(0.25, hdrAlpha)),
+      rankBg: rgba(rankBgRgb, Math.max(0.2, rankAlpha)),
+      rankBgDim: dimRgba(rankBgRgb, 0.45, Math.max(0.2, rankAlpha)),
+      teamBg: rgba(teamBgRgb, Math.max(0.2, teamAlpha)),
+      teamBgDim: dimRgba(teamBgRgb, 0.55, Math.max(0.28, Math.min(1, teamAlpha + 0.08))),
+      elmBg: rgba(elmBgRgb, Math.max(0.2, elmAlpha)),
+      elmBgDim: dimRgba(elmBgRgb, 0.45, Math.max(0.25, Math.min(1, elmAlpha + 0.06))),
+      ptsBg: rgba(ptsBgRgb, Math.max(0.2, ptsAlpha)),
+      ptsBgDim: dimRgba(ptsBgRgb, 0.45, Math.max(0.25, Math.min(1, ptsAlpha + 0.06))),
+      divider: `rgba(255, 255, 255, ${dividerOpacity})`,
+    },
+  };
+}
+
+function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
+  const st = config?.standings || {};
+  const allSorted = computeStandingsSorted(st);
+  const rows = allSorted.slice(0, 22);
+  const count = Math.max(1, rows.length);
+  const { fx, now } = getStandingsMotionState(ctx, rows);
+  const cx = STAGE_WIDTH * (clamp(src?.xPct ?? 50, -60, 160) / 100);
+  const cy = STAGE_HEIGHT * (clamp(src?.yPct ?? 50, -60, 160) / 100);
+  const scale = clamp(src?.scale ?? 1, 0.25, 2.5);
+  const opacity = clamp(src?.opacity ?? 1, 0.05, 1);
+
+  const hudStyle = getMaster1HudStyle(st, count);
+  const [rankBgR, rankBgG, rankBgB] = hudStyle.rgb.rankBg;
+  const [teamBgR, teamBgG, teamBgB] = hudStyle.rgb.teamBg;
+  const [elmBgR, elmBgG, elmBgB] = hudStyle.rgb.elmBg;
+  const [ptsBgR, ptsBgG, ptsBgB] = hudStyle.rgb.ptsBg;
+  const [hdrRankR, hdrRankG, hdrRankB] = hudStyle.rgb.hdrRank;
+  const [hdrTeamR, hdrTeamG, hdrTeamB] = hudStyle.rgb.hdrTeam;
+  const [hdrElmR, hdrElmG, hdrElmB] = hudStyle.rgb.hdrElm;
+  const [hdrPtsR, hdrPtsG, hdrPtsB] = hudStyle.rgb.hdrPts;
+  const hdrTextColor = hudStyle.text.hdr;
+  const rankTextColor = hudStyle.text.rank;
+  const teamTextColor = hudStyle.text.team;
+  const elmTextColor = hudStyle.text.elm;
+  const ptsTextColor = hudStyle.text.pts;
+  const showLogo = hudStyle.showLogo;
+  const hdrAlpha = hudStyle.alpha.hdr;
+  const rankAlpha = hudStyle.alpha.rank;
+  const teamAlpha = hudStyle.alpha.team;
+  const elmAlpha = hudStyle.alpha.elm;
+  const ptsAlpha = hudStyle.alpha.pts;
+  const { dividerPx, dividerOpacity, fontFamily } = hudStyle;
   const { rankW, teamBoxW, elmW, ptsW, tblW, tblLeft, rowH, hdrH, hdrTop, rowsTop, rowsBot } =
-    getMaster1HudLayout(st, count);
+    hudStyle.layout;
 
   const logoW = showLogo
     ? Math.max(22, Math.min(48, Math.round(rowH), Math.round(teamBoxW * 0.35)))

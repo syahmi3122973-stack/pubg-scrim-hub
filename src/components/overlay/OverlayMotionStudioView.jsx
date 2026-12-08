@@ -56,6 +56,7 @@ import {
   buildSideRankingGuideDataUrl,
   computeStandingsSorted,
   fileToOptimizedDataUrl,
+  getMaster1HudStyle,
 } from './overlayEngine';
 import {
   ELIM_ANIM_PRESETS,
@@ -5814,18 +5815,14 @@ export default function OverlayMotionStudioView({
     const casterMatchLabel =
       st.matchLabel || `Match ${casterMatchIdx + 1} / ${casterMatches.length}`;
     const playersById = new Map((st.rows || []).map((r) => [r?.id, r?.players || '']));
-    const rankColorHex = /^#[0-9a-f]{6}$/i.test(String(st.ingameRankBgColor || st.ingameAccentColor || ''))
-      ? String(st.ingameRankBgColor || st.ingameAccentColor)
-      : '#FACC15';
-    const isBrightRankBg =
-      0.299 * parseInt(rankColorHex.slice(1, 3), 16) +
-        0.587 * parseInt(rankColorHex.slice(3, 5), 16) +
-        0.114 * parseInt(rankColorHex.slice(5, 7), 16) >
-      145;
+    const hudStyle = getMaster1HudStyle(st, Math.max(1, sortedCasterRows.length));
+    const colTemplate = `${Math.max(38, Math.round(hudStyle.layout.rankW * 1.15))}px minmax(0, 1fr) ${Math.max(48, Math.round(hudStyle.layout.elmW * 0.92))}px ${Math.max(48, Math.round(hudStyle.layout.ptsW * 0.92))}px`;
+    const justifyFromAlign = (al) =>
+      al === 'left' ? 'justify-start text-left' : al === 'right' ? 'justify-end text-right' : 'justify-center text-center';
 
     return (
-      <div className="min-h-screen bg-[#07070A] text-zinc-100 flex flex-col font-sans antialiased">
-        <header className="sticky top-0 z-20 bg-[#0A0A0E]/95 backdrop-blur-md border-b border-white/[0.08] px-3 sm:px-5 py-2.5 flex items-center justify-between gap-2 flex-wrap">
+      <div className="min-h-screen bg-[#050609] text-zinc-100 flex flex-col font-sans antialiased">
+        <header className="sticky top-0 z-20 bg-[#0A0A0E]/95 backdrop-blur-md border-b border-white/[0.08] px-3 sm:px-5 py-2 flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-2 min-w-0">
             <img
               src="/logo.png"
@@ -5882,7 +5879,7 @@ export default function OverlayMotionStudioView({
           </div>
         </header>
 
-        <main className="flex-1 w-full max-w-2xl mx-auto p-2.5 sm:p-5">
+        <main className="flex-1 w-full max-w-lg mx-auto p-2.5 sm:p-5">
           {!standingsReady ? (
             <div className="py-16 flex items-center justify-center">
               <div className="inline-flex items-center gap-2.5 text-xs font-mono text-zinc-400">
@@ -5891,88 +5888,110 @@ export default function OverlayMotionStudioView({
                   className="loading-spinner"
                   style={{ '--size': '14px', '--thickness': '2px' }}
                 />
-                <span>Memuatkan Live Standings…</span>
+                <span>Memuatkan Side Ranking…</span>
               </div>
             </div>
           ) : (
-            <div className="rounded-2xl overflow-hidden border border-white/[0.10] bg-[#0B0D14] shadow-2xl">
-              <div className="grid grid-cols-[44px_minmax(0,1fr)_54px_54px] sm:grid-cols-[52px_minmax(0,1fr)_68px_68px] items-center bg-[#090B10] border-b border-white/[0.12] text-[10px] sm:text-xs font-black tracking-wider uppercase text-zinc-200">
-                <div className="py-2 text-center">RANK</div>
-                <div className="py-2 px-2.5">TEAM</div>
-                <div className="py-2 text-center">ELM</div>
-                <div className="py-2 text-center">PTS</div>
+            <div
+              style={{ fontFamily: hudStyle.fontFamily }}
+              className="overflow-hidden border border-white/[0.08] bg-[#07080C] shadow-2xl"
+            >
+              {/* Header Bar matching Master 1 Side Ranking */}
+              <div
+                style={{
+                  gridTemplateColumns: colTemplate,
+                  color: hudStyle.text.hasExplicitHdr ? hudStyle.text.hdr : 'rgba(255, 255, 255, 0.92)',
+                }}
+                className="grid items-stretch text-xs sm:text-[13px] font-bold tracking-wide uppercase"
+              >
+                <div
+                  style={{ backgroundColor: hudStyle.css.hdrRank }}
+                  className={`py-2 px-1 flex items-center ${justifyFromAlign(hudStyle.align.rank)}`}
+                >
+                  RANK
+                </div>
+                <div
+                  style={{ backgroundColor: hudStyle.css.hdrTeam }}
+                  className={`py-2 px-2.5 flex items-center ${justifyFromAlign(hudStyle.align.team)}`}
+                >
+                  TEAM
+                </div>
+                <div
+                  style={{ backgroundColor: hudStyle.css.hdrElm }}
+                  className={`py-2 px-1 flex items-center ${justifyFromAlign(hudStyle.align.elm)}`}
+                >
+                  ELM
+                </div>
+                <div
+                  style={{ backgroundColor: hudStyle.css.hdrPts }}
+                  className={`py-2 px-1 flex items-center ${justifyFromAlign(hudStyle.align.pts)}`}
+                >
+                  PTS
+                </div>
               </div>
 
               {sortedCasterRows.length === 0 ? (
-                <div className="py-10 text-center text-xs text-zinc-500">
+                <div className="py-10 text-center text-xs font-sans text-zinc-500">
                   Belum ada pasukan aktif dalam bilik ini.
                 </div>
               ) : (
-                <div className="divide-y divide-white/[0.08]">
+                <div>
                   {sortedCasterRows.map((row, idx) => {
                     const isDimmed = Boolean(row.eliminated);
-                    const isWWCD = Number(row.rank) === 1;
                     const ignText = playersById.get(row.id) || '';
                     const primaryLabel = casterShowFullName
                       ? row.teamName || row.teamTag
                       : row.teamTag || row.teamName;
-                    const secondaryLabel =
-                      casterShowFullName && row.teamTag && row.teamName ? row.teamTag : '';
+                    const dividerStyle =
+                      hudStyle.dividerPx > 0.05 && hudStyle.dividerOpacity > 0.005
+                        ? `${Math.max(1, Math.round(hudStyle.dividerPx))}px solid ${hudStyle.css.divider}`
+                        : 'none';
 
                     return (
                       <div
                         key={row.id}
-                        className={`grid grid-cols-[44px_minmax(0,1fr)_54px_54px] sm:grid-cols-[52px_minmax(0,1fr)_68px_68px] items-center transition-colors ${
-                          isDimmed ? 'bg-[#08090D] opacity-55' : 'bg-[#0E111B]'
-                        }`}
+                        style={{
+                          gridTemplateColumns: colTemplate,
+                          borderBottom: idx < sortedCasterRows.length - 1 ? dividerStyle : 'none',
+                        }}
+                        className="grid items-stretch min-h-[34px] sm:min-h-[38px]"
                       >
                         <div
                           style={{
-                            backgroundColor: isDimmed ? '#18181F' : rankColorHex,
-                            color: isDimmed ? '#71717A' : isBrightRankBg ? '#090B10' : '#FFFFFF',
+                            backgroundColor: isDimmed ? hudStyle.css.rankBgDim : hudStyle.css.rankBg,
+                            color: isDimmed ? 'rgba(212, 212, 216, 0.45)' : hudStyle.text.rank,
                           }}
-                          className="h-full min-h-[38px] sm:min-h-[42px] flex items-center justify-center font-black font-mono text-sm sm:text-base tabular-nums"
+                          className={`px-1 py-1.5 flex items-center font-bold text-sm sm:text-base tabular-nums ${justifyFromAlign(hudStyle.align.rank)}`}
                         >
                           {idx + 1}
                         </div>
 
-                        <div className="min-w-0 px-2.5 py-1.5 flex items-center gap-2">
-                          {row.logoUrl && (
+                        <div
+                          style={{
+                            backgroundColor: isDimmed ? hudStyle.css.teamBgDim : hudStyle.css.teamBg,
+                          }}
+                          className={`min-w-0 flex items-center gap-2 ${hudStyle.showLogo ? 'px-1.5' : 'px-2.5'} py-1`}
+                        >
+                          {hudStyle.showLogo && row.logoUrl && (
                             <img
                               src={row.logoUrl}
                               alt=""
-                              className={`w-5 h-5 sm:w-6 sm:h-6 rounded object-contain shrink-0 ${
-                                isDimmed ? 'grayscale opacity-60' : ''
+                              className={`w-6 h-6 sm:w-7 sm:h-7 object-contain shrink-0 ${
+                                isDimmed ? 'opacity-45' : ''
                               }`}
                             />
                           )}
                           <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <span
-                                className={`font-black text-sm sm:text-[15px] tracking-wide truncate uppercase ${
-                                  isDimmed ? 'text-zinc-400 line-through' : 'text-[#FACC15]'
-                                }`}
-                              >
-                                {primaryLabel}
-                              </span>
-                              {secondaryLabel && (
-                                <span className="text-[10px] font-mono text-zinc-400 shrink-0">
-                                  ({secondaryLabel})
-                                </span>
-                              )}
-                              {isWWCD && (
-                                <span className="px-1.5 py-0.5 rounded bg-[#D7FF00] text-black text-[9px] font-black uppercase shrink-0">
-                                  WWCD
-                                </span>
-                              )}
-                              {isDimmed && (
-                                <span className="px-1 py-0.5 rounded bg-rose-500/20 text-rose-300 text-[9px] font-bold uppercase shrink-0">
-                                  OUT
-                                </span>
-                              )}
+                            <div
+                              style={{
+                                color: isDimmed ? 'rgba(161, 161, 170, 0.58)' : hudStyle.text.team,
+                              }}
+                              className={`font-bold text-sm sm:text-[16px] leading-tight uppercase truncate ${justifyFromAlign(hudStyle.align.team)}`}
+                            >
+                              {primaryLabel}
                             </div>
                             {casterShowIgn && ignText && (
-                              <p className="text-[10px] font-mono text-zinc-400 truncate mt-0.5">
+                              <p className="text-[10px] font-mono text-zinc-400/90 truncate">
                                 {ignText}
                               </p>
                             )}
@@ -5980,16 +5999,21 @@ export default function OverlayMotionStudioView({
                         </div>
 
                         <div
-                          className={`text-center font-mono font-extrabold text-sm sm:text-base tabular-nums ${
-                            isDimmed ? 'text-zinc-400' : 'text-white'
-                          }`}
+                          style={{
+                            backgroundColor: isDimmed ? hudStyle.css.elmBgDim : hudStyle.css.elmBg,
+                            color: isDimmed ? 'rgba(161, 161, 170, 0.58)' : hudStyle.text.elm,
+                          }}
+                          className={`px-1 py-1 flex items-center font-bold text-sm sm:text-base tabular-nums ${justifyFromAlign(hudStyle.align.elm)}`}
                         >
-                          {String(Math.max(0, Number(row.kills) || 0)).padStart(2, '0')}
+                          {String(Math.max(0, Math.round(Number(row.kills) || 0))).padStart(2, '0')}
                         </div>
+
                         <div
-                          className={`text-center font-mono font-black text-sm sm:text-base tabular-nums ${
-                            isDimmed ? 'text-zinc-400' : 'text-white'
-                          }`}
+                          style={{
+                            backgroundColor: isDimmed ? hudStyle.css.ptsBgDim : hudStyle.css.ptsBg,
+                            color: isDimmed ? 'rgba(161, 161, 170, 0.58)' : hudStyle.text.pts,
+                          }}
+                          className={`px-1 py-1 flex items-center font-bold text-sm sm:text-base tabular-nums ${justifyFromAlign(hudStyle.align.pts)}`}
                         >
                           {String(Math.round(Number(row.totalPts) || 0)).padStart(2, '0')}
                         </div>
