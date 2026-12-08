@@ -1971,16 +1971,24 @@ function getStandingsMotionState(ctx, sorted) {
 
   const curOrder = new Map();
   const curPts = new Map();
+  const curKills = new Map();
   const curElim = new Map();
   for (let i = 0; i < sorted.length; i++) {
     curOrder.set(sorted[i].id, i);
     curPts.set(sorted[i].id, sorted[i].totalPts);
+    curKills.set(sorted[i].id, Math.max(0, Number(sorted[i].kills) || 0));
     curElim.set(sorted[i].id, Boolean(sorted[i].eliminated));
   }
 
   let state = standingsMotionTracker.get(key);
   if (!state) {
-    state = { prevOrder: curOrder, prevPts: curPts, prevElim: curElim, fx: new Map() };
+    state = {
+      prevOrder: curOrder,
+      prevPts: curPts,
+      prevKills: curKills,
+      prevElim: curElim,
+      fx: new Map(),
+    };
     standingsMotionTracker.set(key, state);
     return { fx: state.fx, now };
   }
@@ -1991,6 +1999,7 @@ function getStandingsMotionState(ctx, sorted) {
       if (
         state.prevOrder.get(id) !== idx ||
         state.prevPts.get(id) !== curPts.get(id) ||
+        (state.prevKills?.get(id) ?? 0) !== curKills.get(id) ||
         state.prevElim.get(id) !== curElim.get(id)
       ) {
         hasChange = true;
@@ -2000,27 +2009,53 @@ function getStandingsMotionState(ctx, sorted) {
   }
 
   if (hasChange) {
+    const nextFx = new Map();
     for (let toIdx = 0; toIdx < sorted.length; toIdx++) {
       const row = sorted[toIdx];
-      const fromIdx = state.prevOrder.get(row.id) ?? toIdx;
+      const oldFx = state.fx.get(row.id);
+      let fromIdx = state.prevOrder.get(row.id) ?? toIdx;
+      // Continue smoothly from live interpolated row position if another update arrives mid-slide
+      if (oldFx && now - oldFx.changedAt < RANK_SLIDE_DURATION_MS) {
+        const oldSlideT = clamp((now - oldFx.changedAt) / RANK_SLIDE_DURATION_MS);
+        fromIdx = oldFx.fromIdx + (oldFx.toIdx - oldFx.fromIdx) * easeOutCubic(oldSlideT);
+      }
       const oldPts = state.prevPts.get(row.id) ?? row.totalPts;
+      const oldKills = state.prevKills?.get(row.id) ?? row.kills;
       const wasElim = Boolean(state.prevElim?.get(row.id));
       const rankDelta = fromIdx - toIdx;
       const ptsDelta = row.totalPts - oldPts;
+      const killsDelta = (row.kills || 0) - oldKills;
       const elimFlipped = wasElim !== Boolean(row.eliminated);
-      if (rankDelta !== 0 || ptsDelta !== 0 || elimFlipped) {
-        state.fx.set(row.id, {
+      const isStillSliding = Math.abs(fromIdx - toIdx) > 0.02;
+      if (isStillSliding || ptsDelta !== 0 || killsDelta !== 0 || elimFlipped) {
+        nextFx.set(row.id, {
           fromIdx,
           toIdx,
-          rankDelta,
-          ptsDelta,
+          rankDelta:
+            Math.abs(rankDelta) > 0.02
+              ? rankDelta > 0
+                ? 1
+                : -1
+              : oldFx && now - oldFx.changedAt < RANK_FX_DURATION_MS
+              ? oldFx.rankDelta
+              : 0,
+          ptsDelta:
+            ptsDelta !== 0 || killsDelta !== 0
+              ? ptsDelta || killsDelta
+              : oldFx && now - oldFx.changedAt < RANK_FX_DURATION_MS
+              ? oldFx.ptsDelta
+              : 0,
           justEliminated: !wasElim && Boolean(row.eliminated),
           changedAt: now,
         });
+      } else if (oldFx && now - oldFx.changedAt < RANK_FX_DURATION_MS) {
+        nextFx.set(row.id, oldFx);
       }
     }
+    state.fx = nextFx;
     state.prevOrder = curOrder;
     state.prevPts = curPts;
+    state.prevKills = curKills;
     state.prevElim = curElim;
   }
 
@@ -2429,7 +2464,7 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
   // never produce subpixel anti-aliased vertical seams on 1440p or moved stages.
   const mat = typeof ctx.getTransform === 'function' ? ctx.getTransform() : null;
   const canSnapDev = Boolean(mat && mat.b === 0 && mat.c === 0);
-  const fillSnappedRect = (lx, ly, lw, lh) => {
+  const fillSnappedRect = (lx, ly, lw, lh, lockH = false) => {
     if (!canSnapDev) {
       ctx.fillRect(lx, ly, lw, lh);
       return;
@@ -2437,11 +2472,13 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
     const dx = Math.round(lx * mat.a + mat.e);
     const dy = Math.round(ly * mat.d + mat.f);
     const dx2 = Math.round((lx + lw) * mat.a + mat.e);
-    const dy2 = Math.round((ly + lh) * mat.d + mat.f);
-    if (dx2 <= dx || dy2 <= dy) return;
+    const dh = lockH
+      ? Math.max(1, Math.round(lh * mat.d))
+      : Math.max(0, Math.round((ly + lh) * mat.d + mat.f) - dy);
+    if (dx2 <= dx || dh <= 0) return;
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillRect(dx, dy, dx2 - dx, dy2 - dy);
+    ctx.fillRect(dx, dy, dx2 - dx, dh);
     ctx.restore();
   };
 
@@ -2499,29 +2536,46 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
   const elmFont = `700 ${elmFontPx}px ${fontFamily}`;
   const ptsFont = `700 ${ptsFontPx}px ${fontFamily}`;
 
-  for (let i = 0; i < rows.length; i++) {
-    const row = rows[i];
+  const paintItems = rows.map((row, i) => {
     const motion = fx.get(row.id);
     const targetTop = rowsTop + i * rowH;
     let rowTop = targetTop;
+    let isSliding = false;
+    let isRising = false;
 
     if (motion) {
       const slideT = clamp((now - motion.changedAt) / RANK_SLIDE_DURATION_MS);
-      if (slideT < 1 && motion.fromIdx !== i) {
+      if (slideT < 1 && Math.abs(motion.fromIdx - i) > 0.01) {
         const fromIdx = Math.max(0, Math.min(rows.length - 1, motion.fromIdx));
         const fromTop = rowsTop + fromIdx * rowH;
         rowTop = fromTop + (targetTop - fromTop) * easeOutCubic(slideT);
+        isSliding = true;
+        isRising = motion.fromIdx > i;
       }
     }
+    return { i, row, motion, rowTop, isSliding, isRising };
+  });
+
+  // Two-pass Z-order: draw static/falling rows first so climbing teams glide cleanly on top
+  paintItems.sort((a, b) => Number(a.isRising) - Number(b.isRising) || a.i - b.i);
+
+  for (const { i, row, motion, rowTop, isSliding, isRising } of paintItems) {
     const ry = rowTop + rowH / 2 + 0.5;
     const isDimmed = Boolean(row.eliminated);
+
+    if (isRising) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.34)';
+      ctx.fillRect(tblLeft, rowTop + 2, tblW, rowH + 2);
+      ctx.restore();
+    }
 
     // 1. Left Rank Strip
     if (rankAlpha > 0.01) {
       ctx.fillStyle = isDimmed
         ? `rgba(${Math.round(rankBgR * 0.45)}, ${Math.round(rankBgG * 0.45)}, ${Math.round(rankBgB * 0.45)}, ${rankAlpha})`
         : `rgba(${rankBgR}, ${rankBgG}, ${rankBgB}, ${rankAlpha})`;
-      fillSnappedRect(tblLeft, rowTop, rankW, rowH);
+      fillSnappedRect(tblLeft, rowTop, rankW, rowH, isSliding);
     }
 
     // 2. Center Logo + Team Name Box
@@ -2529,7 +2583,7 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
       ctx.fillStyle = isDimmed
         ? `rgba(${Math.round(teamBgR * 0.55)}, ${Math.round(teamBgG * 0.55)}, ${Math.round(teamBgB * 0.55)}, ${Math.min(1, teamAlpha + 0.08)})`
         : `rgba(${teamBgR}, ${teamBgG}, ${teamBgB}, ${teamAlpha})`;
-      fillSnappedRect(teamX, rowTop, teamBoxW, rowH);
+      fillSnappedRect(teamX, rowTop, teamBoxW, rowH, isSliding);
     }
 
     // 3. ELM Box
@@ -2537,7 +2591,7 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
       ctx.fillStyle = isDimmed
         ? `rgba(${Math.round(elmBgR * 0.45)}, ${Math.round(elmBgG * 0.45)}, ${Math.round(elmBgB * 0.45)}, ${Math.min(1, elmAlpha + 0.06)})`
         : `rgba(${elmBgR}, ${elmBgG}, ${elmBgB}, ${elmAlpha})`;
-      fillSnappedRect(elmX, rowTop, elmW, rowH);
+      fillSnappedRect(elmX, rowTop, elmW, rowH, isSliding);
     }
 
     // 4. PTS Box
@@ -2545,7 +2599,7 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
       ctx.fillStyle = isDimmed
         ? `rgba(${Math.round(ptsBgR * 0.45)}, ${Math.round(ptsBgG * 0.45)}, ${Math.round(ptsBgB * 0.45)}, ${Math.min(1, ptsAlpha + 0.06)})`
         : `rgba(${ptsBgR}, ${ptsBgG}, ${ptsBgB}, ${ptsAlpha})`;
-      fillSnappedRect(ptsX, rowTop, ptsW, rowH);
+      fillSnappedRect(ptsX, rowTop, ptsW, rowH, isSliding);
     }
 
     // Subtle crisp horizontal hairline border only
@@ -2668,32 +2722,39 @@ export function renderInGameStandingsHud(ctx, config, src = {}) {
   ctx.rect(1652, INGAME_STANDINGS_TOP_Y - 1, 268, INGAME_STANDINGS_BOT_Y - INGAME_STANDINGS_TOP_Y + 2);
   ctx.clip();
 
-  for (let i = 0; i < Math.min(INGAME_STANDINGS_ROW_CY.length, sorted.length); i++) {
-    const row = sorted[i];
-    const motion = fx.get(row.id);
-    const targetY = INGAME_STANDINGS_ROW_CY[i];
-    const topBound =
-      i === 0
-        ? INGAME_STANDINGS_TOP_Y
-        : (INGAME_STANDINGS_ROW_CY[i - 1] + INGAME_STANDINGS_ROW_CY[i]) / 2;
-    const botBound =
-      i === INGAME_STANDINGS_ROW_CY.length - 1
-        ? INGAME_STANDINGS_BOT_Y
-        : (INGAME_STANDINGS_ROW_CY[i] + INGAME_STANDINGS_ROW_CY[i + 1]) / 2;
-    const rowH = botBound - topBound;
-    let ry = targetY;
+  const diyItems = Array.from(
+    { length: Math.min(INGAME_STANDINGS_ROW_CY.length, sorted.length) },
+    (_, i) => {
+      const row = sorted[i];
+      const motion = fx.get(row.id);
+      const targetY = INGAME_STANDINGS_ROW_CY[i];
+      const topBound =
+        i === 0
+          ? INGAME_STANDINGS_TOP_Y
+          : (INGAME_STANDINGS_ROW_CY[i - 1] + INGAME_STANDINGS_ROW_CY[i]) / 2;
+      const botBound =
+        i === INGAME_STANDINGS_ROW_CY.length - 1
+          ? INGAME_STANDINGS_BOT_Y
+          : (INGAME_STANDINGS_ROW_CY[i] + INGAME_STANDINGS_ROW_CY[i + 1]) / 2;
+      const rowH = botBound - topBound;
+      let ry = targetY;
+      let isRising = false;
 
-    if (motion) {
-      const slideT = clamp((now - motion.changedAt) / RANK_SLIDE_DURATION_MS);
-      if (slideT < 1 && motion.fromIdx !== i) {
-        const fromIdx = Math.max(0, Math.min(INGAME_STANDINGS_ROW_CY.length - 1, motion.fromIdx));
-        const fromY = INGAME_STANDINGS_ROW_CY[fromIdx];
-        ry = fromY + (targetY - fromY) * easeOutCubic(slideT);
+      if (motion) {
+        const slideT = clamp((now - motion.changedAt) / RANK_SLIDE_DURATION_MS);
+        if (slideT < 1 && Math.abs(motion.fromIdx - i) > 0.01) {
+          const fromIdx = Math.max(0, Math.min(INGAME_STANDINGS_ROW_CY.length - 1, motion.fromIdx));
+          const fromY = INGAME_STANDINGS_ROW_CY[fromIdx];
+          ry = fromY + (targetY - fromY) * easeOutCubic(slideT);
+          isRising = motion.fromIdx > i;
+        }
       }
+      return { row, motion, ry, rowTop: ry - (targetY - topBound), rowH, isRising, i };
     }
+  );
+  diyItems.sort((a, b) => Number(a.isRising) - Number(b.isRising) || a.i - b.i);
 
-    const rowTop = ry - (targetY - topBound);
-
+  for (const { row, motion, ry, rowTop, rowH } of diyItems) {
     if (row.eliminated) {
       // Darken entire row including the left #1-#19 RANK halftone column just like PMGC
       ctx.fillStyle = 'rgba(7, 8, 12, 0.78)';

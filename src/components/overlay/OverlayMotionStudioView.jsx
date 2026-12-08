@@ -26,6 +26,7 @@ import {
   Link2,
   Lock,
   Minus,
+  Monitor,
   Pause,
   Play,
   Plus,
@@ -84,6 +85,7 @@ import {
   ROOM_BACKUP_KEY_PREFIX,
   buildObsUrl,
   buildPhoneStudioUrl,
+  buildCasterMonitorUrl,
   buildStandingsAdminUrl,
   createAdminLinkToken,
   createIsolatedProfileRoomId,
@@ -306,7 +308,22 @@ function triggerBlobDownload(blob, filename) {
 
 function DraftNumberInput({ value, min = 0, max = 999, onCommit, className = '', ...rest }) {
   const [focused, setFocused] = useState(false);
+  const [dirty, setDirty] = useState(false);
   const [draft, setDraft] = useState(String(value ?? 0));
+
+  const commitRaw = (rawText) => {
+    if (!dirty) return;
+    setDirty(false);
+    const parsed = Number(rawText);
+    const finalVal =
+      String(rawText).trim() === '' || !Number.isFinite(parsed)
+        ? min
+        : Math.max(min, Math.min(max, Math.trunc(parsed)));
+    setDraft(String(finalVal));
+    if (finalVal !== Number(value)) {
+      onCommit(finalVal);
+    }
+  };
 
   return (
     <input
@@ -314,14 +331,16 @@ function DraftNumberInput({ value, min = 0, max = 999, onCommit, className = '',
       type="number"
       min={min}
       max={max}
-      value={focused ? draft : String(value ?? 0)}
+      value={focused && dirty ? draft : String(value ?? 0)}
       onFocus={(e) => {
+        setDirty(false);
         setFocused(true);
         setDraft(String(value ?? 0));
         rest.onFocus?.(e);
       }}
       onChange={(e) => {
         const raw = e.target.value;
+        setDirty(true);
         setDraft(raw);
         if (raw === '' || raw === '-') return;
         const parsed = Number(raw);
@@ -329,18 +348,186 @@ function DraftNumberInput({ value, min = 0, max = 999, onCommit, className = '',
           onCommit(Math.max(min, Math.min(max, Math.trunc(parsed))));
         }
       }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          commitRaw(draft);
+          e.currentTarget.blur();
+        }
+        rest.onKeyDown?.(e);
+      }}
       onBlur={(e) => {
         setFocused(false);
-        const parsed = Number(draft);
-        const finalVal =
-          draft.trim() === '' || !Number.isFinite(parsed)
-            ? min
-            : Math.max(min, Math.min(max, Math.trunc(parsed)));
-        setDraft(String(finalVal));
-        if (finalVal !== Number(value)) {
-          onCommit(finalVal);
-        }
+        commitRaw(draft);
         rest.onBlur?.(e);
+      }}
+      className={className}
+    />
+  );
+}
+
+/** Spreadsheet cell with full Google Sheets keyboard navigation (Arrows, Enter/Shift+Enter, Tab/Shift+Tab, Esc). */
+function SheetCellInput({
+  cellRef,
+  kind = 'text',
+  value,
+  maxRank = 25,
+  disabled = false,
+  onCommit,
+  onNavigate,
+  className = '',
+  placeholder = '',
+  maxLength,
+  'aria-label': ariaLabel,
+}) {
+  const formatDisplay = (v) => {
+    if (kind === 'rank') {
+      if (v === '' || v === null || v === undefined) return '';
+      const n = Number(v);
+      return Number.isFinite(n) && n >= 1 ? String(Math.trunc(n)).padStart(2, '0') : '';
+    }
+    if (kind === 'kills') {
+      return String(Math.max(0, Math.trunc(Number(v) || 0)));
+    }
+    return String(v ?? '');
+  };
+
+  const formatEditable = (v) => {
+    if (kind === 'rank') {
+      if (v === '' || v === null || v === undefined) return '';
+      const n = Number(v);
+      return Number.isFinite(n) && n >= 1 ? String(Math.trunc(n)) : '';
+    }
+    if (kind === 'kills') {
+      return String(Math.max(0, Math.trunc(Number(v) || 0)));
+    }
+    return String(v ?? '');
+  };
+
+  const [focused, setFocused] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const [draft, setDraft] = useState(() => formatEditable(value));
+
+  const commitIfDirty = () => {
+    if (!dirty) return;
+    setDirty(false);
+    if (kind === 'rank') {
+      const clean = String(draft).replace(/[^0-9]/g, '');
+      const parsed = Number(clean);
+      const nextVal =
+        clean === '' || !Number.isFinite(parsed) || parsed < 1
+          ? ''
+          : Math.min(maxRank, Math.trunc(parsed));
+      setDraft(formatEditable(nextVal));
+      if (nextVal !== (value === '' || value == null ? '' : Number(value))) {
+        onCommit(nextVal);
+      }
+      return;
+    }
+    if (kind === 'kills') {
+      const clean = String(draft).replace(/[^0-9]/g, '');
+      const parsed = Number(clean);
+      const nextVal = clean === '' || !Number.isFinite(parsed) ? 0 : Math.min(999, Math.max(0, Math.trunc(parsed)));
+      setDraft(String(nextVal));
+      if (nextVal !== Math.max(0, Number(value) || 0)) {
+        onCommit(nextVal);
+      }
+      return;
+    }
+    const nextText = typeof maxLength === 'number' ? String(draft).slice(0, maxLength) : String(draft);
+    if (nextText !== String(value ?? '')) {
+      onCommit(nextText);
+    }
+  };
+
+  return (
+    <input
+      ref={cellRef}
+      type="text"
+      inputMode={kind === 'text' ? 'text' : 'numeric'}
+      disabled={disabled}
+      maxLength={kind === 'rank' ? 2 : kind === 'kills' ? 3 : maxLength}
+      placeholder={placeholder}
+      aria-label={ariaLabel}
+      value={focused ? (dirty ? draft : formatEditable(value)) : formatDisplay(value)}
+      onFocus={(e) => {
+        setDirty(false);
+        setFocused(true);
+        setDraft(formatEditable(value));
+        const inputEl = e.currentTarget;
+        requestAnimationFrame(() => {
+          try {
+            inputEl.select();
+          } catch {
+            // Ignore selection errors on unmounted inputs
+          }
+        });
+      }}
+      onChange={(e) => {
+        const raw = e.target.value;
+        setDirty(true);
+        if (kind === 'rank') {
+          const clean = raw.replace(/[^0-9]/g, '').slice(0, 2);
+          setDraft(clean);
+          if (clean === '') {
+            onCommit('');
+          } else {
+            const parsed = Number(clean);
+            if (Number.isFinite(parsed) && parsed >= 1 && parsed <= maxRank) {
+              onCommit(Math.trunc(parsed));
+            }
+          }
+          return;
+        }
+        if (kind === 'kills') {
+          const clean = raw.replace(/[^0-9]/g, '').slice(0, 3);
+          setDraft(clean);
+          if (clean !== '') {
+            onCommit(Math.min(999, Math.max(0, Math.trunc(Number(clean)))));
+          }
+          return;
+        }
+        const nextStr = kind === 'tag' ? raw.toUpperCase() : raw;
+        setDraft(nextStr);
+        onCommit(typeof maxLength === 'number' ? nextStr.slice(0, maxLength) : nextStr);
+      }}
+      onKeyDown={(e) => {
+        const el = e.currentTarget;
+        const valLen = el.value.length;
+        const allSelected = el.selectionStart === 0 && el.selectionEnd === valLen;
+        if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          commitIfDirty();
+          onNavigate?.('up');
+        } else if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          commitIfDirty();
+          onNavigate?.('down');
+        } else if (e.key === 'Enter') {
+          e.preventDefault();
+          commitIfDirty();
+          onNavigate?.(e.shiftKey ? 'up' : 'down');
+        } else if (e.key === 'Tab') {
+          e.preventDefault();
+          commitIfDirty();
+          onNavigate?.(e.shiftKey ? 'prev' : 'next');
+        } else if (e.key === 'ArrowLeft' && (allSelected || (el.selectionStart === 0 && el.selectionEnd === 0))) {
+          e.preventDefault();
+          commitIfDirty();
+          onNavigate?.('left');
+        } else if (e.key === 'ArrowRight' && (allSelected || (el.selectionStart === valLen && el.selectionEnd === valLen))) {
+          e.preventDefault();
+          commitIfDirty();
+          onNavigate?.('right');
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          setDirty(false);
+          setDraft(formatEditable(value));
+          el.blur();
+        }
+      }}
+      onBlur={() => {
+        setFocused(false);
+        commitIfDirty();
       }}
       className={className}
     />
@@ -354,6 +541,8 @@ export default function OverlayMotionStudioView({
 }) {
   const route = useMemo(() => parseObsRouteParams(), []);
   const isStandingsOnly = !route.isObs && mode === 'standings';
+  const isCasterOnly = !route.isObs && mode === 'caster';
+  const isExternalRoomMode = isStandingsOnly || isCasterOnly;
   const isOwnerAdmin = isMasterOverlayOwner(ownerEmail);
   const isDerhakaMaster = isDerhakaMasterAccount(ownerEmail);
   const visibleTabs = useMemo(
@@ -371,7 +560,7 @@ export default function OverlayMotionStudioView({
   const accountProfilesRoomId = getAccountCloudProfilesRoomId(ownerUserId, ownerEmail);
   const [selectedProfileRoomId, setSelectedProfileRoomId] = useState(null);
   const roomId = useMemo(() => {
-    if (isStandingsOnly) {
+    if (isExternalRoomMode) {
       return route.roomId || (isOwnerAdmin ? getOrCreateSyncRoomId(ownerEmail, ownerUserId) : null);
     }
     if (route.isObs) {
@@ -379,7 +568,7 @@ export default function OverlayMotionStudioView({
     }
     return selectedProfileRoomId || route.roomId || getOrCreateSyncRoomId(ownerEmail, ownerUserId);
   }, [
-    isStandingsOnly,
+    isExternalRoomMode,
     route.isObs,
     route.roomId,
     isOwnerAdmin,
@@ -387,9 +576,9 @@ export default function OverlayMotionStudioView({
     ownerUserId,
     selectedProfileRoomId,
   ]);
-  const [standingsReady, setStandingsReady] = useState(!isStandingsOnly);
+  const [standingsReady, setStandingsReady] = useState(!isExternalRoomMode);
   const [config, setConfig] = useState(() => {
-    if (!route.isObs && !isStandingsOnly && route.roomId) {
+    if (!route.isObs && !isExternalRoomMode && route.roomId) {
       const roomBackup = loadRoomLocalBackup(route.roomId);
       if (roomBackup?.config?.sponsors) return roomBackup.config;
     }
@@ -440,6 +629,7 @@ export default function OverlayMotionStudioView({
   const [copiedTopUrl, setCopiedTopUrl] = useState(false);
   const [copiedPhoneUrl, setCopiedPhoneUrl] = useState(false);
   const [copiedStandingsUrl, setCopiedStandingsUrl] = useState(false);
+  const [copiedCasterUrl, setCopiedCasterUrl] = useState(false);
   const [standingsLinkNotice, setStandingsLinkNotice] = useState('');
   const [copiedSceneId, setCopiedSceneId] = useState(null);
 
@@ -453,6 +643,17 @@ export default function OverlayMotionStudioView({
   const [uploadError, setUploadError] = useState(null);
   const [videoUploading, setVideoUploading] = useState(false);
   const [standingsSearch, setStandingsSearch] = useState('');
+  const [standingsInputMode, setStandingsInputMode] = useState(() => {
+    try {
+      return window.localStorage.getItem('scrimhub_standings_input_mode_v1') === 'sheets'
+        ? 'sheets'
+        : 'cards';
+    } catch {
+      return 'cards';
+    }
+  });
+  const [casterShowFullName, setCasterShowFullName] = useState(false);
+  const [casterShowIgn, setCasterShowIgn] = useState(false);
   const [showStandingsIgn, setShowStandingsIgn] = useState(true);
   const [showStandingsPoster, setShowStandingsPoster] = useState(false);
   const [logoCropTarget, setLogoCropTarget] = useState(null);
@@ -512,6 +713,7 @@ export default function OverlayMotionStudioView({
   const fontUploadInputRef = useRef(null);
   const pendingLogoRowRef = useRef(null);
   const addSourceMenuRef = useRef(null);
+  const sheetCellRefs = useRef(new Map());
   const standingsTopScrollRef = useRef(null);
   const standingsTableScrollRef = useRef(null);
   const standingsScrollSourceRef = useRef(null);
@@ -794,7 +996,7 @@ export default function OverlayMotionStudioView({
     const flushIfPending = () => {
       if (hasPendingDbSaveRef.current && latestConfigRef.current) {
         saveRoomLocalBackup(roomId, latestConfigRef.current, { synced: false });
-        if (!isStandingsOnly) {
+        if (!isExternalRoomMode) {
           saveOverlayRoomKeepalive(roomId, latestConfigRef.current);
         }
         flushConfigToDb(latestConfigRef.current);
@@ -811,15 +1013,15 @@ export default function OverlayMotionStudioView({
       window.removeEventListener('beforeunload', flushIfPending);
       document.removeEventListener('visibilitychange', onVisChange);
     };
-  }, [route.isObs, isStandingsOnly, roomId, flushConfigToDb]);
+  }, [route.isObs, isExternalRoomMode, roomId, flushConfigToDb]);
 
   useEffect(() => {
-    if (route.isObs || isStandingsOnly) return;
+    if (route.isObs || isExternalRoomMode) return;
     deletedPresetIdsRef.current = [];
     const loaded = loadUserPresets(ownerUserId, ownerEmail);
     userPresetsRef.current = loaded;
     setUserPresets(loaded);
-  }, [ownerUserId, ownerEmail, route.isObs, isStandingsOnly]);
+  }, [ownerUserId, ownerEmail, route.isObs, isExternalRoomMode]);
 
   useEffect(() => {
     if (!roomId) return undefined;
@@ -885,14 +1087,31 @@ export default function OverlayMotionStudioView({
         if (!route.isObs && msg.source !== 'storage') {
           saveRoomLocalBackup(roomId, normalized, { synced: true });
           lastSavedJsonRef.current = nextJson;
-          if (!isStandingsOnly) {
+          if (!isExternalRoomMode) {
             saveStoredConfig(normalized);
           }
         } else if (isStandingsOnly) {
           lastSavedJsonRef.current = nextJson;
         }
-        if (route.isObs || isStandingsOnly) {
+        if (route.isObs || isExternalRoomMode) {
           setDbSyncState({ status: 'synced', error: null });
+        }
+      } else if (msg.type === 'STANDINGS_SYNC_PATCH' && msg.payload && latestConfigRef.current) {
+        // Fallback lightweight standings sync when full CONFIG_UPDATE exceeds 120KB (e.g. inline team logos)
+        if (!isStandingsOnly) {
+          lastRemoteBroadcastAtRef.current = Date.now();
+          const mergedStandingsCfg = normalizeOverlayConfig({
+            ...latestConfigRef.current,
+            standings: {
+              ...latestConfigRef.current.standings,
+              ...msg.payload,
+            },
+          });
+          latestConfigRef.current = mergedStandingsCfg;
+          setConfig(mergedStandingsCfg);
+          if (route.isObs || isCasterOnly) {
+            setDbSyncState({ status: 'synced', error: null });
+          }
         }
       } else if (msg.type === 'MASTER_FLAGS_PATCH' && msg.payload && isStandingsOnly) {
         lastRemoteBroadcastAtRef.current = Date.now();
@@ -928,13 +1147,13 @@ export default function OverlayMotionStudioView({
     let lastHydrateAt = 0;
     let hydrateRetryTimer = null;
     const hydrateFromDb = async ({ pushLocalIfEmpty = false, allowRetry = true } = {}) => {
-      if (route.roomId && !route.isObs && !isStandingsOnly) {
+      if (route.roomId && !route.isObs && !isExternalRoomMode) {
         persistSyncRoomId(route.roomId);
       }
 
       const hydrateStartedAt = Date.now();
       lastHydrateAt = hydrateStartedAt;
-      const includeRoomPresets = !route.isObs && !isStandingsOnly && !hasHydratedRef.current;
+      const includeRoomPresets = !route.isObs && !isExternalRoomMode && !hasHydratedRef.current;
       const includeCloudProfiles = includeRoomPresets && Boolean(accountProfilesRoomId);
       const [row, cloudState] = await Promise.all([
         fetchOverlayRoomFromDb(roomId, { includePresets: includeRoomPresets }),
@@ -947,7 +1166,7 @@ export default function OverlayMotionStudioView({
       const fetchError = row?._fetchError || null;
       const validRow = fetchError ? null : row;
 
-      if (route.isObs) {
+      if (route.isObs || isCasterOnly) {
         if (validRow?.config?.sponsors && lastRemoteBroadcastAtRef.current < hydrateStartedAt) {
           applyIncomingMsg({
             type: 'CONFIG_UPDATE',
@@ -960,6 +1179,7 @@ export default function OverlayMotionStudioView({
           );
         }
         hasHydratedRef.current = true;
+        if (isCasterOnly) setStandingsReady(true);
         return;
       }
 
@@ -1059,7 +1279,7 @@ export default function OverlayMotionStudioView({
         }
       }
 
-      const localRoomBackup = !route.isObs && !isStandingsOnly ? loadRoomLocalBackup(roomId) : null;
+      const localRoomBackup = !route.isObs && !isExternalRoomMode ? loadRoomLocalBackup(roomId) : null;
       const hasDirtyLocalBackup = Boolean(localRoomBackup && !localRoomBackup.synced && localRoomBackup.config?.sponsors);
       const dbUpdatedAt = validRow?.updated_at ? Date.parse(validRow.updated_at) || 0 : 0;
       const localUpdatedAt = Number(localRoomBackup?.updatedAt) || 0;
@@ -1113,7 +1333,7 @@ export default function OverlayMotionStudioView({
     };
 
     retryHydrateRef.current = () => hydrateFromDb({ pushLocalIfEmpty: false, allowRetry: false });
-    hydrateFromDb({ pushLocalIfEmpty: !isStandingsOnly });
+    hydrateFromDb({ pushLocalIfEmpty: !isExternalRoomMode });
 
     const channel = createSyncChannel();
     channelRef.current = channel;
@@ -1136,7 +1356,7 @@ export default function OverlayMotionStudioView({
             roomId,
             timestamp: Date.now(),
           });
-        } else if (isStandingsOnly && hasHydratedRef.current) {
+        } else if (isExternalRoomMode && hasHydratedRef.current) {
           hydrateFromDb({ pushLocalIfEmpty: false, allowRetry: false });
         }
       },
@@ -1145,7 +1365,7 @@ export default function OverlayMotionStudioView({
     remoteChannelRef.current = remoteChannel;
 
     const cloudProfilesChannel =
-      !route.isObs && !isStandingsOnly && accountProfilesRoomId
+      !route.isObs && !isExternalRoomMode && accountProfilesRoomId
         ? createRemoteSyncChannel(accountProfilesRoomId, (msg) => {
             if (Array.isArray(msg?.presets)) {
               const nextDeletedIds = Array.isArray(msg.deletedIds)
@@ -1207,22 +1427,24 @@ export default function OverlayMotionStudioView({
     };
     window.addEventListener('storage', handleStorage);
 
-    // Lightweight fallback poll on Link Admin so mobile browsers (iOS Safari / WhatsApp WebView)
-    // pick up Master permission toggles & link revocation reliably even if WebSockets sleep
-    const standingsPollTimer = isStandingsOnly
-      ? setInterval(() => {
-          if (cancelled || document.visibilityState === 'hidden') return;
-          if (!hasPendingDbSaveRef.current) {
-            hydrateFromDb({ pushLocalIfEmpty: false, allowRetry: false });
-          }
-        }, 3500)
-      : null;
+    // Lightweight fallback poll for Link Admin, Caster Monitor & OBS so mobile WebViews and OBS scenes
+    // always receive live kills, ranks, and Master flags even if WebSockets stall or config > 120KB
+    const standingsPollTimer =
+      isExternalRoomMode || route.isObs
+        ? setInterval(() => {
+            if (cancelled) return;
+            if (!route.isObs && document.visibilityState === 'hidden') return;
+            if (!hasPendingDbSaveRef.current) {
+              hydrateFromDb({ pushLocalIfEmpty: false, allowRetry: false });
+            }
+          }, 3500)
+        : null;
 
     return () => {
       if (standingsPollTimer) clearInterval(standingsPollTimer);
       if (hasPendingDbSaveRef.current && latestConfigRef.current && roomId) {
         saveRoomLocalBackup(roomId, latestConfigRef.current, { synced: false });
-        if (!isStandingsOnly) {
+        if (!isExternalRoomMode) {
           saveOverlayRoomKeepalive(roomId, latestConfigRef.current);
         }
       }
@@ -1246,6 +1468,8 @@ export default function OverlayMotionStudioView({
     route.lockedSceneId,
     route.roomId,
     isStandingsOnly,
+    isCasterOnly,
+    isExternalRoomMode,
     selectedProfileRoomId,
     isOwnerAdmin,
     ownerUserId,
@@ -1258,6 +1482,7 @@ export default function OverlayMotionStudioView({
 
   const updateConfig = useCallback(
     (nextOrUpdater, { immediateRemote = true, recordHistory = true, flushNow = false } = {}) => {
+      if (route.isObs || isCasterOnly) return;
       const prevCfg = latestConfigRef.current;
       if (isStandingsOnly && prevCfg?.standings) {
         const activeToken = String(prevCfg.standings.adminLinkToken || '').trim();
@@ -1293,7 +1518,7 @@ export default function OverlayMotionStudioView({
       latestConfigRef.current = next;
       setConfig(next);
       saveRoomLocalBackup(roomId, next, { synced: false });
-      if (!isStandingsOnly) {
+      if (!isExternalRoomMode) {
         const saved = saveStoredConfig(next);
         setSaveState({
           ok: Boolean(saved?.ok),
@@ -1321,6 +1546,19 @@ export default function OverlayMotionStudioView({
         clearTimeout(remoteTimerRef.current);
         remoteTimerRef.current = null;
       }
+
+      const sendBroadcastOrStandingsPatch = (targetMsg) => {
+        const sent = sendRemoteSyncMessage(remoteChannelRef.current, targetMsg);
+        if (!sent && targetMsg?.payload?.standings) {
+          sendRemoteSyncMessage(remoteChannelRef.current, {
+            type: 'STANDINGS_SYNC_PATCH',
+            roomId,
+            payload: targetMsg.payload.standings,
+            timestamp: Date.now(),
+          });
+        }
+        return sent;
+      };
 
       const scheduleDbPersist = (broadcastDelivered) => {
         hasPendingDbSaveRef.current = true;
@@ -1354,10 +1592,10 @@ export default function OverlayMotionStudioView({
             timestamp: Date.now(),
           });
         }
-        sendRemoteSyncMessage(remoteChannelRef.current, msg);
+        sendBroadcastOrStandingsPatch(msg);
         flushConfigToDb(next, undefined, { force: true });
       } else if (immediateRemote) {
-        const sent = sendRemoteSyncMessage(remoteChannelRef.current, msg);
+        const sent = sendBroadcastOrStandingsPatch(msg);
         if (!sent && (remoteChannelRef.current?.state === 'closed' || remoteChannelRef.current?.state === 'errored')) {
           remoteChannelRef.current.subscribe();
         }
@@ -1365,7 +1603,7 @@ export default function OverlayMotionStudioView({
       } else {
         scheduleDbPersist(true);
         remoteTimerRef.current = setTimeout(() => {
-          const sent = sendRemoteSyncMessage(remoteChannelRef.current, {
+          const sent = sendBroadcastOrStandingsPatch({
             type: 'CONFIG_UPDATE',
             roomId,
             payload: latestConfigRef.current,
@@ -1384,8 +1622,11 @@ export default function OverlayMotionStudioView({
     [
       flushConfigToDb,
       isStandingsOnly,
+      isCasterOnly,
+      isExternalRoomMode,
       ensureMaster1IngameConfig,
       roomId,
+      route.isObs,
       route.roomId,
       route.adminToken,
     ]
@@ -2690,6 +2931,16 @@ export default function OverlayMotionStudioView({
     setCopiedStandingsUrl(false);
     setStandingsLinkNotice('revoked');
     setTimeout(() => setStandingsLinkNotice(''), 2200);
+  };
+
+  const handleCopyCasterUrl = async () => {
+    try {
+      await navigator.clipboard.writeText(buildCasterMonitorUrl(roomId, obsOrigin));
+      setCopiedCasterUrl(true);
+      setTimeout(() => setCopiedCasterUrl(false), 1800);
+    } catch {
+      // Ignore clipboard failures
+    }
   };
 
   const handleCopyObsUrl = async () => {
@@ -4297,6 +4548,21 @@ export default function OverlayMotionStudioView({
                 )}
               </div>
             )}
+            {allowSceneSwitch && (
+              <button
+                type="button"
+                onClick={handleCopyCasterUrl}
+                title="Salin pautan skrin khas Caster (read-only) untuk phone & desktop"
+                className="px-2.5 py-1.5 bg-[#16161B] hover:bg-[#23232A] border border-white/[0.08] text-zinc-100 rounded-xl text-xs font-medium transition flex items-center gap-1.5 active:scale-95 cursor-pointer"
+              >
+                {copiedCasterUrl ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-400" />
+                ) : (
+                  <Monitor className="w-3.5 h-3.5 text-sky-400" />
+                )}
+                <span>{copiedCasterUrl ? 'Disalin!' : 'Link Caster'}</span>
+              </button>
+            )}
             {allowSceneSwitch &&
               [
                 ...(isDerhakaMaster
@@ -4513,6 +4779,38 @@ export default function OverlayMotionStudioView({
           />
 
           <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0 flex-wrap">
+            <div
+              role="group"
+              aria-label="Mod paparan isi markah"
+              className="inline-flex items-center rounded-xl bg-[#16161B] border border-white/[0.08] p-0.5 shrink-0"
+            >
+              {[
+                { id: 'cards', label: 'Quick Score' },
+                { id: 'sheets', label: 'Sheets' },
+              ].map(({ id, label }) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => {
+                    setStandingsInputMode(id);
+                    try {
+                      window.localStorage.setItem('scrimhub_standings_input_mode_v1', id);
+                    } catch {
+                      // Ignore storage failures
+                    }
+                  }}
+                  aria-pressed={standingsInputMode === id}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                    standingsInputMode === id
+                      ? 'bg-[#D7FF00] text-black shadow-xs'
+                      : 'text-zinc-300 hover:text-white'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
             <button
               type="button"
               onClick={() => setShowStandingsIgn((prev) => !prev)}
@@ -4626,7 +4924,292 @@ export default function OverlayMotionStudioView({
           )}
         </div>
 
-        {/* Quick Score Input Grid Table (Exact Quick Score Columns + IN/OUT Status) */}
+        {/* Quick Score OR Google Sheets Input Grid */}
+        {standingsInputMode === 'sheets' ? (
+          (() => {
+            const sheetRows = filteredRows.map(({ row, slotNum }, rowIdx) => ({
+              row,
+              slotNum,
+              rowIdx,
+            }));
+            const maxSheetCol = showStandingsIgn ? 4 : 3;
+            const focusSheetCell = (rIdx, cIdx) => {
+              const el = sheetCellRefs.current.get(`${rIdx}:${cIdx}`);
+              if (el && !el.disabled) {
+                el.focus();
+                return true;
+              }
+              return false;
+            };
+            const moveSheetFocus = (fromRow, fromCol, dir) => {
+              if (!sheetRows.length) return;
+              if (dir === 'up' || dir === 'down') {
+                const step = dir === 'up' ? -1 : 1;
+                for (let r = fromRow + step; r >= 0 && r < sheetRows.length; r += step) {
+                  if (focusSheetCell(r, fromCol)) return;
+                }
+                return;
+              }
+              if (dir === 'left' || dir === 'right') {
+                const c = fromCol + (dir === 'left' ? -1 : 1);
+                if (c >= 0 && c <= maxSheetCol) {
+                  focusSheetCell(fromRow, c);
+                }
+                return;
+              }
+              if (dir === 'next' || dir === 'prev') {
+                const step = dir === 'prev' ? -1 : 1;
+                let r = fromRow;
+                let c = fromCol + step;
+                while (r >= 0 && r < sheetRows.length) {
+                  while (c >= 0 && c <= maxSheetCol) {
+                    if (focusSheetCell(r, c)) return;
+                    c += step;
+                  }
+                  r += step;
+                  c = step > 0 ? 0 : maxSheetCol;
+                }
+              }
+            };
+            const maxRankLimit = Math.max(19, allRows.length);
+
+            return (
+              <div className="rounded-2xl border border-white/[0.10] bg-[#0B0B0F] overflow-hidden">
+                <div className="px-3 py-1.5 bg-[#13131A] border-b border-white/[0.08] flex items-center justify-between gap-2 text-[10px] font-mono text-zinc-400">
+                  <span>Mod Sheets • Arrow / Enter / Tab navigasi sel seperti Google Sheets</span>
+                  <span className="hidden sm:inline text-[#D7FF00]">
+                    MATCH {activeMatchIdx + 1} • {activeMapName.toUpperCase()}
+                  </span>
+                </div>
+                <div className="overflow-x-auto studio-h-scroll">
+                  <table className="w-full min-w-[540px] border-collapse text-xs font-mono">
+                    <thead>
+                      <tr className="bg-[#15151C] text-[10px] font-sans font-bold uppercase tracking-wider text-zinc-300 border-b border-white/[0.10]">
+                        <th rowSpan={2} className="w-8 py-1.5 px-1.5 text-center border-r border-white/[0.08] sticky left-0 bg-[#15151C] z-10">
+                          #
+                        </th>
+                        <th rowSpan={2} className="w-[68px] py-1.5 px-1.5 text-center border-r border-white/[0.08]">
+                          Tag
+                        </th>
+                        {canEditTeamLogo && (
+                          <th rowSpan={2} className="w-9 py-1.5 px-1 text-center border-r border-white/[0.08]">
+                            Logo
+                          </th>
+                        )}
+                        <th rowSpan={2} className="min-w-[155px] py-1.5 px-2 text-left border-r border-white/[0.08]">
+                          Name Team
+                        </th>
+                        {showStandingsIgn && (
+                          <th rowSpan={2} className="min-w-[150px] py-1.5 px-2 text-left border-r border-white/[0.08]">
+                            IGN Player
+                          </th>
+                        )}
+                        <th colSpan={2} className="py-1 px-2 text-center bg-emerald-950/60 text-emerald-300 border-b border-r border-white/[0.10]">
+                          MATCH {activeMatchIdx + 1}
+                        </th>
+                        {showStatusControl && (
+                          <th rowSpan={2} className="w-[54px] py-1.5 px-1 text-center border-r border-white/[0.08]">
+                            Status
+                          </th>
+                        )}
+                        {showWwcdControl && (
+                          <th rowSpan={2} className="w-[62px] py-1.5 px-1 text-center border-r border-white/[0.08]">
+                            WWCD
+                          </th>
+                        )}
+                        <th rowSpan={2} className="w-[50px] py-1.5 px-1.5 text-center text-[#D7FF00] border-r border-white/[0.08]">
+                          PTS
+                        </th>
+                        <th rowSpan={2} className="w-[78px] py-1.5 px-1 text-center">
+                          Aksi
+                        </th>
+                      </tr>
+                      <tr className="bg-[#181820] text-[10px] font-sans font-bold uppercase tracking-wider border-b border-white/[0.12]">
+                        <th className="w-[56px] py-1 px-1 text-center bg-[#D7FF00]/15 text-[#D7FF00] border-r border-white/[0.08]">
+                          Rank
+                        </th>
+                        <th className="w-[56px] py-1 px-1 text-center bg-[#D7FF00]/15 text-[#D7FF00] border-r border-white/[0.10]">
+                          Kill
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {sheetRows.length === 0 ? (
+                        <tr>
+                          <td
+                            colSpan={8 + (canEditTeamLogo ? 1 : 0) + (showStandingsIgn ? 1 : 0) + (showStatusControl ? 1 : 0) + (showWwcdControl ? 1 : 0)}
+                            className="py-8 px-4 text-center font-sans text-xs text-zinc-400"
+                          >
+                            Tiada team padan dengan &ldquo;{standingsSearch}&rdquo;.
+                          </td>
+                        </tr>
+                      ) : (
+                        sheetRows.map(({ row, slotNum, rowIdx }) => {
+                          const rankNum = row.rank === '' || row.rank === null ? 0 : Number(row.rank);
+                          const placePts = getPlacementPoints(rankNum);
+                          const kills = Math.max(0, Number(row.kills) || 0);
+                          const bonusPts = Number(row.bonusPts) || 0;
+                          const total = placePts + kills + bonusPts;
+                          const overallTotal = overallTotalById.get(row.id) ?? total;
+                          const carryPts = overallTotal - total;
+                          const liveRank = liveRankById.get(row.id) || slotNum;
+                          const isWWCD = rankNum === 1;
+                          const isEliminated = Boolean(row.eliminated);
+                          const isHidden = Boolean(row.hidden);
+                          const isLocked = Boolean(row.locked);
+                          const rankColIdx = showStandingsIgn ? 3 : 2;
+                          const killsColIdx = rankColIdx + 1;
+
+                          return (
+                            <tr
+                              key={row.id}
+                              className={`border-b border-white/[0.07] transition-colors ${
+                                isHidden
+                                  ? 'bg-zinc-900/40 opacity-55'
+                                  : isEliminated
+                                  ? 'bg-rose-950/15 opacity-75'
+                                  : isWWCD
+                                  ? 'bg-[#D7FF00]/[0.07]'
+                                  : rowIdx % 2 === 1
+                                  ? 'bg-white/[0.015]'
+                                  : 'bg-[#0B0B0F]'
+                              }`}
+                            >
+                              <td
+                                title={`Slot #${slotNum} • Live #${liveRank}`}
+                                className="py-0 px-1.5 text-center text-[11px] font-bold text-zinc-400 tabular-nums border-r border-white/[0.07] sticky left-0 bg-[#101016] z-10"
+                              >
+                                {String(slotNum).padStart(2, '0')}
+                              </td>
+                              <td className="p-0 border-r border-white/[0.07]">
+                                <SheetCellInput
+                                  cellRef={(el) => {
+                                    if (el) sheetCellRefs.current.set(`${rowIdx}:0`, el);
+                                    else sheetCellRefs.current.delete(`${rowIdx}:0`);
+                                  }}
+                                  kind="tag"
+                                  disabled={isLocked}
+                                  maxLength={12}
+                                  value={row.teamTag || ''}
+                                  placeholder="TAG"
+                                  aria-label={`Tag slot ${slotNum}`}
+                                  onCommit={(val) =>
+                                    updateStandingsRow(row.id, { teamTag: val }, { immediateRemote: false })
+                                  }
+                                  onNavigate={(dir) => moveSheetFocus(rowIdx, 0, dir)}
+                                  className={`w-full h-8 px-1.5 bg-transparent text-center text-[11px] font-bold uppercase focus:outline-none focus:bg-[#D7FF00]/10 focus:ring-2 focus:ring-inset focus:ring-[#D7FF00] disabled:opacity-50 ${
+                                    isEliminated ? 'text-zinc-400 line-through' : 'text-[#D7FF00]'
+                                  }`}
+                                />
+                              </td>
+                              {canEditTeamLogo && (
+                                <td className="p-0.5 border-r border-white/[0.07] text-center">
+                                  <div className="flex justify-center">
+                                    {renderTeamLogoBox(row, slotNum, isLocked)}
+                                  </div>
+                                </td>
+                              )}
+                              <td className="p-0 border-r border-white/[0.07] font-sans">
+                                <SheetCellInput
+                                  cellRef={(el) => {
+                                    if (el) sheetCellRefs.current.set(`${rowIdx}:1`, el);
+                                    else sheetCellRefs.current.delete(`${rowIdx}:1`);
+                                  }}
+                                  kind="text"
+                                  disabled={isLocked}
+                                  maxLength={32}
+                                  value={row.teamName || ''}
+                                  placeholder={`Team ${slotNum}`}
+                                  aria-label={`Nama team slot ${slotNum}`}
+                                  onCommit={(val) =>
+                                    updateStandingsRow(row.id, { teamName: val }, { immediateRemote: false })
+                                  }
+                                  onNavigate={(dir) => moveSheetFocus(rowIdx, 1, dir)}
+                                  className={`w-full h-8 px-2 bg-transparent text-xs font-semibold focus:outline-none focus:bg-[#D7FF00]/10 focus:ring-2 focus:ring-inset focus:ring-[#D7FF00] disabled:opacity-50 ${
+                                    isEliminated ? 'text-zinc-400 line-through' : 'text-white'
+                                  }`}
+                                />
+                              </td>
+                              {showStandingsIgn && (
+                                <td className="p-0 border-r border-white/[0.07]">
+                                  <SheetCellInput
+                                    cellRef={(el) => {
+                                      if (el) sheetCellRefs.current.set(`${rowIdx}:2`, el);
+                                      else sheetCellRefs.current.delete(`${rowIdx}:2`);
+                                    }}
+                                    kind="text"
+                                    disabled={isLocked}
+                                    maxLength={160}
+                                    value={row.players || ''}
+                                    placeholder="player1, player2..."
+                                    aria-label={`IGN slot ${slotNum}`}
+                                    onCommit={(val) =>
+                                      updateStandingsRow(row.id, { players: val }, { immediateRemote: false })
+                                    }
+                                    onNavigate={(dir) => moveSheetFocus(rowIdx, 2, dir)}
+                                    className="w-full h-8 px-2 bg-transparent text-[11px] text-zinc-300 focus:text-white focus:outline-none focus:bg-[#D7FF00]/10 focus:ring-2 focus:ring-inset focus:ring-[#D7FF00] disabled:opacity-50"
+                                  />
+                                </td>
+                              )}
+                              <td className="p-0 border-r border-white/[0.07] bg-white/[0.02]">
+                                <SheetCellInput
+                                  cellRef={(el) => {
+                                    if (el) sheetCellRefs.current.set(`${rowIdx}:${rankColIdx}`, el);
+                                    else sheetCellRefs.current.delete(`${rowIdx}:${rankColIdx}`);
+                                  }}
+                                  kind="rank"
+                                  maxRank={maxRankLimit}
+                                  disabled={isLocked}
+                                  value={row.rank ?? ''}
+                                  placeholder="--"
+                                  aria-label={`Rank Match ${activeMatchIdx + 1} ${row.teamName}`}
+                                  onCommit={(val) => updateStandingsRow(row.id, { rank: val })}
+                                  onNavigate={(dir) => moveSheetFocus(rowIdx, rankColIdx, dir)}
+                                  className="w-full h-8 px-1 bg-transparent text-center text-xs font-bold tabular-nums text-white placeholder:text-zinc-600 focus:outline-none focus:bg-[#D7FF00]/15 focus:ring-2 focus:ring-inset focus:ring-[#D7FF00] disabled:opacity-50"
+                                />
+                              </td>
+                              <td className="p-0 border-r border-white/[0.09] bg-white/[0.02]">
+                                <SheetCellInput
+                                  cellRef={(el) => {
+                                    if (el) sheetCellRefs.current.set(`${rowIdx}:${killsColIdx}`, el);
+                                    else sheetCellRefs.current.delete(`${rowIdx}:${killsColIdx}`);
+                                  }}
+                                  kind="kills"
+                                  disabled={isLocked}
+                                  value={kills}
+                                  aria-label={`Kill Match ${activeMatchIdx + 1} ${row.teamName}`}
+                                  onCommit={(val) => updateStandingsRow(row.id, { kills: val })}
+                                  onNavigate={(dir) => moveSheetFocus(rowIdx, killsColIdx, dir)}
+                                  className="w-full h-8 px-1 bg-transparent text-center text-xs font-bold tabular-nums text-white focus:outline-none focus:bg-[#D7FF00]/15 focus:ring-2 focus:ring-inset focus:ring-[#D7FF00] disabled:opacity-50"
+                                />
+                              </td>
+                              {showStatusControl && (
+                                <td className="p-1 border-r border-white/[0.07] text-center">
+                                  {renderStatusButton(row, rankNum, liveRank, isEliminated, isLocked)}
+                                </td>
+                              )}
+                              {showWwcdControl && (
+                                <td className="p-1 border-r border-white/[0.07] text-center">
+                                  {renderWwcdButton(row, isWWCD, isLocked)}
+                                </td>
+                              )}
+                              <td className="py-1 px-1 text-center border-r border-white/[0.07]">
+                                {renderTotalPtsReadonly(row, slotNum, total, carryPts, overallTotal, isEliminated)}
+                              </td>
+                              <td className="py-1 px-1 text-center">
+                                {renderRowActions(row, slotNum, { isHidden, isLocked })}
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            );
+          })()
+        ) : (
         <div className="relative rounded-2xl border border-white/[0.06] bg-[#0D0D10] overflow-x-clip">
           {!isAdminLinkMode && standingsScrollUi.overflows && (
             <div className="sticky top-0 z-20 flex items-center gap-1.5 px-2 py-1.5 bg-[#121216]/95 backdrop-blur-sm border-b border-white/[0.08]">
@@ -5030,6 +5613,7 @@ export default function OverlayMotionStudioView({
             </div>
           </div>
         </div>
+        )}
 
         {/* PMGC Standard Scoring Micro Note */}
         <div className="flex items-center justify-between text-[10px] text-zinc-500 font-mono px-1">
@@ -5197,6 +5781,229 @@ export default function OverlayMotionStudioView({
       </div>
     </div>
   ) : null;
+
+  // Dedicated read-only Caster Live Monitor (/overlay-caster?room=...)
+  if (isCasterOnly) {
+    if (!roomId) {
+      return (
+        <div className="min-h-screen bg-[#050506] text-zinc-100 flex items-center justify-center p-4">
+          <div className="rounded-3xl bg-[#0A0A0C] border border-white/[0.10] max-w-md w-full p-6 text-center space-y-3">
+            <div className="w-12 h-12 mx-auto rounded-2xl bg-sky-500/12 border border-sky-500/30 flex items-center justify-center text-sky-300">
+              <Monitor className="w-5 h-5" />
+            </div>
+            <h1 className="text-base font-black text-white">Pautan Caster Tidak Lengkap</h1>
+            <p className="text-xs text-zinc-400 leading-relaxed">
+              Sila buka pautan Link Caster penuh yang dikongsi oleh penganjur
+              (mengandungi <span className="font-mono text-zinc-300">?room=...</span>).
+            </p>
+          </div>
+        </div>
+      );
+    }
+
+    const st = config.standings || {};
+    const sortedCasterRows = computeStandingsSorted(st);
+    const aliveCount = sortedCasterRows.filter((r) => !r.eliminated).length;
+    const totalCount = sortedCasterRows.length;
+    const casterMatches = normalizeStandingsMatches(st, st.rows || []);
+    const casterMatchIdx = Math.max(
+      0,
+      Math.min(casterMatches.length - 1, Math.floor(Number(st.activeMatchIdx) || 0))
+    );
+    const casterMapName = casterMatches[casterMatchIdx]?.map || 'Erangel';
+    const casterMatchLabel =
+      st.matchLabel || `Match ${casterMatchIdx + 1} / ${casterMatches.length}`;
+    const playersById = new Map((st.rows || []).map((r) => [r?.id, r?.players || '']));
+    const rankColorHex = /^#[0-9a-f]{6}$/i.test(String(st.ingameRankBgColor || st.ingameAccentColor || ''))
+      ? String(st.ingameRankBgColor || st.ingameAccentColor)
+      : '#FACC15';
+    const isBrightRankBg =
+      0.299 * parseInt(rankColorHex.slice(1, 3), 16) +
+        0.587 * parseInt(rankColorHex.slice(3, 5), 16) +
+        0.114 * parseInt(rankColorHex.slice(5, 7), 16) >
+      145;
+
+    return (
+      <div className="min-h-screen bg-[#07070A] text-zinc-100 flex flex-col font-sans antialiased">
+        <header className="sticky top-0 z-20 bg-[#0A0A0E]/95 backdrop-blur-md border-b border-white/[0.08] px-3 sm:px-5 py-2.5 flex items-center justify-between gap-2 flex-wrap">
+          <div className="flex items-center gap-2 min-w-0">
+            <img
+              src="/logo.png"
+              alt="SCRIMHUB"
+              className="w-6 h-6 rounded-md border border-white/10 object-cover shrink-0"
+            />
+            <span className="text-[13px] font-bold tracking-tight text-white truncate">
+              Caster Monitor
+            </span>
+            <span
+              className={`inline-flex items-center gap-1.5 text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full border shrink-0 ${
+                dbSyncState.status === 'error'
+                  ? 'border-rose-500/40 bg-rose-500/15 text-rose-300'
+                  : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
+              }`}
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  dbSyncState.status === 'error' ? 'bg-rose-400' : 'bg-emerald-400 animate-pulse'
+                }`}
+              />
+              {casterMatchLabel} • {casterMapName.toUpperCase()}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span className="px-2 py-1 rounded-lg bg-emerald-500/12 border border-emerald-500/30 text-[11px] font-mono font-bold text-emerald-300 tabular-nums">
+              {aliveCount}/{totalCount} Hidup
+            </span>
+            <button
+              type="button"
+              onClick={() => setCasterShowFullName((prev) => !prev)}
+              aria-pressed={casterShowFullName}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                casterShowFullName
+                  ? 'bg-[#D7FF00]/15 border-[#D7FF00]/40 text-[#D7FF00]'
+                  : 'bg-[#15151C] border-white/[0.08] text-zinc-300 hover:text-white'
+              }`}
+            >
+              {casterShowFullName ? 'Nama Penuh' : 'Tag'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setCasterShowIgn((prev) => !prev)}
+              aria-pressed={casterShowIgn}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                casterShowIgn
+                  ? 'bg-[#D7FF00]/15 border-[#D7FF00]/40 text-[#D7FF00]'
+                  : 'bg-[#15151C] border-white/[0.08] text-zinc-300 hover:text-white'
+              }`}
+            >
+              IGN
+            </button>
+          </div>
+        </header>
+
+        <main className="flex-1 w-full max-w-2xl mx-auto p-2.5 sm:p-5">
+          {!standingsReady ? (
+            <div className="py-16 flex items-center justify-center">
+              <div className="inline-flex items-center gap-2.5 text-xs font-mono text-zinc-400">
+                <progress
+                  aria-label="Memuatkan Caster Monitor"
+                  className="loading-spinner"
+                  style={{ '--size': '14px', '--thickness': '2px' }}
+                />
+                <span>Memuatkan Live Standings…</span>
+              </div>
+            </div>
+          ) : (
+            <div className="rounded-2xl overflow-hidden border border-white/[0.10] bg-[#0B0D14] shadow-2xl">
+              <div className="grid grid-cols-[44px_minmax(0,1fr)_54px_54px] sm:grid-cols-[52px_minmax(0,1fr)_68px_68px] items-center bg-[#090B10] border-b border-white/[0.12] text-[10px] sm:text-xs font-black tracking-wider uppercase text-zinc-200">
+                <div className="py-2 text-center">RANK</div>
+                <div className="py-2 px-2.5">TEAM</div>
+                <div className="py-2 text-center">ELM</div>
+                <div className="py-2 text-center">PTS</div>
+              </div>
+
+              {sortedCasterRows.length === 0 ? (
+                <div className="py-10 text-center text-xs text-zinc-500">
+                  Belum ada pasukan aktif dalam bilik ini.
+                </div>
+              ) : (
+                <div className="divide-y divide-white/[0.08]">
+                  {sortedCasterRows.map((row, idx) => {
+                    const isDimmed = Boolean(row.eliminated);
+                    const isWWCD = Number(row.rank) === 1;
+                    const ignText = playersById.get(row.id) || '';
+                    const primaryLabel = casterShowFullName
+                      ? row.teamName || row.teamTag
+                      : row.teamTag || row.teamName;
+                    const secondaryLabel =
+                      casterShowFullName && row.teamTag && row.teamName ? row.teamTag : '';
+
+                    return (
+                      <div
+                        key={row.id}
+                        className={`grid grid-cols-[44px_minmax(0,1fr)_54px_54px] sm:grid-cols-[52px_minmax(0,1fr)_68px_68px] items-center transition-colors ${
+                          isDimmed ? 'bg-[#08090D] opacity-55' : 'bg-[#0E111B]'
+                        }`}
+                      >
+                        <div
+                          style={{
+                            backgroundColor: isDimmed ? '#18181F' : rankColorHex,
+                            color: isDimmed ? '#71717A' : isBrightRankBg ? '#090B10' : '#FFFFFF',
+                          }}
+                          className="h-full min-h-[38px] sm:min-h-[42px] flex items-center justify-center font-black font-mono text-sm sm:text-base tabular-nums"
+                        >
+                          {idx + 1}
+                        </div>
+
+                        <div className="min-w-0 px-2.5 py-1.5 flex items-center gap-2">
+                          {row.logoUrl && (
+                            <img
+                              src={row.logoUrl}
+                              alt=""
+                              className={`w-5 h-5 sm:w-6 sm:h-6 rounded object-contain shrink-0 ${
+                                isDimmed ? 'grayscale opacity-60' : ''
+                              }`}
+                            />
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span
+                                className={`font-black text-sm sm:text-[15px] tracking-wide truncate uppercase ${
+                                  isDimmed ? 'text-zinc-400 line-through' : 'text-[#FACC15]'
+                                }`}
+                              >
+                                {primaryLabel}
+                              </span>
+                              {secondaryLabel && (
+                                <span className="text-[10px] font-mono text-zinc-400 shrink-0">
+                                  ({secondaryLabel})
+                                </span>
+                              )}
+                              {isWWCD && (
+                                <span className="px-1.5 py-0.5 rounded bg-[#D7FF00] text-black text-[9px] font-black uppercase shrink-0">
+                                  WWCD
+                                </span>
+                              )}
+                              {isDimmed && (
+                                <span className="px-1 py-0.5 rounded bg-rose-500/20 text-rose-300 text-[9px] font-bold uppercase shrink-0">
+                                  OUT
+                                </span>
+                              )}
+                            </div>
+                            {casterShowIgn && ignText && (
+                              <p className="text-[10px] font-mono text-zinc-400 truncate mt-0.5">
+                                {ignText}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+
+                        <div
+                          className={`text-center font-mono font-extrabold text-sm sm:text-base tabular-nums ${
+                            isDimmed ? 'text-zinc-400' : 'text-white'
+                          }`}
+                        >
+                          {String(Math.max(0, Number(row.kills) || 0)).padStart(2, '0')}
+                        </div>
+                        <div
+                          className={`text-center font-mono font-black text-sm sm:text-base tabular-nums ${
+                            isDimmed ? 'text-zinc-400' : 'text-white'
+                          }`}
+                        >
+                          {String(Math.round(Number(row.totalPts) || 0)).padStart(2, '0')}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+        </main>
+      </div>
+    );
+  }
 
   // Dedicated standalone Standings Scorer page (/overlay-standings?room=...)
   if (isStandingsOnly) {
@@ -6340,6 +7147,21 @@ export default function OverlayMotionStudioView({
                 </div>
               </div>
             )}
+            {allowSceneSwitch && (
+              <button
+                type="button"
+                onClick={handleCopyCasterUrl}
+                title="Salin pautan skrin khas Caster (read-only) untuk phone & desktop"
+                className="px-2.5 py-1.5 bg-[#16161B] hover:bg-[#23232A] border border-white/[0.08] text-zinc-100 rounded-xl text-xs font-medium transition flex items-center gap-1.5 active:scale-95 cursor-pointer"
+              >
+                {copiedCasterUrl ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-400" />
+                ) : (
+                  <Monitor className="w-3.5 h-3.5 text-sky-400" />
+                )}
+                <span>{copiedCasterUrl ? 'Disalin!' : 'Link Caster'}</span>
+              </button>
+            )}
           </div>
         </section>
 
@@ -6397,6 +7219,21 @@ export default function OverlayMotionStudioView({
                 <span>Memuat naik video MP4/WebM ke awan OBS…</span>
               </div>
             )}
+            {allowSceneSwitch && (
+              <button
+                type="button"
+                onClick={handleCopyCasterUrl}
+                title="Salin pautan skrin khas Caster (read-only) untuk phone & desktop"
+                className="px-2.5 py-1.5 bg-[#16161B] hover:bg-[#23232A] border border-white/[0.08] text-zinc-100 rounded-xl text-xs font-medium transition flex items-center gap-1.5 active:scale-95 cursor-pointer"
+              >
+                {copiedCasterUrl ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-400" />
+                ) : (
+                  <Monitor className="w-3.5 h-3.5 text-sky-400" />
+                )}
+                <span>{copiedCasterUrl ? 'Disalin!' : 'Link Caster'}</span>
+              </button>
+            )}
             {uploadError && (
               <div
                 role="alert"
@@ -6411,6 +7248,21 @@ export default function OverlayMotionStudioView({
                   <X className="w-3.5 h-3.5" />
                 </button>
               </div>
+            )}
+            {allowSceneSwitch && (
+              <button
+                type="button"
+                onClick={handleCopyCasterUrl}
+                title="Salin pautan skrin khas Caster (read-only) untuk phone & desktop"
+                className="px-2.5 py-1.5 bg-[#16161B] hover:bg-[#23232A] border border-white/[0.08] text-zinc-100 rounded-xl text-xs font-medium transition flex items-center gap-1.5 active:scale-95 cursor-pointer"
+              >
+                {copiedCasterUrl ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-400" />
+                ) : (
+                  <Monitor className="w-3.5 h-3.5 text-sky-400" />
+                )}
+                <span>{copiedCasterUrl ? 'Disalin!' : 'Link Caster'}</span>
+              </button>
             )}
             <div className="rounded-xl bg-[#070709] border border-white/[0.10] p-2.5 flex items-center justify-between gap-2">
               <div className="min-w-0">
@@ -8041,6 +8893,21 @@ export default function OverlayMotionStudioView({
                 </div>
               </div>
             )}
+            {allowSceneSwitch && (
+              <button
+                type="button"
+                onClick={handleCopyCasterUrl}
+                title="Salin pautan skrin khas Caster (read-only) untuk phone & desktop"
+                className="px-2.5 py-1.5 bg-[#16161B] hover:bg-[#23232A] border border-white/[0.08] text-zinc-100 rounded-xl text-xs font-medium transition flex items-center gap-1.5 active:scale-95 cursor-pointer"
+              >
+                {copiedCasterUrl ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-400" />
+                ) : (
+                  <Monitor className="w-3.5 h-3.5 text-sky-400" />
+                )}
+                <span>{copiedCasterUrl ? 'Disalin!' : 'Link Caster'}</span>
+              </button>
+            )}
           </div>
 
           {/* TAB 0.5: STANDINGS LIVE EDITOR */}
@@ -8087,6 +8954,21 @@ export default function OverlayMotionStudioView({
               >
                 {uploadError}
               </div>
+            )}
+            {allowSceneSwitch && (
+              <button
+                type="button"
+                onClick={handleCopyCasterUrl}
+                title="Salin pautan skrin khas Caster (read-only) untuk phone & desktop"
+                className="px-2.5 py-1.5 bg-[#16161B] hover:bg-[#23232A] border border-white/[0.08] text-zinc-100 rounded-xl text-xs font-medium transition flex items-center gap-1.5 active:scale-95 cursor-pointer"
+              >
+                {copiedCasterUrl ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-400" />
+                ) : (
+                  <Monitor className="w-3.5 h-3.5 text-sky-400" />
+                )}
+                <span>{copiedCasterUrl ? 'Disalin!' : 'Link Caster'}</span>
+              </button>
             )}
 
             <label
@@ -8461,6 +9343,21 @@ export default function OverlayMotionStudioView({
               </div>
               </div>
             )}
+            {allowSceneSwitch && (
+              <button
+                type="button"
+                onClick={handleCopyCasterUrl}
+                title="Salin pautan skrin khas Caster (read-only) untuk phone & desktop"
+                className="px-2.5 py-1.5 bg-[#16161B] hover:bg-[#23232A] border border-white/[0.08] text-zinc-100 rounded-xl text-xs font-medium transition flex items-center gap-1.5 active:scale-95 cursor-pointer"
+              >
+                {copiedCasterUrl ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-400" />
+                ) : (
+                  <Monitor className="w-3.5 h-3.5 text-sky-400" />
+                )}
+                <span>{copiedCasterUrl ? 'Disalin!' : 'Link Caster'}</span>
+              </button>
+            )}
             {/* Dedicated OBS Browser Source Link Per Scene */}
             <div className="rounded-xl bg-[#0A0A0C] border border-[#D7FF00]/30 p-3.5 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
@@ -8544,6 +9441,21 @@ export default function OverlayMotionStudioView({
                   {zipBusy ? 'Membungkus Pack…' : 'Muat Turun Semua Fail Client (.zip)'}
                 </button>
               </div>
+            )}
+            {allowSceneSwitch && (
+              <button
+                type="button"
+                onClick={handleCopyCasterUrl}
+                title="Salin pautan skrin khas Caster (read-only) untuk phone & desktop"
+                className="px-2.5 py-1.5 bg-[#16161B] hover:bg-[#23232A] border border-white/[0.08] text-zinc-100 rounded-xl text-xs font-medium transition flex items-center gap-1.5 active:scale-95 cursor-pointer"
+              >
+                {copiedCasterUrl ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-400" />
+                ) : (
+                  <Monitor className="w-3.5 h-3.5 text-sky-400" />
+                )}
+                <span>{copiedCasterUrl ? 'Disalin!' : 'Link Caster'}</span>
+              </button>
             )}
 
             {!isDerhakaMaster && (
@@ -8656,6 +9568,21 @@ export default function OverlayMotionStudioView({
                   </div>
                 )}
               </div>
+            )}
+            {allowSceneSwitch && (
+              <button
+                type="button"
+                onClick={handleCopyCasterUrl}
+                title="Salin pautan skrin khas Caster (read-only) untuk phone & desktop"
+                className="px-2.5 py-1.5 bg-[#16161B] hover:bg-[#23232A] border border-white/[0.08] text-zinc-100 rounded-xl text-xs font-medium transition flex items-center gap-1.5 active:scale-95 cursor-pointer"
+              >
+                {copiedCasterUrl ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-400" />
+                ) : (
+                  <Monitor className="w-3.5 h-3.5 text-sky-400" />
+                )}
+                <span>{copiedCasterUrl ? 'Disalin!' : 'Link Caster'}</span>
+              </button>
             )}
 
             {/* Live Studio OBS URL */}

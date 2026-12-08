@@ -689,8 +689,9 @@ export default function App() {
       if (path === '/portal-tournament') return 'portal-tournament';
       if (path === '/overlay-studio') return 'overlay-studio';
       if (path === '/overlay-standings') return 'overlay-standings';
+      if (path === '/overlay-caster') return 'overlay-caster';
       const hash = window.location.hash.replace('#', '').toLowerCase();
-      if (['playground', 'home', 'standings', 'leaderboard', 'history', 'teams', 'database', 'hosts', 'showcase', 'about', 'privacy', 'terms', 'admin', 'scrim-data', 'register', 'status', 'portal-tournament', 'overlay-studio', 'overlay-standings'].includes(hash)) {
+      if (['playground', 'home', 'standings', 'leaderboard', 'history', 'teams', 'database', 'hosts', 'showcase', 'about', 'privacy', 'terms', 'admin', 'scrim-data', 'register', 'status', 'portal-tournament', 'overlay-studio', 'overlay-standings', 'overlay-caster'].includes(hash)) {
         if (hash === 'standings' || hash === 'leaderboard') return 'history';
         if (hash === 'database') return 'teams';
         if (hash === 'home') return 'playground';
@@ -1764,7 +1765,7 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
-    if (activeTab === 'overlay-studio' || activeTab === 'overlay-standings' || !currentUser || isMasterAdmin) {
+    if (activeTab === 'overlay-studio' || activeTab === 'overlay-standings' || activeTab === 'overlay-caster' || !currentUser || isMasterAdmin) {
       setPortalApprovalRecord(null);
       return undefined;
     }
@@ -2060,7 +2061,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (activeTab === 'overlay-studio' || activeTab === 'overlay-standings') return undefined;
+    if (activeTab === 'overlay-studio' || activeTab === 'overlay-standings' || activeTab === 'overlay-caster') return undefined;
     const channel = supabase
       .channel('public-scrims-live')
       .on(
@@ -2161,7 +2162,8 @@ export default function App() {
         if (
           !restoredOverlayReturn &&
           window.location.pathname.startsWith('/overlay-studio') === false &&
-          window.location.pathname.startsWith('/overlay-standings') === false
+          window.location.pathname.startsWith('/overlay-standings') === false &&
+          window.location.pathname.startsWith('/overlay-caster') === false
         ) {
           refreshProfilesFromCloud();
         }
@@ -2238,7 +2240,7 @@ export default function App() {
   }, [refreshProfilesFromCloud]);
 
   useEffect(() => {
-    if (activeTab === 'overlay-studio' || activeTab === 'overlay-standings' || hasBootedScrimHubCloudRef.current) return undefined;
+    if (activeTab === 'overlay-studio' || activeTab === 'overlay-standings' || activeTab === 'overlay-caster' || hasBootedScrimHubCloudRef.current) return undefined;
     hasBootedScrimHubCloudRef.current = true;
 
     let isMounted = true;
@@ -6792,9 +6794,11 @@ export default function App() {
           window.history.pushState({ tab: 'overlay-studio' }, '', '/overlay-studio');
         } else if (normalizedNext === 'overlay-standings' && currentPath !== '/overlay-standings') {
           window.history.pushState({ tab: 'overlay-standings' }, '', '/overlay-standings');
+        } else if (normalizedNext === 'overlay-caster' && currentPath !== '/overlay-caster') {
+          window.history.pushState({ tab: 'overlay-caster' }, '', '/overlay-caster');
         } else if (
-          !['register', 'status', 'portal-tournament', 'overlay-studio', 'overlay-standings'].includes(normalizedNext) &&
-          ['/register', '/status', '/portal-tournament', '/overlay-studio', '/overlay-standings'].includes(currentPath)
+          !['register', 'status', 'portal-tournament', 'overlay-studio', 'overlay-standings', 'overlay-caster'].includes(normalizedNext) &&
+          ['/register', '/status', '/portal-tournament', '/overlay-studio', '/overlay-standings', '/overlay-caster'].includes(currentPath)
         ) {
           window.history.pushState({ tab: normalizedNext }, '', '/');
         }
@@ -7154,7 +7158,8 @@ export default function App() {
       status: 'Portal Tournament — Semak Status | SCRIMHUB',
       'portal-tournament': 'Portal Tournament — SCRIMHUB',
       'overlay-studio': 'Overlay Motion Studio — SCRIMHUB',
-      'overlay-standings': 'Standings Live Admin — SCRIMHUB'
+      'overlay-standings': 'Standings Live Admin — SCRIMHUB',
+      'overlay-caster': 'Caster Live Monitor — SCRIMHUB'
     };
     document.title = titleMap[activeTab] || 'SCRIMHUB (SCRIM HUB) — by ry.khor';
   }, [activeTab, selectedTeamProfile]);
@@ -7175,7 +7180,9 @@ export default function App() {
         setActiveTab('overlay-studio');
       } else if (path === '/overlay-standings') {
         setActiveTab('overlay-standings');
-      } else if (['register', 'status', 'portal-tournament', 'overlay-studio', 'overlay-standings'].includes(activeTabRef.current)) {
+      } else if (path === '/overlay-caster') {
+        setActiveTab('overlay-caster');
+      } else if (['register', 'status', 'portal-tournament', 'overlay-studio', 'overlay-standings', 'overlay-caster'].includes(activeTabRef.current)) {
         setActiveTab('playground');
       }
     };
@@ -8212,11 +8219,11 @@ export default function App() {
                 </div>
   );
 
-  if (activeTab === 'overlay-standings') {
+  if (activeTab === 'overlay-standings' || activeTab === 'overlay-caster') {
     return (
       <React.Suspense fallback={<div className="min-h-screen bg-black" />}>
         <OverlayMotionStudioView
-          mode="standings"
+          mode={activeTab === 'overlay-caster' ? 'caster' : 'standings'}
           ownerEmail={currentUser?.email || null}
           ownerUserId={currentUser?.id || null}
         />
