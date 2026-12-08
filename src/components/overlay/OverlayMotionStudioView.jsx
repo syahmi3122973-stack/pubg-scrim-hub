@@ -576,6 +576,7 @@ function SheetCellInput({
   kind = 'text',
   value,
   maxRank = 25,
+  takenValues = null,
   disabled = false,
   onCommit,
   onNavigate,
@@ -624,7 +625,10 @@ function SheetCellInput({
           : Math.min(maxRank, Math.trunc(parsed));
       setDraft(formatEditable(nextVal));
       if (nextVal !== (value === '' || value == null ? '' : Number(value))) {
-        onCommit(nextVal);
+        const ok = onCommit(nextVal);
+        if (ok === false) {
+          setDraft(formatEditable(value));
+        }
       }
       return;
     }
@@ -678,7 +682,16 @@ function SheetCellInput({
           } else {
             const parsed = Number(clean);
             if (Number.isFinite(parsed) && parsed >= 1 && parsed <= maxRank) {
-              onCommit(Math.trunc(parsed));
+              const n = Math.trunc(parsed);
+              // Allow typing multi-digit ranks like "18" when #1 is already occupied
+              if (clean.length === 1 && n * 10 <= maxRank && takenValues?.has(n)) {
+                return;
+              }
+              const ok = onCommit(n);
+              if (ok === false) {
+                setDraft(formatEditable(value));
+                setDirty(false);
+              }
             }
           }
           return;
@@ -887,6 +900,8 @@ export default function OverlayMotionStudioView({
   const [importWaText, setImportWaText] = useState('');
   const [importWaError, setImportWaError] = useState('');
   const [elimNotice, setElimNotice] = useState(null);
+  const [rankConflictNotice, setRankConflictNotice] = useState(null);
+  const rankConflictTimerRef = useRef(null);
   const [undoCount, setUndoCount] = useState(0);
 
   // Export panel local states
@@ -2809,16 +2824,56 @@ export default function OverlayMotionStudioView({
   const updateStandingsRow = (
     rowId,
     patch,
-    { immediateRemote = true, extraStandingsPatch = null } = {}
+    { immediateRemote = true, extraStandingsPatch = null, forceTakeRank = false } = {}
   ) => {
+    const nextRankVal =
+      'rank' in patch && patch.rank !== '' && patch.rank !== null && patch.rank !== undefined
+        ? Math.trunc(Number(patch.rank))
+        : 0;
+    if ('rank' in patch && nextRankVal >= 1 && !forceTakeRank) {
+      const curRows = latestConfigRef.current?.standings?.rows || config.standings?.rows || [];
+      const targetRow = curRows.find((r) => r.id === rowId);
+      const conflictRow = curRows.find(
+        (r) => r.id !== rowId && !r.hidden && Number(r.rank) === nextRankVal
+      );
+      if (conflictRow && targetRow && !targetRow.locked) {
+        const ownerLabel =
+          [conflictRow.teamTag, conflictRow.teamName].filter(Boolean).join(' • ') ||
+          `Slot #${conflictRow.slot || '?'}`;
+        const targetLabel =
+          [targetRow.teamTag, targetRow.teamName].filter(Boolean).join(' • ') ||
+          `Slot #${targetRow.slot || '?'}`;
+        if (rankConflictTimerRef.current) clearTimeout(rankConflictTimerRef.current);
+        setRankConflictNotice({
+          rank: nextRankVal,
+          ownerRowId: conflictRow.id,
+          ownerLabel,
+          targetRowId: rowId,
+          targetLabel,
+          eliminated: patch.eliminated,
+        });
+        rankConflictTimerRef.current = setTimeout(() => {
+          setRankConflictNotice(null);
+        }, 6500);
+        return false;
+      }
+    }
+
     updateConfig(
       (cur) => {
         const base = cur || config;
         const { matches, activeIdx } = getStandingsMatchState(base.standings);
         const hasScorePatch =
           'rank' in patch || 'kills' in patch || 'bonusPts' in patch || 'eliminated' in patch;
+        const clearedRowIds = new Set();
         const nextRows = (base.standings?.rows || []).map((row) => {
-          if (row.id !== rowId) return row;
+          if (row.id !== rowId) {
+            if (forceTakeRank && nextRankVal >= 1 && Number(row.rank) === nextRankVal && !row.locked) {
+              clearedRowIds.add(row.id);
+              return { ...row, rank: '' };
+            }
+            return row;
+          }
           if (row.locked && !('locked' in patch)) return row;
           return { ...row, ...patch };
         });
@@ -2826,22 +2881,23 @@ export default function OverlayMotionStudioView({
         if (hasScorePatch) {
           const updatedRow = nextRows.find((r) => r.id === rowId);
           if (updatedRow) {
-            nextMatches = matches.map((m, i) =>
-              i === activeIdx
-                ? {
-                    ...m,
-                    scores: {
-                      ...(m.scores || {}),
-                      [rowId]: {
-                        rank: updatedRow.rank ?? '',
-                        kills: Math.max(0, Number(updatedRow.kills) || 0),
-                        bonusPts: Number(updatedRow.bonusPts) || 0,
-                        eliminated: Boolean(updatedRow.eliminated),
-                      },
-                    },
-                  }
-                : m
-            );
+            nextMatches = matches.map((m, i) => {
+              if (i !== activeIdx) return m;
+              const nextScores = {
+                ...(m.scores || {}),
+                [rowId]: {
+                  rank: updatedRow.rank ?? '',
+                  kills: Math.max(0, Number(updatedRow.kills) || 0),
+                  bonusPts: Number(updatedRow.bonusPts) || 0,
+                  eliminated: Boolean(updatedRow.eliminated),
+                },
+              };
+              for (const cid of clearedRowIds) {
+                const prevScore = nextScores[cid];
+                if (prevScore) nextScores[cid] = { ...prevScore, rank: '' };
+              }
+              return { ...m, scores: nextScores };
+            });
           }
         }
 
@@ -2858,6 +2914,7 @@ export default function OverlayMotionStudioView({
       },
       { immediateRemote }
     );
+    return true;
   };
 
   const addStandingsTeam = () => {
@@ -4415,6 +4472,17 @@ export default function OverlayMotionStudioView({
     const activeMapName = standingsMatches[activeMatchIdx]?.map || 'Erangel';
 
     const allRows = config.standings?.rows || [];
+    const rankOwnerByNum = new Map();
+    for (const r of allRows) {
+      if (r?.hidden) continue;
+      const rn = Number(r?.rank);
+      if (Number.isFinite(rn) && rn >= 1 && !rankOwnerByNum.has(rn)) {
+        rankOwnerByNum.set(rn, {
+          id: r.id,
+          label: r.teamTag || r.teamName || `Slot #${r.slot || '?'}`,
+        });
+      }
+    }
     const slotSortedRows = [...allRows]
       .map((row, idx) => ({ row, slotNum: Number(row?.slot) || idx + 1 }))
       .sort((a, b) => a.slotNum - b.slotNum);
@@ -4586,11 +4654,15 @@ export default function OverlayMotionStudioView({
         <option value="" className="bg-zinc-950 text-white">
           --
         </option>
-        {Array.from({ length: Math.max(19, allRows.length) }, (_, i) => i + 1).map((num) => (
-          <option key={num} value={num} className="bg-zinc-950 text-white">
-            #{num}
-          </option>
-        ))}
+        {Array.from({ length: Math.max(19, allRows.length) }, (_, i) => i + 1).map((num) => {
+          const holder = rankOwnerByNum.get(num);
+          const takenByOther = holder && holder.id !== row.id;
+          return (
+            <option key={num} value={num} className="bg-zinc-950 text-white">
+              {takenByOther ? `#${num} (${holder.label})` : `#${num}`}
+            </option>
+          );
+        })}
       </select>
     );
 
@@ -5526,21 +5598,30 @@ export default function OverlayMotionStudioView({
                                 </td>
                               )}
                               <td className="p-0 border-r border-white/[0.07] bg-white/[0.02]">
-                                <SheetCellInput
-                                  cellRef={(el) => {
-                                    if (el) sheetCellRefs.current.set(`${rowIdx}:${rankColIdx}`, el);
-                                    else sheetCellRefs.current.delete(`${rowIdx}:${rankColIdx}`);
-                                  }}
-                                  kind="rank"
-                                  maxRank={maxRankLimit}
-                                  disabled={isLocked}
-                                  value={row.rank ?? ''}
-                                  placeholder="--"
-                                  aria-label={`Rank Match ${activeMatchIdx + 1} ${row.teamName}`}
-                                  onCommit={(val) => updateStandingsRow(row.id, { rank: val })}
-                                  onNavigate={(dir) => moveSheetFocus(rowIdx, rankColIdx, dir)}
-                                  className="w-full h-8 px-1 bg-transparent text-center text-xs font-bold tabular-nums text-white placeholder:text-zinc-600 focus:outline-none focus:bg-[#D7FF00]/15 focus:ring-2 focus:ring-inset focus:ring-[#D7FF00] disabled:opacity-50"
-                                />
+                                {(() => {
+                                  const takenForOther = new Set();
+                                  for (const [rn, holder] of rankOwnerByNum.entries()) {
+                                    if (holder.id !== row.id) takenForOther.add(rn);
+                                  }
+                                  return (
+                                    <SheetCellInput
+                                      cellRef={(el) => {
+                                        if (el) sheetCellRefs.current.set(`${rowIdx}:${rankColIdx}`, el);
+                                        else sheetCellRefs.current.delete(`${rowIdx}:${rankColIdx}`);
+                                      }}
+                                      kind="rank"
+                                      maxRank={maxRankLimit}
+                                      takenValues={takenForOther}
+                                      disabled={isLocked}
+                                      value={row.rank ?? ''}
+                                      placeholder="--"
+                                      aria-label={`Rank Match ${activeMatchIdx + 1} ${row.teamName}`}
+                                      onCommit={(val) => updateStandingsRow(row.id, { rank: val })}
+                                      onNavigate={(dir) => moveSheetFocus(rowIdx, rankColIdx, dir)}
+                                      className="w-full h-8 px-1 bg-transparent text-center text-xs font-bold tabular-nums text-white placeholder:text-zinc-600 focus:outline-none focus:bg-[#D7FF00]/15 focus:ring-2 focus:ring-inset focus:ring-[#D7FF00] disabled:opacity-50"
+                                    />
+                                  );
+                                })()}
                               </td>
                               <td className="p-0 border-r border-white/[0.09] bg-white/[0.02]">
                                 <SheetCellInput
@@ -6457,6 +6538,59 @@ export default function OverlayMotionStudioView({
     );
   }
 
+  const rankConflictToast = rankConflictNotice ? (
+    <div
+      role="alert"
+      className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[85] w-[calc(100%-1.5rem)] max-w-md rounded-2xl bg-[#18130D]/95 backdrop-blur-md border border-amber-400/50 shadow-2xl px-3.5 py-2.5 flex items-center justify-between gap-2.5"
+    >
+      <div className="flex items-start gap-2.5 min-w-0">
+        <div className="w-7 h-7 rounded-xl bg-amber-400/20 border border-amber-400/40 flex items-center justify-center shrink-0 mt-0.5">
+          <Bell className="w-3.5 h-3.5 text-amber-300" />
+        </div>
+        <div className="min-w-0">
+          <p className="text-xs font-black text-amber-200 leading-snug">
+            Rank #{rankConflictNotice.rank} sudah dimasukkan!
+          </p>
+          <p className="text-[11px] text-zinc-300 truncate">
+            Sudah diisi pada <span className="font-bold text-white">{rankConflictNotice.ownerLabel}</span>
+          </p>
+        </div>
+      </div>
+      <div className="flex items-center gap-1.5 shrink-0">
+        <button
+          type="button"
+          onClick={() => {
+            const { rank, targetRowId, eliminated } = rankConflictNotice;
+            if (rankConflictTimerRef.current) clearTimeout(rankConflictTimerRef.current);
+            setRankConflictNotice(null);
+            updateStandingsRow(
+              targetRowId,
+              {
+                rank,
+                ...(eliminated !== undefined ? { eliminated } : {}),
+              },
+              { forceTakeRank: true }
+            );
+          }}
+          className="px-2.5 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-zinc-950 text-[11px] font-black transition cursor-pointer active:scale-95"
+        >
+          Pindah
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            if (rankConflictTimerRef.current) clearTimeout(rankConflictTimerRef.current);
+            setRankConflictNotice(null);
+          }}
+          aria-label="Tutup amaran rank"
+          className="w-6 h-6 rounded-lg bg-white/10 hover:bg-white/20 text-zinc-300 hover:text-white flex items-center justify-center transition cursor-pointer"
+        >
+          <X className="w-3.5 h-3.5" />
+        </button>
+      </div>
+    </div>
+  ) : null;
+
   // Dedicated standalone Standings Scorer page (/overlay-standings?room=...)
   if (isStandingsOnly) {
     if (!roomId) {
@@ -6611,6 +6745,7 @@ export default function OverlayMotionStudioView({
         </main>
         {importWaModal}
         {teamLogoCropModal}
+        {rankConflictToast}
       </div>
     );
   }
@@ -10257,6 +10392,7 @@ export default function OverlayMotionStudioView({
       )}
       {importWaModal}
       {teamLogoCropModal}
+      {rankConflictToast}
     </div>
   );
 }
