@@ -7147,21 +7147,6 @@ export default function OverlayMotionStudioView({
                 </div>
               </div>
             )}
-            {allowSceneSwitch && (
-              <button
-                type="button"
-                onClick={handleCopyCasterUrl}
-                title="Salin pautan skrin khas Caster (read-only) untuk phone & desktop"
-                className="px-2.5 py-1.5 bg-[#16161B] hover:bg-[#23232A] border border-white/[0.08] text-zinc-100 rounded-xl text-xs font-medium transition flex items-center gap-1.5 active:scale-95 cursor-pointer"
-              >
-                {copiedCasterUrl ? (
-                  <Check className="w-3.5 h-3.5 text-emerald-400" />
-                ) : (
-                  <Monitor className="w-3.5 h-3.5 text-sky-400" />
-                )}
-                <span>{copiedCasterUrl ? 'Disalin!' : 'Link Caster'}</span>
-              </button>
-            )}
           </div>
         </section>
 
@@ -7219,21 +7204,6 @@ export default function OverlayMotionStudioView({
                 <span>Memuat naik video MP4/WebM ke awan OBS…</span>
               </div>
             )}
-            {allowSceneSwitch && (
-              <button
-                type="button"
-                onClick={handleCopyCasterUrl}
-                title="Salin pautan skrin khas Caster (read-only) untuk phone & desktop"
-                className="px-2.5 py-1.5 bg-[#16161B] hover:bg-[#23232A] border border-white/[0.08] text-zinc-100 rounded-xl text-xs font-medium transition flex items-center gap-1.5 active:scale-95 cursor-pointer"
-              >
-                {copiedCasterUrl ? (
-                  <Check className="w-3.5 h-3.5 text-emerald-400" />
-                ) : (
-                  <Monitor className="w-3.5 h-3.5 text-sky-400" />
-                )}
-                <span>{copiedCasterUrl ? 'Disalin!' : 'Link Caster'}</span>
-              </button>
-            )}
             {uploadError && (
               <div
                 role="alert"
@@ -7248,21 +7218,6 @@ export default function OverlayMotionStudioView({
                   <X className="w-3.5 h-3.5" />
                 </button>
               </div>
-            )}
-            {allowSceneSwitch && (
-              <button
-                type="button"
-                onClick={handleCopyCasterUrl}
-                title="Salin pautan skrin khas Caster (read-only) untuk phone & desktop"
-                className="px-2.5 py-1.5 bg-[#16161B] hover:bg-[#23232A] border border-white/[0.08] text-zinc-100 rounded-xl text-xs font-medium transition flex items-center gap-1.5 active:scale-95 cursor-pointer"
-              >
-                {copiedCasterUrl ? (
-                  <Check className="w-3.5 h-3.5 text-emerald-400" />
-                ) : (
-                  <Monitor className="w-3.5 h-3.5 text-sky-400" />
-                )}
-                <span>{copiedCasterUrl ? 'Disalin!' : 'Link Caster'}</span>
-              </button>
             )}
             <div className="rounded-xl bg-[#070709] border border-white/[0.10] p-2.5 flex items-center justify-between gap-2">
               <div className="min-w-0">
@@ -8893,21 +8848,6 @@ export default function OverlayMotionStudioView({
                 </div>
               </div>
             )}
-            {allowSceneSwitch && (
-              <button
-                type="button"
-                onClick={handleCopyCasterUrl}
-                title="Salin pautan skrin khas Caster (read-only) untuk phone & desktop"
-                className="px-2.5 py-1.5 bg-[#16161B] hover:bg-[#23232A] border border-white/[0.08] text-zinc-100 rounded-xl text-xs font-medium transition flex items-center gap-1.5 active:scale-95 cursor-pointer"
-              >
-                {copiedCasterUrl ? (
-                  <Check className="w-3.5 h-3.5 text-emerald-400" />
-                ) : (
-                  <Monitor className="w-3.5 h-3.5 text-sky-400" />
-                )}
-                <span>{copiedCasterUrl ? 'Disalin!' : 'Link Caster'}</span>
-              </button>
-            )}
           </div>
 
           {/* TAB 0.5: STANDINGS LIVE EDITOR */}
@@ -8954,21 +8894,6 @@ export default function OverlayMotionStudioView({
               >
                 {uploadError}
               </div>
-            )}
-            {allowSceneSwitch && (
-              <button
-                type="button"
-                onClick={handleCopyCasterUrl}
-                title="Salin pautan skrin khas Caster (read-only) untuk phone & desktop"
-                className="px-2.5 py-1.5 bg-[#16161B] hover:bg-[#23232A] border border-white/[0.08] text-zinc-100 rounded-xl text-xs font-medium transition flex items-center gap-1.5 active:scale-95 cursor-pointer"
-              >
-                {copiedCasterUrl ? (
-                  <Check className="w-3.5 h-3.5 text-emerald-400" />
-                ) : (
-                  <Monitor className="w-3.5 h-3.5 text-sky-400" />
-                )}
-                <span>{copiedCasterUrl ? 'Disalin!' : 'Link Caster'}</span>
-              </button>
             )}
 
             <label
@@ -9343,21 +9268,6 @@ export default function OverlayMotionStudioView({
               </div>
               </div>
             )}
-            {allowSceneSwitch && (
-              <button
-                type="button"
-                onClick={handleCopyCasterUrl}
-                title="Salin pautan skrin khas Caster (read-only) untuk phone & desktop"
-                className="px-2.5 py-1.5 bg-[#16161B] hover:bg-[#23232A] border border-white/[0.08] text-zinc-100 rounded-xl text-xs font-medium transition flex items-center gap-1.5 active:scale-95 cursor-pointer"
-              >
-                {copiedCasterUrl ? (
-                  <Check className="w-3.5 h-3.5 text-emerald-400" />
-                ) : (
-                  <Monitor className="w-3.5 h-3.5 text-sky-400" />
-                )}
-                <span>{copiedCasterUrl ? 'Disalin!' : 'Link Caster'}</span>
-              </button>
-            )}
             {/* Dedicated OBS Browser Source Link Per Scene */}
             <div className="rounded-xl bg-[#0A0A0C] border border-[#D7FF00]/30 p-3.5 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
@@ -9441,21 +9351,6 @@ export default function OverlayMotionStudioView({
                   {zipBusy ? 'Membungkus Pack…' : 'Muat Turun Semua Fail Client (.zip)'}
                 </button>
               </div>
-            )}
-            {allowSceneSwitch && (
-              <button
-                type="button"
-                onClick={handleCopyCasterUrl}
-                title="Salin pautan skrin khas Caster (read-only) untuk phone & desktop"
-                className="px-2.5 py-1.5 bg-[#16161B] hover:bg-[#23232A] border border-white/[0.08] text-zinc-100 rounded-xl text-xs font-medium transition flex items-center gap-1.5 active:scale-95 cursor-pointer"
-              >
-                {copiedCasterUrl ? (
-                  <Check className="w-3.5 h-3.5 text-emerald-400" />
-                ) : (
-                  <Monitor className="w-3.5 h-3.5 text-sky-400" />
-                )}
-                <span>{copiedCasterUrl ? 'Disalin!' : 'Link Caster'}</span>
-              </button>
             )}
 
             {!isDerhakaMaster && (
@@ -9568,21 +9463,6 @@ export default function OverlayMotionStudioView({
                   </div>
                 )}
               </div>
-            )}
-            {allowSceneSwitch && (
-              <button
-                type="button"
-                onClick={handleCopyCasterUrl}
-                title="Salin pautan skrin khas Caster (read-only) untuk phone & desktop"
-                className="px-2.5 py-1.5 bg-[#16161B] hover:bg-[#23232A] border border-white/[0.08] text-zinc-100 rounded-xl text-xs font-medium transition flex items-center gap-1.5 active:scale-95 cursor-pointer"
-              >
-                {copiedCasterUrl ? (
-                  <Check className="w-3.5 h-3.5 text-emerald-400" />
-                ) : (
-                  <Monitor className="w-3.5 h-3.5 text-sky-400" />
-                )}
-                <span>{copiedCasterUrl ? 'Disalin!' : 'Link Caster'}</span>
-              </button>
             )}
 
             {/* Live Studio OBS URL */}
