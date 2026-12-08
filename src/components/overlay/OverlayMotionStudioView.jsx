@@ -403,7 +403,7 @@ function attachPinchWheelZoom(scrollEl, zoomRef, pinchRef, updateFn, { min = 0.3
   const finishPinch = (e) => {
     if (e?.touches && e.touches.length >= 2) return;
     if (pinchRef.current) {
-      scrollEl.style.touchAction = '';
+      scrollEl.style.touchAction = 'pan-x pan-y';
       pinchRef.current = null;
       if (rafId) {
         cancelAnimationFrame(rafId);
@@ -437,6 +437,7 @@ function attachPinchWheelZoom(scrollEl, zoomRef, pinchRef, updateFn, { min = 0.3
     updateFn(zoomRef.current);
   };
 
+  scrollEl.style.touchAction = 'pan-x pan-y';
   scrollEl.addEventListener('wheel', onWheel, { passive: false });
   scrollEl.addEventListener('touchstart', onTouchStart, { passive: false });
   scrollEl.addEventListener('touchmove', onTouchMove, { passive: false });
@@ -446,7 +447,7 @@ function attachPinchWheelZoom(scrollEl, zoomRef, pinchRef, updateFn, { min = 0.3
   scrollEl.addEventListener('gesturechange', onGestureChange, { passive: false });
   scrollEl.addEventListener('gestureend', onGestureEnd, { passive: false });
   return () => {
-    scrollEl.style.touchAction = '';
+    scrollEl.style.touchAction = 'pan-x pan-y';
     if (rafId) cancelAnimationFrame(rafId);
     scrollEl.removeEventListener('wheel', onWheel);
     scrollEl.removeEventListener('touchstart', onTouchStart);
@@ -1001,8 +1002,16 @@ export default function OverlayMotionStudioView({
     casterScaleRef.current = casterScale;
   }, [casterScale]);
 
+  const isAdminLinkLocked =
+    isStandingsOnly &&
+    (Boolean(config.standings?.adminLinkRevoked) ||
+      (Boolean(String(config.standings?.adminLinkToken || '').trim()) &&
+        route.adminToken !== String(config.standings?.adminLinkToken || '').trim()));
+
   useEffect(() => {
-    if (standingsInputMode !== 'sheets') return undefined;
+    if (standingsInputMode !== 'sheets' || !standingsReady || showStandingsPoster || isAdminLinkLocked) {
+      return undefined;
+    }
     return attachPinchWheelZoom(
       sheetsScrollContainerRef.current,
       sheetsZoomRef,
@@ -1010,10 +1019,17 @@ export default function OverlayMotionStudioView({
       updateSheetsZoom,
       { min: 0.35, max: 2.5, getContentEl: () => sheetsTableRef.current }
     );
-  }, [standingsInputMode, activeTab, updateSheetsZoom]);
+  }, [
+    standingsInputMode,
+    activeTab,
+    standingsReady,
+    showStandingsPoster,
+    isAdminLinkLocked,
+    updateSheetsZoom,
+  ]);
 
   useEffect(() => {
-    if (!isCasterOnly) return undefined;
+    if (!isCasterOnly || !standingsReady) return undefined;
     return attachPinchWheelZoom(
       casterViewportRef.current,
       casterScaleRef,
@@ -1021,7 +1037,7 @@ export default function OverlayMotionStudioView({
       updateCasterScale,
       { min: 0.35, max: 2.5, getContentEl: () => casterBoardRef.current }
     );
-  }, [isCasterOnly, updateCasterScale]);
+  }, [isCasterOnly, standingsReady, updateCasterScale]);
 
   useEffect(() => {
     const el = standingsTableScrollRef.current;
@@ -5273,6 +5289,7 @@ export default function OverlayMotionStudioView({
                 </div>
                 <div
                   ref={sheetsScrollContainerRef}
+                  style={{ touchAction: 'pan-x pan-y' }}
                   className="overflow-auto max-h-[72vh] studio-h-scroll"
                 >
                   <table
@@ -6216,6 +6233,7 @@ export default function OverlayMotionStudioView({
 
         <main
           ref={casterViewportRef}
+          style={{ touchAction: 'pan-x pan-y' }}
           className="flex-1 w-full overflow-auto p-2 sm:p-4"
         >
           {!standingsReady ? (
