@@ -653,6 +653,14 @@ export default function OverlayMotionStudioView({
       return 'cards';
     }
   });
+  const [sheetsZoom, setSheetsZoom] = useState(() => {
+    try {
+      const saved = Number(window.localStorage.getItem('scrimhub_sheets_zoom_v1'));
+      return Number.isFinite(saved) && saved >= 0.5 && saved <= 1.5 ? saved : 1;
+    } catch {
+      return 1;
+    }
+  });
   const [casterShowFullName, setCasterShowFullName] = useState(false);
   const [casterShowIgn, setCasterShowIgn] = useState(false);
   const [casterScale, setCasterScale] = useState(() => {
@@ -723,6 +731,9 @@ export default function OverlayMotionStudioView({
   const pendingLogoRowRef = useRef(null);
   const addSourceMenuRef = useRef(null);
   const sheetCellRefs = useRef(new Map());
+  const sheetsScrollContainerRef = useRef(null);
+  const sheetsZoomRef = useRef(sheetsZoom);
+  const sheetsPinchRef = useRef(null);
   const standingsTopScrollRef = useRef(null);
   const standingsTableScrollRef = useRef(null);
   const standingsScrollSourceRef = useRef(null);
@@ -782,6 +793,80 @@ export default function OverlayMotionStudioView({
     const maxLeft = Math.max(0, el.scrollWidth - el.clientWidth);
     el.scrollTo({ left: dir === 'left' ? 0 : maxLeft, behavior: 'smooth' });
   }, []);
+
+  const updateSheetsZoom = useCallback((nextOrUpdater) => {
+    setSheetsZoom((prev) => {
+      const raw = typeof nextOrUpdater === 'function' ? nextOrUpdater(prev) : nextOrUpdater;
+      const clamped = Math.max(0.5, Math.min(1.5, Math.round(Number(raw) * 100) / 100));
+      sheetsZoomRef.current = clamped;
+      try {
+        window.localStorage.setItem('scrimhub_sheets_zoom_v1', String(clamped));
+      } catch {
+        // Ignore storage errors
+      }
+      return clamped;
+    });
+  }, []);
+
+  useEffect(() => {
+    sheetsZoomRef.current = sheetsZoom;
+  }, [sheetsZoom]);
+
+  useEffect(() => {
+    if (standingsInputMode !== 'sheets') return undefined;
+    const el = sheetsScrollContainerRef.current;
+    if (!el) return undefined;
+
+    const getPinchDist = (touches) => {
+      const dx = touches[0].clientX - touches[1].clientX;
+      const dy = touches[0].clientY - touches[1].clientY;
+      return Math.hypot(dx, dy);
+    };
+
+    const onWheel = (e) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      const deltaStep = e.deltaY < 0 ? 0.08 : -0.08;
+      updateSheetsZoom((prev) => prev + deltaStep);
+    };
+
+    const onTouchStart = (e) => {
+      if (e.touches.length === 2) {
+        sheetsPinchRef.current = {
+          startDist: Math.max(10, getPinchDist(e.touches)),
+          startZoom: sheetsZoomRef.current,
+        };
+      }
+    };
+
+    const onTouchMove = (e) => {
+      if (e.touches.length === 2 && sheetsPinchRef.current) {
+        e.preventDefault();
+        const curDist = getPinchDist(e.touches);
+        const nextZ = sheetsPinchRef.current.startZoom * (curDist / sheetsPinchRef.current.startDist);
+        updateSheetsZoom(nextZ);
+      }
+    };
+
+    const onTouchEnd = () => {
+      if (sheetsPinchRef.current) {
+        sheetsPinchRef.current = null;
+      }
+    };
+
+    el.addEventListener('wheel', onWheel, { passive: false });
+    el.addEventListener('touchstart', onTouchStart, { passive: true });
+    el.addEventListener('touchmove', onTouchMove, { passive: false });
+    el.addEventListener('touchend', onTouchEnd, { passive: true });
+    el.addEventListener('touchcancel', onTouchEnd, { passive: true });
+    return () => {
+      el.removeEventListener('wheel', onWheel);
+      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchmove', onTouchMove);
+      el.removeEventListener('touchend', onTouchEnd);
+      el.removeEventListener('touchcancel', onTouchEnd);
+    };
+  }, [standingsInputMode, activeTab, updateSheetsZoom]);
 
   useEffect(() => {
     const el = standingsTableScrollRef.current;
@@ -4983,16 +5068,75 @@ export default function OverlayMotionStudioView({
             const maxRankLimit = Math.max(19, allRows.length);
 
             return (
-              <div className="rounded-2xl border border-white/[0.10] bg-[#0B0B0F] overflow-hidden">
-                <div className="px-3 py-1.5 bg-[#13131A] border-b border-white/[0.08] flex items-center justify-between gap-2 text-[10px] font-mono text-zinc-400">
-                  <span>Mod Sheets • Arrow / Enter / Tab navigasi sel seperti Google Sheets</span>
-                  <span className="hidden sm:inline text-[#D7FF00]">
-                    MATCH {activeMatchIdx + 1} • {activeMapName.toUpperCase()}
+              <div
+                onKeyDown={(e) => {
+                  if (!e.ctrlKey && !e.metaKey) return;
+                  if (e.key === '=' || e.key === '+') {
+                    e.preventDefault();
+                    updateSheetsZoom((prev) => Math.round((prev + 0.1) * 10) / 10);
+                  } else if (e.key === '-') {
+                    e.preventDefault();
+                    updateSheetsZoom((prev) => Math.round((prev - 0.1) * 10) / 10);
+                  } else if (e.key === '0') {
+                    e.preventDefault();
+                    updateSheetsZoom(1);
+                  }
+                }}
+                className="rounded-2xl border border-white/[0.10] bg-[#0B0B0F] overflow-hidden"
+              >
+                <div className="px-2.5 py-1.5 bg-[#13131A] border-b border-white/[0.08] flex items-center justify-between gap-2 text-[10px] font-mono text-zinc-400 flex-wrap">
+                  <span className="truncate">
+                    Sheets • Arrow/Enter/Tab • Pinch / Ctrl+Scroll Zoom
                   </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <div
+                      role="group"
+                      aria-label="Zoom jadual Sheets"
+                      className="inline-flex items-center rounded-md bg-[#1B1B24] border border-white/[0.10]"
+                    >
+                      <button
+                        type="button"
+                        disabled={sheetsZoom <= 0.5}
+                        onClick={() => updateSheetsZoom((prev) => Math.round((prev - 0.1) * 10) / 10)}
+                        title="Zoom out Sheets (Ctrl + -)"
+                        aria-label="Zoom out Sheets"
+                        className="px-1.5 py-0.5 text-[11px] font-black text-zinc-200 hover:text-white disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+                      >
+                        -
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => updateSheetsZoom(1)}
+                        title="Set semula zoom ke 100% (Ctrl + 0)"
+                        className="px-1.5 py-0.5 text-[10px] font-mono font-bold text-[#D7FF00] tabular-nums cursor-pointer"
+                      >
+                        {Math.round(sheetsZoom * 100)}%
+                      </button>
+                      <button
+                        type="button"
+                        disabled={sheetsZoom >= 1.5}
+                        onClick={() => updateSheetsZoom((prev) => Math.round((prev + 0.1) * 10) / 10)}
+                        title="Zoom in Sheets (Ctrl + +)"
+                        aria-label="Zoom in Sheets"
+                        className="px-1.5 py-0.5 text-[11px] font-black text-zinc-200 hover:text-white disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+                      >
+                        +
+                      </button>
+                    </div>
+                    <span className="hidden sm:inline text-[#D7FF00]">
+                      MATCH {activeMatchIdx + 1} • {activeMapName.toUpperCase()}
+                    </span>
+                  </div>
                 </div>
-                <div className="overflow-x-auto studio-h-scroll">
-                  <table className="w-full min-w-[540px] border-collapse text-xs font-mono">
-                    <thead>
+                <div
+                  ref={sheetsScrollContainerRef}
+                  className="overflow-auto max-h-[72vh] studio-h-scroll touch-pan-x touch-pan-y"
+                >
+                  <table
+                    style={{ zoom: sheetsZoom }}
+                    className="w-full min-w-[540px] border-collapse text-xs font-mono"
+                  >
+                    <thead className="sticky top-0 z-20">
                       <tr className="bg-[#15151C] text-[10px] font-sans font-bold uppercase tracking-wider text-zinc-300 border-b border-white/[0.10]">
                         <th rowSpan={2} className="w-8 py-1.5 px-1.5 text-center border-r border-white/[0.08] sticky left-0 bg-[#15151C] z-10">
                           #
