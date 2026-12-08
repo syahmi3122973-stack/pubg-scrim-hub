@@ -438,11 +438,17 @@ function attachPinchWheelZoom(scrollEl, zoomRef, pinchRef, updateFn, { min = 0.3
   };
 
   scrollEl.style.touchAction = 'pan-x pan-y';
+  const preventDocPinch = (e) => {
+    if (pinchRef.current && e.touches && e.touches.length >= 2) {
+      e.preventDefault();
+    }
+  };
   scrollEl.addEventListener('wheel', onWheel, { passive: false });
   scrollEl.addEventListener('touchstart', onTouchStart, { passive: false });
   scrollEl.addEventListener('touchmove', onTouchMove, { passive: false });
   scrollEl.addEventListener('touchend', finishPinch, { passive: true });
   scrollEl.addEventListener('touchcancel', finishPinch, { passive: true });
+  document.addEventListener('touchmove', preventDocPinch, { passive: false });
   scrollEl.addEventListener('gesturestart', onGestureStart, { passive: false });
   scrollEl.addEventListener('gesturechange', onGestureChange, { passive: false });
   scrollEl.addEventListener('gestureend', onGestureEnd, { passive: false });
@@ -454,6 +460,7 @@ function attachPinchWheelZoom(scrollEl, zoomRef, pinchRef, updateFn, { min = 0.3
     scrollEl.removeEventListener('touchmove', onTouchMove);
     scrollEl.removeEventListener('touchend', finishPinch);
     scrollEl.removeEventListener('touchcancel', finishPinch);
+    document.removeEventListener('touchmove', preventDocPinch);
     scrollEl.removeEventListener('gesturestart', onGestureStart);
     scrollEl.removeEventListener('gesturechange', onGestureChange);
     scrollEl.removeEventListener('gestureend', onGestureEnd);
@@ -5241,9 +5248,9 @@ export default function OverlayMotionStudioView({
             return (
               <div
                 onKeyDown={(e) => handleZoomShortcutKeyDown(e, updateSheetsZoom, 1)}
-                className="rounded-2xl border border-white/[0.10] bg-[#0B0B0F] overflow-hidden"
+                className="border border-white/[0.16] bg-[#050507] overflow-hidden"
               >
-                <div className="px-2.5 py-1.5 bg-[#13131A] border-b border-white/[0.08] flex items-center justify-between gap-2 text-[10px] font-mono text-zinc-400 flex-wrap">
+                <div className="px-2.5 py-1.5 bg-[#13131A] border-b border-white/[0.12] flex items-center justify-between gap-2 text-[10px] font-mono text-zinc-400 flex-wrap">
                   <span className="truncate">
                     Sheets • Arrow/Enter/Tab • Pinch / Ctrl+Scroll Zoom
                   </span>
@@ -5290,13 +5297,17 @@ export default function OverlayMotionStudioView({
                 <div
                   ref={sheetsScrollContainerRef}
                   style={{ touchAction: 'pan-x pan-y' }}
-                  className="overflow-auto max-h-[72vh] studio-h-scroll"
+                  className="overflow-auto h-[68vh] sm:h-[72vh] bg-[#050507] p-2 sm:p-3 [&_input]:[touch-action:pan-x_pan-y]"
                 >
-                  <table
+                  <div
                     ref={sheetsTableRef}
-                    style={{ zoom: sheetsZoom }}
-                    className="w-full min-w-[540px] border-collapse text-xs font-mono"
+                    style={{ zoom: sheetsZoom, touchAction: 'pan-x pan-y' }}
+                    className="w-fit mx-auto bg-[#0B0B0F] border border-white/[0.14] shadow-xl"
                   >
+                    <table
+                      style={{ touchAction: 'pan-x pan-y' }}
+                      className="min-w-[540px] border-collapse text-xs font-mono"
+                    >
                     <thead className="sticky top-0 z-20">
                       <tr className="bg-[#15151C] text-[10px] font-sans font-bold uppercase tracking-wider text-zinc-300 border-b border-white/[0.10]">
                         <th rowSpan={2} className="w-8 py-1.5 px-1.5 text-center border-r border-white/[0.08] sticky left-0 bg-[#15151C] z-10">
@@ -5518,7 +5529,8 @@ export default function OverlayMotionStudioView({
                         })
                       )}
                     </tbody>
-                  </table>
+                    </table>
+                  </div>
                 </div>
               </div>
             );
@@ -6231,28 +6243,29 @@ export default function OverlayMotionStudioView({
           </div>
         </header>
 
-        <main
-          ref={casterViewportRef}
-          style={{ touchAction: 'pan-x pan-y' }}
-          className="flex-1 w-full overflow-auto p-2 sm:p-4"
-        >
-          {!standingsReady ? (
-            <div className="py-16 flex items-center justify-center">
-              <div className="inline-flex items-center gap-2.5 text-xs font-mono text-zinc-400">
-                <progress
-                  aria-label="Memuatkan Caster Monitor"
-                  className="loading-spinner"
-                  style={{ '--size': '14px', '--thickness': '2px' }}
-                />
-                <span>Memuatkan Side Ranking…</span>
+        <main className="flex-1 w-full p-2 sm:p-4 flex flex-col min-h-0">
+          <div
+            ref={casterViewportRef}
+            style={{ touchAction: 'pan-x pan-y' }}
+            className="flex-1 w-full border border-white/[0.16] bg-[#050507] overflow-auto p-2 sm:p-4"
+          >
+            {!standingsReady ? (
+              <div className="py-16 flex items-center justify-center">
+                <div className="inline-flex items-center gap-2.5 text-xs font-mono text-zinc-400">
+                  <progress
+                    aria-label="Memuatkan Caster Monitor"
+                    className="loading-spinner"
+                    style={{ '--size': '14px', '--thickness': '2px' }}
+                  />
+                  <span>Memuatkan Side Ranking…</span>
+                </div>
               </div>
-            </div>
-          ) : (
-            <div
-              ref={casterBoardRef}
-              style={{ fontFamily: hudStyle.fontFamily, zoom: z }}
-              className="w-full max-w-[440px] mx-auto overflow-hidden border border-white/[0.08] bg-[#07080C] shadow-2xl"
-            >
+            ) : (
+              <div
+                ref={casterBoardRef}
+                style={{ fontFamily: hudStyle.fontFamily, zoom: z, touchAction: 'pan-x pan-y' }}
+                className="w-[380px] sm:w-[440px] mx-auto overflow-hidden border border-white/[0.12] bg-[#07080C] shadow-2xl"
+              >
               {/* Header Bar matching Master 1 Side Ranking */}
               <div
                 style={{
@@ -6379,8 +6392,9 @@ export default function OverlayMotionStudioView({
                   })}
                 </div>
               )}
-            </div>
-          )}
+              </div>
+            )}
+          </div>
         </main>
       </div>
     );
