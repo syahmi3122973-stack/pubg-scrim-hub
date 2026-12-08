@@ -307,6 +307,66 @@ function triggerBlobDownload(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 3000);
 }
 
+/** Attach Ctrl/Cmd+Scroll wheel zoom & 2-finger pinch-to-zoom gestures cleanly onto any container element. */
+function attachPinchWheelZoom(el, zoomRef, pinchRef, updateFn) {
+  if (!el) return undefined;
+  const getPinchDist = (touches) =>
+    Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY);
+
+  const onWheel = (e) => {
+    if (!e.ctrlKey && !e.metaKey) return;
+    e.preventDefault();
+    updateFn((prev) => prev + (e.deltaY < 0 ? 0.08 : -0.08));
+  };
+
+  const onTouchStart = (e) => {
+    if (e.touches.length === 2) {
+      pinchRef.current = {
+        startDist: Math.max(10, getPinchDist(e.touches)),
+        startZoom: zoomRef.current,
+      };
+    }
+  };
+
+  const onTouchMove = (e) => {
+    if (e.touches.length === 2 && pinchRef.current) {
+      e.preventDefault();
+      updateFn(pinchRef.current.startZoom * (getPinchDist(e.touches) / pinchRef.current.startDist));
+    }
+  };
+
+  const onTouchEnd = () => {
+    if (pinchRef.current) pinchRef.current = null;
+  };
+
+  el.addEventListener('wheel', onWheel, { passive: false });
+  el.addEventListener('touchstart', onTouchStart, { passive: true });
+  el.addEventListener('touchmove', onTouchMove, { passive: false });
+  el.addEventListener('touchend', onTouchEnd, { passive: true });
+  el.addEventListener('touchcancel', onTouchEnd, { passive: true });
+  return () => {
+    el.removeEventListener('wheel', onWheel);
+    el.removeEventListener('touchstart', onTouchStart);
+    el.removeEventListener('touchmove', onTouchMove);
+    el.removeEventListener('touchend', onTouchEnd);
+    el.removeEventListener('touchcancel', onTouchEnd);
+  };
+}
+
+function handleZoomShortcutKeyDown(e, updateFn, resetVal = 1) {
+  if (!e.ctrlKey && !e.metaKey) return;
+  if (e.key === '=' || e.key === '+') {
+    e.preventDefault();
+    updateFn((prev) => Math.round((prev + 0.1) * 10) / 10);
+  } else if (e.key === '-') {
+    e.preventDefault();
+    updateFn((prev) => Math.round((prev - 0.1) * 10) / 10);
+  } else if (e.key === '0') {
+    e.preventDefault();
+    updateFn(resetVal);
+  }
+}
+
 function DraftNumberInput({ value, min = 0, max = 999, onCommit, className = '', ...rest }) {
   const [focused, setFocused] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -666,7 +726,7 @@ export default function OverlayMotionStudioView({
   const [casterScale, setCasterScale] = useState(() => {
     try {
       const saved = Number(window.localStorage.getItem('scrimhub_caster_scale_v1'));
-      return Number.isFinite(saved) && saved >= 0.5 && saved <= 1.3 ? saved : 0.9;
+      return Number.isFinite(saved) && saved >= 0.5 && saved <= 1.5 ? saved : 0.9;
     } catch {
       return 0.9;
     }
@@ -734,6 +794,9 @@ export default function OverlayMotionStudioView({
   const sheetsScrollContainerRef = useRef(null);
   const sheetsZoomRef = useRef(sheetsZoom);
   const sheetsPinchRef = useRef(null);
+  const casterViewportRef = useRef(null);
+  const casterScaleRef = useRef(casterScale);
+  const casterPinchRef = useRef(null);
   const standingsTopScrollRef = useRef(null);
   const standingsTableScrollRef = useRef(null);
   const standingsScrollSourceRef = useRef(null);
@@ -808,65 +871,47 @@ export default function OverlayMotionStudioView({
     });
   }, []);
 
+  const updateCasterScale = useCallback((nextOrUpdater) => {
+    setCasterScale((prev) => {
+      const raw = typeof nextOrUpdater === 'function' ? nextOrUpdater(prev) : nextOrUpdater;
+      const clamped = Math.max(0.5, Math.min(1.5, Math.round(Number(raw) * 100) / 100));
+      casterScaleRef.current = clamped;
+      try {
+        window.localStorage.setItem('scrimhub_caster_scale_v1', String(clamped));
+      } catch {
+        // Ignore storage errors
+      }
+      return clamped;
+    });
+  }, []);
+
   useEffect(() => {
     sheetsZoomRef.current = sheetsZoom;
   }, [sheetsZoom]);
 
   useEffect(() => {
+    casterScaleRef.current = casterScale;
+  }, [casterScale]);
+
+  useEffect(() => {
     if (standingsInputMode !== 'sheets') return undefined;
-    const el = sheetsScrollContainerRef.current;
-    if (!el) return undefined;
-
-    const getPinchDist = (touches) => {
-      const dx = touches[0].clientX - touches[1].clientX;
-      const dy = touches[0].clientY - touches[1].clientY;
-      return Math.hypot(dx, dy);
-    };
-
-    const onWheel = (e) => {
-      if (!e.ctrlKey && !e.metaKey) return;
-      e.preventDefault();
-      const deltaStep = e.deltaY < 0 ? 0.08 : -0.08;
-      updateSheetsZoom((prev) => prev + deltaStep);
-    };
-
-    const onTouchStart = (e) => {
-      if (e.touches.length === 2) {
-        sheetsPinchRef.current = {
-          startDist: Math.max(10, getPinchDist(e.touches)),
-          startZoom: sheetsZoomRef.current,
-        };
-      }
-    };
-
-    const onTouchMove = (e) => {
-      if (e.touches.length === 2 && sheetsPinchRef.current) {
-        e.preventDefault();
-        const curDist = getPinchDist(e.touches);
-        const nextZ = sheetsPinchRef.current.startZoom * (curDist / sheetsPinchRef.current.startDist);
-        updateSheetsZoom(nextZ);
-      }
-    };
-
-    const onTouchEnd = () => {
-      if (sheetsPinchRef.current) {
-        sheetsPinchRef.current = null;
-      }
-    };
-
-    el.addEventListener('wheel', onWheel, { passive: false });
-    el.addEventListener('touchstart', onTouchStart, { passive: true });
-    el.addEventListener('touchmove', onTouchMove, { passive: false });
-    el.addEventListener('touchend', onTouchEnd, { passive: true });
-    el.addEventListener('touchcancel', onTouchEnd, { passive: true });
-    return () => {
-      el.removeEventListener('wheel', onWheel);
-      el.removeEventListener('touchstart', onTouchStart);
-      el.removeEventListener('touchmove', onTouchMove);
-      el.removeEventListener('touchend', onTouchEnd);
-      el.removeEventListener('touchcancel', onTouchEnd);
-    };
+    return attachPinchWheelZoom(
+      sheetsScrollContainerRef.current,
+      sheetsZoomRef,
+      sheetsPinchRef,
+      updateSheetsZoom
+    );
   }, [standingsInputMode, activeTab, updateSheetsZoom]);
+
+  useEffect(() => {
+    if (!isCasterOnly) return undefined;
+    return attachPinchWheelZoom(
+      casterViewportRef.current,
+      casterScaleRef,
+      casterPinchRef,
+      updateCasterScale
+    );
+  }, [isCasterOnly, updateCasterScale]);
 
   useEffect(() => {
     const el = standingsTableScrollRef.current;
@@ -5069,19 +5114,7 @@ export default function OverlayMotionStudioView({
 
             return (
               <div
-                onKeyDown={(e) => {
-                  if (!e.ctrlKey && !e.metaKey) return;
-                  if (e.key === '=' || e.key === '+') {
-                    e.preventDefault();
-                    updateSheetsZoom((prev) => Math.round((prev + 0.1) * 10) / 10);
-                  } else if (e.key === '-') {
-                    e.preventDefault();
-                    updateSheetsZoom((prev) => Math.round((prev - 0.1) * 10) / 10);
-                  } else if (e.key === '0') {
-                    e.preventDefault();
-                    updateSheetsZoom(1);
-                  }
-                }}
+                onKeyDown={(e) => handleZoomShortcutKeyDown(e, updateSheetsZoom, 1)}
                 className="rounded-2xl border border-white/[0.10] bg-[#0B0B0F] overflow-hidden"
               >
                 <div className="px-2.5 py-1.5 bg-[#13131A] border-b border-white/[0.08] flex items-center justify-between gap-2 text-[10px] font-mono text-zinc-400 flex-wrap">
@@ -5968,16 +6001,7 @@ export default function OverlayMotionStudioView({
       st.matchLabel || `Match ${casterMatchIdx + 1} / ${casterMatches.length}`;
     const playersById = new Map((st.rows || []).map((r) => [r?.id, r?.players || '']));
     const hudStyle = getMaster1HudStyle(st, Math.max(1, sortedCasterRows.length));
-    const z = Math.max(0.5, Math.min(1.3, Number(casterScale) || 0.9));
-    const updateCasterScale = (next) => {
-      const clamped = Math.max(0.5, Math.min(1.3, Math.round(next * 10) / 10));
-      setCasterScale(clamped);
-      try {
-        window.localStorage.setItem('scrimhub_caster_scale_v1', String(clamped));
-      } catch {
-        // Ignore storage errors
-      }
-    };
+    const z = Math.max(0.5, Math.min(1.5, Number(casterScale) || 0.9));
     const boardMaxW = Math.max(220, Math.round(460 * z));
     const colTemplate = `${Math.max(24, Math.round(hudStyle.layout.rankW * 1.05 * z))}px minmax(0, 1fr) ${Math.max(30, Math.round(hudStyle.layout.elmW * 0.85 * z))}px ${Math.max(30, Math.round(hudStyle.layout.ptsW * 0.85 * z))}px`;
     const hdrFontPx = Math.max(9, Math.round(13 * z));
@@ -5991,7 +6015,12 @@ export default function OverlayMotionStudioView({
       al === 'left' ? 'justify-start text-left' : al === 'right' ? 'justify-end text-right' : 'justify-center text-center';
 
     return (
-      <div className="min-h-screen bg-[#050609] text-zinc-100 flex flex-col font-sans antialiased">
+      <div
+        ref={casterViewportRef}
+        tabIndex={-1}
+        onKeyDown={(e) => handleZoomShortcutKeyDown(e, updateCasterScale, 0.9)}
+        className="min-h-screen bg-[#050609] text-zinc-100 flex flex-col font-sans antialiased focus:outline-none touch-pan-x touch-pan-y"
+      >
         <header className="sticky top-0 z-20 bg-[#0A0A0E]/95 backdrop-blur-md border-b border-white/[0.08] px-2.5 sm:px-4 py-1.5 flex items-center justify-between gap-1.5 flex-wrap">
           <div className="flex items-center gap-1.5 min-w-0">
             <img
@@ -6030,8 +6059,8 @@ export default function OverlayMotionStudioView({
               <button
                 type="button"
                 disabled={z <= 0.5}
-                onClick={() => updateCasterScale(z - 0.1)}
-                title="Kecilkan paparan Caster (min 50%)"
+                onClick={() => updateCasterScale((prev) => Math.round((prev - 0.1) * 10) / 10)}
+                title="Kecilkan paparan Caster (min 50%, Ctrl + -)"
                 aria-label="Kecilkan saiz Caster"
                 className="px-1.5 py-0.5 text-[11px] font-black text-zinc-200 hover:text-white disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
               >
@@ -6040,16 +6069,16 @@ export default function OverlayMotionStudioView({
               <button
                 type="button"
                 onClick={() => updateCasterScale(0.9)}
-                title="Set semula saiz lalai (90%)"
+                title="Set semula saiz lalai (90%, Ctrl + 0)"
                 className="px-1 py-0.5 text-[10px] font-mono font-bold text-[#D7FF00] tabular-nums cursor-pointer"
               >
                 {Math.round(z * 100)}%
               </button>
               <button
                 type="button"
-                disabled={z >= 1.3}
-                onClick={() => updateCasterScale(z + 0.1)}
-                title="Besarkan paparan Caster (maks 130%)"
+                disabled={z >= 1.5}
+                onClick={() => updateCasterScale((prev) => Math.round((prev + 0.1) * 10) / 10)}
+                title="Besarkan paparan Caster (maks 150%, Ctrl + +)"
                 aria-label="Besarkan saiz Caster"
                 className="px-1.5 py-0.5 text-[11px] font-black text-zinc-200 hover:text-white disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
               >
