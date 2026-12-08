@@ -307,8 +307,24 @@ function triggerBlobDownload(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 3000);
 }
 
+function syncScaledSizer(sizerEl, contentEl, zoom) {
+  if (!sizerEl || !contentEl) return;
+  const bw = contentEl.offsetWidth;
+  const bh = contentEl.offsetHeight;
+  if (bw > 0 && bh > 0) {
+    sizerEl.style.width = `${Math.ceil(bw * zoom)}px`;
+    sizerEl.style.height = `${Math.ceil(bh * zoom)}px`;
+  }
+}
+
 /** Attach 60fps focal-point pinch-to-zoom (touch + Safari gesture + Ctrl/Cmd+Scroll) cleanly onto any scrollable container. */
-function attachPinchWheelZoom(scrollEl, zoomRef, pinchRef, updateFn, { min = 0.35, max = 2.5, getContentEl } = {}) {
+function attachPinchWheelZoom(
+  scrollEl,
+  zoomRef,
+  pinchRef,
+  updateFn,
+  { min = 0.35, max = 2.5, getContentEl, getSizerEl } = {}
+) {
   if (!scrollEl) return undefined;
   const clampZoom = (v) => Math.max(min, Math.min(max, Math.round(Number(v) * 100) / 100));
   const getPinchInfo = (touches) => {
@@ -325,10 +341,13 @@ function attachPinchWheelZoom(scrollEl, zoomRef, pinchRef, updateFn, { min = 0.3
   let pendingFrame = null;
 
   const applyZoomWithAnchor = (nextZ, focalClientX, focalClientY, anchorX, anchorY) => {
-    const contentEl = getContentEl?.() || scrollEl.firstElementChild;
+    const sizerEl = getSizerEl?.() || scrollEl.firstElementChild;
+    const contentEl = getContentEl?.() || sizerEl?.firstElementChild || scrollEl.firstElementChild;
     zoomRef.current = nextZ;
     if (contentEl) {
-      contentEl.style.zoom = String(nextZ);
+      contentEl.style.transformOrigin = '0 0';
+      contentEl.style.transform = `scale(${nextZ})`;
+      syncScaledSizer(sizerEl, contentEl, nextZ);
     }
     if (typeof anchorX === 'number' && typeof anchorY === 'number') {
       const rect = scrollEl.getBoundingClientRect();
@@ -338,6 +357,16 @@ function attachPinchWheelZoom(scrollEl, zoomRef, pinchRef, updateFn, { min = 0.3
       scrollEl.scrollTop = Math.max(0, anchorY * nextZ - midY);
     }
   };
+
+  syncScaledSizer(getSizerEl?.(), getContentEl?.(), zoomRef.current || 1);
+  let ro = null;
+  const contentAtMount = getContentEl?.();
+  if (contentAtMount && typeof ResizeObserver !== 'undefined') {
+    ro = new ResizeObserver(() => {
+      syncScaledSizer(getSizerEl?.(), contentAtMount, zoomRef.current || 1);
+    });
+    ro.observe(contentAtMount);
+  }
 
   const schedulePinchFrame = (nextZ, focalClientX, focalClientY, anchorX, anchorY) => {
     pendingFrame = { nextZ, focalClientX, focalClientY, anchorX, anchorY };
@@ -454,6 +483,7 @@ function attachPinchWheelZoom(scrollEl, zoomRef, pinchRef, updateFn, { min = 0.3
   scrollEl.addEventListener('gestureend', onGestureEnd, { passive: false });
   return () => {
     scrollEl.style.touchAction = 'pan-x pan-y';
+    if (ro) ro.disconnect();
     if (rafId) cancelAnimationFrame(rafId);
     scrollEl.removeEventListener('wheel', onWheel);
     scrollEl.removeEventListener('touchstart', onTouchStart);
@@ -906,10 +936,12 @@ export default function OverlayMotionStudioView({
   const addSourceMenuRef = useRef(null);
   const sheetCellRefs = useRef(new Map());
   const sheetsScrollContainerRef = useRef(null);
+  const sheetsSizerRef = useRef(null);
   const sheetsTableRef = useRef(null);
   const sheetsZoomRef = useRef(sheetsZoom);
   const sheetsPinchRef = useRef(null);
   const casterViewportRef = useRef(null);
+  const casterSizerRef = useRef(null);
   const casterBoardRef = useRef(null);
   const casterScaleRef = useRef(casterScale);
   const casterPinchRef = useRef(null);
@@ -1003,10 +1035,12 @@ export default function OverlayMotionStudioView({
 
   useEffect(() => {
     sheetsZoomRef.current = sheetsZoom;
+    syncScaledSizer(sheetsSizerRef.current, sheetsTableRef.current, sheetsZoom);
   }, [sheetsZoom]);
 
   useEffect(() => {
     casterScaleRef.current = casterScale;
+    syncScaledSizer(casterSizerRef.current, casterBoardRef.current, casterScale);
   }, [casterScale]);
 
   const isAdminLinkLocked =
@@ -1024,7 +1058,12 @@ export default function OverlayMotionStudioView({
       sheetsZoomRef,
       sheetsPinchRef,
       updateSheetsZoom,
-      { min: 0.35, max: 2.5, getContentEl: () => sheetsTableRef.current }
+      {
+        min: 0.35,
+        max: 2.5,
+        getContentEl: () => sheetsTableRef.current,
+        getSizerEl: () => sheetsSizerRef.current,
+      }
     );
   }, [
     standingsInputMode,
@@ -1042,7 +1081,12 @@ export default function OverlayMotionStudioView({
       casterScaleRef,
       casterPinchRef,
       updateCasterScale,
-      { min: 0.35, max: 2.5, getContentEl: () => casterBoardRef.current }
+      {
+        min: 0.35,
+        max: 2.5,
+        getContentEl: () => casterBoardRef.current,
+        getSizerEl: () => casterSizerRef.current,
+      }
     );
   }, [isCasterOnly, standingsReady, updateCasterScale]);
 
@@ -5299,20 +5343,25 @@ export default function OverlayMotionStudioView({
                   style={{ touchAction: 'pan-x pan-y' }}
                   className="overflow-auto h-[68vh] sm:h-[72vh] bg-[#050507] p-2 sm:p-3 [&_input]:[touch-action:pan-x_pan-y]"
                 >
-                  <div
-                    ref={sheetsTableRef}
-                    style={{ zoom: sheetsZoom, touchAction: 'pan-x pan-y' }}
-                    className="w-fit mx-auto bg-[#0B0B0F] border border-white/[0.14] shadow-xl"
-                  >
-                    <table
-                      style={{ touchAction: 'pan-x pan-y' }}
-                      className="min-w-[540px] border-collapse text-xs font-mono"
+                  <div ref={sheetsSizerRef} className="mx-auto relative shrink-0">
+                    <div
+                      ref={sheetsTableRef}
+                      style={{
+                        transform: `scale(${sheetsZoom})`,
+                        transformOrigin: '0 0',
+                        touchAction: 'pan-x pan-y',
+                      }}
+                      className="w-max bg-[#0B0B0F] border border-white/[0.14] shadow-xl"
                     >
-                    <thead className="sticky top-0 z-20">
-                      <tr className="bg-[#15151C] text-[10px] font-sans font-bold uppercase tracking-wider text-zinc-300 border-b border-white/[0.10]">
-                        <th rowSpan={2} className="w-8 py-1.5 px-1.5 text-center border-r border-white/[0.08] sticky left-0 bg-[#15151C] z-10">
-                          #
-                        </th>
+                      <table
+                        style={{ touchAction: 'pan-x pan-y' }}
+                        className="min-w-[540px] border-collapse text-xs font-mono"
+                      >
+                      <thead>
+                        <tr className="bg-[#15151C] text-[10px] font-sans font-bold uppercase tracking-wider text-zinc-300 border-b border-white/[0.10]">
+                          <th rowSpan={2} className="w-8 py-1.5 px-1.5 text-center border-r border-white/[0.08] bg-[#15151C]">
+                            #
+                          </th>
                         <th rowSpan={2} className="w-[68px] py-1.5 px-1.5 text-center border-r border-white/[0.08]">
                           Tag
                         </th>
@@ -5402,7 +5451,7 @@ export default function OverlayMotionStudioView({
                             >
                               <td
                                 title={`Slot #${slotNum} • Live #${liveRank}`}
-                                className="py-0 px-1.5 text-center text-[11px] font-bold text-zinc-400 tabular-nums border-r border-white/[0.07] sticky left-0 bg-[#101016] z-10"
+                                className="py-0 px-1.5 text-center text-[11px] font-bold text-zinc-400 tabular-nums border-r border-white/[0.07] bg-[#101016]"
                               >
                                 {String(slotNum).padStart(2, '0')}
                               </td>
@@ -5529,7 +5578,8 @@ export default function OverlayMotionStudioView({
                         })
                       )}
                     </tbody>
-                    </table>
+                      </table>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -6261,11 +6311,17 @@ export default function OverlayMotionStudioView({
                 </div>
               </div>
             ) : (
-              <div
-                ref={casterBoardRef}
-                style={{ fontFamily: hudStyle.fontFamily, zoom: z, touchAction: 'pan-x pan-y' }}
-                className="w-[380px] sm:w-[440px] mx-auto overflow-hidden border border-white/[0.12] bg-[#07080C] shadow-2xl"
-              >
+              <div ref={casterSizerRef} className="mx-auto relative shrink-0">
+                <div
+                  ref={casterBoardRef}
+                  style={{
+                    fontFamily: hudStyle.fontFamily,
+                    transform: `scale(${z})`,
+                    transformOrigin: '0 0',
+                    touchAction: 'pan-x pan-y',
+                  }}
+                  className="w-[380px] sm:w-[440px] overflow-hidden border border-white/[0.12] bg-[#07080C] shadow-2xl"
+                >
               {/* Header Bar matching Master 1 Side Ranking */}
               <div
                 style={{
@@ -6392,6 +6448,7 @@ export default function OverlayMotionStudioView({
                   })}
                 </div>
               )}
+                </div>
               </div>
             )}
           </div>
