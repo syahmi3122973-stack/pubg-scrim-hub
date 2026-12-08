@@ -655,6 +655,14 @@ export default function OverlayMotionStudioView({
   });
   const [casterShowFullName, setCasterShowFullName] = useState(false);
   const [casterShowIgn, setCasterShowIgn] = useState(false);
+  const [casterScale, setCasterScale] = useState(() => {
+    try {
+      const saved = Number(window.localStorage.getItem('scrimhub_caster_scale_v1'));
+      return Number.isFinite(saved) && saved >= 0.5 && saved <= 1.3 ? saved : 0.9;
+    } catch {
+      return 0.9;
+    }
+  });
   const [showStandingsIgn, setShowStandingsIgn] = useState(true);
   const [showStandingsPoster, setShowStandingsPoster] = useState(false);
   const [logoCropTarget, setLogoCropTarget] = useState(null);
@@ -5816,24 +5824,42 @@ export default function OverlayMotionStudioView({
       st.matchLabel || `Match ${casterMatchIdx + 1} / ${casterMatches.length}`;
     const playersById = new Map((st.rows || []).map((r) => [r?.id, r?.players || '']));
     const hudStyle = getMaster1HudStyle(st, Math.max(1, sortedCasterRows.length));
-    const colTemplate = `${Math.max(38, Math.round(hudStyle.layout.rankW * 1.15))}px minmax(0, 1fr) ${Math.max(48, Math.round(hudStyle.layout.elmW * 0.92))}px ${Math.max(48, Math.round(hudStyle.layout.ptsW * 0.92))}px`;
+    const z = Math.max(0.5, Math.min(1.3, Number(casterScale) || 0.9));
+    const updateCasterScale = (next) => {
+      const clamped = Math.max(0.5, Math.min(1.3, Math.round(next * 10) / 10));
+      setCasterScale(clamped);
+      try {
+        window.localStorage.setItem('scrimhub_caster_scale_v1', String(clamped));
+      } catch {
+        // Ignore storage errors
+      }
+    };
+    const boardMaxW = Math.max(220, Math.round(460 * z));
+    const colTemplate = `${Math.max(24, Math.round(hudStyle.layout.rankW * 1.05 * z))}px minmax(0, 1fr) ${Math.max(30, Math.round(hudStyle.layout.elmW * 0.85 * z))}px ${Math.max(30, Math.round(hudStyle.layout.ptsW * 0.85 * z))}px`;
+    const hdrFontPx = Math.max(9, Math.round(13 * z));
+    const hdrPadY = Math.max(3, Math.round(7 * z));
+    const rowMinH = Math.max(19, Math.round(35 * z));
+    const rowFontPx = Math.max(10, Math.round(15 * z));
+    const rowPadY = Math.max(1, Math.round(4 * z));
+    const logoPx = Math.max(12, Math.round(24 * z));
+    const ignFontPx = Math.max(8, Math.round(10 * z));
     const justifyFromAlign = (al) =>
       al === 'left' ? 'justify-start text-left' : al === 'right' ? 'justify-end text-right' : 'justify-center text-center';
 
     return (
       <div className="min-h-screen bg-[#050609] text-zinc-100 flex flex-col font-sans antialiased">
-        <header className="sticky top-0 z-20 bg-[#0A0A0E]/95 backdrop-blur-md border-b border-white/[0.08] px-3 sm:px-5 py-2 flex items-center justify-between gap-2 flex-wrap">
-          <div className="flex items-center gap-2 min-w-0">
+        <header className="sticky top-0 z-20 bg-[#0A0A0E]/95 backdrop-blur-md border-b border-white/[0.08] px-2.5 sm:px-4 py-1.5 flex items-center justify-between gap-1.5 flex-wrap">
+          <div className="flex items-center gap-1.5 min-w-0">
             <img
               src="/logo.png"
               alt="SCRIMHUB"
-              className="w-6 h-6 rounded-md border border-white/10 object-cover shrink-0"
+              className="w-5 h-5 rounded border border-white/10 object-cover shrink-0"
             />
-            <span className="text-[13px] font-bold tracking-tight text-white truncate">
-              Caster Monitor
+            <span className="hidden sm:inline text-xs font-bold tracking-tight text-white truncate">
+              Caster
             </span>
             <span
-              className={`inline-flex items-center gap-1.5 text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full border shrink-0 ${
+              className={`inline-flex items-center gap-1 text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded-full border shrink-0 ${
                 dbSyncState.status === 'error'
                   ? 'border-rose-500/40 bg-rose-500/15 text-rose-300'
                   : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
@@ -5848,27 +5874,61 @@ export default function OverlayMotionStudioView({
             </span>
           </div>
 
-          <div className="flex items-center gap-1.5 flex-wrap">
-            <span className="px-2 py-1 rounded-lg bg-emerald-500/12 border border-emerald-500/30 text-[11px] font-mono font-bold text-emerald-300 tabular-nums">
-              {aliveCount}/{totalCount} Hidup
+          <div className="flex items-center gap-1 flex-wrap">
+            <span className="px-1.5 py-0.5 rounded-md bg-emerald-500/12 border border-emerald-500/30 text-[10px] font-mono font-bold text-emerald-300 tabular-nums">
+              {aliveCount}/{totalCount}
             </span>
+            <div
+              role="group"
+              aria-label="Saiz paparan Caster"
+              className="inline-flex items-center rounded-md bg-[#15151C] border border-white/[0.08]"
+            >
+              <button
+                type="button"
+                disabled={z <= 0.5}
+                onClick={() => updateCasterScale(z - 0.1)}
+                title="Kecilkan paparan Caster (min 50%)"
+                aria-label="Kecilkan saiz Caster"
+                className="px-1.5 py-0.5 text-[11px] font-black text-zinc-200 hover:text-white disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+              >
+                -
+              </button>
+              <button
+                type="button"
+                onClick={() => updateCasterScale(0.9)}
+                title="Set semula saiz lalai (90%)"
+                className="px-1 py-0.5 text-[10px] font-mono font-bold text-[#D7FF00] tabular-nums cursor-pointer"
+              >
+                {Math.round(z * 100)}%
+              </button>
+              <button
+                type="button"
+                disabled={z >= 1.3}
+                onClick={() => updateCasterScale(z + 0.1)}
+                title="Besarkan paparan Caster (maks 130%)"
+                aria-label="Besarkan saiz Caster"
+                className="px-1.5 py-0.5 text-[11px] font-black text-zinc-200 hover:text-white disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+              >
+                +
+              </button>
+            </div>
             <button
               type="button"
               onClick={() => setCasterShowFullName((prev) => !prev)}
               aria-pressed={casterShowFullName}
-              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+              className={`px-2 py-0.5 rounded-md text-[10px] font-bold border transition cursor-pointer ${
                 casterShowFullName
                   ? 'bg-[#D7FF00]/15 border-[#D7FF00]/40 text-[#D7FF00]'
                   : 'bg-[#15151C] border-white/[0.08] text-zinc-300 hover:text-white'
               }`}
             >
-              {casterShowFullName ? 'Nama Penuh' : 'Tag'}
+              {casterShowFullName ? 'Nama' : 'Tag'}
             </button>
             <button
               type="button"
               onClick={() => setCasterShowIgn((prev) => !prev)}
               aria-pressed={casterShowIgn}
-              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+              className={`px-2 py-0.5 rounded-md text-[10px] font-bold border transition cursor-pointer ${
                 casterShowIgn
                   ? 'bg-[#D7FF00]/15 border-[#D7FF00]/40 text-[#D7FF00]'
                   : 'bg-[#15151C] border-white/[0.08] text-zinc-300 hover:text-white'
@@ -5879,7 +5939,10 @@ export default function OverlayMotionStudioView({
           </div>
         </header>
 
-        <main className="flex-1 w-full max-w-lg mx-auto p-2.5 sm:p-5">
+        <main
+          style={{ maxWidth: `${boardMaxW}px` }}
+          className="flex-1 w-full mx-auto p-1.5 sm:p-3"
+        >
           {!standingsReady ? (
             <div className="py-16 flex items-center justify-center">
               <div className="inline-flex items-center gap-2.5 text-xs font-mono text-zinc-400">
@@ -5900,31 +5963,32 @@ export default function OverlayMotionStudioView({
               <div
                 style={{
                   gridTemplateColumns: colTemplate,
+                  fontSize: `${hdrFontPx}px`,
                   color: hudStyle.text.hasExplicitHdr ? hudStyle.text.hdr : 'rgba(255, 255, 255, 0.92)',
                 }}
-                className="grid items-stretch text-xs sm:text-[13px] font-bold tracking-wide uppercase"
+                className="grid items-stretch font-bold tracking-wide uppercase leading-none"
               >
                 <div
-                  style={{ backgroundColor: hudStyle.css.hdrRank }}
-                  className={`py-2 px-1 flex items-center ${justifyFromAlign(hudStyle.align.rank)}`}
+                  style={{ backgroundColor: hudStyle.css.hdrRank, paddingTop: `${hdrPadY}px`, paddingBottom: `${hdrPadY}px` }}
+                  className={`px-1 flex items-center ${justifyFromAlign(hudStyle.align.rank)}`}
                 >
                   RANK
                 </div>
                 <div
-                  style={{ backgroundColor: hudStyle.css.hdrTeam }}
-                  className={`py-2 px-2.5 flex items-center ${justifyFromAlign(hudStyle.align.team)}`}
+                  style={{ backgroundColor: hudStyle.css.hdrTeam, paddingTop: `${hdrPadY}px`, paddingBottom: `${hdrPadY}px` }}
+                  className={`px-2 flex items-center ${justifyFromAlign(hudStyle.align.team)}`}
                 >
                   TEAM
                 </div>
                 <div
-                  style={{ backgroundColor: hudStyle.css.hdrElm }}
-                  className={`py-2 px-1 flex items-center ${justifyFromAlign(hudStyle.align.elm)}`}
+                  style={{ backgroundColor: hudStyle.css.hdrElm, paddingTop: `${hdrPadY}px`, paddingBottom: `${hdrPadY}px` }}
+                  className={`px-1 flex items-center ${justifyFromAlign(hudStyle.align.elm)}`}
                 >
                   ELM
                 </div>
                 <div
-                  style={{ backgroundColor: hudStyle.css.hdrPts }}
-                  className={`py-2 px-1 flex items-center ${justifyFromAlign(hudStyle.align.pts)}`}
+                  style={{ backgroundColor: hudStyle.css.hdrPts, paddingTop: `${hdrPadY}px`, paddingBottom: `${hdrPadY}px` }}
+                  className={`px-1 flex items-center ${justifyFromAlign(hudStyle.align.pts)}`}
                 >
                   PTS
                 </div>
@@ -5952,16 +6016,20 @@ export default function OverlayMotionStudioView({
                         key={row.id}
                         style={{
                           gridTemplateColumns: colTemplate,
+                          minHeight: `${rowMinH}px`,
+                          fontSize: `${rowFontPx}px`,
                           borderBottom: idx < sortedCasterRows.length - 1 ? dividerStyle : 'none',
                         }}
-                        className="grid items-stretch min-h-[34px] sm:min-h-[38px]"
+                        className="grid items-stretch leading-tight"
                       >
                         <div
                           style={{
                             backgroundColor: isDimmed ? hudStyle.css.rankBgDim : hudStyle.css.rankBg,
                             color: isDimmed ? 'rgba(212, 212, 216, 0.45)' : hudStyle.text.rank,
+                            paddingTop: `${rowPadY}px`,
+                            paddingBottom: `${rowPadY}px`,
                           }}
-                          className={`px-1 py-1.5 flex items-center font-bold text-sm sm:text-base tabular-nums ${justifyFromAlign(hudStyle.align.rank)}`}
+                          className={`px-1 flex items-center font-bold tabular-nums ${justifyFromAlign(hudStyle.align.rank)}`}
                         >
                           {idx + 1}
                         </div>
@@ -5969,14 +6037,17 @@ export default function OverlayMotionStudioView({
                         <div
                           style={{
                             backgroundColor: isDimmed ? hudStyle.css.teamBgDim : hudStyle.css.teamBg,
+                            paddingTop: `${rowPadY}px`,
+                            paddingBottom: `${rowPadY}px`,
                           }}
-                          className={`min-w-0 flex items-center gap-2 ${hudStyle.showLogo ? 'px-1.5' : 'px-2.5'} py-1`}
+                          className={`min-w-0 flex items-center gap-1.5 ${hudStyle.showLogo ? 'px-1.5' : 'px-2'}`}
                         >
                           {hudStyle.showLogo && row.logoUrl && (
                             <img
                               src={row.logoUrl}
                               alt=""
-                              className={`w-6 h-6 sm:w-7 sm:h-7 object-contain shrink-0 ${
+                              style={{ width: `${logoPx}px`, height: `${logoPx}px` }}
+                              className={`object-contain shrink-0 ${
                                 isDimmed ? 'opacity-45' : ''
                               }`}
                             />
@@ -5986,12 +6057,15 @@ export default function OverlayMotionStudioView({
                               style={{
                                 color: isDimmed ? 'rgba(161, 161, 170, 0.58)' : hudStyle.text.team,
                               }}
-                              className={`font-bold text-sm sm:text-[16px] leading-tight uppercase truncate ${justifyFromAlign(hudStyle.align.team)}`}
+                              className={`font-bold uppercase truncate ${justifyFromAlign(hudStyle.align.team)}`}
                             >
                               {primaryLabel}
                             </div>
                             {casterShowIgn && ignText && (
-                              <p className="text-[10px] font-mono text-zinc-400/90 truncate">
+                              <p
+                                style={{ fontSize: `${ignFontPx}px` }}
+                                className="font-mono text-zinc-400/90 truncate leading-tight"
+                              >
                                 {ignText}
                               </p>
                             )}
@@ -6002,8 +6076,10 @@ export default function OverlayMotionStudioView({
                           style={{
                             backgroundColor: isDimmed ? hudStyle.css.elmBgDim : hudStyle.css.elmBg,
                             color: isDimmed ? 'rgba(161, 161, 170, 0.58)' : hudStyle.text.elm,
+                            paddingTop: `${rowPadY}px`,
+                            paddingBottom: `${rowPadY}px`,
                           }}
-                          className={`px-1 py-1 flex items-center font-bold text-sm sm:text-base tabular-nums ${justifyFromAlign(hudStyle.align.elm)}`}
+                          className={`px-1 flex items-center font-bold tabular-nums ${justifyFromAlign(hudStyle.align.elm)}`}
                         >
                           {String(Math.max(0, Math.round(Number(row.kills) || 0))).padStart(2, '0')}
                         </div>
@@ -6012,8 +6088,10 @@ export default function OverlayMotionStudioView({
                           style={{
                             backgroundColor: isDimmed ? hudStyle.css.ptsBgDim : hudStyle.css.ptsBg,
                             color: isDimmed ? 'rgba(161, 161, 170, 0.58)' : hudStyle.text.pts,
+                            paddingTop: `${rowPadY}px`,
+                            paddingBottom: `${rowPadY}px`,
                           }}
-                          className={`px-1 py-1 flex items-center font-bold text-sm sm:text-base tabular-nums ${justifyFromAlign(hudStyle.align.pts)}`}
+                          className={`px-1 flex items-center font-bold tabular-nums ${justifyFromAlign(hudStyle.align.pts)}`}
                         >
                           {String(Math.round(Number(row.totalPts) || 0)).padStart(2, '0')}
                         </div>
