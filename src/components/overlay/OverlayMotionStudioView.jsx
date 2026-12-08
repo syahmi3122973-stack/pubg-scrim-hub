@@ -307,49 +307,155 @@ function triggerBlobDownload(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 3000);
 }
 
-/** Attach Ctrl/Cmd+Scroll wheel zoom & 2-finger pinch-to-zoom gestures cleanly onto any container element. */
-function attachPinchWheelZoom(el, zoomRef, pinchRef, updateFn) {
-  if (!el) return undefined;
-  const getPinchDist = (touches) =>
-    Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY);
+/** Attach 60fps focal-point pinch-to-zoom (touch + Safari gesture + Ctrl/Cmd+Scroll) cleanly onto any scrollable container. */
+function attachPinchWheelZoom(scrollEl, zoomRef, pinchRef, updateFn, { min = 0.35, max = 2.5, getContentEl } = {}) {
+  if (!scrollEl) return undefined;
+  const clampZoom = (v) => Math.max(min, Math.min(max, Math.round(Number(v) * 100) / 100));
+  const getPinchInfo = (touches) => {
+    const dx = touches[0].clientX - touches[1].clientX;
+    const dy = touches[0].clientY - touches[1].clientY;
+    return {
+      dist: Math.max(10, Math.hypot(dx, dy)),
+      clientX: (touches[0].clientX + touches[1].clientX) / 2,
+      clientY: (touches[0].clientY + touches[1].clientY) / 2,
+    };
+  };
+
+  let rafId = 0;
+  let pendingFrame = null;
+
+  const applyZoomWithAnchor = (nextZ, focalClientX, focalClientY, anchorX, anchorY) => {
+    const contentEl = getContentEl?.() || scrollEl.firstElementChild;
+    zoomRef.current = nextZ;
+    if (contentEl) {
+      contentEl.style.zoom = String(nextZ);
+    }
+    if (typeof anchorX === 'number' && typeof anchorY === 'number') {
+      const rect = scrollEl.getBoundingClientRect();
+      const midX = focalClientX - rect.left;
+      const midY = focalClientY - rect.top;
+      scrollEl.scrollLeft = Math.max(0, anchorX * nextZ - midX);
+      scrollEl.scrollTop = Math.max(0, anchorY * nextZ - midY);
+    }
+  };
+
+  const schedulePinchFrame = (nextZ, focalClientX, focalClientY, anchorX, anchorY) => {
+    pendingFrame = { nextZ, focalClientX, focalClientY, anchorX, anchorY };
+    if (rafId) return;
+    rafId = requestAnimationFrame(() => {
+      rafId = 0;
+      if (!pendingFrame) return;
+      const f = pendingFrame;
+      pendingFrame = null;
+      applyZoomWithAnchor(f.nextZ, f.focalClientX, f.focalClientY, f.anchorX, f.anchorY);
+    });
+  };
 
   const onWheel = (e) => {
     if (!e.ctrlKey && !e.metaKey) return;
     e.preventDefault();
-    updateFn((prev) => prev + (e.deltaY < 0 ? 0.08 : -0.08));
+    const curZ = zoomRef.current || 1;
+    const rect = scrollEl.getBoundingClientRect();
+    const midX = e.clientX - rect.left;
+    const midY = e.clientY - rect.top;
+    const anchorX = (scrollEl.scrollLeft + midX) / curZ;
+    const anchorY = (scrollEl.scrollTop + midY) / curZ;
+    const nextZ = clampZoom(curZ * (e.deltaY < 0 ? 1.08 : 0.92));
+    applyZoomWithAnchor(nextZ, e.clientX, e.clientY, anchorX, anchorY);
+    updateFn(nextZ);
   };
 
   const onTouchStart = (e) => {
     if (e.touches.length === 2) {
+      e.preventDefault();
+      scrollEl.style.touchAction = 'none';
+      const info = getPinchInfo(e.touches);
+      const startZoom = zoomRef.current || 1;
+      const rect = scrollEl.getBoundingClientRect();
       pinchRef.current = {
-        startDist: Math.max(10, getPinchDist(e.touches)),
-        startZoom: zoomRef.current,
+        startDist: info.dist,
+        startZoom,
+        anchorX: (scrollEl.scrollLeft + (info.clientX - rect.left)) / startZoom,
+        anchorY: (scrollEl.scrollTop + (info.clientY - rect.top)) / startZoom,
       };
     }
   };
 
   const onTouchMove = (e) => {
-    if (e.touches.length === 2 && pinchRef.current) {
+    if (e.touches.length === 2) {
       e.preventDefault();
-      updateFn(pinchRef.current.startZoom * (getPinchDist(e.touches) / pinchRef.current.startDist));
+      const info = getPinchInfo(e.touches);
+      if (!pinchRef.current) {
+        const startZoom = zoomRef.current || 1;
+        const rect = scrollEl.getBoundingClientRect();
+        pinchRef.current = {
+          startDist: info.dist,
+          startZoom,
+          anchorX: (scrollEl.scrollLeft + (info.clientX - rect.left)) / startZoom,
+          anchorY: (scrollEl.scrollTop + (info.clientY - rect.top)) / startZoom,
+        };
+      }
+      const nextZ = clampZoom(pinchRef.current.startZoom * (info.dist / pinchRef.current.startDist));
+      schedulePinchFrame(nextZ, info.clientX, info.clientY, pinchRef.current.anchorX, pinchRef.current.anchorY);
     }
   };
 
-  const onTouchEnd = () => {
-    if (pinchRef.current) pinchRef.current = null;
+  const finishPinch = (e) => {
+    if (e?.touches && e.touches.length >= 2) return;
+    if (pinchRef.current) {
+      scrollEl.style.touchAction = '';
+      pinchRef.current = null;
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      if (pendingFrame) {
+        const f = pendingFrame;
+        pendingFrame = null;
+        applyZoomWithAnchor(f.nextZ, f.focalClientX, f.focalClientY, f.anchorX, f.anchorY);
+      }
+      updateFn(zoomRef.current);
+    }
   };
 
-  el.addEventListener('wheel', onWheel, { passive: false });
-  el.addEventListener('touchstart', onTouchStart, { passive: true });
-  el.addEventListener('touchmove', onTouchMove, { passive: false });
-  el.addEventListener('touchend', onTouchEnd, { passive: true });
-  el.addEventListener('touchcancel', onTouchEnd, { passive: true });
+  // iOS Safari WebKit native gesture fallback
+  let gestureStartZoom = null;
+  const onGestureStart = (e) => {
+    e.preventDefault();
+    gestureStartZoom = zoomRef.current || 1;
+  };
+  const onGestureChange = (e) => {
+    if (gestureStartZoom == null) return;
+    e.preventDefault();
+    const nextZ = clampZoom(gestureStartZoom * (Number(e.scale) || 1));
+    schedulePinchFrame(nextZ, 0, 0, null, null);
+  };
+  const onGestureEnd = (e) => {
+    if (gestureStartZoom == null) return;
+    e.preventDefault();
+    gestureStartZoom = null;
+    updateFn(zoomRef.current);
+  };
+
+  scrollEl.addEventListener('wheel', onWheel, { passive: false });
+  scrollEl.addEventListener('touchstart', onTouchStart, { passive: false });
+  scrollEl.addEventListener('touchmove', onTouchMove, { passive: false });
+  scrollEl.addEventListener('touchend', finishPinch, { passive: true });
+  scrollEl.addEventListener('touchcancel', finishPinch, { passive: true });
+  scrollEl.addEventListener('gesturestart', onGestureStart, { passive: false });
+  scrollEl.addEventListener('gesturechange', onGestureChange, { passive: false });
+  scrollEl.addEventListener('gestureend', onGestureEnd, { passive: false });
   return () => {
-    el.removeEventListener('wheel', onWheel);
-    el.removeEventListener('touchstart', onTouchStart);
-    el.removeEventListener('touchmove', onTouchMove);
-    el.removeEventListener('touchend', onTouchEnd);
-    el.removeEventListener('touchcancel', onTouchEnd);
+    scrollEl.style.touchAction = '';
+    if (rafId) cancelAnimationFrame(rafId);
+    scrollEl.removeEventListener('wheel', onWheel);
+    scrollEl.removeEventListener('touchstart', onTouchStart);
+    scrollEl.removeEventListener('touchmove', onTouchMove);
+    scrollEl.removeEventListener('touchend', finishPinch);
+    scrollEl.removeEventListener('touchcancel', finishPinch);
+    scrollEl.removeEventListener('gesturestart', onGestureStart);
+    scrollEl.removeEventListener('gesturechange', onGestureChange);
+    scrollEl.removeEventListener('gestureend', onGestureEnd);
   };
 }
 
@@ -716,7 +822,7 @@ export default function OverlayMotionStudioView({
   const [sheetsZoom, setSheetsZoom] = useState(() => {
     try {
       const saved = Number(window.localStorage.getItem('scrimhub_sheets_zoom_v1'));
-      return Number.isFinite(saved) && saved >= 0.5 && saved <= 1.5 ? saved : 1;
+      return Number.isFinite(saved) && saved >= 0.35 && saved <= 2.5 ? saved : 1;
     } catch {
       return 1;
     }
@@ -726,7 +832,7 @@ export default function OverlayMotionStudioView({
   const [casterScale, setCasterScale] = useState(() => {
     try {
       const saved = Number(window.localStorage.getItem('scrimhub_caster_scale_v1'));
-      return Number.isFinite(saved) && saved >= 0.5 && saved <= 1.5 ? saved : 0.9;
+      return Number.isFinite(saved) && saved >= 0.35 && saved <= 2.5 ? saved : 0.9;
     } catch {
       return 0.9;
     }
@@ -792,9 +898,11 @@ export default function OverlayMotionStudioView({
   const addSourceMenuRef = useRef(null);
   const sheetCellRefs = useRef(new Map());
   const sheetsScrollContainerRef = useRef(null);
+  const sheetsTableRef = useRef(null);
   const sheetsZoomRef = useRef(sheetsZoom);
   const sheetsPinchRef = useRef(null);
   const casterViewportRef = useRef(null);
+  const casterBoardRef = useRef(null);
   const casterScaleRef = useRef(casterScale);
   const casterPinchRef = useRef(null);
   const standingsTopScrollRef = useRef(null);
@@ -860,7 +968,7 @@ export default function OverlayMotionStudioView({
   const updateSheetsZoom = useCallback((nextOrUpdater) => {
     setSheetsZoom((prev) => {
       const raw = typeof nextOrUpdater === 'function' ? nextOrUpdater(prev) : nextOrUpdater;
-      const clamped = Math.max(0.5, Math.min(1.5, Math.round(Number(raw) * 100) / 100));
+      const clamped = Math.max(0.35, Math.min(2.5, Math.round(Number(raw) * 100) / 100));
       sheetsZoomRef.current = clamped;
       try {
         window.localStorage.setItem('scrimhub_sheets_zoom_v1', String(clamped));
@@ -874,7 +982,7 @@ export default function OverlayMotionStudioView({
   const updateCasterScale = useCallback((nextOrUpdater) => {
     setCasterScale((prev) => {
       const raw = typeof nextOrUpdater === 'function' ? nextOrUpdater(prev) : nextOrUpdater;
-      const clamped = Math.max(0.5, Math.min(1.5, Math.round(Number(raw) * 100) / 100));
+      const clamped = Math.max(0.35, Math.min(2.5, Math.round(Number(raw) * 100) / 100));
       casterScaleRef.current = clamped;
       try {
         window.localStorage.setItem('scrimhub_caster_scale_v1', String(clamped));
@@ -899,7 +1007,8 @@ export default function OverlayMotionStudioView({
       sheetsScrollContainerRef.current,
       sheetsZoomRef,
       sheetsPinchRef,
-      updateSheetsZoom
+      updateSheetsZoom,
+      { min: 0.35, max: 2.5, getContentEl: () => sheetsTableRef.current }
     );
   }, [standingsInputMode, activeTab, updateSheetsZoom]);
 
@@ -909,7 +1018,8 @@ export default function OverlayMotionStudioView({
       casterViewportRef.current,
       casterScaleRef,
       casterPinchRef,
-      updateCasterScale
+      updateCasterScale,
+      { min: 0.35, max: 2.5, getContentEl: () => casterBoardRef.current }
     );
   }, [isCasterOnly, updateCasterScale]);
 
@@ -5129,7 +5239,7 @@ export default function OverlayMotionStudioView({
                     >
                       <button
                         type="button"
-                        disabled={sheetsZoom <= 0.5}
+                        disabled={sheetsZoom <= 0.35}
                         onClick={() => updateSheetsZoom((prev) => Math.round((prev - 0.1) * 10) / 10)}
                         title="Zoom out Sheets (Ctrl + -)"
                         aria-label="Zoom out Sheets"
@@ -5147,7 +5257,7 @@ export default function OverlayMotionStudioView({
                       </button>
                       <button
                         type="button"
-                        disabled={sheetsZoom >= 1.5}
+                        disabled={sheetsZoom >= 2.5}
                         onClick={() => updateSheetsZoom((prev) => Math.round((prev + 0.1) * 10) / 10)}
                         title="Zoom in Sheets (Ctrl + +)"
                         aria-label="Zoom in Sheets"
@@ -5163,9 +5273,10 @@ export default function OverlayMotionStudioView({
                 </div>
                 <div
                   ref={sheetsScrollContainerRef}
-                  className="overflow-auto max-h-[72vh] studio-h-scroll touch-pan-x touch-pan-y"
+                  className="overflow-auto max-h-[72vh] studio-h-scroll"
                 >
                   <table
+                    ref={sheetsTableRef}
                     style={{ zoom: sheetsZoom }}
                     className="w-full min-w-[540px] border-collapse text-xs font-mono"
                   >
@@ -6001,25 +6112,16 @@ export default function OverlayMotionStudioView({
       st.matchLabel || `Match ${casterMatchIdx + 1} / ${casterMatches.length}`;
     const playersById = new Map((st.rows || []).map((r) => [r?.id, r?.players || '']));
     const hudStyle = getMaster1HudStyle(st, Math.max(1, sortedCasterRows.length));
-    const z = Math.max(0.5, Math.min(1.5, Number(casterScale) || 0.9));
-    const boardMaxW = Math.max(220, Math.round(460 * z));
-    const colTemplate = `${Math.max(24, Math.round(hudStyle.layout.rankW * 1.05 * z))}px minmax(0, 1fr) ${Math.max(30, Math.round(hudStyle.layout.elmW * 0.85 * z))}px ${Math.max(30, Math.round(hudStyle.layout.ptsW * 0.85 * z))}px`;
-    const hdrFontPx = Math.max(9, Math.round(13 * z));
-    const hdrPadY = Math.max(3, Math.round(7 * z));
-    const rowMinH = Math.max(19, Math.round(35 * z));
-    const rowFontPx = Math.max(10, Math.round(15 * z));
-    const rowPadY = Math.max(1, Math.round(4 * z));
-    const logoPx = Math.max(12, Math.round(24 * z));
-    const ignFontPx = Math.max(8, Math.round(10 * z));
+    const z = Math.max(0.35, Math.min(2.5, Number(casterScale) || 0.9));
+    const colTemplate = `${Math.max(38, Math.round(hudStyle.layout.rankW * 1.1))}px minmax(0, 1fr) ${Math.max(46, Math.round(hudStyle.layout.elmW * 0.9))}px ${Math.max(46, Math.round(hudStyle.layout.ptsW * 0.9))}px`;
     const justifyFromAlign = (al) =>
       al === 'left' ? 'justify-start text-left' : al === 'right' ? 'justify-end text-right' : 'justify-center text-center';
 
     return (
       <div
-        ref={casterViewportRef}
         tabIndex={-1}
         onKeyDown={(e) => handleZoomShortcutKeyDown(e, updateCasterScale, 0.9)}
-        className="min-h-screen bg-[#050609] text-zinc-100 flex flex-col font-sans antialiased focus:outline-none touch-pan-x touch-pan-y"
+        className="h-screen overflow-hidden bg-[#050609] text-zinc-100 flex flex-col font-sans antialiased focus:outline-none"
       >
         <header className="sticky top-0 z-20 bg-[#0A0A0E]/95 backdrop-blur-md border-b border-white/[0.08] px-2.5 sm:px-4 py-1.5 flex items-center justify-between gap-1.5 flex-wrap">
           <div className="flex items-center gap-1.5 min-w-0">
@@ -6058,9 +6160,9 @@ export default function OverlayMotionStudioView({
             >
               <button
                 type="button"
-                disabled={z <= 0.5}
+                disabled={z <= 0.35}
                 onClick={() => updateCasterScale((prev) => Math.round((prev - 0.1) * 10) / 10)}
-                title="Kecilkan paparan Caster (min 50%, Ctrl + -)"
+                title="Kecilkan paparan Caster (min 35%, Ctrl + -)"
                 aria-label="Kecilkan saiz Caster"
                 className="px-1.5 py-0.5 text-[11px] font-black text-zinc-200 hover:text-white disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
               >
@@ -6076,9 +6178,9 @@ export default function OverlayMotionStudioView({
               </button>
               <button
                 type="button"
-                disabled={z >= 1.5}
+                disabled={z >= 2.5}
                 onClick={() => updateCasterScale((prev) => Math.round((prev + 0.1) * 10) / 10)}
-                title="Besarkan paparan Caster (maks 150%, Ctrl + +)"
+                title="Besarkan paparan Caster (maks 250%, Ctrl + +)"
                 aria-label="Besarkan saiz Caster"
                 className="px-1.5 py-0.5 text-[11px] font-black text-zinc-200 hover:text-white disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
               >
@@ -6113,8 +6215,8 @@ export default function OverlayMotionStudioView({
         </header>
 
         <main
-          style={{ maxWidth: `${boardMaxW}px` }}
-          className="flex-1 w-full mx-auto p-1.5 sm:p-3"
+          ref={casterViewportRef}
+          className="flex-1 w-full overflow-auto p-2 sm:p-4"
         >
           {!standingsReady ? (
             <div className="py-16 flex items-center justify-center">
@@ -6129,39 +6231,39 @@ export default function OverlayMotionStudioView({
             </div>
           ) : (
             <div
-              style={{ fontFamily: hudStyle.fontFamily }}
-              className="overflow-hidden border border-white/[0.08] bg-[#07080C] shadow-2xl"
+              ref={casterBoardRef}
+              style={{ fontFamily: hudStyle.fontFamily, zoom: z }}
+              className="w-full max-w-[440px] mx-auto overflow-hidden border border-white/[0.08] bg-[#07080C] shadow-2xl"
             >
               {/* Header Bar matching Master 1 Side Ranking */}
               <div
                 style={{
                   gridTemplateColumns: colTemplate,
-                  fontSize: `${hdrFontPx}px`,
                   color: hudStyle.text.hasExplicitHdr ? hudStyle.text.hdr : 'rgba(255, 255, 255, 0.92)',
                 }}
-                className="grid items-stretch font-bold tracking-wide uppercase leading-none"
+                className="grid items-stretch text-[13px] font-bold tracking-wide uppercase leading-none"
               >
                 <div
-                  style={{ backgroundColor: hudStyle.css.hdrRank, paddingTop: `${hdrPadY}px`, paddingBottom: `${hdrPadY}px` }}
-                  className={`px-1 flex items-center ${justifyFromAlign(hudStyle.align.rank)}`}
+                  style={{ backgroundColor: hudStyle.css.hdrRank }}
+                  className={`py-2 px-1 flex items-center ${justifyFromAlign(hudStyle.align.rank)}`}
                 >
                   RANK
                 </div>
                 <div
-                  style={{ backgroundColor: hudStyle.css.hdrTeam, paddingTop: `${hdrPadY}px`, paddingBottom: `${hdrPadY}px` }}
-                  className={`px-2 flex items-center ${justifyFromAlign(hudStyle.align.team)}`}
+                  style={{ backgroundColor: hudStyle.css.hdrTeam }}
+                  className={`py-2 px-2 flex items-center ${justifyFromAlign(hudStyle.align.team)}`}
                 >
                   TEAM
                 </div>
                 <div
-                  style={{ backgroundColor: hudStyle.css.hdrElm, paddingTop: `${hdrPadY}px`, paddingBottom: `${hdrPadY}px` }}
-                  className={`px-1 flex items-center ${justifyFromAlign(hudStyle.align.elm)}`}
+                  style={{ backgroundColor: hudStyle.css.hdrElm }}
+                  className={`py-2 px-1 flex items-center ${justifyFromAlign(hudStyle.align.elm)}`}
                 >
                   ELM
                 </div>
                 <div
-                  style={{ backgroundColor: hudStyle.css.hdrPts, paddingTop: `${hdrPadY}px`, paddingBottom: `${hdrPadY}px` }}
-                  className={`px-1 flex items-center ${justifyFromAlign(hudStyle.align.pts)}`}
+                  style={{ backgroundColor: hudStyle.css.hdrPts }}
+                  className={`py-2 px-1 flex items-center ${justifyFromAlign(hudStyle.align.pts)}`}
                 >
                   PTS
                 </div>
@@ -6189,20 +6291,16 @@ export default function OverlayMotionStudioView({
                         key={row.id}
                         style={{
                           gridTemplateColumns: colTemplate,
-                          minHeight: `${rowMinH}px`,
-                          fontSize: `${rowFontPx}px`,
                           borderBottom: idx < sortedCasterRows.length - 1 ? dividerStyle : 'none',
                         }}
-                        className="grid items-stretch leading-tight"
+                        className="grid items-stretch min-h-[36px] text-[15px] leading-tight"
                       >
                         <div
                           style={{
                             backgroundColor: isDimmed ? hudStyle.css.rankBgDim : hudStyle.css.rankBg,
                             color: isDimmed ? 'rgba(212, 212, 216, 0.45)' : hudStyle.text.rank,
-                            paddingTop: `${rowPadY}px`,
-                            paddingBottom: `${rowPadY}px`,
                           }}
-                          className={`px-1 flex items-center font-bold tabular-nums ${justifyFromAlign(hudStyle.align.rank)}`}
+                          className={`px-1 py-1.5 flex items-center font-bold tabular-nums ${justifyFromAlign(hudStyle.align.rank)}`}
                         >
                           {idx + 1}
                         </div>
@@ -6210,17 +6308,14 @@ export default function OverlayMotionStudioView({
                         <div
                           style={{
                             backgroundColor: isDimmed ? hudStyle.css.teamBgDim : hudStyle.css.teamBg,
-                            paddingTop: `${rowPadY}px`,
-                            paddingBottom: `${rowPadY}px`,
                           }}
-                          className={`min-w-0 flex items-center gap-1.5 ${hudStyle.showLogo ? 'px-1.5' : 'px-2'}`}
+                          className={`min-w-0 flex items-center gap-1.5 ${hudStyle.showLogo ? 'px-1.5' : 'px-2'} py-1`}
                         >
                           {hudStyle.showLogo && row.logoUrl && (
                             <img
                               src={row.logoUrl}
                               alt=""
-                              style={{ width: `${logoPx}px`, height: `${logoPx}px` }}
-                              className={`object-contain shrink-0 ${
+                              className={`w-6 h-6 object-contain shrink-0 ${
                                 isDimmed ? 'opacity-45' : ''
                               }`}
                             />
@@ -6235,10 +6330,7 @@ export default function OverlayMotionStudioView({
                               {primaryLabel}
                             </div>
                             {casterShowIgn && ignText && (
-                              <p
-                                style={{ fontSize: `${ignFontPx}px` }}
-                                className="font-mono text-zinc-400/90 truncate leading-tight"
-                              >
+                              <p className="text-[10px] font-mono text-zinc-400/90 truncate leading-tight">
                                 {ignText}
                               </p>
                             )}
@@ -6249,10 +6341,8 @@ export default function OverlayMotionStudioView({
                           style={{
                             backgroundColor: isDimmed ? hudStyle.css.elmBgDim : hudStyle.css.elmBg,
                             color: isDimmed ? 'rgba(161, 161, 170, 0.58)' : hudStyle.text.elm,
-                            paddingTop: `${rowPadY}px`,
-                            paddingBottom: `${rowPadY}px`,
                           }}
-                          className={`px-1 flex items-center font-bold tabular-nums ${justifyFromAlign(hudStyle.align.elm)}`}
+                          className={`px-1 py-1 flex items-center font-bold tabular-nums ${justifyFromAlign(hudStyle.align.elm)}`}
                         >
                           {String(Math.max(0, Math.round(Number(row.kills) || 0))).padStart(2, '0')}
                         </div>
@@ -6261,10 +6351,8 @@ export default function OverlayMotionStudioView({
                           style={{
                             backgroundColor: isDimmed ? hudStyle.css.ptsBgDim : hudStyle.css.ptsBg,
                             color: isDimmed ? 'rgba(161, 161, 170, 0.58)' : hudStyle.text.pts,
-                            paddingTop: `${rowPadY}px`,
-                            paddingBottom: `${rowPadY}px`,
                           }}
-                          className={`px-1 flex items-center font-bold tabular-nums ${justifyFromAlign(hudStyle.align.pts)}`}
+                          className={`px-1 py-1 flex items-center font-bold tabular-nums ${justifyFromAlign(hudStyle.align.pts)}`}
                         >
                           {String(Math.round(Number(row.totalPts) || 0)).padStart(2, '0')}
                         </div>
