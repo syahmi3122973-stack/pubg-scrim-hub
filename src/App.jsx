@@ -8044,7 +8044,7 @@ export default function App() {
                       return (
                         <div
                           ref={adminPosterRef}
-                          className="w-full aspect-square text-white rounded-2xl p-2.5 sm:p-3 shadow-2xl relative font-sans select-none overflow-hidden"
+                          className="w-full min-h-[340px] sm:min-h-[440px] text-white rounded-2xl p-2.5 sm:p-3 shadow-2xl relative font-sans select-none"
                           style={{
                             backgroundColor: '#070709',
                             backgroundImage: [
@@ -8057,7 +8057,7 @@ export default function App() {
                           }}
                         >
                           {/* Outer SCRIMHUB Hairline Box Frame */}
-                          <div className="w-full h-full rounded-xl border border-white/[0.14] bg-[#09090B]/70 p-2.5 sm:p-3 flex flex-col justify-between gap-2 overflow-hidden relative">
+                          <div className="w-full rounded-xl border border-white/[0.14] bg-[#09090B]/70 p-2.5 sm:p-3 flex flex-col justify-between gap-2 relative">
                             {/* Subtle Top Volt-Lime Accent Bar */}
                             <div
                               aria-hidden="true"
@@ -8093,13 +8093,13 @@ export default function App() {
                             </div>
 
                             {/* Level 4: Boxed 6-Column Leaderboard Table */}
-                            <div className="flex-1 min-h-0 rounded-xl border border-white/[0.09] bg-[#0B0B0F]/92 overflow-hidden flex flex-col justify-center">
+                            <div className="flex-1 rounded-xl border border-white/[0.09] bg-[#0B0B0F]/92 overflow-hidden flex flex-col justify-start">
                               {adminLiveStandings.length === 0 ? (
                                 <div className="text-center text-[11px] text-zinc-500 font-medium py-6">
                                   Isi markah untuk jana poster standings 1:1.
                                 </div>
                               ) : (
-                                <table className="w-full h-full table-fixed border-collapse text-center">
+                                <table className="w-full table-fixed border-collapse text-center">
                                   <thead>
                                     <tr className="bg-[#14141A] border-b border-white/[0.08] text-[7.5px] sm:text-[9px] font-mono font-black uppercase tracking-wider text-zinc-300">
                                       <th className="w-[8%] py-1 font-black">#</th>
