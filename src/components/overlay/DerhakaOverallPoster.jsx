@@ -6,6 +6,24 @@ const TEMPLATE_WIDTH = 819;
 const TEMPLATE_HEIGHT = 1024;
 const MIN_FONT_SCALE = 0.75;
 const MAX_FONT_SCALE = 1.35;
+const TRANSPARENT_1PX_PNG =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+
+async function fetchUrlAsDataUrl(url) {
+  try {
+    const res = await fetch(url, { mode: 'cors', cache: 'no-store' });
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    return await new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : null);
+      reader.onerror = () => resolve(null);
+      reader.readAsDataURL(blob);
+    });
+  } catch {
+    return null;
+  }
+}
 
 const POSTER_THEMES = {
   derhaka: {
@@ -453,28 +471,75 @@ export default function DerhakaOverallPoster({
     if (!artboardRef.current || downloading) return;
     setDownloadError('');
     setDownloading(true);
+    const swappedImgs = [];
     try {
       await document.fonts?.ready?.catch(() => {});
+      const imgNodes = Array.from(artboardRef.current.querySelectorAll('img'));
+      const remoteUrls = Array.from(
+        new Set(
+          imgNodes
+            .map((img) => img.getAttribute('src') || '')
+            .filter((src) => /^https?:\/\//i.test(src))
+        )
+      );
+      if (remoteUrls.length > 0) {
+        const resolvedEntries = await Promise.all(
+          remoteUrls.map(async (u) => [u, (await fetchUrlAsDataUrl(u)) || TRANSPARENT_1PX_PNG])
+        );
+        const dataMap = new Map(resolvedEntries);
+        for (const img of imgNodes) {
+          const origSrc = img.getAttribute('src') || '';
+          const nextDataUrl = dataMap.get(origSrc);
+          if (nextDataUrl) {
+            swappedImgs.push({
+              img,
+              origSrc,
+              origCrossOrigin: img.getAttribute('crossorigin'),
+            });
+            img.removeAttribute('crossorigin');
+            img.setAttribute('src', nextDataUrl);
+          }
+        }
+      }
+
       const { toPng } = await import('html-to-image');
-      const dataUrl = await toPng(artboardRef.current, {
+      const pngOptions = {
         width: TEMPLATE_WIDTH,
         height: TEMPLATE_HEIGHT,
         pixelRatio: 2,
         quality: 0.98,
-        cacheBust: true,
+        imagePlaceholder: TRANSPARENT_1PX_PNG,
         style: {
           transform: 'scale(1)',
           transformOrigin: 'top left',
         },
-      });
+      };
+      let dataUrl;
+      try {
+        dataUrl = await toPng(artboardRef.current, pngOptions);
+      } catch {
+        dataUrl = await toPng(artboardRef.current, { ...pngOptions, skipFonts: true });
+      }
       const link = document.createElement('a');
       const stamp = new Date().toISOString().slice(0, 10);
       link.download = `${theme.filePrefix}-${stamp}.png`;
       link.href = dataUrl;
+      document.body.appendChild(link);
       link.click();
+      document.body.removeChild(link);
     } catch (err) {
-      setDownloadError(err?.message || 'Gagal menjana fail PNG poster.');
+      const detail =
+        (typeof err?.message === 'string' && err.message) ||
+        (typeof err?.type === 'string' && `Event:${err.type}`) ||
+        'Gagal menjana fail PNG poster.';
+      setDownloadError(`Gagal menjana fail PNG poster (${detail}).`);
     } finally {
+      for (const item of swappedImgs) {
+        item.img.setAttribute('src', item.origSrc);
+        if (item.origCrossOrigin !== null) {
+          item.img.setAttribute('crossorigin', item.origCrossOrigin);
+        }
+      }
       setDownloading(false);
     }
   };
