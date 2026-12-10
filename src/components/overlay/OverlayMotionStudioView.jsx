@@ -594,6 +594,13 @@ function SheetCellInput({
     if (kind === 'kills') {
       return String(Math.max(0, Math.trunc(Number(v) || 0)));
     }
+    if (kind === 'signed') {
+      const n = Number(v);
+      if (v === '' || v === null || v === undefined || !Number.isFinite(n) || Math.trunc(n) === 0) {
+        return '';
+      }
+      return String(Math.trunc(n));
+    }
     return String(v ?? '');
   };
 
@@ -605,6 +612,13 @@ function SheetCellInput({
     }
     if (kind === 'kills') {
       return String(Math.max(0, Math.trunc(Number(v) || 0)));
+    }
+    if (kind === 'signed') {
+      const n = Number(v);
+      if (v === '' || v === null || v === undefined || !Number.isFinite(n) || Math.trunc(n) === 0) {
+        return '';
+      }
+      return String(Math.trunc(n));
     }
     return String(v ?? '');
   };
@@ -642,6 +656,19 @@ function SheetCellInput({
       }
       return;
     }
+    if (kind === 'signed') {
+      const clean = String(draft).trim();
+      const parsed = Number(clean);
+      const nextVal =
+        clean === '' || clean === '-' || clean === '+' || !Number.isFinite(parsed)
+          ? 0
+          : Math.max(-999, Math.min(999, Math.trunc(parsed)));
+      setDraft(nextVal === 0 ? '' : String(nextVal));
+      if (nextVal !== (Number(value) || 0)) {
+        onCommit(nextVal);
+      }
+      return;
+    }
     const nextText = typeof maxLength === 'number' ? String(draft).slice(0, maxLength) : String(draft);
     if (nextText !== String(value ?? '')) {
       onCommit(nextText);
@@ -652,9 +679,9 @@ function SheetCellInput({
     <input
       ref={cellRef}
       type="text"
-      inputMode={kind === 'text' ? 'text' : 'numeric'}
+      inputMode={kind === 'rank' || kind === 'kills' ? 'numeric' : 'text'}
       disabled={disabled}
-      maxLength={kind === 'rank' ? 2 : kind === 'kills' ? 3 : maxLength}
+      maxLength={kind === 'rank' ? 2 : kind === 'kills' ? 3 : kind === 'signed' ? 4 : maxLength}
       placeholder={placeholder}
       aria-label={ariaLabel}
       value={focused ? (dirty ? draft : formatEditable(value)) : formatDisplay(value)}
@@ -701,6 +728,22 @@ function SheetCellInput({
           setDraft(clean);
           if (clean !== '') {
             onCommit(Math.min(999, Math.max(0, Math.trunc(Number(clean)))));
+          }
+          return;
+        }
+        if (kind === 'signed') {
+          const trimmed = raw.trim();
+          const rawSign = trimmed.startsWith('-') ? '-' : trimmed.startsWith('+') ? '+' : '';
+          const digits = trimmed.replace(/[^0-9]/g, '').slice(0, 3);
+          const nextDraft = `${rawSign}${digits}`;
+          setDraft(nextDraft);
+          if (nextDraft === '') {
+            onCommit(0);
+          } else if (digits !== '') {
+            const parsed = Number(nextDraft);
+            if (Number.isFinite(parsed)) {
+              onCommit(Math.max(-999, Math.min(999, Math.trunc(parsed))));
+            }
           }
           return;
         }
@@ -4632,7 +4675,7 @@ export default function OverlayMotionStudioView({
     const showWwcdControl = allowSceneSwitch || allowAdminWwcdEdit;
     const canUseDerhakaPoster =
       isDerhakaMaster || config.standings?.ingameHudVariant === 'master1';
-    const tableColCount = 6 + (showStatusControl ? 1 : 0) + (showWwcdControl ? 1 : 0);
+    const tableColCount = 7 + (showStatusControl ? 1 : 0) + (showWwcdControl ? 1 : 0);
     const filteredRows = q
       ? slotSortedRows.filter(
           ({ row, slotNum }) =>
@@ -4827,6 +4870,26 @@ export default function OverlayMotionStudioView({
           +
         </button>
       </div>
+    );
+
+    const renderMeritInput = (row, bonusPts, isLocked = false, compact = false) => (
+      <SheetCellInput
+        kind="signed"
+        disabled={isLocked}
+        value={bonusPts}
+        placeholder=""
+        aria-label={`Merit ${row.teamName || 'pasukan'}`}
+        onCommit={(val) => updateStandingsRow(row.id, { bonusPts: val })}
+        className={`${
+          compact ? 'w-20 py-1.5' : 'w-12 py-1'
+        } rounded-lg text-center text-xs font-bold tabular-nums font-mono border focus:outline-none focus:ring-1 focus:ring-[#D7FF00] disabled:opacity-55 disabled:cursor-not-allowed ${
+          bonusPts < 0
+            ? 'bg-rose-500/12 border-rose-500/45 text-rose-300'
+            : bonusPts > 0
+            ? 'bg-emerald-500/12 border-emerald-500/45 text-emerald-300'
+            : 'bg-[#19191E] border-white/[0.08] text-white'
+        }`}
+      />
     );
 
     const renderStatusButton = (row, rankNum, liveRank, isEliminated, isLocked = false) => (
@@ -5454,7 +5517,7 @@ export default function OverlayMotionStudioView({
               slotNum,
               rowIdx,
             }));
-            const maxSheetCol = showStandingsIgn ? 4 : 3;
+            const maxSheetCol = showStandingsIgn ? 5 : 4;
             const focusSheetCell = (rIdx, cIdx) => {
               const el = sheetCellRefs.current.get(`${rIdx}:${cIdx}`);
               if (el && !el.disabled) {
@@ -5584,7 +5647,7 @@ export default function OverlayMotionStudioView({
                             IGN Player
                           </th>
                         )}
-                        <th colSpan={2} className="py-1 px-2 text-center bg-emerald-950/60 text-emerald-300 border-b border-r border-white/[0.10]">
+                        <th colSpan={3} className="py-1 px-2 text-center bg-emerald-950/60 text-emerald-300 border-b border-r border-white/[0.10]">
                           MATCH {activeMatchIdx + 1}
                         </th>
                         {showStatusControl && (
@@ -5611,13 +5674,16 @@ export default function OverlayMotionStudioView({
                         <th className="w-[56px] py-1 px-1 text-center bg-[#D7FF00]/15 text-[#D7FF00] border-r border-white/[0.10]">
                           Kill
                         </th>
+                        <th className="w-[56px] py-1 px-1 text-center bg-white/[0.04] text-zinc-200 border-r border-white/[0.10]">
+                          Merit
+                        </th>
                       </tr>
                     </thead>
                     <tbody>
                       {sheetRows.length === 0 ? (
                         <tr>
                           <td
-                            colSpan={8 + (canEditTeamLogo ? 1 : 0) + (showStandingsIgn ? 1 : 0) + (showStatusControl ? 1 : 0) + (showWwcdControl ? 1 : 0)}
+                            colSpan={9 + (canEditTeamLogo ? 1 : 0) + (showStandingsIgn ? 1 : 0) + (showStatusControl ? 1 : 0) + (showWwcdControl ? 1 : 0)}
                             className="py-8 px-4 text-center font-sans text-xs text-zinc-400"
                           >
                             Tiada team padan dengan &ldquo;{standingsSearch}&rdquo;.
@@ -5639,6 +5705,7 @@ export default function OverlayMotionStudioView({
                           const isLocked = Boolean(row.locked);
                           const rankColIdx = showStandingsIgn ? 3 : 2;
                           const killsColIdx = rankColIdx + 1;
+                          const meritColIdx = rankColIdx + 2;
 
                           return (
                             <tr
@@ -5770,6 +5837,28 @@ export default function OverlayMotionStudioView({
                                   onCommit={(val) => updateStandingsRow(row.id, { kills: val })}
                                   onNavigate={(dir) => moveSheetFocus(rowIdx, killsColIdx, dir)}
                                   className="w-full h-8 px-1 bg-transparent text-center text-xs font-bold tabular-nums text-white focus:outline-none focus:bg-[#D7FF00]/15 focus:ring-2 focus:ring-inset focus:ring-[#D7FF00] disabled:opacity-50"
+                                />
+                              </td>
+                              <td className="p-0 border-r border-white/[0.09] bg-white/[0.015]">
+                                <SheetCellInput
+                                  cellRef={(el) => {
+                                    if (el) sheetCellRefs.current.set(`${rowIdx}:${meritColIdx}`, el);
+                                    else sheetCellRefs.current.delete(`${rowIdx}:${meritColIdx}`);
+                                  }}
+                                  kind="signed"
+                                  disabled={isLocked}
+                                  value={bonusPts}
+                                  placeholder=""
+                                  aria-label={`Merit Match ${activeMatchIdx + 1} ${row.teamName}`}
+                                  onCommit={(val) => updateStandingsRow(row.id, { bonusPts: val })}
+                                  onNavigate={(dir) => moveSheetFocus(rowIdx, meritColIdx, dir)}
+                                  className={`w-full h-8 px-1 bg-transparent text-center text-xs font-bold tabular-nums focus:outline-none focus:bg-[#D7FF00]/15 focus:ring-2 focus:ring-inset focus:ring-[#D7FF00] disabled:opacity-50 ${
+                                    bonusPts < 0
+                                      ? 'text-rose-400'
+                                      : bonusPts > 0
+                                      ? 'text-emerald-400'
+                                      : 'text-white'
+                                  }`}
                                 />
                               </td>
                               {showStatusControl && (
@@ -6018,6 +6107,14 @@ export default function OverlayMotionStudioView({
                           </div>
                         </div>
 
+                        {/* Baris 5: Merit (Kotak Kosong untuk penalti/bonus seperti -10) */}
+                        <div className="bg-[#18181F] border border-white/[0.06] rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-2">
+                          <span className="text-[10px] font-sans font-bold uppercase tracking-wider text-zinc-400 shrink-0">
+                            Merit
+                          </span>
+                          {renderMeritInput(row, bonusPts, isLocked, true)}
+                        </div>
+
                         {/* Baris 5 (Hanya papar jika Master ON Status / WWCD Admin) */}
                         {(showStatusControl || showWwcdControl) && (
                           <div
@@ -6085,6 +6182,7 @@ export default function OverlayMotionStudioView({
                     </th>
                     <th className="py-2.5 px-1 w-[62px] text-center">Placement</th>
                     <th className="py-2.5 px-1 w-[92px] text-center">Elims</th>
+                    <th className="py-2.5 px-1 w-[58px] text-center">Merit</th>
                     {showStatusControl && (
                       <th className="py-2.5 px-1 w-[52px] text-center">Status</th>
                     )}
@@ -6163,6 +6261,11 @@ export default function OverlayMotionStudioView({
                         {/* Elims Stepper */}
                         <td className="py-2 px-1 text-center">
                           {renderElimsStepper(row, kills, isLocked)}
+                        </td>
+
+                        {/* Merit (Empty Signed Input Box for penalties/bonuses like -10) */}
+                        <td className="py-2 px-1 text-center">
+                          {renderMeritInput(row, bonusPts, isLocked)}
                         </td>
 
                         {/* IN / OUT Status Toggle */}

@@ -95,7 +95,8 @@ function formatDefaultUpperDate() {
 }
 
 function pad2(val) {
-  const n = Math.max(0, Math.round(Number(val) || 0));
+  const n = Math.round(Number(val) || 0);
+  if (n < 0) return `-${String(Math.abs(n)).padStart(2, '0')}`;
   return String(n).padStart(2, '0');
 }
 
