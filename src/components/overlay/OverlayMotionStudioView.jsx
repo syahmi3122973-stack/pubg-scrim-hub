@@ -2298,6 +2298,50 @@ export default function OverlayMotionStudioView({
     saveCloudProfilesToDb(nextList, ownerUserId, ownerEmail, nextDeleted);
   };
 
+  const handleDuplicateUserPreset = async (sourcePreset) => {
+    if (!sourcePreset) return;
+    let baseRaw = sourcePreset.roomId === roomId ? latestConfigRef.current : sourcePreset.config;
+    if (sourcePreset.roomId && sourcePreset.roomId !== roomId) {
+      const remoteRow = await fetchOverlayRoomFromDb(sourcePreset.roomId, {
+        includePresets: false,
+      });
+      if (remoteRow && !remoteRow._fetchError && remoteRow.config?.sponsors) {
+        baseRaw = remoteRow.config;
+      }
+    }
+    const clonedCfg = normalizeOverlayConfig(structuredClone(baseRaw || PRESETS.tournament));
+    if (clonedCfg.standings) {
+      clonedCfg.standings = {
+        ...clonedCfg.standings,
+        adminLinkToken: createAdminLinkToken(),
+        adminLinkRevoked: false,
+      };
+    }
+    const id = `preset-${Date.now()}`;
+    const newRoomId = createIsolatedProfileRoomId(ownerUserId);
+    const copyName = `${String(sourcePreset.name || 'Profile').trim()} Copy`.slice(0, 32);
+    const entry = {
+      id,
+      roomId: newRoomId,
+      name: copyName,
+      updatedAt: Date.now(),
+      config: clonedCfg,
+    };
+    const nextList = [entry, ...userPresets];
+    const res = saveUserPresets(nextList, ownerUserId, ownerEmail);
+    const syncedList = res.presets || nextList;
+    setUserPresets(syncedList);
+    saveRoomLocalBackup(newRoomId, clonedCfg, { synced: false });
+    deletedPresetIdsRef.current = deletedPresetIdsRef.current.filter((d) => d !== id);
+    const [roomSaveRes] = await Promise.all([
+      saveOverlayRoomToDb(newRoomId, clonedCfg),
+      saveCloudProfilesToDb(syncedList, ownerUserId, ownerEmail, deletedPresetIdsRef.current),
+    ]);
+    if (roomSaveRes?.ok) {
+      saveRoomLocalBackup(newRoomId, clonedCfg, { synced: true });
+    }
+  };
+
   const handleCopyProfileCardLink = async (key, url) => {
     try {
       await navigator.clipboard.writeText(url);
@@ -3169,6 +3213,43 @@ export default function OverlayMotionStudioView({
           standings: {
             ...base.standings,
             posterDate: cleaned,
+          },
+        };
+      },
+      { immediateRemote: false }
+    );
+  };
+
+  const updatePosterTemplate = (nextTemplate) => {
+    const templateId = nextTemplate === 'gempur' ? 'gempur' : 'derhaka';
+    updateConfig(
+      (cur) => {
+        const base = cur || config;
+        return {
+          ...base,
+          standings: {
+            ...base.standings,
+            posterTemplate: templateId,
+          },
+        };
+      },
+      { immediateRemote: false }
+    );
+  };
+
+  const updatePosterFontScale = (nextScale) => {
+    const n = Number(nextScale);
+    const clamped = Number.isFinite(n)
+      ? Math.max(0.75, Math.min(1.35, Math.round(n * 100) / 100))
+      : 1;
+    updateConfig(
+      (cur) => {
+        const base = cur || config;
+        return {
+          ...base,
+          standings: {
+            ...base.standings,
+            posterFontScale: clamped,
           },
         };
       },
@@ -5042,6 +5123,8 @@ export default function OverlayMotionStudioView({
               matches={standingsMatches}
               onUpdateMatchMvp={updateMatchMvp}
               onUpdatePosterDate={updatePosterDate}
+              onUpdatePosterTemplate={updatePosterTemplate}
+              onUpdatePosterFontScale={updatePosterFontScale}
             />
           </React.Suspense>
         ) : (
@@ -10253,21 +10336,32 @@ export default function OverlayMotionStudioView({
                               </div>
                             )}
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (
-                                window.confirm(`Padam profile "${pr.name}"?`)
-                              ) {
-                                handleDeleteUserPreset(pr.id);
-                              }
-                            }}
-                            aria-label={`Padam profile ${pr.name}`}
-                            title={`Padam profile ${pr.name}`}
-                            className="p-2 rounded-xl text-zinc-500 hover:text-rose-400 hover:bg-rose-500/10 transition cursor-pointer shrink-0"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          <div className="flex items-center gap-0.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handleDuplicateUserPreset(pr)}
+                              aria-label={`Duplicate profile ${pr.name}`}
+                              title={`Duplicate profile "${pr.name}"`}
+                              className="p-2 rounded-xl text-zinc-500 hover:text-[#D7FF00] hover:bg-[#D7FF00]/10 transition cursor-pointer shrink-0"
+                            >
+                              <Copy className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (
+                                  window.confirm(`Padam profile "${pr.name}"?`)
+                                ) {
+                                  handleDeleteUserPreset(pr.id);
+                                }
+                              }}
+                              aria-label={`Padam profile ${pr.name}`}
+                              title={`Padam profile ${pr.name}`}
+                              className="p-2 rounded-xl text-zinc-500 hover:text-rose-400 hover:bg-rose-500/10 transition cursor-pointer shrink-0"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </div>
                         <div className="flex items-center gap-1.5">
                           <button

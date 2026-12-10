@@ -1,9 +1,88 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Calendar, Crown, Download, Image as ImageIcon, RotateCcw } from 'lucide-react';
+import { Calendar, Crown, Download, Image as ImageIcon, Minus, Plus, RotateCcw } from 'lucide-react';
 import { computeStandingsSorted, resolveMasterFontFamily } from './overlayEngine';
 
 const TEMPLATE_WIDTH = 819;
 const TEMPLATE_HEIGHT = 1024;
+const MIN_FONT_SCALE = 0.75;
+const MAX_FONT_SCALE = 1.35;
+
+const POSTER_THEMES = {
+  derhaka: {
+    id: 'derhaka',
+    label: 'DERHAKA',
+    filePrefix: 'derhaka-overall-result',
+    tableTop: 256,
+    tableLeft: 25,
+    tableWidth: 771,
+    tableHeight: 537,
+    halfWidth: 384,
+    headerHeight: 37,
+    showLogo: false,
+    useRankBadgeFill: true,
+    rankBadgeBg: 'linear-gradient(180deg, #F2A912 0%, #DF9208 100%)',
+    rankBadgeColor: '#0A0A0C',
+    rankDivider: 'none',
+    borderColor: 'rgba(217, 148, 16, 0.72)',
+    headerBorderBottom: '1.5px solid #D99B16',
+    headerBg: 'linear-gradient(180deg, rgba(235, 162, 16, 0.24) 0%, rgba(28, 20, 10, 0.92) 100%)',
+    headerColor: '#F5EFE0',
+    rowBorder: 'rgba(208, 142, 14, 0.52)',
+    tableBg: 'rgba(11, 10, 9, 0.94)',
+    textColor: '#F6EFE0',
+    mvpTopNormal: 844,
+    mvpTopCompact: 838,
+    mvpLeft: 25,
+    mvpWidth: 771,
+    mvpBorder: '#D99B16',
+    mvpBg: 'rgba(9, 9, 12, 0.90)',
+    mvpHeaderBg: 'linear-gradient(180deg, #F5B81D 0%, #DA9410 100%)',
+    mvpHeaderColor: '#0A0A0C',
+    mvpDivider: 'rgba(217, 155, 22, 0.65)',
+    mvpTextColor: '#F6EFE0',
+    mvpIgnColor: '#FFFFFF',
+  },
+  gempur: {
+    id: 'gempur',
+    label: 'GEMPUR',
+    filePrefix: 'gempur-overall-result',
+    tableTop: 229,
+    tableLeft: 26,
+    tableWidth: 767,
+    tableHeight: 483,
+    halfWidth: 381,
+    headerHeight: 38,
+    showLogo: true,
+    useRankBadgeFill: false,
+    rankBadgeBg: 'transparent',
+    rankBadgeColor: '#F8FAFC',
+    rankDivider: '1px solid rgba(34, 211, 238, 0.22)',
+    borderColor: 'rgba(56, 189, 248, 0.72)',
+    headerBorderBottom: '1.5px solid #22D3EE',
+    headerBg: 'linear-gradient(180deg, rgba(14, 116, 144, 0.56) 0%, rgba(6, 30, 40, 0.94) 100%)',
+    headerColor: '#F8FAFC',
+    rowBorder: 'rgba(34, 211, 238, 0.42)',
+    tableBg: 'rgba(5, 22, 30, 0.90)',
+    textColor: '#F8FAFC',
+    mvpTopNormal: 757,
+    mvpTopCompact: 752,
+    mvpLeft: 26,
+    mvpWidth: 767,
+    mvpBorder: 'rgba(56, 189, 248, 0.78)',
+    mvpBg: 'rgba(5, 22, 30, 0.92)',
+    mvpHeaderBg: 'linear-gradient(180deg, rgba(14, 116, 144, 0.62) 0%, rgba(6, 32, 44, 0.94) 100%)',
+    mvpHeaderColor: '#F8FAFC',
+    mvpDivider: 'rgba(56, 189, 248, 0.55)',
+    mvpTextColor: '#F8FAFC',
+    mvpIgnColor: '#FFFFFF',
+  },
+};
+
+function clampFontScale(raw) {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return 1;
+  return Math.max(MIN_FONT_SCALE, Math.min(MAX_FONT_SCALE, Math.round(n * 100) / 100));
+}
 
 function formatDefaultUpperDate() {
   try {
@@ -33,6 +112,25 @@ function findMatchWwcdTeam(match, rows) {
   return '';
 }
 
+function computeFittedTeamFontPx(text, basePx, fontScale, reserveLogoSpace) {
+  const len = String(text || '').trim().length;
+  let lengthFactor = 1;
+  if (len > 24) lengthFactor = 0.64;
+  else if (len > 19) lengthFactor = 0.73;
+  else if (len > 15) lengthFactor = 0.82;
+  else if (len > 11) lengthFactor = 0.91;
+
+  if (reserveLogoSpace && len > 12) {
+    lengthFactor = Math.max(0.6, lengthFactor - 0.04);
+  }
+  const scaled = basePx * lengthFactor * fontScale;
+  return Math.max(8, Math.min(18.5, Math.round(scaled * 10) / 10));
+}
+
+function scalePx(basePx, fontScale, minPx, maxPx) {
+  return Math.max(minPx, Math.min(maxPx, Math.round(basePx * fontScale * 10) / 10));
+}
+
 function ChickenHeaderIcon() {
   return (
     <svg
@@ -46,15 +144,19 @@ function ChickenHeaderIcon() {
   );
 }
 
-function PosterHalfTable({ startRank, rows, fontFamily }) {
+function PosterHalfTable({ startRank, rows, rowCount, fontFamily, fontScale, theme }) {
+  const showLogoCol = Boolean(theme.showLogo);
+  const logoSizePx = rowCount <= 9 ? 26 : 22;
+  const anyRowHasLogo = showLogoCol && rows.some((r) => Boolean(String(r?.logoUrl || '').trim()));
+
   return (
     <div
       className="flex flex-col select-none pointer-events-none overflow-hidden"
       style={{
-        width: '384px',
-        height: '537px',
-        border: '1px solid rgba(217, 148, 16, 0.72)',
-        backgroundColor: 'rgba(11, 10, 9, 0.94)',
+        width: `${theme.halfWidth}px`,
+        height: `${theme.tableHeight}px`,
+        border: `1px solid ${theme.borderColor}`,
+        backgroundColor: theme.tableBg,
         fontFamily,
       }}
     >
@@ -62,18 +164,17 @@ function PosterHalfTable({ startRank, rows, fontFamily }) {
       <div
         className="flex items-center shrink-0 uppercase font-black tracking-tight"
         style={{
-          height: '37px',
-          borderBottom: '1.5px solid #D99B16',
-          background:
-            'linear-gradient(180deg, rgba(235, 162, 16, 0.24) 0%, rgba(28, 20, 10, 0.92) 100%)',
-          color: '#F5EFE0',
+          height: `${theme.headerHeight}px`,
+          borderBottom: theme.headerBorderBottom,
+          background: theme.headerBg,
+          color: theme.headerColor,
           fontSize: '10.5px',
           lineHeight: 1.05,
         }}
       >
         <div className="w-[36px] text-center shrink-0">RANK</div>
         <div className="flex-1 text-center px-1">TEAM</div>
-        <div className="w-[40px] text-center shrink-0">ELIMS</div>
+        <div className="w-[38px] text-center shrink-0">ELIMS</div>
         <div className="w-[42px] text-center shrink-0 leading-[1.02]">
           PLACE
           <br />
@@ -84,56 +185,91 @@ function PosterHalfTable({ startRank, rows, fontFamily }) {
           <br />
           PTS
         </div>
-        <div className="w-[42px] flex items-center justify-center shrink-0">
+        <div className="w-[40px] flex items-center justify-center shrink-0">
           <ChickenHeaderIcon />
         </div>
       </div>
 
-      {/* 10 Exact Equal-Height Rows */}
-      <div className="flex-1 grid grid-rows-10 min-h-0">
-        {Array.from({ length: 10 }, (_, idx) => {
+      {/* Exact Equal-Height Rows (9 or 10 per side) */}
+      <div
+        className="flex-1 grid min-h-0"
+        style={{ gridTemplateRows: `repeat(${rowCount}, minmax(0, 1fr))` }}
+      >
+        {Array.from({ length: rowCount }, (_, idx) => {
           const rankLabel = `#${startRank + idx}`;
           const row = rows[idx];
-          const teamLabel = row && String(row.teamName || '').trim() ? String(row.teamName).toUpperCase() : '';
+          const teamLabel =
+            row && String(row.teamName || '').trim() ? String(row.teamName).trim().toUpperCase() : '';
+          const logoUrl = showLogoCol && row?.logoUrl ? String(row.logoUrl).trim() : '';
+          const teamFontPx = computeFittedTeamFontPx(
+            teamLabel,
+            showLogoCol ? 13 : 13.2,
+            fontScale,
+            anyRowHasLogo
+          );
+          const numFontPx = scalePx(13.5, fontScale, 10.5, 17);
+          const rankFontPx = scalePx(showLogoCol ? 15.5 : 15.5, fontScale, 11.5, 19);
+
           return (
             <div
               key={rankLabel}
               className="flex items-stretch min-h-0"
               style={{
-                borderBottom: idx < 9 ? '1px solid rgba(208, 142, 14, 0.52)' : 'none',
+                borderBottom: idx < rowCount - 1 ? `1px solid ${theme.rowBorder}` : 'none',
               }}
             >
-              {/* Amber Rank Badge */}
+              {/* Rank Cell */}
               <div
                 className="w-[36px] shrink-0 flex items-center justify-center font-black tabular-nums"
                 style={{
-                  background: 'linear-gradient(180deg, #F2A912 0%, #DF9208 100%)',
-                  color: '#0A0A0C',
-                  fontSize: '15.5px',
-                  borderBottom: idx < 9 ? '1px solid rgba(10, 10, 12, 0.22)' : 'none',
+                  background: theme.rankBadgeBg,
+                  color: theme.rankBadgeColor,
+                  fontSize: `${rankFontPx}px`,
+                  borderRight: theme.rankDivider,
+                  borderBottom:
+                    theme.useRankBadgeFill && idx < rowCount - 1
+                      ? '1px solid rgba(10, 10, 12, 0.22)'
+                      : 'none',
                 }}
               >
                 {rankLabel}
               </div>
 
-              {/* Team Name */}
-              <div className="flex-1 min-w-0 flex items-center justify-center text-center px-2">
-                <span
-                  className="font-black uppercase tracking-tight truncate w-full"
-                  style={{
-                    color: '#F6EFE0',
-                    fontSize: teamLabel.length > 16 ? '11.5px' : '13px',
-                    lineHeight: 1.05,
-                  }}
-                >
-                  {teamLabel}
-                </span>
+              {/* Team Logo (Optional Left Slot) + Auto-Sized Team Name */}
+              <div className="flex-1 min-w-0 flex items-center px-1.5 gap-1.5 overflow-hidden">
+                {anyRowHasLogo && (
+                  <div
+                    className="shrink-0 flex items-center justify-center"
+                    style={{ width: `${logoSizePx}px`, height: `${logoSizePx}px` }}
+                  >
+                    {logoUrl ? (
+                      <img
+                        src={logoUrl}
+                        alt=""
+                        crossOrigin={logoUrl.startsWith('http') ? 'anonymous' : undefined}
+                        className="w-full h-full object-contain rounded-sm"
+                      />
+                    ) : null}
+                  </div>
+                )}
+                <div className="flex-1 min-w-0 flex items-center justify-center text-center">
+                  <span
+                    className="font-black uppercase tracking-tight w-full block truncate"
+                    style={{
+                      color: theme.textColor,
+                      fontSize: `${teamFontPx}px`,
+                      lineHeight: 1.08,
+                    }}
+                  >
+                    {teamLabel}
+                  </span>
+                </div>
               </div>
 
               {/* Elims */}
               <div
-                className="w-[40px] shrink-0 flex items-center justify-center tabular-nums font-black"
-                style={{ color: '#F6EFE0', fontSize: '13.5px' }}
+                className="w-[38px] shrink-0 flex items-center justify-center tabular-nums font-black"
+                style={{ color: theme.textColor, fontSize: `${numFontPx}px` }}
               >
                 {row ? pad2(row.kills) : ''}
               </div>
@@ -141,7 +277,7 @@ function PosterHalfTable({ startRank, rows, fontFamily }) {
               {/* Place Pts */}
               <div
                 className="w-[42px] shrink-0 flex items-center justify-center tabular-nums font-black"
-                style={{ color: '#F6EFE0', fontSize: '13.5px' }}
+                style={{ color: theme.textColor, fontSize: `${numFontPx}px` }}
               >
                 {row ? pad2(row.placePts) : ''}
               </div>
@@ -149,15 +285,15 @@ function PosterHalfTable({ startRank, rows, fontFamily }) {
               {/* Total Pts */}
               <div
                 className="w-[42px] shrink-0 flex items-center justify-center tabular-nums font-black"
-                style={{ color: '#F6EFE0', fontSize: '13.5px' }}
+                style={{ color: theme.textColor, fontSize: `${numFontPx}px` }}
               >
                 {row ? pad2(row.totalPts) : ''}
               </div>
 
               {/* WWCD */}
               <div
-                className="w-[42px] shrink-0 flex items-center justify-center tabular-nums font-black"
-                style={{ color: '#F6EFE0', fontSize: '13px' }}
+                className="w-[40px] shrink-0 flex items-center justify-center tabular-nums font-black"
+                style={{ color: theme.textColor, fontSize: `${Math.max(10, numFontPx - 0.5)}px` }}
               >
                 {row ? `x${Math.max(0, Number(row.wwcd) || 0)}` : ''}
               </div>
@@ -170,7 +306,7 @@ function PosterHalfTable({ startRank, rows, fontFamily }) {
 }
 
 /**
- * Live 4:5 (819x1024) Overall Result poster + Match MVP admin editor
+ * Live 4:5 (819x1024) Overall Result poster (DERHAKA & GEMPUR) + Match MVP admin editor
  * exclusive to scrimhubmaster1@gmail.com.
  */
 export default function DerhakaOverallPoster({
@@ -178,6 +314,8 @@ export default function DerhakaOverallPoster({
   matches,
   onUpdateMatchMvp,
   onUpdatePosterDate,
+  onUpdatePosterTemplate,
+  onUpdatePosterFontScale,
 }) {
   const wrapRef = useRef(null);
   const artboardRef = useRef(null);
@@ -187,6 +325,9 @@ export default function DerhakaOverallPoster({
   const [downloadError, setDownloadError] = useState('');
 
   const defaultDate = useMemo(() => formatDefaultUpperDate(), []);
+  const activeTemplateId = standings?.posterTemplate === 'gempur' ? 'gempur' : 'derhaka';
+  const theme = POSTER_THEMES[activeTemplateId];
+  const fontScale = clampFontScale(standings?.posterFontScale ?? 1);
   const posterFontFamily = resolveMasterFontFamily(standings);
   const customFontUrl = standings?.ingameCustomFontUrl || '';
   const ingameFontFamily = standings?.ingameFontFamily || 'default';
@@ -204,6 +345,7 @@ export default function DerhakaOverallPoster({
       document.fonts.removeEventListener?.('loadingdone', bump);
     };
   }, [ingameFontFamily, customFontUrl]);
+
   const rows = useMemo(
     () => (Array.isArray(standings?.rows) ? standings.rows : []),
     [standings?.rows]
@@ -226,9 +368,19 @@ export default function DerhakaOverallPoster({
     }
     return list;
   }, [rows]);
-  const topLeftRows = useMemo(() => sortedStandings.slice(0, 10), [sortedStandings]);
-  const topRightRows = useMemo(() => sortedStandings.slice(10, 20), [sortedStandings]);
-  const displayDate = String(standings?.posterDate || '').trim() || defaultDate;
+
+  const rowsPerSide = activeTemplateId === 'gempur' && sortedStandings.length <= 18 ? 9 : 10;
+  const topLeftRows = useMemo(
+    () => sortedStandings.slice(0, rowsPerSide),
+    [sortedStandings, rowsPerSide]
+  );
+  const topRightRows = useMemo(
+    () => sortedStandings.slice(rowsPerSide, rowsPerSide * 2),
+    [sortedStandings, rowsPerSide]
+  );
+
+  const rawPosterDate = String(standings?.posterDate || '').trim();
+  const displayDate = activeTemplateId === 'gempur' ? rawPosterDate : rawPosterDate || defaultDate;
   const safeMatches = Array.isArray(matches) ? matches : [];
   const activeMatchIdx = Math.max(
     0,
@@ -254,6 +406,11 @@ export default function DerhakaOverallPoster({
     return () => observer.disconnect();
   }, []);
 
+  const handleStepFontScale = (delta) => {
+    const next = clampFontScale(fontScale + delta);
+    onUpdatePosterFontScale?.(next);
+  };
+
   const handleDownloadPoster = async () => {
     if (!artboardRef.current || downloading) return;
     setDownloadError('');
@@ -266,6 +423,7 @@ export default function DerhakaOverallPoster({
         height: TEMPLATE_HEIGHT,
         pixelRatio: 2,
         quality: 0.98,
+        cacheBust: true,
         style: {
           transform: 'scale(1)',
           transformOrigin: 'top left',
@@ -273,7 +431,7 @@ export default function DerhakaOverallPoster({
       });
       const link = document.createElement('a');
       const stamp = new Date().toISOString().slice(0, 10);
-      link.download = `derhaka-overall-result-${stamp}.png`;
+      link.download = `${theme.filePrefix}-${stamp}.png`;
       link.href = dataUrl;
       link.click();
     } catch (err) {
@@ -290,9 +448,7 @@ export default function DerhakaOverallPoster({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="text-sm sm:text-base font-black text-white">
-                WWCD × Match MVP
-              </h2>
+              <h2 className="text-sm sm:text-base font-black text-white">WWCD × Match MVP</h2>
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#D7FF00]/15 text-[#D7FF00] text-[10px] font-bold uppercase tracking-wider">
                 <Crown className="w-3 h-3" />
                 Live Sync
@@ -315,7 +471,12 @@ export default function DerhakaOverallPoster({
                 maxLength={28}
                 value={standings?.posterDate || ''}
                 onChange={(e) => onUpdatePosterDate?.(e.target.value)}
-                placeholder={defaultDate}
+                placeholder={activeTemplateId === 'gempur' ? 'Pilihan...' : defaultDate}
+                title={
+                  activeTemplateId === 'gempur'
+                    ? 'Pilihan untuk GEMPUR (biarkan kosong jika latar sudah ada logo/tajuk atas kanan)'
+                    : 'Tarikh dipaparkan di penjuru atas kanan poster DERHAKA'
+                }
                 className="w-28 bg-[#19191E] rounded-lg px-2 py-0.5 text-xs font-bold uppercase text-white placeholder:text-zinc-500 focus:outline-none focus:ring-1 focus:ring-[#D7FF00]"
               />
             </div>
@@ -354,9 +515,7 @@ export default function DerhakaOverallPoster({
               return (
                 <div
                   key={m?.matchNo || idx}
-                  className={`p-3 space-y-2 transition ${
-                    isActive ? 'bg-[#D7FF00]/[0.06]' : ''
-                  }`}
+                  className={`p-3 space-y-2 transition ${isActive ? 'bg-[#D7FF00]/[0.06]' : ''}`}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
@@ -479,7 +638,6 @@ export default function DerhakaOverallPoster({
                           : 'hover:bg-zinc-800/40'
                       }`}
                     >
-                      {/* Match # + Map */}
                       <td className="py-2 px-2.5 font-sans">
                         <div className="flex flex-col leading-tight">
                           <span
@@ -495,7 +653,6 @@ export default function DerhakaOverallPoster({
                         </div>
                       </td>
 
-                      {/* Auto WWCD Team Pill */}
                       <td className="py-2 px-2 font-sans">
                         <span
                           className={`inline-flex items-center px-2 py-1 rounded-lg text-[10px] font-bold uppercase truncate max-w-[122px] ${
@@ -509,7 +666,6 @@ export default function DerhakaOverallPoster({
                         </span>
                       </td>
 
-                      {/* Nama IGN MVP */}
                       <td className="py-2 px-2 font-sans">
                         <input
                           type="text"
@@ -523,7 +679,6 @@ export default function DerhakaOverallPoster({
                         />
                       </td>
 
-                      {/* MVP Kills (- / input / +) matching Quick Score Elims */}
                       <td className="py-2 px-2 text-center">
                         <div className="flex items-center justify-center gap-1">
                           <button
@@ -586,30 +741,107 @@ export default function DerhakaOverallPoster({
 
       {/* Live Overall Result Poster Preview & PNG Export */}
       <section className="bg-[#111114] rounded-3xl p-4 sm:p-5 space-y-3 border border-white/[0.06]">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-center gap-2 min-w-0">
-            <div className="w-7 h-7 rounded-lg bg-[#D7FF00]/15 border border-[#D7FF00]/30 text-[#D7FF00] flex items-center justify-center shrink-0">
+            <div
+              className={`w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 ${
+                activeTemplateId === 'gempur'
+                  ? 'bg-cyan-400/15 border-cyan-400/35 text-cyan-300'
+                  : 'bg-[#D7FF00]/15 border-[#D7FF00]/30 text-[#D7FF00]'
+              }`}
+            >
               <ImageIcon className="w-3.5 h-3.5" />
             </div>
             <div className="min-w-0">
               <h3 className="text-xs font-black uppercase tracking-wider text-white truncate">
-                Poster Overall Result (Live)
+                Poster Overall Result ({theme.label})
               </h3>
               <p className="text-[10px] text-zinc-400">
-                Tanpa gambar latar (PNG Lutsinar 4:5 • 1638×2048) — teks, nombor &amp; kotak sahaja
+                PNG Lutsinar 4:5 (1638×2048) • {rowsPerSide * 2} Slot • Saiz teks &amp; susunan auto-fit
               </p>
             </div>
           </div>
 
-          <button
-            type="button"
-            disabled={downloading}
-            onClick={handleDownloadPoster}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#D7FF00] hover:bg-[#c2e600] text-zinc-950 text-xs font-black transition cursor-pointer disabled:opacity-50 active:scale-95"
-          >
-            <Download className="w-3.5 h-3.5 stroke-[2.5]" />
-            {downloading ? 'Menjana PNG…' : 'Muat Turun Poster PNG'}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Poster Design Selector: DERHAKA vs GEMPUR */}
+            <div
+              role="group"
+              aria-label="Pilih rekaan poster"
+              className="inline-flex items-center p-0.5 rounded-xl bg-[#19191E] border border-white/[0.08]"
+            >
+              {['derhaka', 'gempur'].map((tplId) => {
+                const isSelected = activeTemplateId === tplId;
+                const label = POSTER_THEMES[tplId].label;
+                return (
+                  <button
+                    key={tplId}
+                    type="button"
+                    aria-pressed={isSelected}
+                    onClick={() => onUpdatePosterTemplate?.(tplId)}
+                    className={`min-h-[34px] px-3 py-1 rounded-lg text-[11px] font-black tracking-wide transition cursor-pointer ${
+                      isSelected
+                        ? tplId === 'gempur'
+                          ? 'bg-cyan-400 text-zinc-950 shadow-xs'
+                          : 'bg-[#D7FF00] text-zinc-950 shadow-xs'
+                        : 'text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Font Size Scaler Control */}
+            <div
+              role="group"
+              aria-label="Kawalan saiz font poster"
+              className="inline-flex items-center gap-0.5 p-0.5 rounded-xl bg-[#19191E] border border-white/[0.08]"
+            >
+              <button
+                type="button"
+                aria-label="Kecilkan saiz font poster"
+                title="Kecilkan font poster"
+                disabled={fontScale <= MIN_FONT_SCALE}
+                onClick={() => handleStepFontScale(-0.05)}
+                className="min-w-[34px] min-h-[34px] rounded-lg flex items-center justify-center text-zinc-300 hover:text-white hover:bg-white/[0.07] disabled:opacity-35 transition cursor-pointer"
+              >
+                <Minus className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => onUpdatePosterFontScale?.(1)}
+                title="Klik untuk reset saiz font ke 100%"
+                className="min-h-[34px] px-2 rounded-lg text-[11px] font-mono font-bold tabular-nums text-zinc-200 hover:text-[#D7FF00] transition cursor-pointer"
+              >
+                {Math.round(fontScale * 100)}%
+              </button>
+              <button
+                type="button"
+                aria-label="Besarkan saiz font poster"
+                title="Besarkan font poster"
+                disabled={fontScale >= MAX_FONT_SCALE}
+                onClick={() => handleStepFontScale(0.05)}
+                className="min-w-[34px] min-h-[34px] rounded-lg flex items-center justify-center text-zinc-300 hover:text-white hover:bg-white/[0.07] disabled:opacity-35 transition cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <button
+              type="button"
+              disabled={downloading}
+              onClick={handleDownloadPoster}
+              className={`inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-xl text-zinc-950 text-xs font-black transition cursor-pointer disabled:opacity-50 active:scale-95 ${
+                activeTemplateId === 'gempur'
+                  ? 'bg-cyan-400 hover:bg-cyan-300'
+                  : 'bg-[#D7FF00] hover:bg-[#c2e600]'
+              }`}
+            >
+              <Download className="w-3.5 h-3.5 stroke-[2.5]" />
+              {downloading ? 'Menjana PNG…' : `Muat Turun ${theme.label}`}
+            </button>
+          </div>
         </div>
 
         {downloadError && (
@@ -648,35 +880,56 @@ export default function DerhakaOverallPoster({
               }}
             >
               {/* Top-right dynamic date */}
-              <div
-                className="absolute text-right font-black uppercase italic tracking-wider select-none pointer-events-none"
-                style={{
-                  top: '19px',
-                  right: '24px',
-                  color: '#F6EFE0',
-                  fontSize: '18px',
-                  textShadow: '0 2px 6px rgba(0,0,0,0.85)',
-                }}
-              >
-                {displayDate}
-              </div>
+              {displayDate && (
+                <div
+                  className="absolute text-right font-black uppercase italic tracking-wider select-none pointer-events-none"
+                  style={{
+                    top: '19px',
+                    right: '24px',
+                    color: theme.textColor,
+                    fontSize: `${scalePx(18, fontScale, 14, 24)}px`,
+                    textShadow: '0 2px 6px rgba(0,0,0,0.85)',
+                  }}
+                >
+                  {displayDate}
+                </div>
+              )}
 
-              {/* Exact 2-Column Standings Table (#1..#10 Left, #11..#20 Right) */}
+              {/* Exact 2-Column Standings Table */}
               <div
                 className="absolute flex items-start justify-between"
-                style={{ left: '25px', top: '256px', width: '771px', height: '537px' }}
+                style={{
+                  left: `${theme.tableLeft}px`,
+                  top: `${theme.tableTop}px`,
+                  width: `${theme.tableWidth}px`,
+                  height: `${theme.tableHeight}px`,
+                }}
               >
-                <PosterHalfTable startRank={1} rows={topLeftRows} fontFamily={posterFontFamily} />
-                <PosterHalfTable startRank={11} rows={topRightRows} fontFamily={posterFontFamily} />
+                <PosterHalfTable
+                  startRank={1}
+                  rows={topLeftRows}
+                  rowCount={rowsPerSide}
+                  fontFamily={posterFontFamily}
+                  fontScale={fontScale}
+                  theme={theme}
+                />
+                <PosterHalfTable
+                  startRank={rowsPerSide + 1}
+                  rows={topRightRows}
+                  rowCount={rowsPerSide}
+                  fontFamily={posterFontFamily}
+                  fontScale={fontScale}
+                  theme={theme}
+                />
               </div>
 
               {/* WWCD x Match MVP Dynamic Cards */}
               <div
                 className="absolute grid select-none pointer-events-none"
                 style={{
-                  left: '25px',
-                  width: '771px',
-                  top: compactMvpGrid ? '838px' : '844px',
+                  left: `${theme.mvpLeft}px`,
+                  width: `${theme.mvpWidth}px`,
+                  top: `${compactMvpGrid ? theme.mvpTopCompact : theme.mvpTopNormal}px`,
                   gridTemplateColumns: `repeat(${Math.max(1, Math.min(compactMvpGrid ? 6 : safeMatches.length, 6))}, minmax(0, 1fr))`,
                   gap: compactMvpGrid ? '5px' : '9px',
                 }}
@@ -687,23 +940,38 @@ export default function DerhakaOverallPoster({
                   const hasKills =
                     m?.mvpKills !== '' && m?.mvpKills !== null && m?.mvpKills !== undefined;
                   const killsTxt = hasKills ? String(Math.max(0, Number(m.mvpKills) || 0)) : '-';
+                  const mvpHeaderFont = scalePx(compactMvpGrid ? 10.5 : 13, fontScale, 9, 16);
+                  const mvpTeamFont = computeFittedTeamFontPx(
+                    wwcdTeam,
+                    compactMvpGrid ? 9.5 : 11.5,
+                    fontScale,
+                    false
+                  );
+                  const mvpIgnFont = computeFittedTeamFontPx(
+                    ign,
+                    compactMvpGrid ? 9.5 : 11.5,
+                    fontScale,
+                    false
+                  );
+                  const mvpKillsFont = scalePx(compactMvpGrid ? 9.5 : 11.5, fontScale, 8.5, 14.5);
+
                   return (
                     <div
                       key={m?.matchNo || idx}
                       style={{
-                        border: '1.5px solid #D99B16',
-                        backgroundColor: 'rgba(9, 9, 12, 0.90)',
+                        border: `1.5px solid ${theme.mvpBorder}`,
+                        backgroundColor: theme.mvpBg,
                         fontFamily: posterFontFamily,
                       }}
                     >
                       <div
                         className="text-center font-black uppercase tracking-wide"
                         style={{
-                          background: 'linear-gradient(180deg, #F5B81D 0%, #DA9410 100%)',
-                          color: '#0A0A0C',
-                          fontSize: compactMvpGrid ? '10.5px' : '13px',
+                          background: theme.mvpHeaderBg,
+                          color: theme.mvpHeaderColor,
+                          fontSize: `${mvpHeaderFont}px`,
                           padding: compactMvpGrid ? '2px 3px' : '3px 4px',
-                          lineHeight: 1.1,
+                          lineHeight: 1.15,
                         }}
                       >
                         {`MATCH ${idx + 1}`}
@@ -711,14 +979,10 @@ export default function DerhakaOverallPoster({
                       <div
                         className="flex items-center justify-center text-center px-1.5 font-black uppercase"
                         style={{
-                          borderTop: '1px solid rgba(217, 155, 22, 0.65)',
-                          color: '#F6EFE0',
-                          fontSize: compactMvpGrid
-                            ? '9px'
-                            : wwcdTeam.length > 13
-                              ? '10px'
-                              : '11.5px',
-                          height: compactMvpGrid ? '17px' : '24px',
+                          borderTop: `1px solid ${theme.mvpDivider}`,
+                          color: theme.mvpTextColor,
+                          fontSize: `${mvpTeamFont}px`,
+                          height: compactMvpGrid ? '18px' : activeTemplateId === 'gempur' ? '28px' : '24px',
                         }}
                       >
                         <span className="truncate w-full">{wwcdTeam || '-'}</span>
@@ -726,10 +990,10 @@ export default function DerhakaOverallPoster({
                       <div
                         className="flex items-center justify-center text-center px-1.5 font-extrabold"
                         style={{
-                          borderTop: '1px solid rgba(217, 155, 22, 0.65)',
-                          color: '#FFFFFF',
-                          fontSize: compactMvpGrid ? '9px' : ign.length > 13 ? '10px' : '11.5px',
-                          height: compactMvpGrid ? '17px' : '24px',
+                          borderTop: `1px solid ${theme.mvpDivider}`,
+                          color: theme.mvpIgnColor,
+                          fontSize: `${mvpIgnFont}px`,
+                          height: compactMvpGrid ? '18px' : activeTemplateId === 'gempur' ? '29px' : '24px',
                         }}
                       >
                         <span className="truncate w-full">{ign || '-'}</span>
@@ -737,16 +1001,16 @@ export default function DerhakaOverallPoster({
                       <div
                         className="grid grid-cols-2 text-center font-black tabular-nums"
                         style={{
-                          borderTop: '1px solid rgba(217, 155, 22, 0.65)',
-                          color: '#F6EFE0',
-                          fontSize: compactMvpGrid ? '9px' : '11.5px',
+                          borderTop: `1px solid ${theme.mvpDivider}`,
+                          color: theme.mvpTextColor,
+                          fontSize: `${mvpKillsFont}px`,
                           height: compactMvpGrid ? '16px' : '22px',
                         }}
                       >
                         <div className="flex items-center justify-center">{killsTxt}</div>
                         <div
                           className="flex items-center justify-center uppercase"
-                          style={{ borderLeft: '1px solid rgba(217, 155, 22, 0.65)' }}
+                          style={{ borderLeft: `1px solid ${theme.mvpDivider}` }}
                         >
                           ELIMS
                         </div>

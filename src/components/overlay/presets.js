@@ -718,6 +718,15 @@ export function normalizeOverlayConfig(raw) {
       ...(raw.standings.posterDate
         ? { posterDate: String(raw.standings.posterDate).slice(0, 28) }
         : {}),
+      ...(raw.standings.posterTemplate === 'gempur' || raw.standings.posterTemplate === 'derhaka'
+        ? { posterTemplate: raw.standings.posterTemplate }
+        : {}),
+      ...(() => {
+        const rv = raw.standings.posterFontScale;
+        if (rv === null || rv === undefined || rv === '') return {};
+        const num = Number(rv);
+        return Number.isFinite(num) ? { posterFontScale: clampNum(num, 0.75, 1.35, 1) } : {};
+      })(),
       ...(raw.standings.lastElimNotice ? { lastElimNotice: raw.standings.lastElimNotice } : {}),
       rows: baseRows.map((r) => ({
         ...r,
