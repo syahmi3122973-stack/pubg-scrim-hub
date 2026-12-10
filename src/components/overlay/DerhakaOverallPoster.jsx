@@ -144,10 +144,20 @@ function ChickenHeaderIcon() {
   );
 }
 
-function PosterHalfTable({ startRank, rows, rowCount, fontFamily, fontScale, theme }) {
+function PosterHalfTable({
+  startRank,
+  rows,
+  rowCount,
+  fontFamily,
+  fontScale,
+  theme,
+  uniformTeamFontPx,
+  reserveLogoCol,
+}) {
   const showLogoCol = Boolean(theme.showLogo);
   const logoSizePx = rowCount <= 9 ? 26 : 22;
-  const anyRowHasLogo = showLogoCol && rows.some((r) => Boolean(String(r?.logoUrl || '').trim()));
+  const anyRowHasLogo =
+    reserveLogoCol ?? (showLogoCol && rows.some((r) => Boolean(String(r?.logoUrl || '').trim())));
 
   return (
     <div
@@ -201,12 +211,14 @@ function PosterHalfTable({ startRank, rows, rowCount, fontFamily, fontScale, the
           const teamLabel =
             row && String(row.teamName || '').trim() ? String(row.teamName).trim().toUpperCase() : '';
           const logoUrl = showLogoCol && row?.logoUrl ? String(row.logoUrl).trim() : '';
-          const teamFontPx = computeFittedTeamFontPx(
-            teamLabel,
-            showLogoCol ? 13 : 13.2,
-            fontScale,
-            anyRowHasLogo
-          );
+          const teamFontPx =
+            uniformTeamFontPx ||
+            computeFittedTeamFontPx(
+              teamLabel,
+              showLogoCol ? 13 : 13.2,
+              fontScale,
+              anyRowHasLogo
+            );
           const numFontPx = scalePx(13.5, fontScale, 10.5, 17);
           const rankFontPx = scalePx(showLogoCol ? 15.5 : 15.5, fontScale, 11.5, 19);
 
@@ -316,6 +328,7 @@ export default function DerhakaOverallPoster({
   onUpdatePosterDate,
   onUpdatePosterTemplate,
   onUpdatePosterFontScale,
+  onUpdatePosterUniformTeamFont,
 }) {
   const wrapRef = useRef(null);
   const artboardRef = useRef(null);
@@ -328,6 +341,7 @@ export default function DerhakaOverallPoster({
   const activeTemplateId = standings?.posterTemplate === 'gempur' ? 'gempur' : 'derhaka';
   const theme = POSTER_THEMES[activeTemplateId];
   const fontScale = clampFontScale(standings?.posterFontScale ?? 1);
+  const uniformTeamFont = Boolean(standings?.posterUniformTeamFont);
   const posterFontFamily = resolveMasterFontFamily(standings);
   const customFontUrl = standings?.ingameCustomFontUrl || '';
   const ingameFontFamily = standings?.ingameFontFamily || 'default';
@@ -378,6 +392,28 @@ export default function DerhakaOverallPoster({
     () => sortedStandings.slice(rowsPerSide, rowsPerSide * 2),
     [sortedStandings, rowsPerSide]
   );
+
+  const visiblePosterRows = useMemo(
+    () => [...topLeftRows, ...topRightRows],
+    [topLeftRows, topRightRows]
+  );
+  const reserveLogoCol =
+    Boolean(theme.showLogo) &&
+    visiblePosterRows.some((r) => Boolean(String(r?.logoUrl || '').trim()));
+  const uniformTeamFontPx = useMemo(() => {
+    if (!uniformTeamFont) return null;
+    let longestName = '';
+    for (const r of visiblePosterRows) {
+      const name = String(r?.teamName || '').trim();
+      if (name.length > longestName.length) longestName = name;
+    }
+    return computeFittedTeamFontPx(
+      longestName,
+      theme.showLogo ? 13 : 13.2,
+      fontScale,
+      reserveLogoCol
+    );
+  }, [uniformTeamFont, visiblePosterRows, theme.showLogo, fontScale, reserveLogoCol]);
 
   const rawPosterDate = String(standings?.posterDate || '').trim();
   const displayDate = activeTemplateId === 'gempur' ? rawPosterDate : rawPosterDate || defaultDate;
@@ -828,6 +864,28 @@ export default function DerhakaOverallPoster({
               </button>
             </div>
 
+            {/* Uniform Team Font Size Toggle */}
+            <button
+              type="button"
+              role="switch"
+              aria-checked={uniformTeamFont}
+              onClick={() => onUpdatePosterUniformTeamFont?.(!uniformTeamFont)}
+              title={
+                uniformTeamFont
+                  ? 'Semua nama team guna saiz font seragam — klik untuk auto ikut panjang nama'
+                  : 'Aktifkan supaya semua nama team guna saiz font yang sama rata'
+              }
+              className={`min-h-[36px] px-3 py-1 rounded-xl text-[11px] font-black tracking-wide border transition cursor-pointer ${
+                uniformTeamFont
+                  ? activeTemplateId === 'gempur'
+                    ? 'bg-cyan-400/18 border-cyan-400/55 text-cyan-300'
+                    : 'bg-[#D7FF00]/18 border-[#D7FF00]/55 text-[#D7FF00]'
+                  : 'bg-[#19191E] border-white/[0.08] text-zinc-400 hover:text-white hover:border-white/20'
+              }`}
+            >
+              Saiz Sama: {uniformTeamFont ? 'ON' : 'OFF'}
+            </button>
+
             <button
               type="button"
               disabled={downloading}
@@ -912,6 +970,8 @@ export default function DerhakaOverallPoster({
                   fontFamily={posterFontFamily}
                   fontScale={fontScale}
                   theme={theme}
+                  uniformTeamFontPx={uniformTeamFontPx}
+                  reserveLogoCol={reserveLogoCol}
                 />
                 <PosterHalfTable
                   startRank={rowsPerSide + 1}
@@ -920,6 +980,8 @@ export default function DerhakaOverallPoster({
                   fontFamily={posterFontFamily}
                   fontScale={fontScale}
                   theme={theme}
+                  uniformTeamFontPx={uniformTeamFontPx}
+                  reserveLogoCol={reserveLogoCol}
                 />
               </div>
 

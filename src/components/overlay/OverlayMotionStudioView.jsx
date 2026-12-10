@@ -3257,6 +3257,22 @@ export default function OverlayMotionStudioView({
     );
   };
 
+  const updatePosterUniformTeamFont = (enabled) => {
+    updateConfig(
+      (cur) => {
+        const base = cur || config;
+        return {
+          ...base,
+          standings: {
+            ...base.standings,
+            posterUniformTeamFont: Boolean(enabled),
+          },
+        };
+      },
+      { immediateRemote: false }
+    );
+  };
+
   const resetStandingsScores = () => {
     setElimNotice(null);
     const { matches, activeIdx } = getStandingsMatchState(config.standings);
@@ -5125,6 +5141,7 @@ export default function OverlayMotionStudioView({
               onUpdatePosterDate={updatePosterDate}
               onUpdatePosterTemplate={updatePosterTemplate}
               onUpdatePosterFontScale={updatePosterFontScale}
+              onUpdatePosterUniformTeamFont={updatePosterUniformTeamFont}
             />
           </React.Suspense>
         ) : (

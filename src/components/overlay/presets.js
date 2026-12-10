@@ -721,6 +721,9 @@ export function normalizeOverlayConfig(raw) {
       ...(raw.standings.posterTemplate === 'gempur' || raw.standings.posterTemplate === 'derhaka'
         ? { posterTemplate: raw.standings.posterTemplate }
         : {}),
+      ...(typeof raw.standings.posterUniformTeamFont === 'boolean'
+        ? { posterUniformTeamFont: raw.standings.posterUniformTeamFont }
+        : {}),
       ...(() => {
         const rv = raw.standings.posterFontScale;
         if (rv === null || rv === undefined || rv === '') return {};
