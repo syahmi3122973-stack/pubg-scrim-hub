@@ -570,7 +570,7 @@ export default function DerhakaOverallPoster({
 
       const stamp = new Date().toISOString().slice(0, 10);
       const fileName = `${theme.filePrefix}-${stamp}.png`;
-      setExportedPoster({ blob, blobUrl, fileName });
+      setExportedPoster({ blob, blobUrl, dataUrl, fileName });
 
       const link = document.createElement('a');
       link.download = fileName;
@@ -597,10 +597,15 @@ export default function DerhakaOverallPoster({
   };
 
   const handleShareExportedPoster = async () => {
-    if (!exportedPoster?.blob || typeof navigator === 'undefined' || !navigator.share) return;
+    if (!exportedPoster?.blob) return;
+    if (typeof navigator === 'undefined' || !navigator.share) {
+      window.open(exportedPoster.blobUrl, '_blank', 'noopener');
+      return;
+    }
     try {
       const file = new File([exportedPoster.blob], exportedPoster.fileName, { type: 'image/png' });
       if (navigator.canShare && !navigator.canShare({ files: [file] })) {
+        window.open(exportedPoster.blobUrl, '_blank', 'noopener');
         return;
       }
       await navigator.share({ files: [file], title: exportedPoster.fileName });
@@ -1046,16 +1051,16 @@ export default function DerhakaOverallPoster({
           <div className="rounded-2xl border border-emerald-500/35 bg-emerald-500/10 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
               <img
-                src={exportedPoster.blobUrl}
+                src={exportedPoster.dataUrl || exportedPoster.blobUrl}
                 alt={`Hasil ${exportedPoster.fileName}`}
-                className="w-11 h-14 object-contain rounded-lg border border-white/15 bg-black/50 shrink-0"
+                className="w-12 h-[60px] object-contain rounded-lg border border-white/15 bg-black/50 shrink-0"
               />
               <div className="min-w-0">
                 <p className="text-xs font-black text-emerald-300 truncate">
                   Poster PNG Siap ({exportedPoster.fileName})
                 </p>
                 <p className="text-[11px] text-zinc-300 leading-snug">
-                  Guna iPhone/iPad Safari? Tap <strong>Simpan / Share</strong> atau tekan &amp; tahan gambar untuk Save to Photos.
+                  <strong>Photos iPad/iPhone:</strong> tap <strong>Simpan / Share</strong> → <strong>Save Image</strong> (atau tekan &amp; tahan gambar). <strong>Muat Turun</strong> simpan ke app <strong>Files → Downloads</strong>.
                 </p>
               </div>
             </div>
@@ -1064,7 +1069,7 @@ export default function DerhakaOverallPoster({
                 <button
                   type="button"
                   onClick={handleShareExportedPoster}
-                  className="inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-zinc-950 text-xs font-black transition cursor-pointer"
+                  className="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 py-2 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-zinc-950 text-xs font-black transition cursor-pointer"
                 >
                   <Share2 className="w-3.5 h-3.5" />
                   <span>Simpan / Share</span>
@@ -1073,7 +1078,7 @@ export default function DerhakaOverallPoster({
               <a
                 href={exportedPoster.blobUrl}
                 download={exportedPoster.fileName}
-                className="inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold transition"
+                className="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold transition"
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>Muat Turun</span>
@@ -1082,7 +1087,7 @@ export default function DerhakaOverallPoster({
                 type="button"
                 aria-label="Tutup bar muat turun"
                 onClick={() => setExportedPoster(null)}
-                className="min-w-[36px] min-h-[40px] rounded-xl flex items-center justify-center text-zinc-400 hover:text-white hover:bg-white/10 transition cursor-pointer"
+                className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-zinc-400 hover:text-white hover:bg-white/10 transition cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
