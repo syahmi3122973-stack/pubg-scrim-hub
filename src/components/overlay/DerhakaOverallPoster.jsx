@@ -184,7 +184,12 @@ function PosterHalfTable({
         }}
       >
         <div className="w-[36px] text-center shrink-0">RANK</div>
-        <div className="flex-1 text-center px-1">TEAM</div>
+        <div className="flex-1 min-w-0 flex items-center px-1 gap-1.5">
+          {anyRowHasLogo && (
+            <div style={{ width: `${logoSizePx}px` }} className="shrink-0" aria-hidden="true" />
+          )}
+          <div className="flex-1 text-center">TEAM</div>
+        </div>
         <div className="w-[38px] text-center shrink-0">ELIMS</div>
         <div className="w-[42px] text-center shrink-0 leading-[1.02]">
           PLACE
