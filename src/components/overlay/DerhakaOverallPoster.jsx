@@ -1242,19 +1242,22 @@ export default function DerhakaOverallPoster({
                         border: `1.5px solid ${theme.mvpBorder}`,
                         backgroundColor: theme.mvpBg,
                         fontFamily: posterFontFamily,
+                        lineHeight: 1,
                       }}
                     >
                       <div
-                        className="text-center font-black uppercase tracking-wide"
+                        className="flex items-center justify-center text-center px-1 font-black uppercase"
                         style={{
                           background: theme.mvpHeaderBg,
                           color: theme.mvpHeaderColor,
                           fontSize: `${mvpHeaderFont}px`,
-                          padding: compactMvpGrid ? '2px 3px' : '3px 4px',
-                          lineHeight: 1.15,
+                          height: compactMvpGrid ? '18px' : activeTemplateId === 'gempur' ? '22px' : '21px',
+                          lineHeight: 1,
                         }}
                       >
-                        {`MATCH ${idx + 1}`}
+                        <span className="block w-full truncate" style={{ lineHeight: 1.05 }}>
+                          {`MATCH ${idx + 1}`}
+                        </span>
                       </div>
                       <div
                         className="flex items-center justify-center text-center px-1.5 font-black uppercase"
@@ -1263,9 +1266,12 @@ export default function DerhakaOverallPoster({
                           color: theme.mvpTextColor,
                           fontSize: `${mvpTeamFont}px`,
                           height: compactMvpGrid ? '18px' : activeTemplateId === 'gempur' ? '28px' : '24px',
+                          lineHeight: 1,
                         }}
                       >
-                        <span className="truncate w-full">{wwcdTeam || '-'}</span>
+                        <span className="block w-full truncate" style={{ lineHeight: 1.05 }}>
+                          {wwcdTeam || '-'}
+                        </span>
                       </div>
                       <div
                         className="flex items-center justify-center text-center px-1.5 font-extrabold"
@@ -1274,9 +1280,12 @@ export default function DerhakaOverallPoster({
                           color: theme.mvpIgnColor,
                           fontSize: `${mvpIgnFont}px`,
                           height: compactMvpGrid ? '18px' : activeTemplateId === 'gempur' ? '29px' : '24px',
+                          lineHeight: 1,
                         }}
                       >
-                        <span className="truncate w-full">{ign || '-'}</span>
+                        <span className="block w-full truncate" style={{ lineHeight: 1.05 }}>
+                          {ign || '-'}
+                        </span>
                       </div>
                       <div
                         className="grid grid-cols-2 text-center font-black tabular-nums"
@@ -1285,11 +1294,12 @@ export default function DerhakaOverallPoster({
                           color: theme.mvpTextColor,
                           fontSize: `${mvpKillsFont}px`,
                           height: compactMvpGrid ? '16px' : '22px',
+                          lineHeight: 1,
                         }}
                       >
-                        <div className="flex items-center justify-center">{killsTxt}</div>
+                        <div className="flex items-center justify-center leading-none">{killsTxt}</div>
                         <div
-                          className="flex items-center justify-center uppercase"
+                          className="flex items-center justify-center uppercase leading-none"
                           style={{ borderLeft: `1px solid ${theme.mvpDivider}` }}
                         >
                           ELIMS
