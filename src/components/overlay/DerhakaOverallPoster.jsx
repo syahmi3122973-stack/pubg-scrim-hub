@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Calendar, Crown, Download, Image as ImageIcon, Minus, Plus, RotateCcw } from 'lucide-react';
+import { Calendar, Crown, Download, Image as ImageIcon, Minus, Plus, RotateCcw, Share2, X } from 'lucide-react';
 import { computeStandingsSorted, resolveMasterFontFamily } from './overlayEngine';
 
 const TEMPLATE_WIDTH = 819;
@@ -8,6 +8,20 @@ const MIN_FONT_SCALE = 0.75;
 const MAX_FONT_SCALE = 1.35;
 const TRANSPARENT_1PX_PNG =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+
+function dataUrlToBlob(dataUrl) {
+  const commaIdx = dataUrl.indexOf(',');
+  const header = commaIdx >= 0 ? dataUrl.slice(0, commaIdx) : '';
+  const body = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
+  const mimeMatch = header.match(/data:([^;]+)/i);
+  const mime = mimeMatch ? mimeMatch[1] : 'image/png';
+  const bin = atob(body);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return new Blob([bytes], { type: mime });
+}
 
 async function blobToDataUrl(blob) {
   return await new Promise((resolve) => {
@@ -373,6 +387,16 @@ export default function DerhakaOverallPoster({
   const [, setFontEpoch] = useState(0);
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState('');
+  const [exportedPoster, setExportedPoster] = useState(null);
+  const exportedBlobUrlRef = useRef('');
+
+  useEffect(() => {
+    return () => {
+      if (exportedBlobUrlRef.current) {
+        URL.revokeObjectURL(exportedBlobUrlRef.current);
+      }
+    };
+  }, []);
 
   const defaultDate = useMemo(() => formatDefaultUpperDate(), []);
   const activeTemplateId = standings?.posterTemplate === 'gempur' ? 'gempur' : 'derhaka';
@@ -534,13 +558,27 @@ export default function DerhakaOverallPoster({
       } catch {
         dataUrl = await toPng(artboardRef.current, { ...pngOptions, skipFonts: true });
       }
-      const link = document.createElement('a');
+      if (!dataUrl || dataUrl.length < 1000) {
+        dataUrl = await toPng(artboardRef.current, { ...pngOptions, skipFonts: true });
+      }
+      const blob = dataUrlToBlob(dataUrl);
+      const blobUrl = URL.createObjectURL(blob);
+      if (exportedBlobUrlRef.current) {
+        URL.revokeObjectURL(exportedBlobUrlRef.current);
+      }
+      exportedBlobUrlRef.current = blobUrl;
+
       const stamp = new Date().toISOString().slice(0, 10);
-      link.download = `${theme.filePrefix}-${stamp}.png`;
-      link.href = dataUrl;
+      const fileName = `${theme.filePrefix}-${stamp}.png`;
+      setExportedPoster({ blob, blobUrl, fileName });
+
+      const link = document.createElement('a');
+      link.download = fileName;
+      link.href = blobUrl;
+      link.rel = 'noopener';
       document.body.appendChild(link);
       link.click();
-      document.body.removeChild(link);
+      window.setTimeout(() => link.remove(), 1500);
     } catch (err) {
       const detail =
         (typeof err?.message === 'string' && err.message) ||
@@ -555,6 +593,21 @@ export default function DerhakaOverallPoster({
         }
       }
       setDownloading(false);
+    }
+  };
+
+  const handleShareExportedPoster = async () => {
+    if (!exportedPoster?.blob || typeof navigator === 'undefined' || !navigator.share) return;
+    try {
+      const file = new File([exportedPoster.blob], exportedPoster.fileName, { type: 'image/png' });
+      if (navigator.canShare && !navigator.canShare({ files: [file] })) {
+        return;
+      }
+      await navigator.share({ files: [file], title: exportedPoster.fileName });
+    } catch (err) {
+      if (err?.name !== 'AbortError') {
+        setDownloadError(err?.message || 'Tidak dapat membuka Share Sheet.');
+      }
     }
   };
 
@@ -986,6 +1039,54 @@ export default function DerhakaOverallPoster({
         {downloadError && (
           <div className="px-3 py-2 rounded-lg bg-rose-500/15 border border-rose-500/30 text-xs text-rose-300">
             {downloadError}
+          </div>
+        )}
+
+        {exportedPoster && (
+          <div className="rounded-2xl border border-emerald-500/35 bg-emerald-500/10 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <img
+                src={exportedPoster.blobUrl}
+                alt={`Hasil ${exportedPoster.fileName}`}
+                className="w-11 h-14 object-contain rounded-lg border border-white/15 bg-black/50 shrink-0"
+              />
+              <div className="min-w-0">
+                <p className="text-xs font-black text-emerald-300 truncate">
+                  Poster PNG Siap ({exportedPoster.fileName})
+                </p>
+                <p className="text-[11px] text-zinc-300 leading-snug">
+                  Guna iPhone/iPad Safari? Tap <strong>Simpan / Share</strong> atau tekan &amp; tahan gambar untuk Save to Photos.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {typeof navigator !== 'undefined' && typeof navigator.share === 'function' && (
+                <button
+                  type="button"
+                  onClick={handleShareExportedPoster}
+                  className="inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-zinc-950 text-xs font-black transition cursor-pointer"
+                >
+                  <Share2 className="w-3.5 h-3.5" />
+                  <span>Simpan / Share</span>
+                </button>
+              )}
+              <a
+                href={exportedPoster.blobUrl}
+                download={exportedPoster.fileName}
+                className="inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold transition"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Muat Turun</span>
+              </a>
+              <button
+                type="button"
+                aria-label="Tutup bar muat turun"
+                onClick={() => setExportedPoster(null)}
+                className="min-w-[36px] min-h-[40px] rounded-xl flex items-center justify-center text-zinc-400 hover:text-white hover:bg-white/10 transition cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
           </div>
         )}
 
