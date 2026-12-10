@@ -248,7 +248,7 @@ function PosterHalfTable({
               </div>
 
               {/* Team Logo (Optional Left Slot) + Auto-Sized Team Name */}
-              <div className="flex-1 min-w-0 flex items-center px-1.5 gap-1.5 overflow-hidden">
+              <div className="flex-1 min-w-0 flex items-center px-1 gap-1.5 overflow-hidden">
                 {anyRowHasLogo && (
                   <div
                     className="shrink-0 flex items-center justify-center"
@@ -402,18 +402,14 @@ export default function DerhakaOverallPoster({
     visiblePosterRows.some((r) => Boolean(String(r?.logoUrl || '').trim()));
   const uniformTeamFontPx = useMemo(() => {
     if (!uniformTeamFont) return null;
-    let longestName = '';
-    for (const r of visiblePosterRows) {
-      const name = String(r?.teamName || '').trim();
-      if (name.length > longestName.length) longestName = name;
-    }
+    // Standardize all rows to the exact 'D2W 7KILLER' (11-char) full font size
     return computeFittedTeamFontPx(
-      longestName,
+      'D2W 7KILLER',
       theme.showLogo ? 13 : 13.2,
       fontScale,
       reserveLogoCol
     );
-  }, [uniformTeamFont, visiblePosterRows, theme.showLogo, fontScale, reserveLogoCol]);
+  }, [uniformTeamFont, theme.showLogo, fontScale, reserveLogoCol]);
 
   const rawPosterDate = String(standings?.posterDate || '').trim();
   const displayDate = activeTemplateId === 'gempur' ? rawPosterDate : rawPosterDate || defaultDate;
