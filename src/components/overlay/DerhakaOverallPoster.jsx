@@ -53,6 +53,16 @@ async function fetchUrlAsDataUrl(url) {
   }
 }
 
+function isAppleTouchDevice() {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return (
+    /iPad|iPhone|iPod/i.test(ua) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) ||
+    (/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1)
+  );
+}
+
 const POSTER_THEMES = {
   derhaka: {
     id: 'derhaka',
@@ -388,6 +398,7 @@ export default function DerhakaOverallPoster({
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState('');
   const [exportedPoster, setExportedPoster] = useState(null);
+  const [showSaveModal, setShowSaveModal] = useState(false);
   const exportedBlobUrlRef = useRef('');
 
   useEffect(() => {
@@ -572,13 +583,20 @@ export default function DerhakaOverallPoster({
       const fileName = `${theme.filePrefix}-${stamp}.png`;
       setExportedPoster({ blob, blobUrl, dataUrl, fileName });
 
-      const link = document.createElement('a');
-      link.download = fileName;
-      link.href = blobUrl;
-      link.rel = 'noopener';
-      document.body.appendChild(link);
-      link.click();
-      window.setTimeout(() => link.remove(), 1500);
+      // On iPad/iPhone Safari, async link.click() after await toPng triggers a native
+      // "[View] [Download]" dialog whose actions fail or open an empty tab. Show the
+      // interactive Save modal instead so Share -> Save Image & long-press run synchronously.
+      if (isAppleTouchDevice()) {
+        setShowSaveModal(true);
+      } else {
+        const link = document.createElement('a');
+        link.download = fileName;
+        link.href = blobUrl;
+        link.rel = 'noopener';
+        document.body.appendChild(link);
+        link.click();
+        window.setTimeout(() => link.remove(), 1500);
+      }
     } catch (err) {
       const detail =
         (typeof err?.message === 'string' && err.message) ||
@@ -599,19 +617,22 @@ export default function DerhakaOverallPoster({
   const handleShareExportedPoster = async () => {
     if (!exportedPoster?.blob) return;
     if (typeof navigator === 'undefined' || !navigator.share) {
-      window.open(exportedPoster.blobUrl, '_blank', 'noopener');
+      setShowSaveModal(true);
+      setDownloadError('Browser ini tidak menyokong Share terus. Tekan & tahan gambar di bawah → Add to Photos.');
       return;
     }
     try {
       const file = new File([exportedPoster.blob], exportedPoster.fileName, { type: 'image/png' });
       if (navigator.canShare && !navigator.canShare({ files: [file] })) {
-        window.open(exportedPoster.blobUrl, '_blank', 'noopener');
+        setShowSaveModal(true);
+        setDownloadError('Tekan & tahan gambar preview di bawah → Add to Photos, atau guna Muat Turun ke Files.');
         return;
       }
       await navigator.share({ files: [file], title: exportedPoster.fileName });
     } catch (err) {
       if (err?.name !== 'AbortError') {
-        setDownloadError(err?.message || 'Tidak dapat membuka Share Sheet.');
+        setShowSaveModal(true);
+        setDownloadError(err?.message || 'Tidak dapat membuka Share Sheet. Tekan & tahan gambar di bawah untuk Save to Photos.');
       }
     }
   };
@@ -1050,21 +1071,28 @@ export default function DerhakaOverallPoster({
         {exportedPoster && (
           <div className="rounded-2xl border border-emerald-500/35 bg-emerald-500/10 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
-              <img
-                src={exportedPoster.dataUrl || exportedPoster.blobUrl}
-                alt={`Hasil ${exportedPoster.fileName}`}
-                className="w-12 h-[60px] object-contain rounded-lg border border-white/15 bg-black/50 shrink-0"
-              />
+              <button
+                type="button"
+                onClick={() => setShowSaveModal(true)}
+                title="Besarkan gambar poster"
+                className="rounded-lg border border-white/15 bg-black/50 shrink-0 overflow-hidden cursor-pointer hover:border-emerald-400/60 transition"
+              >
+                <img
+                  src={exportedPoster.dataUrl || exportedPoster.blobUrl}
+                  alt={`Hasil ${exportedPoster.fileName}`}
+                  className="w-12 h-[60px] object-contain"
+                />
+              </button>
               <div className="min-w-0">
                 <p className="text-xs font-black text-emerald-300 truncate">
                   Poster PNG Siap ({exportedPoster.fileName})
                 </p>
                 <p className="text-[11px] text-zinc-300 leading-snug">
-                  <strong>Photos iPad/iPhone:</strong> tap <strong>Simpan / Share</strong> → <strong>Save Image</strong> (atau tekan &amp; tahan gambar). <strong>Muat Turun</strong> simpan ke app <strong>Files → Downloads</strong>.
+                  <strong>Photos iPad/iPhone:</strong> tap <strong>Simpan / Share</strong> → <strong>Save Image</strong> (atau tap thumbnail &amp; tahan gambar). <strong>Muat Turun</strong> simpan ke <strong>Files → Downloads</strong>.
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-2 shrink-0 flex-wrap">
               {typeof navigator !== 'undefined' && typeof navigator.share === 'function' && (
                 <button
                   type="button"
@@ -1086,7 +1114,10 @@ export default function DerhakaOverallPoster({
               <button
                 type="button"
                 aria-label="Tutup bar muat turun"
-                onClick={() => setExportedPoster(null)}
+                onClick={() => {
+                  setExportedPoster(null);
+                  setShowSaveModal(false);
+                }}
                 className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-zinc-400 hover:text-white hover:bg-white/10 transition cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -1272,6 +1303,70 @@ export default function DerhakaOverallPoster({
           </div>
         </div>
       </section>
+
+      {showSaveModal && exportedPoster && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Simpan Poster PNG"
+          onClick={() => setShowSaveModal(false)}
+          className="fixed inset-0 z-[120] bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl border border-white/15 bg-[#121217] p-4 shadow-2xl space-y-3"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h4 className="text-sm font-black text-white truncate">Poster PNG Siap</h4>
+                <p className="text-[11px] font-mono text-zinc-400 truncate">{exportedPoster.fileName}</p>
+              </div>
+              <button
+                type="button"
+                aria-label="Tutup modal simpan poster"
+                onClick={() => setShowSaveModal(false)}
+                className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-zinc-400 hover:text-white hover:bg-white/10 transition cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="rounded-xl border border-white/10 bg-black/60 p-2 flex items-center justify-center max-h-[55vh] overflow-hidden">
+              <img
+                src={exportedPoster.dataUrl || exportedPoster.blobUrl}
+                alt={`Preview ${exportedPoster.fileName}`}
+                style={{ WebkitTouchCallout: 'default', WebkitUserSelect: 'auto', userSelect: 'auto' }}
+                className="max-h-[50vh] w-auto object-contain rounded-lg"
+              />
+            </div>
+
+            <p className="text-xs text-zinc-300 leading-relaxed text-center">
+              <strong>Simpan ke Photos iPad/iPhone:</strong> Tap <strong>Simpan ke Photos / Share</strong> → <strong>Save Image</strong>, atau <strong>tekan &amp; tahan gambar di atas</strong> → <strong>Add to Photos</strong>.
+            </p>
+
+            <div className="flex flex-col sm:flex-row gap-2">
+              {typeof navigator !== 'undefined' && typeof navigator.share === 'function' && (
+                <button
+                  type="button"
+                  onClick={handleShareExportedPoster}
+                  className="flex-1 inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-zinc-950 text-xs font-black transition cursor-pointer"
+                >
+                  <Share2 className="w-4 h-4" />
+                  <span>Simpan ke Photos / Share</span>
+                </button>
+              )}
+              <a
+                href={exportedPoster.blobUrl}
+                download={exportedPoster.fileName}
+                className="flex-1 inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold transition"
+              >
+                <Download className="w-4 h-4" />
+                <span>Muat Turun ke Files</span>
+              </a>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
