@@ -1428,8 +1428,10 @@ export default function OverlayMotionStudioView({
           setDbSyncState({ status: 'synced', error: null });
         }
       } else if (msg.type === 'STANDINGS_SYNC_PATCH' && msg.payload && latestConfigRef.current) {
-        // Fallback lightweight standings sync when full CONFIG_UPDATE exceeds 120KB (e.g. inline team logos)
-        if (!isStandingsOnly) {
+        if (
+          !isStandingsOnly ||
+          (!hasPendingDbSaveRef.current && Date.now() - lastLocalEditAtRef.current > 2000)
+        ) {
           lastRemoteBroadcastAtRef.current = Date.now();
           const mergedStandingsCfg = normalizeOverlayConfig({
             ...latestConfigRef.current,
@@ -1438,9 +1440,12 @@ export default function OverlayMotionStudioView({
               ...msg.payload,
             },
           });
-          latestConfigRef.current = mergedStandingsCfg;
-          setConfig(mergedStandingsCfg);
-          if (route.isObs || isCasterOnly) {
+          const finalCfg = isStandingsOnly
+            ? patchMasterStandingsFlags(mergedStandingsCfg, latestConfigRef.current.standings || {})
+            : mergedStandingsCfg;
+          latestConfigRef.current = finalCfg;
+          setConfig(finalCfg);
+          if (route.isObs || isCasterOnly || isStandingsOnly) {
             setDbSyncState({ status: 'synced', error: null });
           }
         }
@@ -1758,17 +1763,19 @@ export default function OverlayMotionStudioView({
     };
     window.addEventListener('storage', handleStorage);
 
-    // Lightweight fallback poll for Link Admin, Caster Monitor & OBS so mobile WebViews and OBS scenes
-    // always receive live kills, ranks, and Master flags even if WebSockets stall or config > 120KB
+    // Smart fallback DB sync: when WebSocket is active, check DB only every 30s;
+    // when disconnected/stalled on mobile WebViews, fall back to 5s polling.
     const standingsPollTimer =
       isExternalRoomMode || route.isObs
         ? setInterval(() => {
             if (cancelled) return;
             if (!route.isObs && document.visibilityState === 'hidden') return;
+            const wsActive = remoteChannelRef.current?.state === 'joined';
+            if (wsActive && Date.now() - lastHydrateAt < 30000) return;
             if (!hasPendingDbSaveRef.current) {
               hydrateFromDb({ pushLocalIfEmpty: false, allowRetry: false });
             }
-          }, 3500)
+          }, 5000)
         : null;
 
     return () => {
@@ -1878,10 +1885,27 @@ export default function OverlayMotionStudioView({
         remoteTimerRef.current = null;
       }
 
+      const isStandingsOnlyDelta = Boolean(
+        prevCfg &&
+          next?.standings &&
+          prevCfg.scenes === next.scenes &&
+          prevCfg.sponsors === next.sponsors &&
+          prevCfg.loop === next.loop &&
+          prevCfg.stinger === next.stinger
+      );
+      const remoteDeltaMsg = isStandingsOnlyDelta
+        ? {
+            type: 'STANDINGS_SYNC_PATCH',
+            roomId,
+            payload: next.standings,
+            timestamp: Date.now(),
+          }
+        : msg;
+
       const sendBroadcastOrStandingsPatch = (targetMsg) => {
         const sent = sendRemoteSyncMessage(remoteChannelRef.current, targetMsg);
-        if (!sent && targetMsg?.payload?.standings) {
-          sendRemoteSyncMessage(remoteChannelRef.current, {
+        if (!sent && targetMsg?.type !== 'STANDINGS_SYNC_PATCH' && targetMsg?.payload?.standings) {
+          return sendRemoteSyncMessage(remoteChannelRef.current, {
             type: 'STANDINGS_SYNC_PATCH',
             roomId,
             payload: targetMsg.payload.standings,
@@ -1899,7 +1923,7 @@ export default function OverlayMotionStudioView({
         }
         dbTimerRef.current = setTimeout(
           () => flushConfigToDb(latestConfigRef.current),
-          broadcastDelivered ? 650 : 350
+          broadcastDelivered ? 2500 : 400
         );
       };
 
@@ -1923,10 +1947,10 @@ export default function OverlayMotionStudioView({
             timestamp: Date.now(),
           });
         }
-        sendBroadcastOrStandingsPatch(msg);
+        sendBroadcastOrStandingsPatch(remoteDeltaMsg);
         flushConfigToDb(next, undefined, { force: true });
       } else if (immediateRemote) {
-        const sent = sendBroadcastOrStandingsPatch(msg);
+        const sent = sendBroadcastOrStandingsPatch(remoteDeltaMsg);
         if (!sent && (remoteChannelRef.current?.state === 'closed' || remoteChannelRef.current?.state === 'errored')) {
           remoteChannelRef.current.subscribe();
         }
@@ -1934,13 +1958,23 @@ export default function OverlayMotionStudioView({
       } else {
         scheduleDbPersist(true);
         remoteTimerRef.current = setTimeout(() => {
-          const sent = sendBroadcastOrStandingsPatch({
-            type: 'CONFIG_UPDATE',
-            roomId,
-            payload: latestConfigRef.current,
-            buildId: CURRENT_BUILD_ID,
-            timestamp: Date.now(),
-          });
+          const curCfg = latestConfigRef.current;
+          const sent = sendBroadcastOrStandingsPatch(
+            isStandingsOnlyDelta && curCfg?.standings
+              ? {
+                  type: 'STANDINGS_SYNC_PATCH',
+                  roomId,
+                  payload: curCfg.standings,
+                  timestamp: Date.now(),
+                }
+              : {
+                  type: 'CONFIG_UPDATE',
+                  roomId,
+                  payload: curCfg,
+                  buildId: CURRENT_BUILD_ID,
+                  timestamp: Date.now(),
+                }
+          );
           if (!sent && (remoteChannelRef.current?.state === 'closed' || remoteChannelRef.current?.state === 'errored')) {
             remoteChannelRef.current.subscribe();
           }

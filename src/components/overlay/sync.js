@@ -14,6 +14,9 @@ export const OVERLAY_ROOM_STORAGE_KEY = 'scrimhub:overlay-room-id';
 export const PRIMARY_ADMIN_ROOM_ID = 'diy_t3y39uyt';
 export const CLOUD_PROFILES_ROOM_ID = 'scrimhub_cloud_profiles';
 export const PRODUCTION_ORIGIN = 'https://scrim.rykhor.my';
+export const CF_REALTIME_URL = String(import.meta.env?.VITE_CF_REALTIME_URL || '')
+  .trim()
+  .replace(/\/+$/, '');
 const CHANNEL_NAME = 'scrimhub-overlay-motion-v2';
 
 export function isMasterOverlayOwner(ownerEmail = null) {
@@ -439,21 +442,165 @@ export function buildCasterMonitorUrl(roomId, baseOrigin = PRODUCTION_ORIGIN) {
   return url.toString();
 }
 
+function buildCfWsUrl(roomId) {
+  if (!CF_REALTIME_URL || !roomId) return null;
+  try {
+    const base = /^wss?:\/\//i.test(CF_REALTIME_URL)
+      ? CF_REALTIME_URL
+      : /^https?:\/\//i.test(CF_REALTIME_URL)
+        ? CF_REALTIME_URL.replace(/^http/i, 'ws')
+        : `wss://${CF_REALTIME_URL}`;
+    const url = new URL(base);
+    url.pathname = '/ws';
+    url.searchParams.set('room', roomId);
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
+function createCloudflareSyncChannel(roomId, onMessage, onSubscribed) {
+  const wsUrl = buildCfWsUrl(roomId);
+  if (!wsUrl || typeof WebSocket === 'undefined') return null;
+
+  let ws = null;
+  let disposed = false;
+  let retryAttempt = 0;
+  let retryTimer = null;
+  let pingTimer = null;
+
+  const clearTimers = () => {
+    if (retryTimer) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+    if (pingTimer) {
+      clearInterval(pingTimer);
+      pingTimer = null;
+    }
+  };
+
+  const connect = () => {
+    if (disposed) return;
+    if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+      return;
+    }
+    channel.state = 'connecting';
+    try {
+      ws = new WebSocket(wsUrl);
+    } catch {
+      channel.state = 'errored';
+      return;
+    }
+
+    ws.onopen = () => {
+      if (disposed) {
+        ws.close();
+        return;
+      }
+      channel.state = 'joined';
+      retryAttempt = 0;
+      clearTimers();
+      pingTimer = setInterval(() => {
+        if (ws?.readyState === WebSocket.OPEN) {
+          try {
+            ws.send('{"type":"PING"}');
+          } catch {
+            // Ignore transient ping error
+          }
+        }
+      }, 35000);
+      onSubscribed?.(channel);
+    };
+
+    ws.onmessage = (ev) => {
+      if (typeof ev.data !== 'string' || !ev.data || ev.data === '{"type":"PONG"}') return;
+      try {
+        const parsed = JSON.parse(ev.data);
+        const msg = parsed?.payload && parsed?.event === 'overlay-sync' ? parsed.payload : parsed;
+        if (msg && typeof msg === 'object' && msg.type && msg.type !== 'PONG') {
+          onMessage?.(msg);
+        }
+      } catch {
+        // Ignore malformed socket message
+      }
+    };
+
+    ws.onerror = () => {
+      if (!disposed) channel.state = 'errored';
+    };
+
+    ws.onclose = () => {
+      clearTimers();
+      if (disposed) {
+        channel.state = 'closed';
+        return;
+      }
+      channel.state = 'closed';
+      const delayMs = Math.min(8000, 1000 * Math.pow(2, retryAttempt));
+      retryAttempt = Math.min(4, retryAttempt + 1);
+      retryTimer = setTimeout(connect, delayMs);
+    };
+  };
+
+  const channel = {
+    state: 'connecting',
+    isCloudflare: true,
+    subscribe() {
+      if (!disposed) connect();
+      return channel;
+    },
+    send(packet) {
+      if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+      const body = packet?.payload ?? packet;
+      const serialized = JSON.stringify(body);
+      if (serialized.length > 250000) return false;
+      ws.send(serialized);
+      return true;
+    },
+    unsubscribe() {
+      disposed = true;
+      channel.state = 'closed';
+      clearTimers();
+      if (ws) {
+        try {
+          ws.close(1000, 'Unsubscribed');
+        } catch {
+          // Ignore close error
+        }
+        ws = null;
+      }
+    },
+  };
+
+  connect();
+  return channel;
+}
+
 export function createRemoteSyncChannel(
   roomId,
   onMessage,
   onSubscribed,
   { includePresets = true } = {}
 ) {
-  if (!supabase || !roomId) return null;
+  if (!roomId) return null;
+
+  if (CF_REALTIME_URL) {
+    const cfChannel = createCloudflareSyncChannel(roomId, onMessage, onSubscribed);
+    if (cfChannel) return cfChannel;
+  }
+
+  if (!supabase) return null;
   const channel = supabase.channel(`overlay-live-${roomId}`, {
     config: { broadcast: { self: false } },
   });
-  channel
-    .on('broadcast', { event: 'overlay-sync' }, ({ payload }) => {
-      if (payload) onMessage?.(payload);
-    })
-    .on(
+  channel.on('broadcast', { event: 'overlay-sync' }, ({ payload }) => {
+    if (payload) onMessage?.(payload);
+  });
+
+  // Subscribe to DB changes only for account profile lists (not high-frequency match score clicks)
+  if (includePresets) {
+    channel.on(
       'postgres_changes',
       {
         event: '*',
@@ -464,11 +611,11 @@ export function createRemoteSyncChannel(
       async (pgPayload) => {
         const nextRow = pgPayload?.new;
         let nextConfig = nextRow?.config;
-        let nextPresets = includePresets ? nextRow?.presets : undefined;
-        if (!nextConfig || (!Array.isArray(nextConfig.scenes) && !Array.isArray(nextPresets))) {
-          const fresh = await fetchOverlayRoomFromDb(roomId, { includePresets });
+        let nextPresets = nextRow?.presets;
+        if (!nextConfig && !Array.isArray(nextPresets)) {
+          const fresh = await fetchOverlayRoomFromDb(roomId, { includePresets: true });
           nextConfig = fresh?.config;
-          nextPresets = includePresets ? fresh?.presets : undefined;
+          nextPresets = fresh?.presets;
         }
         if ((nextConfig && nextConfig.sponsors) || Array.isArray(nextPresets)) {
           onMessage?.({
@@ -481,12 +628,14 @@ export function createRemoteSyncChannel(
           });
         }
       }
-    )
-    .subscribe((status) => {
-      if (status === 'SUBSCRIBED') {
-        onSubscribed?.(channel);
-      }
-    });
+    );
+  }
+
+  channel.subscribe((status) => {
+    if (status === 'SUBSCRIBED') {
+      onSubscribed?.(channel);
+    }
+  });
   return channel;
 }
 
@@ -496,9 +645,12 @@ export function sendRemoteSyncMessage(remoteChannel, msg) {
     return false;
   }
   try {
+    if (remoteChannel.isCloudflare) {
+      return remoteChannel.send(msg);
+    }
     if (msg.type === 'CONFIG_UPDATE' && msg.payload) {
       // Skip ephemeral broadcast when payload exceeds safe size;
-      // Postgres Changes fallback delivers large legacy payloads reliably.
+      // DB persistence / standings patch delivers oversized configs reliably.
       if (JSON.stringify(msg.payload).length > 120000) {
         return false;
       }

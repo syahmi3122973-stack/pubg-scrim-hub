@@ -1,0 +1,12 @@
+name = "scrimhub-realtime"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[[durable_objects.bindings]]
+name = "OVERLAY_ROOMS"
+class_name = "OverlayRoomRelay"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["OverlayRoomRelay"]

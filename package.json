@@ -8,7 +8,8 @@
     "build": "vite build",
     "lint": "oxlint",
     "preview": "vite preview",
-    "deploy:edge": "npx supabase functions deploy extract-scrim-standings --remote=wfktlfhxqebvbwrjgmox --no-verify-jwt --yes"
+    "deploy:edge": "npx supabase functions deploy extract-scrim-standings --remote=wfktlfhxqebvbwrjgmox --no-verify-jwt --yes",
+    "deploy:realtime": "npx wrangler deploy --config cloudflare/realtime-worker/wrangler.toml"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.118.0",
