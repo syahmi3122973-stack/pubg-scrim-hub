@@ -1915,7 +1915,8 @@ export function computeStandingsSorted(standings) {
         wwcd = rankNum === 1 ? 1 : 0;
       }
 
-      const totalPts = placePts + kills + bonusPts;
+      const isDisqualified = Boolean(r?.disqualified);
+      const totalPts = isDisqualified ? 0 : placePts + kills + bonusPts;
       const teamName = String(r?.teamName ?? '').trim();
       const teamTag = r?.teamTag ? String(r.teamTag).trim() : '';
       return {
@@ -1925,18 +1926,21 @@ export function computeStandingsSorted(standings) {
         teamTag,
         tagFontPx: Number(r?.tagFontPx) >= 8 ? clamp(Math.round(Number(r.tagFontPx)), 8, 28) : 0,
         logoUrl: r?.logoUrl ? String(r.logoUrl) : '',
-        rank: rankNum,
-        wwcd,
-        placePts,
-        kills,
-        bonusPts,
+        rank: isDisqualified ? 0 : rankNum,
+        wwcd: isDisqualified ? 0 : wwcd,
+        placePts: isDisqualified ? 0 : placePts,
+        kills: isDisqualified ? 0 : kills,
+        bonusPts: isDisqualified ? 0 : bonusPts,
         totalPts,
-        eliminated,
+        eliminated: isDisqualified ? true : eliminated,
+        disqualified: isDisqualified,
         hidden: Boolean(r?.hidden),
       };
     })
     .filter((row) => !row.hidden && Boolean(row.teamName || row.teamTag))
     .sort((a, b) => {
+      if (a.disqualified !== b.disqualified) return a.disqualified ? 1 : -1;
+      if (a.disqualified && b.disqualified) return a.slot - b.slot;
       if (b.totalPts !== a.totalPts) return b.totalPts - a.totalPts;
       if (b.wwcd !== a.wwcd) return b.wwcd - a.wwcd;
       if (b.placePts !== a.placePts) return b.placePts - a.placePts;
@@ -2729,15 +2733,23 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
     ctx.font = elmFont;
     ctx.shadowColor = isDarkHexColor(elmTextColor) ? 'transparent' : 'rgba(0, 0, 0, 0.85)';
     ctx.shadowBlur = isDarkHexColor(elmTextColor) ? 0 : textShadowBlur;
-    ctx.fillStyle = isDimmed ? 'rgba(161, 161, 170, 0.58)' : elmTextColor;
-    ctx.fillText(padMasterStat(row.kills), elmPos.x, ry, elmPos.maxW);
+    ctx.fillStyle = row.disqualified
+      ? 'rgba(251, 113, 133, 0.78)'
+      : isDimmed
+      ? 'rgba(161, 161, 170, 0.58)'
+      : elmTextColor;
+    ctx.fillText(row.disqualified ? '-' : padMasterStat(row.kills), elmPos.x, ry, elmPos.maxW);
 
     ctx.textAlign = ptsPos.align;
     ctx.font = ptsFont;
     ctx.shadowColor = isDarkHexColor(ptsTextColor) ? 'transparent' : 'rgba(0, 0, 0, 0.85)';
     ctx.shadowBlur = isDarkHexColor(ptsTextColor) ? 0 : textShadowBlur;
-    ctx.fillStyle = isDimmed ? 'rgba(161, 161, 170, 0.58)' : ptsTextColor;
-    ctx.fillText(padMasterStat(row.totalPts), ptsPos.x, ry, ptsPos.maxW);
+    ctx.fillStyle = row.disqualified
+      ? 'rgba(251, 113, 133, 0.92)'
+      : isDimmed
+      ? 'rgba(161, 161, 170, 0.58)'
+      : ptsTextColor;
+    ctx.fillText(row.disqualified ? 'DISQ' : padMasterStat(row.totalPts), ptsPos.x, ry, ptsPos.maxW);
     ctx.restore();
 
     if (row.eliminated && motion?.justEliminated) {
@@ -2843,14 +2855,16 @@ export function renderInGameStandingsHud(ctx, config, src = {}) {
     ctx.textAlign = 'left';
     ctx.fillText(String(row.teamTag || row.teamName || '').trim().toUpperCase(), 1728, ry, 124);
 
-    ctx.fillStyle = row.eliminated
+    ctx.fillStyle = row.disqualified
+      ? 'rgba(251, 113, 133, 0.92)'
+      : row.eliminated
       ? 'rgba(212, 212, 216, 0.38)'
       : isClimber
       ? '#D7FF00'
       : '#FFFFFF';
     ctx.font = '800 18px "Geist Mono", monospace';
     ctx.textAlign = 'center';
-    ctx.fillText(String(row.totalPts), 1884, ry, 48);
+    ctx.fillText(row.disqualified ? 'DISQ' : String(row.totalPts), 1884, ry, 48);
   }
   ctx.restore();
 
@@ -3160,7 +3174,9 @@ export function renderStandingsMatchFrameHud(ctx, config, src = {}) {
       // Stat bar: WWCD, RANK POINTS, ELIMS, TOTAL POINTS
       ctx.fillStyle = '#070709';
       ctx.font = `italic 900 ${Math.round(14 * s)}px "Geist", system-ui, sans-serif`;
-      const stats = [row.wwcd, row.placePts, row.kills, row.totalPts];
+      const stats = row.disqualified
+        ? ['D', 'I', 'S', 'Q']
+        : [row.wwcd, row.placePts, row.kills, row.totalPts];
       for (let c = 0; c < stats.length; c++) {
         ctx.fillText(String(stats[c]), col.statCols[c] * s, ry, 46 * s);
       }

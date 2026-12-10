@@ -3367,6 +3367,7 @@ export default function OverlayMotionStudioView({
           bonusPts: 0,
           eliminated: false,
           locked: false,
+          disqualified: false,
         })),
       },
     });
@@ -4948,22 +4949,59 @@ export default function OverlayMotionStudioView({
       </button>
     );
 
-    const renderTotalPtsReadonly = (row, slotNum, total, carryPts, overallTotal, isEliminated) => (
-      <span
-        title={`Jumlah PTS dikira automatik (${
-          carryPts ? `Bawa ${carryPts} + ` : ''
-        }Match ${activeMatchIdx + 1}: ${total}) — dikunci`}
-        aria-label={`Jumlah PTS ${row.teamName || `Slot ${slotNum}`}: ${overallTotal}`}
-        className={`inline-flex items-center justify-center min-w-[2.25rem] py-1 font-black tabular-nums text-sm select-none ${
-          isEliminated ? 'text-rose-300/70' : 'text-[#D7FF00]'
-        }`}
-      >
-        {overallTotal}
-      </span>
-    );
+    const renderTotalPtsReadonly = (row, slotNum, total, carryPts, overallTotal, isEliminated) => {
+      if (row?.disqualified) {
+        return (
+          <span
+            title={`${row.teamName || `Slot ${slotNum}`} — DISQ (Disqualified / 0 markah, rank bawah)`}
+            aria-label={`DISQ ${row.teamName || `Slot ${slotNum}`}`}
+            className="inline-flex items-center justify-center px-1.5 py-0.5 rounded-md bg-rose-500/20 border border-rose-500/45 text-rose-300 font-black tabular-nums text-[10px] tracking-wider select-none"
+          >
+            DISQ
+          </span>
+        );
+      }
+      return (
+        <span
+          title={`Jumlah PTS dikira automatik (${
+            carryPts ? `Bawa ${carryPts} + ` : ''
+          }Match ${activeMatchIdx + 1}: ${total}) — dikunci`}
+          aria-label={`Jumlah PTS ${row.teamName || `Slot ${slotNum}`}: ${overallTotal}`}
+          className={`inline-flex items-center justify-center min-w-[2.25rem] py-1 font-black tabular-nums text-sm select-none ${
+            isEliminated ? 'text-rose-300/70' : 'text-[#D7FF00]'
+          }`}
+        >
+          {overallTotal}
+        </span>
+      );
+    };
 
-    const renderRowActions = (row, slotNum, { isHidden, isLocked }) => (
+    const renderRowActions = (row, slotNum, { isHidden, isLocked }) => {
+      const isDisqualified = Boolean(row?.disqualified);
+      return (
       <div className="flex items-center justify-center gap-1 shrink-0">
+        <button
+          type="button"
+          disabled={isLocked}
+          aria-pressed={isDisqualified}
+          onClick={() => updateStandingsRow(row.id, { disqualified: !isDisqualified })}
+          title={
+            isLocked
+              ? 'Buka kunci dahulu untuk ubah DISQ'
+              : isDisqualified
+              ? 'Team berstatus DISQ (tiada markah & duduk rank bawah) — klik untuk batal'
+              : 'Tanda team ini sebagai DISQ (Disqualified — D I S Q, tiada markah, rank bawah)'
+          }
+          aria-label={isDisqualified ? `Batal DISQ slot ${slotNum}` : `DISQ slot ${slotNum}`}
+          className={`px-1.5 h-6 rounded-md border text-[9px] font-black uppercase tracking-wider flex items-center justify-center transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+            isDisqualified
+              ? 'bg-rose-500 text-white border-rose-400 shadow-xs'
+              : 'bg-[#19191E] border-white/[0.06] text-zinc-400 hover:text-rose-300 hover:border-rose-500/40'
+          }`}
+        >
+          DISQ
+        </button>
+
         <button
           type="button"
           disabled={isLocked}
@@ -5016,7 +5054,8 @@ export default function OverlayMotionStudioView({
           <Trash2 className="w-3 h-3" />
         </button>
       </div>
-    );
+      );
+    };
 
     return (
       <div className="bg-[#111114] rounded-3xl p-4 sm:p-5 space-y-4 border border-white/[0.06]">
@@ -5663,7 +5702,7 @@ export default function OverlayMotionStudioView({
                         <th rowSpan={2} className="w-[50px] py-1.5 px-1.5 text-center text-[#D7FF00] border-r border-white/[0.08]">
                           PTS
                         </th>
-                        <th rowSpan={2} className="w-[78px] py-1.5 px-1 text-center">
+                        <th rowSpan={2} className="w-[116px] py-1.5 px-1 text-center">
                           Aksi
                         </th>
                       </tr>
@@ -6018,6 +6057,11 @@ export default function OverlayMotionStudioView({
                           </div>
 
                           <div className="flex items-center gap-1.5 shrink-0">
+                            {row.disqualified ? (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-lg bg-rose-500/20 border border-rose-500/45 text-[10px] font-black font-mono tracking-wider text-rose-300">
+                                DISQ
+                              </span>
+                            ) : (
                             <div
                               title={`Jumlah PTS dikira automatik (${
                                 carryPts ? `Bawa ${carryPts} + ` : ''
@@ -6035,6 +6079,7 @@ export default function OverlayMotionStudioView({
                                 PTS
                               </span>
                             </div>
+                            )}
                             <div className="p-0.5 rounded-lg bg-[#0D0D11] border border-white/[0.06]">
                               {renderRowActions(row, slotNum, { isHidden, isLocked })}
                             </div>
@@ -6190,7 +6235,7 @@ export default function OverlayMotionStudioView({
                       <th className="py-2.5 px-1 w-[60px] text-center">WWCD</th>
                     )}
                     <th className="py-2.5 px-1 w-[54px] text-center text-[#D7FF00]">Total Pts</th>
-                    <th className="py-2.5 px-1 w-[84px] text-center">Aksi</th>
+                    <th className="py-2.5 px-1 w-[118px] text-center">Aksi</th>
                   </tr>
                 </thead>
               <tbody className="divide-y divide-white/5 font-mono tabular-nums">
@@ -6745,21 +6790,35 @@ export default function OverlayMotionStudioView({
                         <div
                           style={{
                             backgroundColor: isDimmed ? hudStyle.css.elmBgDim : hudStyle.css.elmBg,
-                            color: isDimmed ? 'rgba(161, 161, 170, 0.58)' : hudStyle.text.elm,
+                            color: row.disqualified
+                              ? 'rgba(251, 113, 133, 0.78)'
+                              : isDimmed
+                              ? 'rgba(161, 161, 170, 0.58)'
+                              : hudStyle.text.elm,
                           }}
                           className={`px-1 py-1 flex items-center font-bold tabular-nums ${justifyFromAlign(hudStyle.align.elm)}`}
                         >
-                          {String(Math.max(0, Math.round(Number(row.kills) || 0))).padStart(2, '0')}
+                          {row.disqualified
+                            ? '-'
+                            : String(Math.max(0, Math.round(Number(row.kills) || 0))).padStart(2, '0')}
                         </div>
 
                         <div
                           style={{
                             backgroundColor: isDimmed ? hudStyle.css.ptsBgDim : hudStyle.css.ptsBg,
-                            color: isDimmed ? 'rgba(161, 161, 170, 0.58)' : hudStyle.text.pts,
+                            color: row.disqualified
+                              ? 'rgba(251, 113, 133, 0.92)'
+                              : isDimmed
+                              ? 'rgba(161, 161, 170, 0.58)'
+                              : hudStyle.text.pts,
                           }}
-                          className={`px-1 py-1 flex items-center font-bold tabular-nums ${justifyFromAlign(hudStyle.align.pts)}`}
+                          className={`px-1 py-1 flex items-center font-bold tabular-nums ${justifyFromAlign(hudStyle.align.pts)} ${
+                            row.disqualified ? 'text-[11px] tracking-wider' : ''
+                          }`}
                         >
-                          {String(Math.round(Number(row.totalPts) || 0)).padStart(2, '0')}
+                          {row.disqualified
+                            ? 'DISQ'
+                            : String(Math.round(Number(row.totalPts) || 0)).padStart(2, '0')}
                         </div>
                       </div>
                     );

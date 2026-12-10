@@ -577,6 +577,7 @@ export function normalizeOverlayConfig(raw) {
         ...(cleanPlayers ? { players: cleanPlayers } : {}),
         ...(r?.hidden ? { hidden: true } : {}),
         ...(r?.locked ? { locked: true } : {}),
+        ...(r?.disqualified ? { disqualified: true } : {}),
         ...(tagFontPx >= 8 ? { tagFontPx } : {}),
         ...(r?.logoUrl ? { logoUrl: String(r.logoUrl) } : {}),
         ...normalizeMatchScore(r),

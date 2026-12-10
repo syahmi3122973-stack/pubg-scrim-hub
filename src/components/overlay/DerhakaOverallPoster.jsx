@@ -289,7 +289,7 @@ function PosterHalfTable({
                 className="w-[38px] shrink-0 flex items-center justify-center tabular-nums font-black"
                 style={{ color: theme.textColor, fontSize: `${numFontPx}px` }}
               >
-                {row ? pad2(row.kills) : ''}
+                {row ? (row.disqualified ? 'D' : pad2(row.kills)) : ''}
               </div>
 
               {/* Place Pts */}
@@ -297,7 +297,7 @@ function PosterHalfTable({
                 className="w-[42px] shrink-0 flex items-center justify-center tabular-nums font-black"
                 style={{ color: theme.textColor, fontSize: `${numFontPx}px` }}
               >
-                {row ? pad2(row.placePts) : ''}
+                {row ? (row.disqualified ? 'I' : pad2(row.placePts)) : ''}
               </div>
 
               {/* Total Pts */}
@@ -305,7 +305,7 @@ function PosterHalfTable({
                 className="w-[42px] shrink-0 flex items-center justify-center tabular-nums font-black"
                 style={{ color: theme.textColor, fontSize: `${numFontPx}px` }}
               >
-                {row ? pad2(row.totalPts) : ''}
+                {row ? (row.disqualified ? 'S' : pad2(row.totalPts)) : ''}
               </div>
 
               {/* WWCD */}
@@ -313,7 +313,7 @@ function PosterHalfTable({
                 className="w-[40px] shrink-0 flex items-center justify-center tabular-nums font-black"
                 style={{ color: theme.textColor, fontSize: `${Math.max(10, numFontPx - 0.5)}px` }}
               >
-                {row ? `x${Math.max(0, Number(row.wwcd) || 0)}` : ''}
+                {row ? (row.disqualified ? 'Q' : `x${Math.max(0, Number(row.wwcd) || 0)}`) : ''}
               </div>
             </div>
           );
