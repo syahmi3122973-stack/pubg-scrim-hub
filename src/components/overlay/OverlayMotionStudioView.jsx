@@ -4707,7 +4707,6 @@ export default function OverlayMotionStudioView({
             <img
               src={row.logoUrl}
               alt={row.teamName || `Slot ${slotNum}`}
-              crossOrigin={String(row.logoUrl).startsWith('http') ? 'anonymous' : undefined}
               className="w-full h-full object-contain p-0.5 bg-black"
             />
           ) : (
@@ -6766,7 +6765,6 @@ export default function OverlayMotionStudioView({
                             <img
                               src={row.logoUrl}
                               alt=""
-                              crossOrigin={String(row.logoUrl).startsWith('http') ? 'anonymous' : undefined}
                               className={`w-6 h-6 object-contain shrink-0 ${
                                 isDimmed ? 'opacity-45' : ''
                               }`}

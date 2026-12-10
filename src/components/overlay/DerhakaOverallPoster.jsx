@@ -9,17 +9,31 @@ const MAX_FONT_SCALE = 1.35;
 const TRANSPARENT_1PX_PNG =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
 
+async function blobToDataUrl(blob) {
+  return await new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : null);
+    reader.onerror = () => resolve(null);
+    reader.readAsDataURL(blob);
+  });
+}
+
 async function fetchUrlAsDataUrl(url) {
+  // Try direct CORS first, then fall back to same-origin Vercel proxy (/api/media-proxy)
+  // so Safari/iPad disk caches or alternate origins (www / vercel.app) never drop team logos.
   try {
-    const res = await fetch(url, { mode: 'cors', cache: 'no-store' });
-    if (!res.ok) return null;
-    const blob = await res.blob();
-    return await new Promise((resolve) => {
-      const reader = new FileReader();
-      reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : null);
-      reader.onerror = () => resolve(null);
-      reader.readAsDataURL(blob);
-    });
+    const res = await fetch(url, { mode: 'cors' });
+    if (res.ok) {
+      const dataUrl = await blobToDataUrl(await res.blob());
+      if (dataUrl) return dataUrl;
+    }
+  } catch {
+    // Fall through to same-origin proxy
+  }
+  try {
+    const proxyRes = await fetch(`/api/media-proxy?url=${encodeURIComponent(url)}`);
+    if (!proxyRes.ok) return null;
+    return await blobToDataUrl(await proxyRes.blob());
   } catch {
     return null;
   }
@@ -282,7 +296,6 @@ function PosterHalfTable({
                       <img
                         src={logoUrl}
                         alt=""
-                        crossOrigin={logoUrl.startsWith('http') ? 'anonymous' : undefined}
                         className="w-full h-full object-contain rounded-sm"
                       />
                     ) : null}
@@ -484,7 +497,7 @@ export default function DerhakaOverallPoster({
       );
       if (remoteUrls.length > 0) {
         const resolvedEntries = await Promise.all(
-          remoteUrls.map(async (u) => [u, (await fetchUrlAsDataUrl(u)) || TRANSPARENT_1PX_PNG])
+          remoteUrls.map(async (u) => [u, await fetchUrlAsDataUrl(u)])
         );
         const dataMap = new Map(resolvedEntries);
         for (const img of imgNodes) {
@@ -500,6 +513,7 @@ export default function DerhakaOverallPoster({
             img.setAttribute('src', nextDataUrl);
           }
         }
+        await Promise.all(swappedImgs.map(({ img }) => img.decode?.().catch(() => {})));
       }
 
       const { toPng } = await import('html-to-image');
