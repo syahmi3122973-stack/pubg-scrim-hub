@@ -1303,3 +1303,15 @@ progress.loading-spinner:indeterminate::-moz-progress-bar {
 .ios-morph-freeze .animate-card-entrance {
   animation: none !important;
 }
+
+dialog.scrim-captcha-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.scrim-captcha-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}

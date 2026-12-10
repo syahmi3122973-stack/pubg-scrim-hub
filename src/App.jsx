@@ -66,6 +66,7 @@ import { supabase } from './supabaseClient';
 import ScrimDualLineChart, { buildScrimTrendSeries, computeSmoothBezierSegments, buildSvgLinePath } from './components/ScrimDualLineChart';
 import AuroraPetalCanvas from './components/AuroraPetalCanvas';
 const ScrimDataHubView = React.lazy(() => import('./components/ScrimDataHubView'));
+const OcrCaptchaModal = React.lazy(() => import('./components/OcrCaptchaModal'));
 const TeamLogoCropper = React.lazy(() => import('./components/TeamLogoCropper'));
 const PortalTournamentView = React.lazy(() => import('./components/PortalTournamentView'));
 const OverlayMotionStudioView = React.lazy(() => import('./components/overlay/OverlayMotionStudioView'));
@@ -720,6 +721,7 @@ export default function App() {
   const activeTabRef = useRef(activeTab);
   const [ocrOverlayCount, setOcrOverlayCount] = useState(0);
   const closeOcrOverlayRef = useRef(null);
+  const [ocrCaptchaRequest, setOcrCaptchaRequest] = useState(null);
   const [ocrJob, setOcrJob] = useState(() => ({
     isProcessing: false,
     progress: 0,
@@ -5690,13 +5692,17 @@ export default function App() {
     }));
   }, []);
 
-  const startBackgroundOcrScan = useCallback(async (selectedFile, { onSuccess } = {}) => {
+  const startBackgroundOcrScan = useCallback(async (selectedFile, { onSuccess, captchaToken = '', captchaAnswer = '' } = {}) => {
     if (!currentUser) {
       showToast('Sila log masuk atau daftar akaun dulu untuk guna AI OCR Scanner.');
       setIsAuthModalOpen(true);
       return;
     }
     if (!selectedFile) return;
+    if (!captchaToken || !captchaAnswer) {
+      setOcrCaptchaRequest({ file: selectedFile, onSuccess, errorMsg: '' });
+      return;
+    }
     const runId = ocrRunIdRef.current + 1;
     ocrRunIdRef.current = runId;
 
@@ -5741,6 +5747,8 @@ export default function App() {
       supabase,
       knownTeams: allManageableTeams,
       uploaderName: profileName || (currentUser?.email ? currentUser.email.split('@')[0] : 'Guest'),
+      captchaToken,
+      captchaAnswer,
       onStageProgress: (pct) => {
         if (ocrRunIdRef.current !== runId) return;
         setOcrJob((prev) => ({ ...prev, progress: Math.max(prev.progress, pct) }));
@@ -5767,6 +5775,14 @@ export default function App() {
     }));
 
     showToast(res.toastMessage);
+    if (!res.ok && res.captchaError) {
+      setOcrCaptchaRequest({
+        file: selectedFile,
+        onSuccess,
+        errorMsg: res.toastMessage || 'Kod CAPTCHA salah. Sila cuba kod baru.'
+      });
+      return;
+    }
     if (res.ok && activeTabRef.current === 'scrim-data') {
       onSuccess?.();
     }
@@ -14328,6 +14344,28 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {/* OCR AI CAPTCHA GATE DIALOG */}
+      <React.Suspense fallback={null}>
+        <OcrCaptchaModal
+          isOpen={Boolean(ocrCaptchaRequest)}
+          supabase={supabase}
+          fileName={ocrCaptchaRequest?.file?.name || ''}
+          externalError={ocrCaptchaRequest?.errorMsg || ''}
+          onCancel={() => setOcrCaptchaRequest(null)}
+          onConfirm={({ captchaToken, captchaAnswer }) => {
+            const pending = ocrCaptchaRequest;
+            setOcrCaptchaRequest(null);
+            if (pending?.file) {
+              startBackgroundOcrScan(pending.file, {
+                onSuccess: pending.onSuccess,
+                captchaToken,
+                captchaAnswer
+              });
+            }
+          }}
+        />
+      </React.Suspense>
 
       {/* MODAL 2: DEVELOPER FEEDBACK MODAL */}
       {isFeedbackModalOpen && (

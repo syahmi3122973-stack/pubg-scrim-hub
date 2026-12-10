@@ -239,6 +239,8 @@ export async function executePosterOcrExtraction({
   supabase,
   knownTeams = [],
   uploaderName = '',
+  captchaToken = '',
+  captchaAnswer = '',
   onStageProgress
 }) {
   const fileName = (selectedFile?.name || '').toLowerCase();
@@ -268,6 +270,7 @@ export async function executePosterOcrExtraction({
 
     let extractionResult = null;
     let edgeFunctionErrorMsg = null;
+    let isCaptchaRejected = false;
 
     const invokeOnce = async () => {
       try {
@@ -279,7 +282,9 @@ export async function executePosterOcrExtraction({
             imageBase64: optimized.dataUrl,
             mimeType: optimized.mimeType,
             uploaderName: safeUploaderName,
-            fileName: safeOriginalFileName
+            fileName: safeOriginalFileName,
+            captchaToken,
+            captchaAnswer
           }
         });
 
@@ -315,7 +320,12 @@ export async function executePosterOcrExtraction({
       extractionResult = firstAttempt.data;
     } else {
       edgeFunctionErrorMsg = firstAttempt.errMsg;
+      isCaptchaRejected =
+        firstAttempt.status === 403 ||
+        /CAPTCHA_/i.test(String(edgeFunctionErrorMsg || ''));
       const shouldRetryTransient =
+        !isCaptchaRejected &&
+        !captchaToken &&
         firstElapsedMs < 10000 &&
         (firstAttempt.status === 503 ||
           firstAttempt.status === 546 ||
@@ -363,6 +373,14 @@ export async function executePosterOcrExtraction({
         posterFileName: extractionResult.poster_file_name || safeOriginalFileName || '',
         standings: parsedStandings,
         toastMessage: `Extract siap: ${parsedTitle} (${parsedDate}) • ${parsedStandings.length} Team${isTextOnlyFallback ? ' (Mod Teks — semak WWCD)' : ''}`
+      };
+    }
+
+    if (isCaptchaRejected) {
+      return {
+        ok: false,
+        captchaError: true,
+        toastMessage: edgeFunctionErrorMsg || 'Kod CAPTCHA tidak tepat atau tamat tempoh. Sila cuba kod baru.'
       };
     }
 

@@ -78,12 +78,12 @@ function hasAuthenticatedBearer(req: Request): boolean {
   }
 }
 
-async function verifyAuthenticatedUser(req: Request): Promise<boolean> {
-  if (!hasAuthenticatedBearer(req)) return false;
+async function verifyAuthenticatedUser(req: Request): Promise<{ ok: boolean; userId: string }> {
+  if (!hasAuthenticatedBearer(req)) return { ok: false, userId: "" };
   const authHeader = req.headers.get("authorization") || "";
   const supabaseUrl = Deno.env.get("SUPABASE_URL")?.trim() || "";
   const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY")?.trim() || "";
-  if (!supabaseUrl || !supabaseAnonKey) return true;
+  if (!supabaseUrl || !supabaseAnonKey) return { ok: false, userId: "" };
   try {
     const userRes = await fetch(`${supabaseUrl}/auth/v1/user`, {
       method: "GET",
@@ -92,10 +92,209 @@ async function verifyAuthenticatedUser(req: Request): Promise<boolean> {
         Authorization: authHeader,
       },
     });
-    return userRes.ok;
+    if (!userRes.ok) return { ok: false, userId: "" };
+    const userJson = await userRes.json().catch(() => null);
+    const uid = typeof userJson?.id === "string" ? userJson.id : "";
+    return uid ? { ok: true, userId: uid } : { ok: false, userId: "" };
   } catch {
-    return false;
+    return { ok: false, userId: "" };
   }
+}
+
+const CAPTCHA_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+const CAPTCHA_TTL_MS = 3 * 60 * 1000;
+const usedCaptchaNonces = new Map<string, number>();
+const EPHEMERAL_FALLBACK_SECRET = crypto.randomUUID() + crypto.randomUUID();
+let cachedCaptchaKey: { secret: string; key: CryptoKey } | null = null;
+
+function toBase64UrlBytes(bytes: Uint8Array): string {
+  let bin = "";
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function fromBase64UrlBytes(b64u: string): Uint8Array | null {
+  try {
+    const padded = b64u.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((b64u.length + 3) % 4);
+    const bin = atob(padded);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+    return bytes;
+  } catch {
+    return null;
+  }
+}
+
+async function getCaptchaHmacKey(): Promise<CryptoKey> {
+  const secret =
+    Deno.env.get("CAPTCHA_HMAC_SECRET")?.trim() ||
+    Deno.env.get("GEMINI_API_KEY")?.trim() ||
+    Deno.env.get("GROQ_API_KEY")?.trim() ||
+    Deno.env.get("OPENROUTER_API_KEY")?.trim() ||
+    Deno.env.get("GDRIVE_WEBHOOK_SECRET")?.trim() ||
+    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")?.trim() ||
+    EPHEMERAL_FALLBACK_SECRET;
+  if (cachedCaptchaKey && cachedCaptchaKey.secret === secret) {
+    return cachedCaptchaKey.key;
+  }
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(`scrimhub-ocr-captcha:${secret}`),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign", "verify"]
+  );
+  cachedCaptchaKey = { secret, key };
+  return key;
+}
+
+async function sha256Hex(text: string): Promise<string> {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function randBetween(min: number, max: number): number {
+  const buf = new Uint32Array(1);
+  crypto.getRandomValues(buf);
+  return min + (buf[0] / 0x100000000) * (max - min);
+}
+
+function buildCaptchaSvgDataUrl(code: string): string {
+  const palette = ["#D7FF00", "#F4F4F5", "#38BDF8", "#A3E635", "#FBBF24"];
+  const noiseLines: string[] = [];
+  for (let i = 0; i < 6; i += 1) {
+    const x1 = Math.round(randBetween(0, 40));
+    const y1 = Math.round(randBetween(10, 70));
+    const cx = Math.round(randBetween(75, 185));
+    const cy = Math.round(randBetween(4, 76));
+    const x2 = Math.round(randBetween(215, 260));
+    const y2 = Math.round(randBetween(10, 70));
+    const stroke = palette[i % palette.length];
+    noiseLines.push(
+      `<path d="M ${x1} ${y1} Q ${cx} ${cy} ${x2} ${y2}" fill="none" stroke="${stroke}" stroke-opacity="0.28" stroke-width="${randBetween(1.1, 2.1).toFixed(1)}" />`
+    );
+  }
+  const dots: string[] = [];
+  for (let i = 0; i < 24; i += 1) {
+    const cx = Math.round(randBetween(8, 252));
+    const cy = Math.round(randBetween(8, 72));
+    const r = randBetween(0.9, 2.0).toFixed(1);
+    dots.push(`<circle cx="${cx}" cy="${cy}" r="${r}" fill="#FFFFFF" fill-opacity="0.18" />`);
+  }
+  const glyphs = Array.from(code).map((ch, idx) => {
+    const x = Math.round(32 + idx * 45 + randBetween(-5, 5));
+    const y = Math.round(49 + randBetween(-6, 6));
+    const rot = randBetween(-20, 20).toFixed(1);
+    const size = Math.round(randBetween(30, 36));
+    const fill = palette[(idx + Math.floor(randBetween(0, palette.length))) % palette.length];
+    return `<text x="${x}" y="${y}" transform="rotate(${rot} ${x} ${y})" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-weight="900" font-size="${size}" text-anchor="middle" fill="${fill}" stroke="#09090B" stroke-width="1" paint-order="stroke">${ch}</text>`;
+  });
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="260" height="80" viewBox="0 0 260 80">` +
+    `<rect width="260" height="80" rx="14" fill="#09090B"/>` +
+    `<path d="M0 20H260M0 40H260M0 60H260M52 0V80M104 0V80M156 0V80M208 0V80" stroke="#FFFFFF" stroke-opacity="0.06" stroke-width="1"/>` +
+    noiseLines.join("") +
+    glyphs.join("") +
+    dots.join("") +
+    `</svg>`;
+  return `data:image/svg+xml;base64,${btoa(svg)}`;
+}
+
+async function createCaptchaChallenge(userId: string): Promise<{ token: string; svgDataUrl: string; expiresInSec: number }> {
+  const randBytes = new Uint8Array(17);
+  crypto.getRandomValues(randBytes);
+  let code = "";
+  for (let i = 0; i < 5; i += 1) {
+    code += CAPTCHA_ALPHABET[randBytes[i] % CAPTCHA_ALPHABET.length];
+  }
+  const nonce = Array.from(randBytes.slice(5), (b) => b.toString(16).padStart(2, "0")).join("");
+  const exp = Date.now() + CAPTCHA_TTL_MS;
+  const answerHash = await sha256Hex(`${code}:${nonce}`);
+  const payloadB64 = toBase64UrlBytes(
+    new TextEncoder().encode(JSON.stringify({ n: nonce, s: userId, e: exp, h: answerHash }))
+  );
+  const key = await getCaptchaHmacKey();
+  const sigBuf = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(payloadB64));
+  const token = `${payloadB64}.${toBase64UrlBytes(new Uint8Array(sigBuf))}`;
+  return {
+    token,
+    svgDataUrl: buildCaptchaSvgDataUrl(code),
+    expiresInSec: Math.round(CAPTCHA_TTL_MS / 1000),
+  };
+}
+
+async function verifyCaptchaResponse(
+  token: unknown,
+  answer: unknown,
+  expectedUserId: string
+): Promise<{ ok: boolean; code?: string; message?: string }> {
+  if (typeof token !== "string" || typeof answer !== "string" || !token.includes(".")) {
+    return {
+      ok: false,
+      code: "CAPTCHA_REQUIRED",
+      message: "Sahkan kod CAPTCHA terlebih dahulu sebelum scan poster AI.",
+    };
+  }
+  const dotIdx = token.indexOf(".");
+  const payloadB64 = token.slice(0, dotIdx);
+  const sigB64 = token.slice(dotIdx + 1);
+  const sigBytes = fromBase64UrlBytes(sigB64);
+  const payloadBytes = fromBase64UrlBytes(payloadB64);
+  if (!sigBytes || !payloadBytes) {
+    return { ok: false, code: "CAPTCHA_INVALID", message: "Token CAPTCHA tidak sah. Sila cuba kod baru." };
+  }
+
+  const key = await getCaptchaHmacKey();
+  const sigValid = await crypto.subtle.verify(
+    "HMAC",
+    key,
+    sigBytes,
+    new TextEncoder().encode(payloadB64)
+  );
+  if (!sigValid) {
+    return { ok: false, code: "CAPTCHA_INVALID", message: "Pengesahan CAPTCHA tidak sah. Sila cuba kod baru." };
+  }
+
+  let parsed: { n?: string; s?: string; e?: number; h?: string } | null = null;
+  try {
+    parsed = JSON.parse(new TextDecoder().decode(payloadBytes));
+  } catch {
+    return { ok: false, code: "CAPTCHA_INVALID", message: "Token CAPTCHA rosak. Sila minta kod baru." };
+  }
+  const now = Date.now();
+  if (!parsed?.n || !parsed?.s || !parsed?.h || typeof parsed.e !== "number" || parsed.e <= now) {
+    return { ok: false, code: "CAPTCHA_EXPIRED", message: "Kod CAPTCHA telah tamat tempoh. Sila muat semula kod baru." };
+  }
+  if (parsed.s !== expectedUserId) {
+    return { ok: false, code: "CAPTCHA_INVALID", message: "Kod CAPTCHA tidak sepadan dengan akaun anda." };
+  }
+
+  // Cleanup expired used nonces before replay check
+  if (usedCaptchaNonces.size > 500) {
+    for (const [nKey, expTs] of usedCaptchaNonces) {
+      if (expTs <= now) usedCaptchaNonces.delete(nKey);
+    }
+    if (usedCaptchaNonces.size >= 2000) usedCaptchaNonces.clear();
+  }
+  if (usedCaptchaNonces.has(parsed.n)) {
+    return { ok: false, code: "CAPTCHA_EXPIRED", message: "Kod CAPTCHA sudah digunakan. Sila masukkan kod baru." };
+  }
+  // Consume nonce on first attempt so brute-forcing a challenge is impossible
+  usedCaptchaNonces.set(parsed.n, parsed.e);
+
+  const normalizedAnswer = answer.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (!normalizedAnswer) {
+    return { ok: false, code: "CAPTCHA_REQUIRED", message: "Sila masukkan kod CAPTCHA daripada gambar." };
+  }
+  const expectedHash = await sha256Hex(`${normalizedAnswer}:${parsed.n}`);
+  let diff = expectedHash.length ^ parsed.h.length;
+  for (let i = 0; i < Math.min(expectedHash.length, parsed.h.length); i += 1) {
+    diff |= expectedHash.charCodeAt(i) ^ parsed.h.charCodeAt(i);
+  }
+  if (diff !== 0) {
+    return { ok: false, code: "CAPTCHA_INVALID", message: "Kod CAPTCHA salah. Cuba kod baru yang dipaparkan." };
+  }
+  return { ok: true };
 }
 
 function checkRateLimit(req: Request): { allowed: boolean; retryAfterSec: number } {
@@ -841,8 +1040,8 @@ Deno.serve(async (req: Request) => {
     );
   }
 
-  const isAuthedUser = await verifyAuthenticatedUser(req);
-  if (!isAuthedUser) {
+  const authUser = await verifyAuthenticatedUser(req);
+  if (!authUser.ok) {
     return new Response(
       JSON.stringify({ error: "Sila sign up atau log masuk untuk guna OCR Scanner." }),
       { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } }
@@ -865,17 +1064,6 @@ Deno.serve(async (req: Request) => {
   }
 
   try {
-    const apiKey = Deno.env.get("GEMINI_API_KEY")?.trim() || "";
-    const ocrSpaceKey = Deno.env.get("OCR_SPACE_API_KEY")?.trim() || "";
-    const apiNinjasKey = Deno.env.get("API_NINJAS_KEY")?.trim() || "";
-    const backupProviders = getConfiguredBackupProviders();
-    if (!apiKey && backupProviders.length === 0 && !ocrSpaceKey && !apiNinjasKey) {
-      return new Response(
-        JSON.stringify({ error: "Service configuration unavailable." }),
-        { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
-    }
-
     const contentLength = Number(req.headers.get("content-length") || 0);
     if (contentLength > 5_500_000) {
       return new Response(
@@ -884,7 +1072,12 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    let payload: ExtractionRequest;
+    let payload: ExtractionRequest & {
+      action?: string;
+      archiveOnly?: boolean;
+      captchaToken?: string;
+      captchaAnswer?: string;
+    };
     try {
       payload = await req.json();
     } catch {
@@ -894,7 +1087,39 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    const { imageBase64, mimeType, uploaderName, fileName, archiveOnly } = payload as ExtractionRequest & { archiveOnly?: boolean };
+    if (payload?.action === "captcha_challenge") {
+      const challenge = await createCaptchaChallenge(authUser.userId);
+      return new Response(
+        JSON.stringify({ success: true, ...challenge }),
+        { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
+    const { imageBase64, mimeType, uploaderName, fileName, archiveOnly, captchaToken, captchaAnswer } = payload;
+
+    if (!archiveOnly) {
+      const captchaCheck = await verifyCaptchaResponse(captchaToken, captchaAnswer, authUser.userId);
+      if (!captchaCheck.ok) {
+        return new Response(
+          JSON.stringify({
+            error: captchaCheck.code || "CAPTCHA_REQUIRED",
+            message: captchaCheck.message || "Pengesahan CAPTCHA diperlukan.",
+          }),
+          { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+    }
+
+    const apiKey = Deno.env.get("GEMINI_API_KEY")?.trim() || "";
+    const ocrSpaceKey = Deno.env.get("OCR_SPACE_API_KEY")?.trim() || "";
+    const apiNinjasKey = Deno.env.get("API_NINJAS_KEY")?.trim() || "";
+    const backupProviders = getConfiguredBackupProviders();
+    if (!archiveOnly && !apiKey && backupProviders.length === 0 && !ocrSpaceKey && !apiNinjasKey) {
+      return new Response(
+        JSON.stringify({ error: "Service configuration unavailable." }),
+        { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
     if (!imageBase64 || !mimeType || typeof imageBase64 !== "string" || typeof mimeType !== "string") {
       return new Response(
         JSON.stringify({ error: "Both 'imageBase64' and 'mimeType' are required." }),
