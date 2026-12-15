@@ -467,7 +467,7 @@ export async function extractAttendanceFromFiles(
             band.top,
             hudW * 0.152,
             band.height,
-            { scale: 2.8, mode: 'luma', threshold: 86, gain: 2.6, pad: 14 }
+            { scale: 3.4, mode: 'luma', threshold: 76, gain: 2.2, pad: 14 }
           );
           await worker.setParameters({
             tessedit_char_whitelist: '',
@@ -762,45 +762,96 @@ async function recognizeCardRankNumber(worker, canvas, { x, y, w, h }) {
   return clampInt(digits.slice(0, 2), 1, 25, 0);
 }
 
+function isolateLeadingDigitCanvas(lineCanvas) {
+  const ctx = lineCanvas.getContext('2d', { willReadFrequently: true });
+  const { width, height } = lineCanvas;
+  const data = ctx.getImageData(0, 0, width, height).data;
+  const colInk = new Uint16Array(width);
+  for (let x = 0; x < width; x += 1) {
+    let dark = 0;
+    for (let y = 0; y < height; y += 1) {
+      if (data[(y * width + x) * 4] < 190) dark += 1;
+    }
+    colInk[x] = dark;
+  }
+  let inDigit = false;
+  let dStart = 0;
+  let dEnd = width - 1;
+  let gapCnt = 0;
+  for (let x = 0; x < width; x += 1) {
+    if (colInk[x] >= 2) {
+      if (!inDigit) {
+        inDigit = true;
+        dStart = x;
+      }
+      gapCnt = 0;
+    } else if (inDigit) {
+      gapCnt += 1;
+      if (gapCnt >= 5) {
+        dEnd = x - 4;
+        break;
+      }
+    }
+  }
+  if (!inDigit || dEnd <= dStart) return null;
+  const sliceW = dEnd - dStart + 1;
+  const out = document.createElement('canvas');
+  out.width = Math.max(12, sliceW + 24);
+  out.height = height;
+  const octx = out.getContext('2d');
+  octx.fillStyle = '#FFFFFF';
+  octx.fillRect(0, 0, out.width, out.height);
+  octx.drawImage(lineCanvas, dStart, 0, sliceW, height, 12, 0, sliceW, height);
+  return out;
+}
+
 /**
  * Splits a single row's "X elimination(s)" strip right before the word "elimination"
- * by finding the first clean white gap to the right of the kill count digit, or reads full line.
+ * by finding the first clean white gap to the right of the kill count digit, and
+ * cross-checks against the full line so both "2" (2 vs 7) and singular "1" read reliably.
  */
 async function recognizeKillsInRow(worker, canvas, band, x, w, isGoldBg) {
   const kx = x + w * 0.72;
   const kw = w * 0.25;
   const lineCanvas = prepareOcrCropCanvas(canvas, kx, band.y, kw, band.h, {
-    scale: 3.8,
+    scale: 4.0,
     mode: isGoldBg ? 'blue' : 'luma',
     adaptiveBg: true,
-    bgMargin: isGoldBg ? 22 : 18,
-    gain: 3.4,
+    bgMargin: isGoldBg ? 24 : 18,
+    gain: 2.0,
     pad: 12,
   });
+
+  // 1. Isolate leading digit(s) cleanly before "eliminations" (prevents 2 -> 7 drift)
+  const digitOnly = isolateLeadingDigitCanvas(lineCanvas);
+  if (digitOnly) {
+    await worker.setParameters({
+      tessedit_char_whitelist: '0123456789',
+      tessedit_pageseg_mode: '8',
+    });
+    let dRes = await worker.recognize(digitOnly);
+    let dStr = String(dRes?.data?.text || '').replace(/\D/g, '');
+    if (!dStr) {
+      await worker.setParameters({
+        tessedit_char_whitelist: '0123456789',
+        tessedit_pageseg_mode: '10',
+      });
+      dRes = await worker.recognize(digitOnly);
+      dStr = String(dRes?.data?.text || '').replace(/\D/g, '');
+    }
+    if (dStr) {
+      return clampInt(dStr.slice(0, 2), 0, 40, 0);
+    }
+  }
+
+  // 2. Fallback to full line (catches singular "1 elimination" when narrow '1' fails PSM 8/10)
   await worker.setParameters({
     tessedit_char_whitelist: '',
     tessedit_pageseg_mode: '7',
   });
   const res = await worker.recognize(lineCanvas);
   const parsed = parseKillsFromText(res?.data?.text);
-  if (parsed !== null) return parsed;
-
-  // Retry left digit prefix of elimination strip with strict numeric whitelist
-  const digitCrop = prepareOcrCropCanvas(canvas, kx + kw * 0.05, band.y, kw * 0.42, band.h, {
-    scale: 4.2,
-    mode: isGoldBg ? 'blue' : 'luma',
-    adaptiveBg: true,
-    bgMargin: isGoldBg ? 20 : 18,
-    gain: 3.4,
-    pad: 12,
-  });
-  await worker.setParameters({
-    tessedit_char_whitelist: '0123456789',
-    tessedit_pageseg_mode: '7',
-  });
-  const dRes = await worker.recognize(digitCrop);
-  const digits = String(dRes?.data?.text || '').replace(/\D/g, '');
-  return digits ? clampInt(digits.slice(0, 2), 0, 40, 0) : 0;
+  return parsed !== null ? parsed : 0;
 }
 
 async function readRankBlockFromRegion(worker, canvas, ctx, { x, y, w, h, fixedRank = null, isGoldBg = true }) {
@@ -813,11 +864,11 @@ async function readRankBlockFromRegion(worker, canvas, ctx, { x, y, w, h, fixedR
   const players = [];
   for (const band of bands) {
     const ignCrop = prepareOcrCropCanvas(canvas, x + w * 0.195, band.y, w * 0.5, band.h, {
-      scale: 2.8,
+      scale: 3.2,
       mode: isGoldBg ? 'blue' : 'luma',
       adaptiveBg: true,
-      bgMargin: isGoldBg ? 22 : 18,
-      gain: 3.0,
+      bgMargin: isGoldBg ? 25 : 18,
+      gain: 1.9,
       pad: 12,
     });
     await worker.setParameters({
