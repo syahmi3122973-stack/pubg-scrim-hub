@@ -337,7 +337,7 @@ function attachPinchWheelZoom(
   zoomRef,
   pinchRef,
   updateFn,
-  { min = 0.35, max = 2.5, getContentEl, getSizerEl } = {}
+  { min = 0.35, max = 2.5, getContentEl, getSizerEl, wheelZoomDirect = false, onMetricsChange } = {}
 ) {
   if (!scrollEl) return undefined;
   const clampZoom = (v) => Math.max(min, Math.min(max, Math.round(Number(v) * 100) / 100));
@@ -370,16 +370,20 @@ function attachPinchWheelZoom(
       scrollEl.scrollLeft = Math.max(0, anchorX * nextZ - midX);
       scrollEl.scrollTop = Math.max(0, anchorY * nextZ - midY);
     }
+    onMetricsChange?.();
   };
 
   syncScaledSizer(getSizerEl?.(), getContentEl?.(), zoomRef.current || 1);
+  onMetricsChange?.();
   let ro = null;
   const contentAtMount = getContentEl?.();
   if (contentAtMount && typeof ResizeObserver !== 'undefined') {
     ro = new ResizeObserver(() => {
       syncScaledSizer(getSizerEl?.(), contentAtMount, zoomRef.current || 1);
+      onMetricsChange?.();
     });
     ro.observe(contentAtMount);
+    ro.observe(scrollEl);
   }
 
   const schedulePinchFrame = (nextZ, focalClientX, focalClientY, anchorX, anchorY) => {
@@ -395,7 +399,14 @@ function attachPinchWheelZoom(
   };
 
   const onWheel = (e) => {
-    if (!e.ctrlKey && !e.metaKey) return;
+    const isPcDesktop =
+      wheelZoomDirect &&
+      typeof window !== 'undefined' &&
+      window.innerWidth >= 768 &&
+      (!window.matchMedia || window.matchMedia('(pointer: fine)').matches);
+    const isDirectVerticalWheel =
+      isPcDesktop && Math.abs(e.deltaY) >= Math.abs(e.deltaX) && e.deltaY !== 0;
+    if (!e.ctrlKey && !e.metaKey && !isDirectVerticalWheel) return;
     e.preventDefault();
     const curZ = zoomRef.current || 1;
     const rect = scrollEl.getBoundingClientRect();
@@ -936,6 +947,7 @@ export default function OverlayMotionStudioView({
       return 1;
     }
   });
+  const [sheetsPan, setSheetsPan] = useState({ x: 0, maxX: 0, y: 0, maxY: 0 });
   const [casterShowFullName, setCasterShowFullName] = useState(false);
   const [casterShowIgn, setCasterShowIgn] = useState(false);
   const [casterScale, setCasterScale] = useState(() => {
@@ -1123,7 +1135,9 @@ export default function OverlayMotionStudioView({
   useEffect(() => {
     sheetsZoomRef.current = sheetsZoom;
     syncScaledSizer(sheetsSizerRef.current, sheetsTableRef.current, sheetsZoom);
-  }, [sheetsZoom]);
+    const id = requestAnimationFrame(syncSheetsPanMetrics);
+    return () => cancelAnimationFrame(id);
+  }, [sheetsZoom, standingsInputMode, showStandingsIgn, syncSheetsPanMetrics]);
 
   useEffect(() => {
     casterScaleRef.current = casterScale;
@@ -1183,6 +1197,36 @@ export default function OverlayMotionStudioView({
     };
   }, [ownerUserId, ownerEmail]);
 
+  const syncSheetsPanMetrics = useCallback(() => {
+    const el = sheetsScrollContainerRef.current;
+    if (!el) return;
+    const maxX = Math.max(0, Math.round(el.scrollWidth - el.clientWidth));
+    const maxY = Math.max(0, Math.round(el.scrollHeight - el.clientHeight));
+    const x = Math.min(maxX, Math.max(0, Math.round(el.scrollLeft)));
+    const y = Math.min(maxY, Math.max(0, Math.round(el.scrollTop)));
+    setSheetsPan((prev) =>
+      prev.x === x && prev.maxX === maxX && prev.y === y && prev.maxY === maxY
+        ? prev
+        : { x, maxX, y, maxY }
+    );
+  }, []);
+
+  const handleSheetsPanChange = useCallback(
+    (axis, nextPos) => {
+      const el = sheetsScrollContainerRef.current;
+      if (!el) return;
+      const maxVal =
+        axis === 'x'
+          ? Math.max(0, Math.round(el.scrollWidth - el.clientWidth))
+          : Math.max(0, Math.round(el.scrollHeight - el.clientHeight));
+      const clamped = Math.min(maxVal, Math.max(0, Math.round(Number(nextPos) || 0)));
+      if (axis === 'x') el.scrollLeft = clamped;
+      else el.scrollTop = clamped;
+      syncSheetsPanMetrics();
+    },
+    [syncSheetsPanMetrics]
+  );
+
   useEffect(() => {
     if (standingsInputMode !== 'sheets' || !standingsReady || standingsSubView !== 'standings' || isAdminLinkLocked) {
       return undefined;
@@ -1197,6 +1241,8 @@ export default function OverlayMotionStudioView({
         max: 2.5,
         getContentEl: () => sheetsTableRef.current,
         getSizerEl: () => sheetsSizerRef.current,
+        wheelZoomDirect: true,
+        onMetricsChange: syncSheetsPanMetrics,
       }
     );
   }, [
@@ -1206,6 +1252,7 @@ export default function OverlayMotionStudioView({
     standingsSubView,
     isAdminLinkLocked,
     updateSheetsZoom,
+    syncSheetsPanMetrics,
   ]);
 
   useEffect(() => {
@@ -6053,7 +6100,7 @@ export default function OverlayMotionStudioView({
               >
                 <div className="px-2.5 py-1.5 bg-[#13131A] border-b border-white/[0.12] flex items-center justify-between gap-2 text-[10px] font-mono text-zinc-400 flex-wrap">
                   <span className="truncate">
-                    Sheets • Arrow/Enter/Tab • Pinch / Ctrl+Scroll Zoom
+                    Sheets • Arrow/Enter/Tab • Scroll Mouse Zoom (PC) / Pinch
                   </span>
                   <div className="flex items-center gap-2 shrink-0">
                     <div
@@ -6104,8 +6151,83 @@ export default function OverlayMotionStudioView({
                     </button>
                   </div>
                 </div>
+                {/* PC Top Pan Slide Bars (Kiri-Kanan & Atas-Bawah) — hanya untuk Sheets PC */}
+                <div className="hidden md:flex items-center gap-4 px-2.5 py-1.5 bg-[#0E0E14] border-b border-white/[0.10] text-[10px] font-mono text-zinc-400">
+                  <div className="flex-1 flex items-center gap-1.5 min-w-0">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 shrink-0">
+                      Kiri/Kanan
+                    </span>
+                    <button
+                      type="button"
+                      disabled={sheetsPan.maxX <= 0 || sheetsPan.x <= 0}
+                      onClick={() => handleSheetsPanChange('x', sheetsPan.x - 140)}
+                      aria-label="Gerak Sheets ke kiri"
+                      title="Gerak ke kiri"
+                      className="w-6 h-6 rounded bg-[#1B1B24] hover:bg-[#272733] text-zinc-200 flex items-center justify-center disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed shrink-0"
+                    >
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                    </button>
+                    <input
+                      type="range"
+                      min={0}
+                      max={Math.max(1, sheetsPan.maxX)}
+                      value={sheetsPan.maxX > 0 ? Math.min(sheetsPan.x, sheetsPan.maxX) : 0}
+                      disabled={sheetsPan.maxX <= 0}
+                      aria-label="Slide bar gerak kiri dan kanan Sheets"
+                      onChange={(e) => handleSheetsPanChange('x', Number(e.target.value))}
+                      className="flex-1 h-1.5 rounded-lg accent-[#D7FF00] bg-zinc-800 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                    />
+                    <button
+                      type="button"
+                      disabled={sheetsPan.maxX <= 0 || sheetsPan.x >= sheetsPan.maxX}
+                      onClick={() => handleSheetsPanChange('x', sheetsPan.x + 140)}
+                      aria-label="Gerak Sheets ke kanan"
+                      title="Gerak ke kanan"
+                      className="w-6 h-6 rounded bg-[#1B1B24] hover:bg-[#272733] text-zinc-200 flex items-center justify-center disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed shrink-0"
+                    >
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  <div className="flex-1 flex items-center gap-1.5 min-w-0">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 shrink-0">
+                      Atas/Bawah
+                    </span>
+                    <button
+                      type="button"
+                      disabled={sheetsPan.maxY <= 0 || sheetsPan.y <= 0}
+                      onClick={() => handleSheetsPanChange('y', sheetsPan.y - 110)}
+                      aria-label="Gerak Sheets ke atas"
+                      title="Gerak ke atas"
+                      className="w-6 h-6 rounded bg-[#1B1B24] hover:bg-[#272733] text-zinc-200 flex items-center justify-center disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed shrink-0"
+                    >
+                      <ArrowUp className="w-3 h-3" />
+                    </button>
+                    <input
+                      type="range"
+                      min={0}
+                      max={Math.max(1, sheetsPan.maxY)}
+                      value={sheetsPan.maxY > 0 ? Math.min(sheetsPan.y, sheetsPan.maxY) : 0}
+                      disabled={sheetsPan.maxY <= 0}
+                      aria-label="Slide bar gerak atas dan bawah Sheets"
+                      onChange={(e) => handleSheetsPanChange('y', Number(e.target.value))}
+                      className="flex-1 h-1.5 rounded-lg accent-cyan-400 bg-zinc-800 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                    />
+                    <button
+                      type="button"
+                      disabled={sheetsPan.maxY <= 0 || sheetsPan.y >= sheetsPan.maxY}
+                      onClick={() => handleSheetsPanChange('y', sheetsPan.y + 110)}
+                      aria-label="Gerak Sheets ke bawah"
+                      title="Gerak ke bawah"
+                      className="w-6 h-6 rounded bg-[#1B1B24] hover:bg-[#272733] text-zinc-200 flex items-center justify-center disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed shrink-0"
+                    >
+                      <ArrowDown className="w-3 h-3" />
+                    </button>
+                  </div>
+                </div>
                 <div
                   ref={sheetsScrollContainerRef}
+                  onScroll={syncSheetsPanMetrics}
                   style={{ touchAction: 'pan-x pan-y' }}
                   className="overflow-auto h-[68vh] sm:h-[72vh] bg-[#050507] p-2 sm:p-3 [&_input]:[touch-action:pan-x_pan-y]"
                 >
