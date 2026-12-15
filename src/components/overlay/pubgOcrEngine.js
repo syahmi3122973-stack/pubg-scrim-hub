@@ -50,7 +50,6 @@ function ignSimilarity(rawA, rawB) {
 function inferTeamPrefixFromPlayers(players) {
   const cleaned = (players || []).map((p) => String(p || '').trim()).filter((p) => p.length >= 3);
   if (cleaned.length < 2) return '';
-  // Look for repeated uppercase prefix (e.g. SEAL..., Sx..., DIY..., MBDK..., 6BS..., D2W...)
   const tokens = cleaned.map((p) => {
     const m = p.match(/^([A-Za-z0-9]{2,6})(?:[\s|._→-]+|(?=[A-Z][a-z]))/);
     if (m?.[1]) return m[1].toUpperCase();
@@ -85,88 +84,134 @@ async function loadImageToCanvas(file) {
 }
 
 /**
- * Crops a rectangle, upscales cleanly, and converts bright/colored text on dark HUD
- * into crisp black text on pure white background with padding so Tesseract reads reliably.
+ * Crops a rectangle, upscales cleanly, and converts bright/colored text on dark or gold HUD
+ * into crisp black text on pure white background with local background subtraction.
  */
-function prepareOcrCropCanvas(sourceCanvas, sx, sy, sw, sh, { scale = 2.6, maxChannel = false, pad = 12, threshold = 85 } = {}) {
+function prepareOcrCropCanvas(
+  sourceCanvas,
+  sx,
+  sy,
+  sw,
+  sh,
+  { scale = 2.8, mode = 'luma', threshold = 85, gain = 2.8, adaptiveBg = false, bgMargin = 18, pad = 14 } = {}
+) {
   const rx = Math.max(0, Math.round(sx));
   const ry = Math.max(0, Math.round(sy));
   const rw = Math.max(2, Math.min(sourceCanvas.width - rx, Math.round(sw)));
   const rh = Math.max(2, Math.min(sourceCanvas.height - ry, Math.round(sh)));
 
-  const outW = Math.max(8, Math.round(rw * scale) + pad * 2);
-  const outH = Math.max(8, Math.round(rh * scale) + pad * 2);
+  const tw = Math.max(6, Math.round(rw * scale));
+  const th = Math.max(6, Math.round(rh * scale));
+  const tmp = document.createElement('canvas');
+  tmp.width = tw;
+  tmp.height = th;
+  const tctx = tmp.getContext('2d', { willReadFrequently: true });
+  tctx.imageSmoothingEnabled = true;
+  tctx.imageSmoothingQuality = 'high';
+  tctx.drawImage(sourceCanvas, rx, ry, rw, rh, 0, 0, tw, th);
+
+  const imgData = tctx.getImageData(0, 0, tw, th);
+  const data = imgData.data;
+
+  const getMetric = (r, g, b) => {
+    if (mode === 'blue') return b;
+    if (mode === 'min') return Math.min(r, g, b);
+    if (mode === 'max') return Math.max(r, g, b);
+    return 0.299 * r + 0.587 * g + 0.114 * b;
+  };
+
+  let bgBaseline = threshold;
+  if (adaptiveBg) {
+    const samples = [];
+    for (let i = 0; i < data.length; i += 16) {
+      samples.push(getMetric(data[i], data[i + 1], data[i + 2]));
+    }
+    samples.sort((a, b) => a - b);
+    const p35 = samples[Math.floor(samples.length * 0.35)] ?? threshold;
+    bgBaseline = p35 + bgMargin;
+  }
+
+  for (let i = 0; i < data.length; i += 4) {
+    const metric = getMetric(data[i], data[i + 1], data[i + 2]);
+    const v =
+      metric <= bgBaseline ? 255 : Math.max(0, 255 - Math.round((metric - bgBaseline) * gain));
+    data[i] = v;
+    data[i + 1] = v;
+    data[i + 2] = v;
+    data[i + 3] = 255;
+  }
+  tctx.putImageData(imgData, 0, 0);
+
+  const outW = tw + pad * 2;
+  const outH = th + pad * 2;
   const out = document.createElement('canvas');
   out.width = outW;
   out.height = outH;
   const octx = out.getContext('2d', { willReadFrequently: true });
   octx.fillStyle = '#FFFFFF';
   octx.fillRect(0, 0, outW, outH);
-
-  const tmp = document.createElement('canvas');
-  tmp.width = Math.round(rw * scale);
-  tmp.height = Math.round(rh * scale);
-  const tctx = tmp.getContext('2d', { willReadFrequently: true });
-  tctx.imageSmoothingEnabled = true;
-  tctx.imageSmoothingQuality = 'high';
-  tctx.drawImage(sourceCanvas, rx, ry, rw, rh, 0, 0, tmp.width, tmp.height);
-
-  const imgData = tctx.getImageData(0, 0, tmp.width, tmp.height);
-  const data = imgData.data;
-  for (let i = 0; i < data.length; i += 4) {
-    const r = data[i];
-    const g = data[i + 1];
-    const b = data[i + 2];
-    const metric = maxChannel ? Math.max(r, g, b) : 0.299 * r + 0.587 * g + 0.114 * b;
-    // Invert dark-bg white/colored HUD text -> black text on clean white canvas
-    const boosted = metric <= threshold ? 255 : Math.max(0, 255 - Math.round((metric - threshold) * 2.1));
-    data[i] = boosted;
-    data[i + 1] = boosted;
-    data[i + 2] = boosted;
-    data[i + 3] = 255;
-  }
-  tctx.putImageData(imgData, 0, 0);
   octx.drawImage(tmp, pad, pad);
   return out;
 }
 
 /**
- * Slices a horizontal player-card region into up to 4 vertical row sub-bands using
- * pixel brightness so IGN and Eliminations stay 1-to-1 aligned per player line.
+ * Splits a bright-text card vertically into individual active player row bands
+ * by detecting actual horizontal dark gaps between the 1..4 player lines.
  */
-function detectHorizontalTextBands(ctx, sx, sy, sw, sh, expectedRows = 4) {
+function detectActiveRowBands(ctx, sx, sy, sw, sh, maxRows = 4, useBlue = false) {
   const rx = Math.max(0, Math.round(sx));
   const ry = Math.max(0, Math.round(sy));
-  const rw = Math.max(2, Math.round(sw));
-  const rh = Math.max(4, Math.round(sh));
+  const rw = Math.max(2, Math.min(ctx.canvas.width - rx, Math.round(sw)));
+  const rh = Math.max(6, Math.min(ctx.canvas.height - ry, Math.round(sh)));
   const data = ctx.getImageData(rx, ry, rw, rh).data;
 
   const rowBright = new Float32Array(rh);
   for (let y = 0; y < rh; y += 1) {
-    let bright = 0;
+    let cnt = 0;
     const base = y * rw * 4;
     for (let x = 0; x < rw; x += 2) {
       const idx = base + x * 4;
-      const lum = (data[idx] + data[idx + 1] + data[idx + 2]) / 3;
-      if (lum > 125) bright += 1;
+      const metric = useBlue ? data[idx + 2] : (data[idx] + data[idx + 1] + data[idx + 2]) / 3;
+      if (metric > (useBlue ? 92 : 115)) cnt += 1;
     }
-    rowBright[y] = bright;
+    rowBright[y] = cnt;
   }
 
-  // Always check 4 equal horizontal quarters and trim slightly; PUBG cards use fixed 4-row spacing
-  const bands = [];
-  const step = rh / expectedRows;
-  for (let r = 0; r < expectedRows; r += 1) {
-    const bTop = Math.round(ry + r * step);
-    const bBot = Math.round(ry + (r + 1) * step);
-    const localStart = Math.max(0, Math.round(r * step));
-    const localEnd = Math.min(rh, Math.round((r + 1) * step));
-    let totalBright = 0;
-    for (let y = localStart; y < localEnd; y += 1) {
-      totalBright += rowBright[y];
+  // Group contiguous bright horizontal text lines
+  const segments = [];
+  let inSeg = false;
+  let segStart = 0;
+  for (let y = 0; y < rh; y += 1) {
+    const active = rowBright[y] >= 2;
+    if (active && !inSeg) {
+      inSeg = true;
+      segStart = y;
+    } else if ((!active || y === rh - 1) && inSeg) {
+      const segEnd = active ? y + 1 : y;
+      if (segEnd - segStart >= 3) {
+        segments.push({ top: segStart, bot: segEnd });
+      }
+      inSeg = false;
     }
-    if (totalBright >= 2) {
-      bands.push({ y: bTop, h: Math.max(4, bBot - bTop) });
+  }
+
+  if (segments.length >= 1 && segments.length <= maxRows) {
+    return segments.map((s) => ({
+      y: Math.max(0, ry + s.top - 3),
+      h: Math.max(8, s.bot - s.top + 6),
+    }));
+  }
+
+  // Fallback to equal rows when background bleed merges segments
+  const step = rh / maxRows;
+  const bands = [];
+  for (let r = 0; r < maxRows; r += 1) {
+    const localStart = Math.round(r * step);
+    const localEnd = Math.round((r + 1) * step);
+    let brightSum = 0;
+    for (let y = localStart; y < localEnd; y += 1) brightSum += rowBright[y];
+    if (brightSum >= 4) {
+      bands.push({ y: ry + localStart, h: Math.max(6, localEnd - localStart) });
     }
   }
   return bands;
@@ -177,76 +222,162 @@ function cleanOcrIgnLine(rawText) {
     .replace(/\r/g, '\n')
     .split('\n')[0]
     .replace(/\/?\s*\d+\s*eliminations?/gi, '')
-    .replace(/^[^A-Za-z0-9\u4e00-\u9fff]+/, '')
+    .replace(/\s*\/\s*$/, '')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 32);
 }
 
 function parseKillsFromText(rawText) {
-  const txt = String(rawText || '')
-    .replace(/O(?=\s*elim)/gi, '0')
-    .replace(/[Il|](?=\s*elim)/g, '1');
-  const m = txt.match(/(\d{1,2})\s*(?:e|elim|elims|elimination|eliminations)?/i);
+  const raw = String(rawText || '').trim();
+  if (!raw) return null;
+  const fixed = raw
+    .replace(/O(?=\s*(?:elim|e|d))/gi, '0')
+    .replace(/[Il|](?=\s*(?:elim|e|d|1))/g, '1');
+  const m = fixed.match(/(\d{1,2})\s*(?:e|elim|elims|elimination|eliminations|d[a-z]*on)?/i);
   if (m?.[1]) {
-    const val = clampInt(m[1], 0, 40, 0);
-    return val;
+    return clampInt(m[1], 0, 40, 0);
+  }
+  // Singular "elimination" (no trailing s) in PUBG Mobile only ever occurs with 1 elimination
+  if (/\belimination\b/i.test(raw) && !/\beliminations\b/i.test(raw)) {
+    return 1;
+  }
+  if (/^[Il|!]\b/.test(raw)) {
+    return 1;
   }
   return null;
 }
 
 /**
- * Detects the 16:9 HUD bounding area inside an Attendance screenshot (supports 16:9, 20:9, iPad 4:3).
+ * Detects the 3 horizontal squad-card rows in an Attendance screenshot dynamically
+ * (works whether scrolled to top, middle, or bottom across 16:9, 20:9, and iPad aspect ratios).
  */
-function detectAttendanceHudBounds(ctx, width, height) {
-  // PUBG Attendance UI keeps a fixed 16:9 aspect layout inside centered viewport
-  const idealHudW = Math.min(width, Math.round(height * 1.82));
-  const idealHudLeft = Math.round((width - idealHudW) / 2);
+function detectAttendanceRowBands(ctx, width, height, hudLeft, hudW) {
+  const colXs = [hudLeft + hudW * 0.045, hudLeft + hudW * 0.355, hudLeft + hudW * 0.665];
+  const imgData = ctx.getImageData(0, 0, width, height).data;
+  const yActive = new Uint8Array(height);
 
-  // Scan bright text columns in main card band y=[22%..90%] to refine left/right margins
-  const yStart = Math.round(height * 0.22);
-  const yEnd = Math.round(height * 0.9);
-  const imgData = ctx.getImageData(0, yStart, width, Math.max(4, yEnd - yStart)).data;
-  let minX = width;
-  let maxX = 0;
-  for (let y = 0; y < yEnd - yStart; y += 3) {
+  for (let y = Math.round(height * 0.12); y < Math.round(height * 0.97); y += 1) {
+    let bright = 0;
     const base = y * width * 4;
-    for (let x = Math.round(width * 0.05); x < Math.round(width * 0.94); x += 3) {
-      const idx = base + x * 4;
-      const mx = Math.max(imgData[idx], imgData[idx + 1], imgData[idx + 2]);
-      if (mx > 130) {
-        if (x < minX) minX = x;
-        if (x > maxX) maxX = x;
+    for (const cx of colXs) {
+      const xEnd = Math.min(width, Math.round(cx + hudW * 0.13));
+      for (let x = Math.round(cx); x < xEnd; x += 2) {
+        const idx = base + x * 4;
+        const mx = Math.max(imgData[idx], imgData[idx + 1], imgData[idx + 2]);
+        if (mx > 108) bright += 1;
+      }
+    }
+    if (bright >= 2) yActive[y] = 1;
+  }
+
+  // Merge small vertical gaps within the same card (space between its 4 IGN lines)
+  const gapMax = Math.round(height * 0.042);
+  let lastTrue = -999;
+  for (let y = 0; y < height; y += 1) {
+    if (yActive[y]) {
+      if (lastTrue >= 0 && y - lastTrue <= gapMax) {
+        for (let k = lastTrue + 1; k < y; k += 1) yActive[k] = 1;
+      }
+      lastTrue = y;
+    }
+  }
+
+  const bands = [];
+  let inBand = false;
+  let bStart = 0;
+  for (let y = 0; y < height; y += 1) {
+    if (yActive[y] && !inBand) {
+      inBand = true;
+      bStart = y;
+    } else if ((!yActive[y] || y === height - 1) && inBand) {
+      const bEnd = yActive[y] ? y + 1 : y;
+      const bh = bEnd - bStart;
+      if (bh >= height * 0.1) {
+        bands.push({
+          top: Math.max(0, bStart - 5),
+          height: Math.min(height - Math.max(0, bStart - 5), bh + 10),
+        });
+      }
+      inBand = false;
+    }
+  }
+
+  if (bands.length >= 2 && bands.length <= 3) {
+    return bands;
+  }
+  return [0.135, 0.425, 0.715].map((r) => ({
+    top: Math.round(height * r),
+    height: Math.round(height * 0.235),
+  }));
+}
+
+/**
+ * Repairs missing or misread slot numbers in ascending 3x3 reading order
+ * (e.g. "8" between 17 and 19 -> 18, "" between 04 and 07 -> 05).
+ */
+function repairAscendingSlots(rawCards) {
+  const cards = rawCards.map((c) => ({ ...c }));
+  for (let pass = 0; pass < 2; pass += 1) {
+    for (let i = 0; i < cards.length; i += 1) {
+      let prevSlot = 0;
+      for (let p = i - 1; p >= 0; p -= 1) {
+        if (cards[p].slot > 0) {
+          prevSlot = cards[p].slot;
+          break;
+        }
+      }
+      let nextSlot = 0;
+      for (let n = i + 1; n < cards.length; n += 1) {
+        if (cards[n].slot > 0 && cards[n].slot > prevSlot) {
+          nextSlot = cards[n].slot;
+          break;
+        }
+      }
+
+      const cur = cards[i].slot;
+      const rawDigits = cards[i].rawDigits || '';
+
+      // Single digit like "8" after 17 -> 18, "9" after 18 -> 19
+      if (prevSlot >= 10 && cur > 0 && cur < 10) {
+        const tensCand = 10 + cur;
+        if (tensCand > prevSlot && (!nextSlot || tensCand < nextSlot)) {
+          cards[i].slot = tensCand;
+          continue;
+        }
+      }
+
+      // Strictly bracketed gap of exactly 1 slot (e.g. 04 -> _ -> 06, or 18 -> _ -> 20)
+      if (prevSlot > 0 && nextSlot > 0 && nextSlot - prevSlot === 2) {
+        cards[i].slot = prevSlot + 1;
+        continue;
+      }
+
+      // Out-of-order misread like "90" between 08 and 10, or "13" between 18 and 20
+      if ((cur <= prevSlot || (nextSlot > 0 && cur >= nextSlot)) && prevSlot > 0) {
+        if (rawDigits.includes(String((prevSlot + 1) % 10))) {
+          const cand = prevSlot + 1;
+          if (!nextSlot || cand < nextSlot) {
+            cards[i].slot = cand;
+          }
+        }
       }
     }
   }
-  if (maxX - minX > width * 0.5 && maxX - minX < width * 0.92) {
-    const span = maxX - minX;
-    // Left text starts slightly inside card 1 (~3% of HUD width), right text ends ~90% of HUD width
-    const hudW = Math.round(span / 0.87);
-    const hudLeft = Math.max(0, Math.round(minX - hudW * 0.032));
-    return {
-      hudLeft: Math.round((hudLeft + idealHudLeft) / 2),
-      hudW: Math.round((hudW + idealHudW) / 2),
-      yTop: Math.round(height * 0.21),
-      yBot: Math.round(height * 0.915),
-    };
-  }
-
-  return {
-    hudLeft: idealHudLeft,
-    hudW: idealHudW,
-    yTop: Math.round(height * 0.21),
-    yBot: Math.round(height * 0.915),
-  };
+  return cards.filter((c) => c.slot >= 1 && c.slot <= 25);
 }
 
 /**
  * Extracts Slot # (1-25) and up to 4 Player IGNs from PUBG Mobile Attendance screenshots.
  * Runs 100% client-side with Tesseract.js (free, zero API limits).
  */
-export async function extractAttendanceFromFiles(files, { directoryEntries = [], existingRows = [], onProgress } = {}) {
-  const fileList = Array.from(files || []).filter((f) => f && String(f.type || '').startsWith('image/'));
+export async function extractAttendanceFromFiles(
+  files,
+  { directoryEntries = [], existingRows = [], onProgress } = {}
+) {
+  const fileList = Array.from(files || []).filter(
+    (f) => f && String(f.type || '').startsWith('image/')
+  );
   if (fileList.length === 0) {
     throw new Error('Pilih sekurang-kurangnya 1 gambar screenshot Attendance.');
   }
@@ -260,99 +391,98 @@ export async function extractAttendanceFromFiles(files, { directoryEntries = [],
 
     for (let fIdx = 0; fIdx < fileList.length; fIdx += 1) {
       const { canvas, ctx, width, height } = await loadImageToCanvas(fileList[fIdx]);
-      const { hudLeft, hudW, yTop, yBot } = detectAttendanceHudBounds(ctx, width, height);
-      const colRanges = [
-        [hudLeft + hudW * 0.025, hudW * 0.295],
-        [hudLeft + hudW * 0.34, hudW * 0.295],
-        [hudLeft + hudW * 0.655, hudW * 0.295],
+      const hudW = Math.min(width, Math.round(height * (16 / 9)));
+      const hudLeft = Math.round((width - hudW) / 2);
+      const colStarts = [
+        hudLeft + hudW * 0.025,
+        hudLeft + hudW * 0.333,
+        hudLeft + hudW * 0.64,
       ];
-      const gridH = yBot - yTop;
-      const rowH = gridH * 0.312;
-      const rowGap = gridH * 0.032;
+      const rowBands = detectAttendanceRowBands(ctx, width, height, hudLeft, hudW);
+      const pageCards = [];
 
-      for (let r = 0; r < 3; r += 1) {
-        const cardY = yTop + r * (rowH + rowGap);
+      for (let r = 0; r < rowBands.length; r += 1) {
+        const band = rowBands[r];
         for (let c = 0; c < 3; c += 1) {
-          const [cardX, cardW] = colRanges[c];
+          const cx = colStarts[c];
           doneCards += 1;
           onProgress?.({
             phase: 'attendance',
             current: doneCards,
-            total: totalCards,
-            pct: Math.round((doneCards / totalCards) * 100),
-            label: `Mengimbas Attendance ${fIdx + 1}/${fileList.length} • Kotak ${r * 3 + c + 1}/9`,
+            total: Math.max(doneCards, totalCards),
+            pct: Math.min(99, Math.round((doneCards / Math.max(1, totalCards)) * 100)),
+            label: `Mengimbas Attendance ${fIdx + 1}/${fileList.length} • Kotak ${r * 3 + c + 1}/${rowBands.length * 3}`,
           });
 
-          // 1. Read bright colored 2-digit Slot Number (top-left of card)
+          // 1. Extract 2-digit Slot # tightly (0.0285 * hudW avoids clipping 1st IGN letter!)
           const slotCrop = prepareOcrCropCanvas(
             canvas,
-            cardX,
-            cardY,
-            cardW * 0.19,
-            rowH * 0.36,
-            { scale: 3, maxChannel: true, threshold: 92, pad: 14 }
+            cx - 2,
+            band.top,
+            hudW * 0.0285,
+            Math.min(band.height * 0.34, height * 0.065),
+            { scale: 3.2, mode: 'max', threshold: 65, gain: 3.8, pad: 14 }
           );
           await worker.setParameters({
             tessedit_char_whitelist: '0123456789',
             tessedit_pageseg_mode: '7',
           });
           const slotRes = await worker.recognize(slotCrop);
-          const slotDigits = String(slotRes?.data?.text || '').replace(/\D/g, '');
-          const slotNum = clampInt(slotDigits.slice(0, 2), 1, 25, 0);
-          if (!slotNum) continue;
+          const rawDigits = String(slotRes?.data?.text || '').replace(/\D/g, '');
+          let slotNum = clampInt(rawDigits.slice(0, 2), 1, 25, 0);
+          if (!slotNum && rawDigits.length >= 1) {
+            slotNum = clampInt(rawDigits[0], 1, 25, 0);
+          }
 
-          // 2. Read middle IGN strip ONLY (skip '/0 Eliminations' on right side!)
-          const bands = detectHorizontalTextBands(
-            ctx,
-            cardX + cardW * 0.16,
-            cardY + rowH * 0.03,
-            cardW * 0.47,
-            rowH * 0.94,
-            4
+          // 2. Extract IGN column ONLY (0.0295..0.1815 of hudW -> stops cleanly BEFORE '/0 Eliminations')
+          const ignCrop = prepareOcrCropCanvas(
+            canvas,
+            cx + hudW * 0.0295,
+            band.top,
+            hudW * 0.152,
+            band.height,
+            { scale: 2.8, mode: 'luma', threshold: 86, gain: 2.6, pad: 14 }
           );
-          if (bands.length === 0) continue;
-
           await worker.setParameters({
             tessedit_char_whitelist: '',
-            tessedit_pageseg_mode: '7',
+            tessedit_pageseg_mode: '6',
           });
-          const players = [];
-          for (const band of bands) {
-            const nameCrop = prepareOcrCropCanvas(
-              canvas,
-              cardX + cardW * 0.155,
-              band.y,
-              cardW * 0.48,
-              band.h,
-              { scale: 2.8, maxChannel: false, threshold: 92, pad: 10 }
-            );
-            const nameRes = await worker.recognize(nameCrop);
-            const cleaned = cleanOcrIgnLine(nameRes?.data?.text);
-            if (cleaned.length >= 2) {
-              players.push(cleaned);
-            }
-          }
-          if (players.length === 0) continue;
+          const ignRes = await worker.recognize(ignCrop);
+          const players = String(ignRes?.data?.text || '')
+            .replace(/\r/g, '\n')
+            .split('\n')
+            .map(cleanOcrIgnLine)
+            .filter((line) => line.length >= 2)
+            .slice(0, 4);
 
-          const existingForSlot = existingRows.find((row, idx) => (Number(row?.slot) || idx + 1) === slotNum);
-          const inferredPrefix = inferTeamPrefixFromPlayers(players);
-          const candidateTeamName =
-            normalizeTeamDirName(existingForSlot?.teamName) ||
-            (inferredPrefix ? inferredPrefix : `TEAM SLOT ${String(slotNum).padStart(2, '0')}`);
-          const dirMatch =
-            lookupTeamDirectoryEntry(directoryEntries, candidateTeamName) ||
-            (inferredPrefix ? lookupTeamDirectoryEntry(directoryEntries, inferredPrefix) : null);
-
-          const prevCard = cardsBySlot.get(slotNum);
-          if (!prevCard || players.length > prevCard.players.length) {
-            cardsBySlot.set(slotNum, {
-              slot: slotNum,
-              teamName: normalizeTeamDirName(dirMatch?.teamName || candidateTeamName),
-              teamTag: dirMatch?.teamTag || existingForSlot?.teamTag || inferredPrefix || '',
-              logoUrl: dirMatch?.logoUrl || existingForSlot?.logoUrl || '',
-              players,
-            });
+          if (players.length > 0) {
+            pageCards.push({ slot: slotNum, rawDigits, players });
           }
+        }
+      }
+
+      const repairedPage = repairAscendingSlots(pageCards);
+      for (const card of repairedPage) {
+        const existingForSlot = existingRows.find(
+          (row, idx) => (Number(row?.slot) || idx + 1) === card.slot
+        );
+        const inferredPrefix = inferTeamPrefixFromPlayers(card.players);
+        const candidateTeamName =
+          normalizeTeamDirName(existingForSlot?.teamName) ||
+          (inferredPrefix ? inferredPrefix : `TEAM SLOT ${String(card.slot).padStart(2, '0')}`);
+        const dirMatch =
+          lookupTeamDirectoryEntry(directoryEntries, candidateTeamName) ||
+          (inferredPrefix ? lookupTeamDirectoryEntry(directoryEntries, inferredPrefix) : null);
+
+        const prevCard = cardsBySlot.get(card.slot);
+        if (!prevCard || card.players.length > prevCard.players.length) {
+          cardsBySlot.set(card.slot, {
+            slot: card.slot,
+            teamName: normalizeTeamDirName(dirMatch?.teamName || candidateTeamName),
+            teamTag: dirMatch?.teamTag || existingForSlot?.teamTag || inferredPrefix || '',
+            logoUrl: dirMatch?.logoUrl || existingForSlot?.logoUrl || '',
+            players: card.players,
+          });
         }
       }
     }
@@ -404,9 +534,8 @@ function detectResultTableGeometry(ctx, width, height) {
   const leftPanelX = Math.max(hudLeft, Math.round(bestSplitX - hudW * 0.435));
   const leftPanelW = Math.max(80, bestSplitX - leftPanelX - 4);
   const rightPanelX = bestSplitX + 2;
-  const rightPanelW = Math.min(width - rightPanelX - 4, Math.round(hudW * 0.40));
+  const rightPanelW = Math.min(width - rightPanelX - 4, Math.round(hudW * 0.4));
 
-  // Detect horizontal dark separator valleys on the right column to segment visible rank cards
   const rightTop = Math.max(0, splitTop - 4);
   const rightBottom = Math.min(height, splitBottom + 4);
   const rightScanH = rightBottom - rightTop;
@@ -415,7 +544,11 @@ function detectResultTableGeometry(ctx, width, height) {
     let sum = 0;
     let cnt = 0;
     const absY = rightTop + y;
-    for (let x = rightPanelX + Math.round(rightPanelW * 0.06); x < rightPanelX + Math.round(rightPanelW * 0.94); x += 3) {
+    for (
+      let x = rightPanelX + Math.round(rightPanelW * 0.06);
+      x < rightPanelX + Math.round(rightPanelW * 0.94);
+      x += 3
+    ) {
       const idx = (absY * width + x) * 4;
       sum += (imgData[idx] + imgData[idx + 1] + imgData[idx + 2]) / 3;
       cnt += 1;
@@ -423,7 +556,6 @@ function detectResultTableGeometry(ctx, width, height) {
     rowMean[y] = cnt ? sum / cnt : 0;
   }
 
-  // Cards have olive/gold fill (>28 mean); gaps between cards drop sharply (<22 or sudden local valley)
   const rawSegments = [];
   let inSeg = false;
   let segStart = 0;
@@ -443,7 +575,6 @@ function detectResultTableGeometry(ctx, width, height) {
     rawSegments.push({ top: rightTop + segStart, height: rightScanH - segStart });
   }
 
-  // Fallback to clean 3 equal slots if dark valleys were faint on bright screenshots
   const rightBlocks =
     rawSegments.length >= 2 && rawSegments.length <= 4
       ? rawSegments
@@ -463,9 +594,6 @@ function detectResultTableGeometry(ctx, width, height) {
   };
 }
 
-/**
- * Matches a parsed Rank Block (up to 4 player IGNs) against Attendance Roster slots.
- */
 function matchBlockToAttendance(blockPlayers, attendanceRoster) {
   if (!Array.isArray(attendanceRoster) || attendanceRoster.length === 0) {
     return { slot: null, teamName: '', confidence: 0, matchedPlayers: [] };
@@ -491,7 +619,7 @@ function matchBlockToAttendance(blockPlayers, attendanceRoster) {
           rowBestIgn = rIgn;
         }
       }
-      if (rowBestSim >= 0.56) {
+      if (rowBestSim >= 0.46) {
         hits += 1;
         totalSim += rowBestSim;
         pairs.push({ rawIgn: bp.ign, canonicalIgn: rowBestIgn, kills: bp.kills, sim: rowBestSim });
@@ -509,7 +637,10 @@ function matchBlockToAttendance(blockPlayers, attendanceRoster) {
     return { slot: null, teamName: '', confidence: 0, matchedPlayers: [] };
   }
 
-  const confidence = Math.min(1, bestMatchedPairs.reduce((s, p) => s + p.sim, 0) / Math.max(1, blockPlayers.length));
+  const confidence = Math.min(
+    1,
+    bestMatchedPairs.reduce((s, p) => s + p.sim, 0) / Math.max(1, blockPlayers.length)
+  );
   return {
     slot: bestSlot.slot,
     teamName: bestSlot.teamName,
@@ -520,36 +651,93 @@ function matchBlockToAttendance(blockPlayers, attendanceRoster) {
   };
 }
 
-async function readRankBlockFromRegion(worker, canvas, ctx, { x, y, w, h, fixedRank = null }) {
-  let rank = fixedRank;
-  if (!rank) {
-    const rankCrop = prepareOcrCropCanvas(canvas, x, y + h * 0.14, w * 0.19, h * 0.72, {
-      scale: 3,
-      maxChannel: true,
-      threshold: 95,
-      pad: 14,
-    });
+/**
+ * Reads a large white rank integer on dark or olive/gold card background.
+ * Uses blue channel subtraction so gold gradients disappear cleanly, and falls back
+ * from PSM 7 -> PSM 10 for single digits like "4".
+ */
+async function recognizeCardRankNumber(worker, canvas, { x, y, w, h }) {
+  const crop = prepareOcrCropCanvas(canvas, x, y + h * 0.14, w * 0.185, h * 0.72, {
+    scale: 1.7,
+    mode: 'blue',
+    threshold: 95,
+    gain: 2.8,
+    pad: 14,
+  });
+  await worker.setParameters({
+    tessedit_char_whitelist: '0123456789',
+    tessedit_pageseg_mode: '7',
+  });
+  let res = await worker.recognize(crop);
+  let digits = String(res?.data?.text || '').replace(/\D/g, '');
+  if (!digits) {
     await worker.setParameters({
       tessedit_char_whitelist: '0123456789',
-      tessedit_pageseg_mode: '7',
+      tessedit_pageseg_mode: '10',
     });
-    const rRes = await worker.recognize(rankCrop);
-    const digits = String(rRes?.data?.text || '').replace(/\D/g, '');
-    rank = clampInt(digits.slice(0, 2), 1, 25, 0);
+    res = await worker.recognize(crop);
+    digits = String(res?.data?.text || '').replace(/\D/g, '');
   }
+  return clampInt(digits.slice(0, 2), 1, 25, 0);
+}
 
+/**
+ * Splits a single row's "X elimination(s)" strip right before the word "elimination"
+ * by finding the first clean white gap to the right of the kill count digit, or reads full line.
+ */
+async function recognizeKillsInRow(worker, canvas, band, x, w, isGoldBg) {
+  const kx = x + w * 0.72;
+  const kw = w * 0.25;
+  const lineCanvas = prepareOcrCropCanvas(canvas, kx, band.y, kw, band.h, {
+    scale: 3.8,
+    mode: isGoldBg ? 'blue' : 'luma',
+    adaptiveBg: true,
+    bgMargin: isGoldBg ? 22 : 18,
+    gain: 3.4,
+    pad: 12,
+  });
+  await worker.setParameters({
+    tessedit_char_whitelist: '',
+    tessedit_pageseg_mode: '7',
+  });
+  const res = await worker.recognize(lineCanvas);
+  const parsed = parseKillsFromText(res?.data?.text);
+  if (parsed !== null) return parsed;
+
+  // Retry left digit prefix of elimination strip with strict numeric whitelist
+  const digitCrop = prepareOcrCropCanvas(canvas, kx + kw * 0.05, band.y, kw * 0.42, band.h, {
+    scale: 4.2,
+    mode: isGoldBg ? 'blue' : 'luma',
+    adaptiveBg: true,
+    bgMargin: isGoldBg ? 20 : 18,
+    gain: 3.4,
+    pad: 12,
+  });
+  await worker.setParameters({
+    tessedit_char_whitelist: '0123456789',
+    tessedit_pageseg_mode: '7',
+  });
+  const dRes = await worker.recognize(digitCrop);
+  const digits = String(dRes?.data?.text || '').replace(/\D/g, '');
+  return digits ? clampInt(digits.slice(0, 2), 0, 40, 0) : 0;
+}
+
+async function readRankBlockFromRegion(worker, canvas, ctx, { x, y, w, h, fixedRank = null, isGoldBg = true }) {
+  const rank = fixedRank || (await recognizeCardRankNumber(worker, canvas, { x, y, w, h }));
   if (!rank) return null;
 
-  const bands = detectHorizontalTextBands(ctx, x + w * 0.19, y + h * 0.04, w * 0.50, h * 0.92, 4);
+  const bands = detectActiveRowBands(ctx, x + w * 0.2, y + h * 0.04, w * 0.48, h * 0.92, 4, isGoldBg);
   if (bands.length === 0) return null;
 
   const players = [];
   for (const band of bands) {
-    const ignCrop = prepareOcrCropCanvas(canvas, x + w * 0.195, band.y, w * 0.49, band.h, {
+    const ignCrop = prepareOcrCropCanvas(canvas, x + w * 0.195, band.y, w * 0.5, band.h, {
       scale: 2.8,
-      maxChannel: false,
-      threshold: 90,
-      pad: 10,
+      mode: isGoldBg ? 'blue' : 'luma',
+      adaptiveBg: true,
+      bgMargin: isGoldBg ? 22 : 18,
+      gain: 3.0,
+      pad: 12,
     });
     await worker.setParameters({
       tessedit_char_whitelist: '',
@@ -557,20 +745,7 @@ async function readRankBlockFromRegion(worker, canvas, ctx, { x, y, w, h, fixedR
     });
     const ignRes = await worker.recognize(ignCrop);
     const ign = cleanOcrIgnLine(ignRes?.data?.text);
-
-    const killsCrop = prepareOcrCropCanvas(canvas, x + w * 0.70, band.y, w * 0.28, band.h, {
-      scale: 3,
-      maxChannel: false,
-      threshold: 88,
-      pad: 12,
-    });
-    await worker.setParameters({
-      tessedit_char_whitelist: '0123456789eliminationsELIMINATIONS ',
-      tessedit_pageseg_mode: '7',
-    });
-    const killsRes = await worker.recognize(killsCrop);
-    const killsParsed = parseKillsFromText(killsRes?.data?.text);
-    const kills = killsParsed === null ? 0 : killsParsed;
+    const kills = await recognizeKillsInRow(worker, canvas, band, x, w, isGoldBg);
 
     if (ign.length >= 2 || kills > 0) {
       players.push({ ign: ign || `Player ${players.length + 1}`, kills });
@@ -583,11 +758,38 @@ async function readRankBlockFromRegion(worker, canvas, ctx, { x, y, w, h, fixedR
 }
 
 /**
+ * Repairs consecutive ranks within one screenshot's right column (always N, N+1, N+2)
+ * so stylized digits like "15" (sometimes read as "12" between 14 and 16) lock reliably.
+ */
+function repairConsecutiveRightRanks(blocks) {
+  if (!Array.isArray(blocks) || blocks.length < 2) return blocks;
+  const list = blocks.map((b) => ({ ...b }));
+  if (list.length === 3) {
+    const [a, b, c] = list;
+    if (c.rank - a.rank === 2 && b.rank !== a.rank + 1) {
+      b.rank = a.rank + 1;
+    } else if (b.rank - a.rank === 1 && c.rank !== b.rank + 1) {
+      c.rank = b.rank + 1;
+    } else if (c.rank - b.rank === 1 && a.rank !== b.rank - 1 && b.rank >= 4) {
+      a.rank = b.rank - 1;
+    }
+  } else if (list.length === 2) {
+    const [a, b] = list;
+    if (a.rank >= 3 && b.rank !== a.rank + 1 && Math.abs(b.rank - a.rank) > 2) {
+      b.rank = a.rank + 1;
+    }
+  }
+  return list;
+}
+
+/**
  * Extracts Match Placement + Player Eliminations + MVP from SS1..SS7 PUBG End-of-Match screenshots,
  * deduplicates overlapping ranks, and maps each rank to the Attendance Roster.
  */
 export async function extractMatchResultsFromFiles(files, attendanceRoster = [], onProgress) {
-  const fileList = Array.from(files || []).filter((f) => f && String(f.type || '').startsWith('image/'));
+  const fileList = Array.from(files || []).filter(
+    (f) => f && String(f.type || '').startsWith('image/')
+  );
   if (fileList.length === 0) {
     throw new Error('Pilih sekurang-kurangnya 1 screenshot Result (SS1-SS7).');
   }
@@ -607,9 +809,8 @@ export async function extractMatchResultsFromFiles(files, attendanceRoster = [],
 
       const { canvas, ctx, width, height } = await loadImageToCanvas(fileList[fIdx]);
       const geo = detectResultTableGeometry(ctx, width, height);
-
-      // Left Panel (#1 & #2) - scan on first image or whenever #1/#2 missing/fewer rows
       const candidates = [];
+
       if (!blocksByRank.has(1)) {
         const b1 = await readRankBlockFromRegion(worker, canvas, ctx, {
           x: geo.leftPanelX,
@@ -617,6 +818,7 @@ export async function extractMatchResultsFromFiles(files, attendanceRoster = [],
           w: geo.leftPanelW,
           h: geo.leftCardH,
           fixedRank: 1,
+          isGoldBg: false,
         });
         if (b1) candidates.push(b1);
       }
@@ -627,21 +829,26 @@ export async function extractMatchResultsFromFiles(files, attendanceRoster = [],
           w: geo.leftPanelW,
           h: geo.leftCardH,
           fixedRank: 2,
+          isGoldBg: false,
         });
         if (b2) candidates.push(b2);
       }
 
-      // Right Panel (3..18+)
+      const rightRaw = [];
       for (const blk of geo.rightBlocks) {
         const parsed = await readRankBlockFromRegion(worker, canvas, ctx, {
           x: geo.rightPanelX,
           y: blk.top,
           w: geo.rightPanelW,
           h: blk.height,
+          isGoldBg: true,
         });
         if (parsed && parsed.rank >= 2 && parsed.rank <= 25) {
-          candidates.push(parsed);
+          rightRaw.push(parsed);
         }
+      }
+      for (const item of repairConsecutiveRightRanks(rightRaw)) {
+        candidates.push(item);
       }
 
       for (const cand of candidates) {
@@ -737,6 +944,9 @@ export function computeScrimMvpLeaderboard(scannedMatchesByIdx = {}) {
     }
   }
   return Array.from(playerMap.values()).sort(
-    (a, b) => b.totalKills - a.totalKills || b.matchesPlayed - a.matchesPlayed || a.ign.localeCompare(b.ign)
+    (a, b) =>
+      b.totalKills - a.totalKills ||
+      b.matchesPlayed - a.matchesPlayed ||
+      a.ign.localeCompare(b.ign)
   );
 }
