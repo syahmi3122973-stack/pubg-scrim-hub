@@ -428,11 +428,13 @@ export function createAdminLinkToken() {
 export function buildStandingsAdminUrl(
   roomId,
   baseOrigin = PRODUCTION_ORIGIN,
-  adminToken = null
+  adminToken = null,
+  view = null
 ) {
   const url = new URL('/overlay-standings', baseOrigin || window.location.origin);
   if (roomId) url.searchParams.set('room', roomId);
   if (adminToken) url.searchParams.set('token', adminToken);
+  if (view === 'ocr' || view === 'manager') url.searchParams.set('view', view);
   return url.toString();
 }
 

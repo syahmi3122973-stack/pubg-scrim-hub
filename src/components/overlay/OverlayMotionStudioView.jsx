@@ -947,7 +947,16 @@ export default function OverlayMotionStudioView({
     }
   });
   const [showStandingsIgn, setShowStandingsIgn] = useState(true);
-  const [standingsSubView, setStandingsSubView] = useState('standings');
+  const [standingsSubView, setStandingsSubView] = useState(() => {
+    try {
+      const view = new URLSearchParams(window.location.search).get('view');
+      if (view === 'ocr') return 'ocr-scanner';
+      if (view === 'manager') return 'data-manager';
+    } catch {
+      // Ignore query parse error
+    }
+    return 'standings';
+  });
   const [teamDirectory, setTeamDirectory] = useState(() =>
     loadLocalTeamDirectory(ownerUserId, ownerEmail)
   );
@@ -5386,7 +5395,7 @@ export default function OverlayMotionStudioView({
                 <span>{standingsSubView === 'poster' ? 'Isi Markah' : 'Lihat Poster'}</span>
               </button>
             )}
-            {allowSceneSwitch && (
+            {(allowSceneSwitch || isStandingsOnly) && (
               <>
                 <button
                   type="button"
@@ -5406,24 +5415,76 @@ export default function OverlayMotionStudioView({
                   <Database className="w-3.5 h-3.5" />
                   <span>Data Manager</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setStandingsSubView((prev) =>
-                      prev === 'ocr-scanner' ? 'standings' : 'ocr-scanner'
-                    )
-                  }
-                  aria-pressed={standingsSubView === 'ocr-scanner'}
-                  title="Scan screenshot Attendance & Result In-Game untuk Auto-Kira Markah & MVP"
-                  className={`px-2.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 active:scale-95 cursor-pointer border ${
-                    standingsSubView === 'ocr-scanner'
-                      ? 'bg-amber-400 text-zinc-950 border-amber-400 shadow-xs'
-                      : 'bg-amber-500/12 hover:bg-amber-500/22 text-amber-300 border-amber-500/35'
-                  }`}
-                >
-                  <ScanText className="w-3.5 h-3.5" />
-                  <span>Scan OCR</span>
-                </button>
+                {isStandingsOnly ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setStandingsSubView((prev) =>
+                        prev === 'ocr-scanner' ? 'standings' : 'ocr-scanner'
+                      )
+                    }
+                    aria-pressed={standingsSubView === 'ocr-scanner'}
+                    title="Scan screenshot Attendance & Result SS1–SS7 untuk Auto-Kira Markah & MVP"
+                    className={`px-2.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 active:scale-95 cursor-pointer border ${
+                      standingsSubView === 'ocr-scanner'
+                        ? 'bg-amber-400 text-zinc-950 border-amber-400 shadow-xs'
+                        : 'bg-amber-500/12 hover:bg-amber-500/22 text-amber-300 border-amber-500/35'
+                    }`}
+                  >
+                    <ScanText className="w-3.5 h-3.5" />
+                    <span>{standingsSubView === 'ocr-scanner' ? 'Isi Markah' : 'Scan OCR'}</span>
+                  </button>
+                ) : (
+                  <a
+                    href={buildStandingsAdminUrl(
+                      roomId,
+                      typeof window !== 'undefined' ? window.location.origin : obsOrigin,
+                      config.standings?.adminLinkToken || null,
+                      'ocr'
+                    )}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={(e) => {
+                      if (config.standings?.adminLinkRevoked) {
+                        e.preventDefault();
+                        if (
+                          window.confirm(
+                            'Link Admin sedang ditutup (Revoked). Jana token baharu & buka tab Scan OCR sekarang?'
+                          )
+                        ) {
+                          const nextToken = createAdminLinkToken();
+                          updateConfig(
+                            (cur) => {
+                              const base = cur || config;
+                              return {
+                                ...base,
+                                standings: {
+                                  ...base.standings,
+                                  adminLinkToken: nextToken,
+                                  adminLinkRevoked: false,
+                                },
+                              };
+                            },
+                            { immediateRemote: true, flushNow: true }
+                          );
+                          const nextUrl = buildStandingsAdminUrl(
+                            roomId,
+                            window.location.origin,
+                            nextToken,
+                            'ocr'
+                          );
+                          window.open(nextUrl, '_blank', 'noopener,noreferrer');
+                        }
+                      }
+                    }}
+                    title="Buka halaman khas Scan OCR (SS1–SS7) & Isi Point dalam tab baru yang luas"
+                    className="px-2.5 py-1.5 rounded-xl text-xs font-bold transition inline-flex items-center gap-1.5 active:scale-95 cursor-pointer border bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40 no-underline"
+                  >
+                    <ScanText className="w-3.5 h-3.5" />
+                    <span>Scan OCR</span>
+                    <ExternalLink className="w-3 h-3 opacity-80" />
+                  </a>
+                )}
               </>
             )}
             <button
@@ -7394,7 +7455,13 @@ export default function OverlayMotionStudioView({
           </button>
         </header>
 
-        <main className="flex-1 w-full max-w-5xl mx-auto p-2.5 sm:p-5 space-y-3 overflow-x-hidden">
+        <main
+          className={`flex-1 w-full ${
+            standingsSubView === 'ocr-scanner' || standingsSubView === 'data-manager'
+              ? 'max-w-7xl'
+              : 'max-w-5xl'
+          } mx-auto p-2.5 sm:p-5 space-y-3 overflow-x-hidden`}
+        >
           {dbSyncState.status === 'error' && (
             <div className="rounded-xl bg-rose-500/12 border border-rose-500/35 px-3 py-2 flex items-center justify-between gap-2 text-xs text-rose-200">
               <span className="truncate">
