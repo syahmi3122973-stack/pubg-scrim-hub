@@ -1132,6 +1132,36 @@ export default function OverlayMotionStudioView({
     });
   }, []);
 
+  const syncSheetsPanMetrics = useCallback(() => {
+    const el = sheetsScrollContainerRef.current;
+    if (!el) return;
+    const maxX = Math.max(0, Math.round(el.scrollWidth - el.clientWidth));
+    const maxY = Math.max(0, Math.round(el.scrollHeight - el.clientHeight));
+    const x = Math.min(maxX, Math.max(0, Math.round(el.scrollLeft)));
+    const y = Math.min(maxY, Math.max(0, Math.round(el.scrollTop)));
+    setSheetsPan((prev) =>
+      prev.x === x && prev.maxX === maxX && prev.y === y && prev.maxY === maxY
+        ? prev
+        : { x, maxX, y, maxY }
+    );
+  }, []);
+
+  const handleSheetsPanChange = useCallback(
+    (axis, nextPos) => {
+      const el = sheetsScrollContainerRef.current;
+      if (!el) return;
+      const maxVal =
+        axis === 'x'
+          ? Math.max(0, Math.round(el.scrollWidth - el.clientWidth))
+          : Math.max(0, Math.round(el.scrollHeight - el.clientHeight));
+      const clamped = Math.min(maxVal, Math.max(0, Math.round(Number(nextPos) || 0)));
+      if (axis === 'x') el.scrollLeft = clamped;
+      else el.scrollTop = clamped;
+      syncSheetsPanMetrics();
+    },
+    [syncSheetsPanMetrics]
+  );
+
   useEffect(() => {
     sheetsZoomRef.current = sheetsZoom;
     syncScaledSizer(sheetsSizerRef.current, sheetsTableRef.current, sheetsZoom);
@@ -1196,36 +1226,6 @@ export default function OverlayMotionStudioView({
       active = false;
     };
   }, [ownerUserId, ownerEmail]);
-
-  const syncSheetsPanMetrics = useCallback(() => {
-    const el = sheetsScrollContainerRef.current;
-    if (!el) return;
-    const maxX = Math.max(0, Math.round(el.scrollWidth - el.clientWidth));
-    const maxY = Math.max(0, Math.round(el.scrollHeight - el.clientHeight));
-    const x = Math.min(maxX, Math.max(0, Math.round(el.scrollLeft)));
-    const y = Math.min(maxY, Math.max(0, Math.round(el.scrollTop)));
-    setSheetsPan((prev) =>
-      prev.x === x && prev.maxX === maxX && prev.y === y && prev.maxY === maxY
-        ? prev
-        : { x, maxX, y, maxY }
-    );
-  }, []);
-
-  const handleSheetsPanChange = useCallback(
-    (axis, nextPos) => {
-      const el = sheetsScrollContainerRef.current;
-      if (!el) return;
-      const maxVal =
-        axis === 'x'
-          ? Math.max(0, Math.round(el.scrollWidth - el.clientWidth))
-          : Math.max(0, Math.round(el.scrollHeight - el.clientHeight));
-      const clamped = Math.min(maxVal, Math.max(0, Math.round(Number(nextPos) || 0)));
-      if (axis === 'x') el.scrollLeft = clamped;
-      else el.scrollTop = clamped;
-      syncSheetsPanMetrics();
-    },
-    [syncSheetsPanMetrics]
-  );
 
   useEffect(() => {
     if (standingsInputMode !== 'sheets' || !standingsReady || standingsSubView !== 'standings' || isAdminLinkLocked) {
