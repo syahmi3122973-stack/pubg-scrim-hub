@@ -34,6 +34,19 @@ function levenshtein(a, b) {
   return dp[b.length];
 }
 
+function normalizeIgnOcrFuzzy(raw) {
+  return normalizeIgnCore(raw)
+    .replace(/RN/g, 'M')
+    .replace(/VV/g, 'W')
+    .replace(/CL/g, 'D')
+    .replace(/[93]/g, '3')
+    .replace(/[Z2]/g, '2')
+    .replace(/[O0Q]/g, '0')
+    .replace(/[IL1]/g, '1')
+    .replace(/[S5]/g, '5')
+    .replace(/[BG8]/g, '8');
+}
+
 function ignSimilarity(rawA, rawB) {
   const a = normalizeIgnCore(rawA);
   const b = normalizeIgnCore(rawB);
@@ -44,7 +57,19 @@ function ignSimilarity(rawA, rawB) {
   }
   const dist = levenshtein(a, b);
   const maxLen = Math.max(a.length, b.length);
-  return Math.max(0, 1 - dist / maxLen);
+  const exactSim = Math.max(0, 1 - dist / maxLen);
+
+  // Also compare OCR-confusion-normalized forms (e.g. '39' vs '99', 'Ryp2222' vs 'Rypz222')
+  const fa = normalizeIgnOcrFuzzy(rawA);
+  const fb = normalizeIgnOcrFuzzy(rawB);
+  if (fa && fb) {
+    if (fa === fb) return Math.max(exactSim, 0.95);
+    const fDist = levenshtein(fa, fb);
+    const fMax = Math.max(fa.length, fb.length);
+    const fuzzySim = Math.max(0, 1 - fDist / fMax) * 0.94;
+    return Math.max(exactSim, fuzzySim);
+  }
+  return exactSim;
 }
 
 function inferTeamPrefixFromPlayers(players) {
@@ -414,14 +439,14 @@ export async function extractAttendanceFromFiles(
             label: `Mengimbas Attendance ${fIdx + 1}/${fileList.length} • Kotak ${r * 3 + c + 1}/${rowBands.length * 3}`,
           });
 
-          // 1. Extract 2-digit Slot # tightly (0.0285 * hudW avoids clipping 1st IGN letter!)
+          // 1. Extract 2-digit Slot # centered over digits so neither '03' nor '05' clips
           const slotCrop = prepareOcrCropCanvas(
             canvas,
-            cx - 2,
+            cx + hudW * 0.003,
             band.top,
-            hudW * 0.0285,
+            hudW * 0.03,
             Math.min(band.height * 0.34, height * 0.065),
-            { scale: 3.2, mode: 'max', threshold: 65, gain: 3.8, pad: 14 }
+            { scale: 3.4, mode: 'max', threshold: 65, gain: 3.8, pad: 14 }
           );
           await worker.setParameters({
             tessedit_char_whitelist: '0123456789',
