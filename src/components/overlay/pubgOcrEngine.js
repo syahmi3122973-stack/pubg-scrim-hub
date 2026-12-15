@@ -379,6 +379,15 @@ function repairAscendingSlots(rawCards) {
         continue;
       }
 
+      // Swapped 2-digit misread like "21" after 11 (meant "12")
+      if (prevSlot >= 10 && cur > prevSlot + 4 && !nextSlot) {
+        const rev = String(cur).split('').reverse().join('');
+        if (Number(rev) === prevSlot + 1) {
+          cards[i].slot = prevSlot + 1;
+          continue;
+        }
+      }
+
       // Out-of-order misread like "90" between 08 and 10, or "13" between 18 and 20
       if ((cur <= prevSlot || (nextSlot > 0 && cur >= nextSlot)) && prevSlot > 0) {
         if (rawDigits.includes(String((prevSlot + 1) % 10))) {
@@ -424,6 +433,11 @@ export async function extractAttendanceFromFiles(
         hudLeft + hudW * 0.333,
         hudLeft + hudW * 0.64,
       ];
+      const slotStarts = [
+        hudLeft + hudW * 0.0295,
+        hudLeft + hudW * 0.3335,
+        hudLeft + hudW * 0.6385,
+      ];
       const rowBands = detectAttendanceRowBands(ctx, width, height, hudLeft, hudW);
       const pageCards = [];
 
@@ -431,6 +445,7 @@ export async function extractAttendanceFromFiles(
         const band = rowBands[r];
         for (let c = 0; c < 3; c += 1) {
           const cx = colStarts[c];
+          const slotX = slotStarts[c];
           doneCards += 1;
           onProgress?.({
             phase: 'attendance',
@@ -440,21 +455,32 @@ export async function extractAttendanceFromFiles(
             label: `Mengimbas Attendance ${fIdx + 1}/${fileList.length} • Kotak ${r * 3 + c + 1}/${rowBands.length * 3}`,
           });
 
-          // 1. Extract 2-digit Slot # centered over digits so neither '03' nor '05' clips
+          // 1. Extract 2-digit Slot # using exact measured column span (zero IGN bleed, zero clipping)
           const slotCrop = prepareOcrCropCanvas(
             canvas,
-            cx + hudW * 0.003,
+            slotX,
             band.top,
-            hudW * 0.03,
-            Math.min(band.height * 0.34, height * 0.065),
-            { scale: 3.4, mode: 'max', threshold: 65, gain: 3.8, pad: 14 }
+            hudW * 0.027,
+            Math.min(band.height * 0.34, height * 0.068),
+            { scale: 3.6, mode: 'max', threshold: 72, gain: 2.4, pad: 14 }
           );
           await worker.setParameters({
             tessedit_char_whitelist: '0123456789',
             tessedit_pageseg_mode: '7',
           });
           const slotRes = await worker.recognize(slotCrop);
-          const rawDigits = String(slotRes?.data?.text || '').replace(/\D/g, '');
+          let rawDigits = String(slotRes?.data?.text || '').replace(/\D/g, '');
+          if (rawDigits.length < 2) {
+            await worker.setParameters({
+              tessedit_char_whitelist: '0123456789',
+              tessedit_pageseg_mode: '8',
+            });
+            const slotRes8 = await worker.recognize(slotCrop);
+            const d8 = String(slotRes8?.data?.text || '').replace(/\D/g, '');
+            if (d8.length >= 2 || (!rawDigits && d8)) {
+              rawDigits = d8;
+            }
+          }
           let slotNum = clampInt(rawDigits.slice(0, 2), 1, 25, 0);
           if (!slotNum && rawDigits.length >= 1) {
             slotNum = clampInt(rawDigits[0], 1, 25, 0);
