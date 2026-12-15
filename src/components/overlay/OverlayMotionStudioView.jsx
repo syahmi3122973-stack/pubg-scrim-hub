@@ -7464,10 +7464,12 @@ export default function OverlayMotionStudioView({
 
         <main
           className={`flex-1 w-full ${
-            standingsSubView === 'ocr-scanner' || standingsSubView === 'data-manager'
-              ? 'max-w-7xl'
-              : 'max-w-5xl'
-          } mx-auto p-2.5 sm:p-5 space-y-3 overflow-x-hidden`}
+            standingsSubView === 'ocr-scanner' ||
+            standingsSubView === 'data-manager' ||
+            standingsInputMode === 'sheets'
+              ? 'max-w-none px-2.5 sm:px-6 lg:px-8'
+              : 'max-w-5xl px-2.5 sm:px-5'
+          } mx-auto py-3 sm:py-5 space-y-3 overflow-x-hidden`}
         >
           {dbSyncState.status === 'error' && (
             <div className="rounded-xl bg-rose-500/12 border border-rose-500/35 px-3 py-2 flex items-center justify-between gap-2 text-xs text-rose-200">

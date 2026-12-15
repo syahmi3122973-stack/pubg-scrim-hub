@@ -266,7 +266,7 @@ export function TeamDataManagerPanel({
           Belum ada team tersimpan dalam Data Manager. Upload logo atau klik Import Dari Sheets Semasa.
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-[340px] overflow-y-auto pr-1">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-2 max-h-[62vh] overflow-y-auto pr-1">
           {filtered.map((item) => (
             <div
               key={item.key}
@@ -579,6 +579,7 @@ export function ScrimOcrAutoPanel({
         </div>
       )}
 
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start">
       {/* STEP 1: ATTENDANCE SCANNER */}
       <div className="rounded-xl bg-[#0A0A0E] border border-white/[0.08] p-3 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -625,7 +626,7 @@ export function ScrimOcrAutoPanel({
 
         {roster.length > 0 && (
           <div className="space-y-2">
-            <div className="max-h-[220px] overflow-auto rounded-lg border border-white/[0.07]">
+            <div className="max-h-[60vh] overflow-auto rounded-lg border border-white/[0.07]">
               <table className="w-full text-left text-[11px] font-mono">
                 <thead className="bg-[#15151C] text-zinc-400 uppercase text-[10px]">
                   <tr>
@@ -744,7 +745,7 @@ export function ScrimOcrAutoPanel({
               </div>
             )}
 
-            <div className="max-h-[260px] overflow-auto rounded-lg border border-white/[0.07]">
+            <div className="max-h-[60vh] overflow-auto rounded-lg border border-white/[0.07]">
               <table className="w-full text-left text-[11px] font-mono">
                 <thead className="bg-[#15151C] text-zinc-400 uppercase text-[10px]">
                   <tr>
@@ -820,6 +821,7 @@ export function ScrimOcrAutoPanel({
             </div>
           </div>
         )}
+      </div>
       </div>
 
       {/* STEP 3: OVERALL SCRIM MVP LEADERBOARD */}
