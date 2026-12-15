@@ -42,7 +42,7 @@ function normalizeIgnOcrFuzzy(raw) {
     .replace(/[YV]/g, 'Y')
     .replace(/[93]/g, '3')
     .replace(/[Z2]/g, '2')
-    .replace(/[O0]/g, '0')
+    .replace(/[D0O]/g, '0')
     .replace(/[IJL1]/g, '1')
     .replace(/[S5]/g, '5')
     .replace(/[BGQ8]/g, '8');
@@ -248,6 +248,7 @@ function cleanOcrIgnLine(rawText) {
     .replace(/\r/g, '\n')
     .split('\n')[0]
     .replace(/\/?\s*\d+\s*eliminations?/gi, '')
+    .replace(/^\|\s*/, '')
     .replace(/\s*\/\s*$/, '')
     .replace(/\s+/g, ' ')
     .trim()
@@ -320,9 +321,10 @@ function detectAttendanceRowBands(ctx, width, height, hudLeft, hudW) {
       const bEnd = yActive[y] ? y + 1 : y;
       const bh = bEnd - bStart;
       if (bh >= height * 0.1) {
+        const top = Math.max(0, bStart - 7);
         bands.push({
-          top: Math.max(0, bStart - 5),
-          height: Math.min(height - Math.max(0, bStart - 5), bh + 10),
+          top,
+          height: Math.min(height - top, bh + 14),
         });
       }
       inBand = false;
@@ -428,10 +430,10 @@ export async function extractAttendanceFromFiles(
       const { canvas, ctx, width, height } = await loadImageToCanvas(fileList[fIdx]);
       const hudW = Math.min(width, Math.round(height * (16 / 9)));
       const hudLeft = Math.round((width - hudW) / 2);
-      const colStarts = [
-        hudLeft + hudW * 0.025,
-        hudLeft + hudW * 0.333,
-        hudLeft + hudW * 0.64,
+      const ignStarts = [
+        hudLeft + hudW * 0.058,
+        hudLeft + hudW * 0.362,
+        hudLeft + hudW * 0.666,
       ];
       const slotStarts = [
         hudLeft + hudW * 0.0295,
@@ -444,7 +446,7 @@ export async function extractAttendanceFromFiles(
       for (let r = 0; r < rowBands.length; r += 1) {
         const band = rowBands[r];
         for (let c = 0; c < 3; c += 1) {
-          const cx = colStarts[c];
+          const ignX = ignStarts[c];
           const slotX = slotStarts[c];
           doneCards += 1;
           onProgress?.({
@@ -486,12 +488,12 @@ export async function extractAttendanceFromFiles(
             slotNum = clampInt(rawDigits[0], 1, 25, 0);
           }
 
-          // 2. Extract IGN column ONLY (0.0295..0.1815 of hudW -> stops cleanly BEFORE '/0 Eliminations')
+          // 2. Extract IGN column ONLY (exact starts 2px past slot digits, stopping before '/0 Eliminations')
           const ignCrop = prepareOcrCropCanvas(
             canvas,
-            cx + hudW * 0.0295,
+            ignX,
             band.top,
-            hudW * 0.152,
+            hudW * 0.155,
             band.height,
             { scale: 3.4, mode: 'luma', threshold: 76, gain: 2.2, pad: 14 }
           );
