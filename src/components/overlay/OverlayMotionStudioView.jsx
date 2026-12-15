@@ -3094,13 +3094,16 @@ export default function OverlayMotionStudioView({
               if (!('teamTag' in rowPatch) && !String(row.teamTag || '').trim() && matchEntry.teamTag) {
                 rowPatch.teamTag = matchEntry.teamTag;
               }
+              if (!('players' in rowPatch) && !String(row.players || '').trim() && matchEntry.players) {
+                rowPatch.players = matchEntry.players;
+              }
             }
           }
           const updated = { ...row, ...rowPatch };
           if (
-            ('teamName' in rowPatch || 'teamTag' in rowPatch || 'logoUrl' in rowPatch) &&
+            ('teamName' in rowPatch || 'teamTag' in rowPatch || 'logoUrl' in rowPatch || 'players' in rowPatch) &&
             String(updated.teamName || '').trim() &&
-            (updated.logoUrl || String(updated.teamTag || '').trim())
+            (updated.logoUrl || String(updated.teamTag || '').trim() || String(updated.players || '').trim())
           ) {
             recalledDirRow = updated;
           }
@@ -3603,6 +3606,10 @@ export default function OverlayMotionStudioView({
         },
       };
     });
+    const { list, changed } = mergeTeamDirectoryEntries(teamDirectoryRef.current, cleanRoster);
+    if (changed) {
+      persistTeamDirectory(list);
+    }
   };
 
   const handleApplyOcrMatchResults = (targetMatchIdx, scanOut) => {

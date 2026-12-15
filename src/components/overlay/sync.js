@@ -865,6 +865,7 @@ export function sanitizeTeamDirectoryList(list) {
       .toUpperCase()
       .slice(0, 12);
     const logoUrl = String(item.logoUrl || item.logo_url || '').trim();
+    const players = String(item.players || '').trim().slice(0, 160);
     const updatedAt = Number(item.updatedAt) || Date.now();
     const prev = byKey.get(compactKey);
     if (!prev || updatedAt >= prev.updatedAt) {
@@ -873,6 +874,7 @@ export function sanitizeTeamDirectoryList(list) {
         teamName,
         teamTag: teamTag || prev?.teamTag || '',
         logoUrl: logoUrl || prev?.logoUrl || '',
+        players: players || prev?.players || '',
         updatedAt,
       });
     }
@@ -923,20 +925,25 @@ export function mergeTeamDirectoryEntries(existingList, incomingRows, { overwrit
       .toUpperCase()
       .slice(0, 12);
     const nextLogo = String(row?.logoUrl || row?.logo_url || '').trim();
-    if (!nextTag && !nextLogo && !overwriteEmpty) continue;
+    const nextPlayers = Array.isArray(row?.players)
+      ? row.players.map((p) => String(p || '').trim()).filter(Boolean).join(', ').slice(0, 160)
+      : String(row?.players || '').trim().slice(0, 160);
+    if (!nextTag && !nextLogo && !nextPlayers && !overwriteEmpty) continue;
     const prev = byKey.get(key);
     const merged = {
       key,
       teamName,
       teamTag: nextTag || (overwriteEmpty ? '' : prev?.teamTag || ''),
       logoUrl: nextLogo || (overwriteEmpty ? '' : prev?.logoUrl || ''),
+      players: nextPlayers || (overwriteEmpty ? '' : prev?.players || ''),
       updatedAt: Date.now(),
     };
     if (
       !prev ||
       prev.teamName !== merged.teamName ||
       prev.teamTag !== merged.teamTag ||
-      prev.logoUrl !== merged.logoUrl
+      prev.logoUrl !== merged.logoUrl ||
+      prev.players !== merged.players
     ) {
       byKey.set(key, merged);
       changed = true;

@@ -587,7 +587,10 @@ export function ScrimOcrAutoPanel({
               Langkah 1: Attendance (Slot &amp; IGN Player)
             </div>
             <p className="text-[11px] text-zinc-400">
-              Upload 1–3 gambar Attendance In-Game (3×3 petak slot). Boleh juga tarik IGN dari Sheets.
+              Upload 1–3 gambar Attendance In-Game (3×3 petak slot). Boleh juga tarik IGN dari Sheets.{' '}
+              <span className="text-zinc-500">
+                (Ekor huruf y/g/q/j yang terpotong dalam game dipadan &amp; diingat automatik sekali saja apabila disimpan ke Data Manager.)
+              </span>
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">

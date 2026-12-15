@@ -43,7 +43,7 @@ function normalizeIgnOcrFuzzy(raw) {
     .replace(/[93]/g, '3')
     .replace(/[Z2]/g, '2')
     .replace(/[O0]/g, '0')
-    .replace(/[IL1]/g, '1')
+    .replace(/[IJL1]/g, '1')
     .replace(/[S5]/g, '5')
     .replace(/[BGQ8]/g, '8');
 }
@@ -493,21 +493,76 @@ export async function extractAttendanceFromFiles(
           (row, idx) => (Number(row?.slot) || idx + 1) === card.slot
         );
         const inferredPrefix = inferTeamPrefixFromPlayers(card.players);
+
+        // Find matching team in Data Manager by squad player similarity if slot/name unknown
+        let squadDirMatch = null;
+        let bestSquadScore = 0;
+        for (const entry of directoryEntries) {
+          const savedPlayers = String(entry?.players || '')
+            .split(',')
+            .map((p) => p.trim())
+            .filter(Boolean);
+          if (savedPlayers.length === 0) continue;
+          let hits = 0;
+          let simSum = 0;
+          for (const cp of card.players) {
+            let bestP = 0;
+            for (const sp of savedPlayers) {
+              const sim = ignSimilarity(cp, sp);
+              if (sim > bestP) bestP = sim;
+            }
+            if (bestP >= 0.72) {
+              hits += 1;
+              simSum += bestP;
+            }
+          }
+          if (hits >= 2 && hits + simSum > bestSquadScore) {
+            bestSquadScore = hits + simSum;
+            squadDirMatch = entry;
+          }
+        }
+
         const candidateTeamName =
           normalizeTeamDirName(existingForSlot?.teamName) ||
+          normalizeTeamDirName(squadDirMatch?.teamName) ||
           (inferredPrefix ? inferredPrefix : `TEAM SLOT ${String(card.slot).padStart(2, '0')}`);
         const dirMatch =
           lookupTeamDirectoryEntry(directoryEntries, candidateTeamName) ||
+          squadDirMatch ||
           (inferredPrefix ? lookupTeamDirectoryEntry(directoryEntries, inferredPrefix) : null);
 
+        // Restore unclipped canonical IGN spelling (fixes in-game y/g/p/q/j clipped descenders)
+        const canonicalPool = [
+          ...String(existingForSlot?.players || '')
+            .split(',')
+            .map((p) => p.trim())
+            .filter(Boolean),
+          ...String(dirMatch?.players || '')
+            .split(',')
+            .map((p) => p.trim())
+            .filter(Boolean),
+        ];
+        const restoredPlayers = card.players.map((rawIgn) => {
+          let bestSaved = '';
+          let bestSim = 0;
+          for (const saved of canonicalPool) {
+            const sim = ignSimilarity(rawIgn, saved);
+            if (sim > bestSim) {
+              bestSim = sim;
+              bestSaved = saved;
+            }
+          }
+          return bestSim >= 0.78 && bestSaved ? bestSaved : rawIgn;
+        });
+
         const prevCard = cardsBySlot.get(card.slot);
-        if (!prevCard || card.players.length > prevCard.players.length) {
+        if (!prevCard || restoredPlayers.length > prevCard.players.length) {
           cardsBySlot.set(card.slot, {
             slot: card.slot,
             teamName: normalizeTeamDirName(dirMatch?.teamName || candidateTeamName),
             teamTag: dirMatch?.teamTag || existingForSlot?.teamTag || inferredPrefix || '',
             logoUrl: dirMatch?.logoUrl || existingForSlot?.logoUrl || '',
-            players: card.players,
+            players: restoredPlayers,
           });
         }
       }
