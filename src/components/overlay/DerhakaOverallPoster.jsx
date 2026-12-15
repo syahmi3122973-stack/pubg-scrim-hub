@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Calendar, Crown, Download, Image as ImageIcon, Minus, Plus, RotateCcw, Share2, X } from 'lucide-react';
+import { Calendar, Crown, Download, Image as ImageIcon, ImagePlus, Minus, Plus, RotateCcw, Share2, X } from 'lucide-react';
 import { computeStandingsSorted, resolveMasterFontFamily } from './overlayEngine';
+import { uploadPosterBgToStorage } from './sync';
 
 const TEMPLATE_WIDTH = 819;
 const TEMPLATE_HEIGHT = 1024;
 const MIN_FONT_SCALE = 0.75;
-const MAX_FONT_SCALE = 1.35;
+const MAX_FONT_SCALE = 1.6;
 const TRANSPARENT_1PX_PNG =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
 
@@ -181,7 +182,7 @@ function computeFittedTeamFontPx(text, basePx, fontScale, reserveLogoSpace) {
     lengthFactor = Math.max(0.6, lengthFactor - 0.04);
   }
   const scaled = basePx * lengthFactor * fontScale;
-  return Math.max(8, Math.min(18.5, Math.round(scaled * 10) / 10));
+  return Math.max(8, Math.min(22.5, Math.round(scaled * 10) / 10));
 }
 
 function scalePx(basePx, fontScale, minPx, maxPx) {
@@ -385,17 +386,21 @@ function PosterHalfTable({
 export default function DerhakaOverallPoster({
   standings,
   matches,
+  roomId = 'shared',
   onUpdateMatchMvp,
   onUpdatePosterDate,
   onUpdatePosterTemplate,
   onUpdatePosterFontScale,
   onUpdatePosterUniformTeamFont,
+  onUpdatePosterCustomBgUrl,
 }) {
   const wrapRef = useRef(null);
   const artboardRef = useRef(null);
+  const bgInputRef = useRef(null);
   const [scale, setScale] = useState(0.55);
   const [, setFontEpoch] = useState(0);
   const [downloading, setDownloading] = useState(false);
+  const [bgUploading, setBgUploading] = useState(false);
   const [downloadError, setDownloadError] = useState('');
   const [exportedPoster, setExportedPoster] = useState(null);
   const [showSaveModal, setShowSaveModal] = useState(false);
@@ -414,6 +419,7 @@ export default function DerhakaOverallPoster({
   const theme = POSTER_THEMES[activeTemplateId];
   const fontScale = clampFontScale(standings?.posterFontScale ?? 1);
   const uniformTeamFont = Boolean(standings?.posterUniformTeamFont);
+  const customBgUrl = String(standings?.posterCustomBgUrl || '').trim();
   const posterFontFamily = resolveMasterFontFamily(standings);
   const customFontUrl = standings?.ingameCustomFontUrl || '';
   const ingameFontFamily = standings?.ingameFontFamily || 'default';
@@ -513,6 +519,22 @@ export default function DerhakaOverallPoster({
   const handleStepFontScale = (delta) => {
     const next = clampFontScale(fontScale + delta);
     onUpdatePosterFontScale?.(next);
+  };
+
+  const handleSelectCustomBg = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setDownloadError('');
+    setBgUploading(true);
+    try {
+      const uploadedUrl = await uploadPosterBgToStorage(file, roomId);
+      onUpdatePosterCustomBgUrl?.(uploadedUrl);
+    } catch (err) {
+      setDownloadError(err?.message || 'Gagal memuat naik background poster.');
+    } finally {
+      setBgUploading(false);
+    }
   };
 
   const handleDownloadPoster = async () => {
@@ -952,8 +974,8 @@ export default function DerhakaOverallPoster({
               <h3 className="text-xs font-black uppercase tracking-wider text-white truncate">
                 Poster Overall Result ({theme.label})
               </h3>
-              <p className="text-[10px] text-zinc-400">
-                PNG Lutsinar 4:5 (1638×2048) • {rowsPerSide * 2} Slot • Saiz teks &amp; susunan auto-fit
+                <p className="text-[10px] text-zinc-400">
+                {customBgUrl ? 'PNG Dengan Background Custom 4:5 (1638×2048)' : 'PNG Lutsinar 4:5 (1638×2048)'} • {rowsPerSide * 2} Slot • Saiz teks &amp; susunan auto-fit
               </p>
             </div>
           </div>
@@ -1045,6 +1067,39 @@ export default function DerhakaOverallPoster({
             >
               Saiz Sama: {uniformTeamFont ? 'ON' : 'OFF'}
             </button>
+
+            <input
+              ref={bgInputRef}
+              type="file"
+              accept="image/*"
+              onChange={handleSelectCustomBg}
+              className="hidden"
+            />
+            <button
+              type="button"
+              disabled={bgUploading}
+              onClick={() => bgInputRef.current?.click()}
+              title="Muat naik gambar background khas untuk Poster Final Result"
+              className={`inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1 rounded-xl text-[11px] font-bold border transition cursor-pointer disabled:opacity-50 ${
+                customBgUrl
+                  ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/25'
+                  : 'bg-[#19191E] border-white/[0.08] text-zinc-300 hover:text-white hover:border-white/20'
+              }`}
+            >
+              <ImagePlus className="w-3.5 h-3.5" />
+              <span>{bgUploading ? 'Memuat naik…' : customBgUrl ? 'Tukar BG' : 'Upload BG'}</span>
+            </button>
+            {customBgUrl && (
+              <button
+                type="button"
+                onClick={() => onUpdatePosterCustomBgUrl?.('')}
+                title="Buang background custom dan kembali ke PNG lutsinar"
+                className="inline-flex items-center gap-1 min-h-[36px] px-2.5 py-1 rounded-xl text-[11px] font-bold bg-[#19191E] border border-white/[0.08] text-rose-300 hover:bg-rose-500/15 transition cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>Lutsinar</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -1155,6 +1210,13 @@ export default function DerhakaOverallPoster({
                 fontFamily: posterFontFamily,
               }}
             >
+              {customBgUrl && (
+                <img
+                  src={customBgUrl}
+                  alt=""
+                  className="absolute inset-0 w-full h-full object-cover pointer-events-none select-none"
+                />
+              )}
               {/* Top-right dynamic date */}
               {displayDate && (
                 <div

@@ -824,6 +824,200 @@ export async function uploadTeamLogoToStorage(fileOrBlob, roomId = 'shared') {
   throw new Error('Logo terlalu besar (>350KB) untuk dimuat naik tanpa log masuk.');
 }
 
+const TEAM_DIR_STORAGE_KEY = 'scrimhub:team-directory:v1';
+
+export function normalizeTeamDirName(rawName) {
+  return String(rawName || '')
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, ' ')
+    .slice(0, 32);
+}
+
+export function normalizeTeamDirKey(rawName) {
+  return normalizeTeamDirName(rawName).replace(/[^A-Z0-9]/g, '');
+}
+
+export function getAccountTeamDirectoryRoomId(ownerUserId = null, ownerEmail = null) {
+  if (isMasterOverlayOwner(ownerEmail)) return 'scrimhub_team_directory';
+  const uid = cleanUserScope(ownerUserId);
+  return uid ? `tdir_${uid}` : null;
+}
+
+function getTeamDirectoryStorageKey(ownerUserId = null, ownerEmail = null) {
+  if (isMasterOverlayOwner(ownerEmail)) return `${TEAM_DIR_STORAGE_KEY}:master`;
+  const uid = cleanUserScope(ownerUserId);
+  return uid ? `${TEAM_DIR_STORAGE_KEY}:u:${uid}` : `${TEAM_DIR_STORAGE_KEY}:guest`;
+}
+
+export function sanitizeTeamDirectoryList(list) {
+  if (!Array.isArray(list)) return [];
+  const byKey = new Map();
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const teamName = normalizeTeamDirName(item.teamName || item.name);
+    const compactKey = normalizeTeamDirKey(teamName);
+    if (!teamName || !compactKey) continue;
+    const teamTag = String(item.teamTag || item.tag || '')
+      .trim()
+      .toUpperCase()
+      .slice(0, 12);
+    const logoUrl = String(item.logoUrl || item.logo_url || '').trim();
+    const updatedAt = Number(item.updatedAt) || Date.now();
+    const prev = byKey.get(compactKey);
+    if (!prev || updatedAt >= prev.updatedAt) {
+      byKey.set(compactKey, {
+        key: compactKey,
+        teamName,
+        teamTag: teamTag || prev?.teamTag || '',
+        logoUrl: logoUrl || prev?.logoUrl || '',
+        updatedAt,
+      });
+    }
+  }
+  return Array.from(byKey.values()).sort((a, b) => a.teamName.localeCompare(b.teamName));
+}
+
+export function loadLocalTeamDirectory(ownerUserId = null, ownerEmail = null) {
+  try {
+    const raw = localStorage.getItem(getTeamDirectoryStorageKey(ownerUserId, ownerEmail));
+    return raw ? sanitizeTeamDirectoryList(JSON.parse(raw)) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalTeamDirectory(entries, ownerUserId = null, ownerEmail = null) {
+  const clean = sanitizeTeamDirectoryList(entries);
+  try {
+    localStorage.setItem(getTeamDirectoryStorageKey(ownerUserId, ownerEmail), JSON.stringify(clean));
+  } catch {
+    // Ignore storage quota errors
+  }
+  return clean;
+}
+
+export function lookupTeamDirectoryEntry(entries, rawName) {
+  const upperName = normalizeTeamDirName(rawName);
+  const compactKey = normalizeTeamDirKey(upperName);
+  if (!upperName || !compactKey || !Array.isArray(entries) || entries.length === 0) return null;
+  const exact = entries.find((e) => e.teamName === upperName);
+  if (exact) return exact;
+  return entries.find((e) => e.key === compactKey) || null;
+}
+
+export function mergeTeamDirectoryEntries(existingList, incomingRows, { overwriteEmpty = false } = {}) {
+  const byKey = new Map();
+  for (const item of sanitizeTeamDirectoryList(existingList)) {
+    byKey.set(item.key, item);
+  }
+  let changed = false;
+  for (const row of Array.isArray(incomingRows) ? incomingRows : []) {
+    const teamName = normalizeTeamDirName(row?.teamName || row?.name);
+    const key = normalizeTeamDirKey(teamName);
+    if (!teamName || !key) continue;
+    const nextTag = String(row?.teamTag || row?.tag || '')
+      .trim()
+      .toUpperCase()
+      .slice(0, 12);
+    const nextLogo = String(row?.logoUrl || row?.logo_url || '').trim();
+    if (!nextTag && !nextLogo && !overwriteEmpty) continue;
+    const prev = byKey.get(key);
+    const merged = {
+      key,
+      teamName,
+      teamTag: nextTag || (overwriteEmpty ? '' : prev?.teamTag || ''),
+      logoUrl: nextLogo || (overwriteEmpty ? '' : prev?.logoUrl || ''),
+      updatedAt: Date.now(),
+    };
+    if (
+      !prev ||
+      prev.teamName !== merged.teamName ||
+      prev.teamTag !== merged.teamTag ||
+      prev.logoUrl !== merged.logoUrl
+    ) {
+      byKey.set(key, merged);
+      changed = true;
+    }
+  }
+  return {
+    list: Array.from(byKey.values()).sort((a, b) => a.teamName.localeCompare(b.teamName)),
+    changed,
+  };
+}
+
+export async function fetchCloudTeamDirectory(ownerUserId = null, ownerEmail = null) {
+  const local = loadLocalTeamDirectory(ownerUserId, ownerEmail);
+  const dirRoom = getAccountTeamDirectoryRoomId(ownerUserId, ownerEmail);
+  if (!dirRoom || !supabase) return local;
+  try {
+    const row = await fetchOverlayRoomFromDb(dirRoom, { includePresets: false });
+    const cloudEntries = Array.isArray(row?.config?.entries)
+      ? sanitizeTeamDirectoryList(row.config.entries)
+      : [];
+    if (cloudEntries.length === 0) return local;
+    const { list: merged } = mergeTeamDirectoryEntries(local, cloudEntries);
+    saveLocalTeamDirectory(merged, ownerUserId, ownerEmail);
+    return merged;
+  } catch {
+    return local;
+  }
+}
+
+export async function saveCloudTeamDirectory(entries, ownerUserId = null, ownerEmail = null) {
+  const clean = saveLocalTeamDirectory(entries, ownerUserId, ownerEmail);
+  const dirRoom = getAccountTeamDirectoryRoomId(ownerUserId, ownerEmail);
+  if (!dirRoom || !supabase) return { ok: true, localOnly: true, entries: clean };
+  const res = await saveOverlayRoomToDb(dirRoom, {
+    kind: 'team_directory_v1',
+    entries: clean,
+    savedAt: Date.now(),
+  });
+  return { ...res, entries: clean };
+}
+
+/** Downscale & upload a custom Final Result poster background photo to R2/Storage. */
+export async function uploadPosterBgToStorage(file, roomId = 'shared') {
+  if (!file) throw new Error('Tiada fail gambar background dipilih.');
+  if (!String(file.type || '').startsWith('image/')) {
+    throw new Error('Fail mestilah format gambar (PNG, JPG, WebP).');
+  }
+  let uploadBlob = file;
+  try {
+    const bmp = await createImageBitmap(file);
+    const maxW = 1638;
+    const maxH = 2048;
+    const ratio = Math.min(1, maxW / Math.max(1, bmp.width), maxH / Math.max(1, bmp.height));
+    const w = Math.max(1, Math.round(bmp.width * ratio));
+    const h = Math.max(1, Math.round(bmp.height * ratio));
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.drawImage(bmp, 0, 0, w, h);
+      const outBlob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/webp', 0.9));
+      if (outBlob && outBlob.size > 0) uploadBlob = outBlob;
+    }
+    bmp.close?.();
+  } catch {
+    // Fallback to raw file if createImageBitmap is unsupported
+  }
+
+  const contentType = uploadBlob.type || 'image/webp';
+  const ext = contentType.includes('png') ? 'png' : contentType.includes('jpeg') || contentType.includes('jpg') ? 'jpg' : 'webp';
+  try {
+    const url = await uploadAssetToStorage('poster-bgs', uploadBlob, ext, contentType, roomId, false);
+    if (url) return url;
+  } catch {
+    // Fall through to compact inline Data URL
+  }
+  if ((uploadBlob.size || 0) <= 450 * 1024) {
+    return blobToDataUrl(uploadBlob);
+  }
+  throw new Error('Gagal memuat naik background. Pastikan anda sudah log masuk.');
+}
+
 /**
  * Upload an MP4/WebM overlay background video to public Supabase Storage ('scrim-assets')
  * so both Studio and OBS Browser Source stream it without exceeding DB/localStorage limits.

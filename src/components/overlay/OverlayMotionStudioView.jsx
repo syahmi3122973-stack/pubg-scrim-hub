@@ -11,6 +11,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
+  Database,
   Download,
   ExternalLink,
   Eye,
@@ -33,6 +34,7 @@ import {
   Radio,
   RotateCcw,
   Save,
+  ScanText,
   Search,
   Settings,
   ShieldCheck,
@@ -93,18 +95,24 @@ import {
   createRemoteSyncChannel,
   createSyncChannel,
   fetchCloudProfilesStateFromDb,
+  fetchCloudTeamDirectory,
   fetchOverlayRoomFromDb,
   getAccountCloudProfilesRoomId,
   getOrCreateSyncRoomId,
   isDerhakaMasterAccount,
   isMasterOverlayOwner,
+  loadLocalTeamDirectory,
   loadRoomLocalBackup,
   loadUserPresets,
+  lookupTeamDirectoryEntry,
+  mergeTeamDirectoryEntries,
+  normalizeTeamDirName,
   parseObsRouteParams,
   persistOverlayImageUrl,
   persistSyncRoomId,
   postSyncMessage,
   saveCloudProfilesToDb,
+  saveCloudTeamDirectory,
   saveOverlayRoomKeepalive,
   saveOverlayRoomToDb,
   saveRoomLocalBackup,
@@ -119,6 +127,12 @@ import { exportOverlayWebm, getSupportedWebmMimeType } from './webmExporter';
 
 const DerhakaOverallPoster = React.lazy(() => import('./DerhakaOverallPoster'));
 const TeamLogoCropper = React.lazy(() => import('../TeamLogoCropper'));
+const TeamDataManagerPanel = React.lazy(() =>
+  import('./StudioExtrasPanel').then((m) => ({ default: m.TeamDataManagerPanel }))
+);
+const ScrimOcrAutoPanel = React.lazy(() =>
+  import('./StudioExtrasPanel').then((m) => ({ default: m.ScrimOcrAutoPanel }))
+);
 
 const CURRENT_BUILD_ID = typeof __APP_BUILD_ID__ !== 'undefined' ? __APP_BUILD_ID__ : null;
 
@@ -669,7 +683,8 @@ function SheetCellInput({
       }
       return;
     }
-    const nextText = typeof maxLength === 'number' ? String(draft).slice(0, maxLength) : String(draft);
+    const rawText = kind === 'tag' || kind === 'upperText' ? String(draft).toUpperCase() : String(draft);
+    const nextText = typeof maxLength === 'number' ? rawText.slice(0, maxLength) : rawText;
     if (nextText !== String(value ?? '')) {
       onCommit(nextText);
     }
@@ -747,7 +762,7 @@ function SheetCellInput({
           }
           return;
         }
-        const nextStr = kind === 'tag' ? raw.toUpperCase() : raw;
+        const nextStr = kind === 'tag' || kind === 'upperText' ? raw.toUpperCase() : raw;
         setDraft(nextStr);
         onCommit(typeof maxLength === 'number' ? nextStr.slice(0, maxLength) : nextStr);
       }}
@@ -932,7 +947,12 @@ export default function OverlayMotionStudioView({
     }
   });
   const [showStandingsIgn, setShowStandingsIgn] = useState(true);
-  const [showStandingsPoster, setShowStandingsPoster] = useState(false);
+  const [standingsSubView, setStandingsSubView] = useState('standings');
+  const [teamDirectory, setTeamDirectory] = useState(() =>
+    loadLocalTeamDirectory(ownerUserId, ownerEmail)
+  );
+  const teamDirectoryRef = useRef(teamDirectory);
+  const teamDirSaveTimerRef = useRef(null);
   const [logoCropTarget, setLogoCropTarget] = useState(null);
   const [logoUploading, setLogoUploading] = useState(false);
   const [logoUploadError, setLogoUploadError] = useState('');
@@ -1108,7 +1128,54 @@ export default function OverlayMotionStudioView({
         route.adminToken !== String(config.standings?.adminLinkToken || '').trim()));
 
   useEffect(() => {
-    if (standingsInputMode !== 'sheets' || !standingsReady || showStandingsPoster || isAdminLinkLocked) {
+    teamDirectoryRef.current = teamDirectory;
+  }, [teamDirectory]);
+
+  const persistTeamDirectory = useCallback(
+    (nextEntries, { immediate = false } = {}) => {
+      teamDirectoryRef.current = nextEntries;
+      setTeamDirectory(nextEntries);
+      if (teamDirSaveTimerRef.current) {
+        clearTimeout(teamDirSaveTimerRef.current);
+        teamDirSaveTimerRef.current = null;
+      }
+      if (immediate) {
+        saveCloudTeamDirectory(nextEntries, ownerUserId, ownerEmail).catch(() => {});
+      } else {
+        teamDirSaveTimerRef.current = setTimeout(() => {
+          saveCloudTeamDirectory(teamDirectoryRef.current, ownerUserId, ownerEmail).catch(() => {});
+        }, 1200);
+      }
+    },
+    [ownerUserId, ownerEmail]
+  );
+
+  useEffect(() => {
+    let active = true;
+    const initialLocal = loadLocalTeamDirectory(ownerUserId, ownerEmail);
+    teamDirectoryRef.current = initialLocal;
+    setTeamDirectory(initialLocal);
+    fetchCloudTeamDirectory(ownerUserId, ownerEmail)
+      .then((cloudList) => {
+        if (!active) return;
+        const { list: merged, changed } = mergeTeamDirectoryEntries(
+          cloudList,
+          latestConfigRef.current?.standings?.rows || []
+        );
+        teamDirectoryRef.current = merged;
+        setTeamDirectory(merged);
+        if (changed) {
+          saveCloudTeamDirectory(merged, ownerUserId, ownerEmail).catch(() => {});
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [ownerUserId, ownerEmail]);
+
+  useEffect(() => {
+    if (standingsInputMode !== 'sheets' || !standingsReady || standingsSubView !== 'standings' || isAdminLinkLocked) {
       return undefined;
     }
     return attachPinchWheelZoom(
@@ -1127,7 +1194,7 @@ export default function OverlayMotionStudioView({
     standingsInputMode,
     activeTab,
     standingsReady,
-    showStandingsPoster,
+    standingsSubView,
     isAdminLinkLocked,
     updateSheetsZoom,
   ]);
@@ -2980,12 +3047,24 @@ export default function OverlayMotionStudioView({
       }
     }
 
+    const normalizedPatch = { ...patch };
+    if ('teamName' in normalizedPatch) {
+      normalizedPatch.teamName = String(normalizedPatch.teamName || '').toUpperCase();
+    }
+    if ('teamTag' in normalizedPatch) {
+      normalizedPatch.teamTag = String(normalizedPatch.teamTag || '').toUpperCase();
+    }
+
+    let recalledDirRow = null;
     updateConfig(
       (cur) => {
         const base = cur || config;
         const { matches, activeIdx } = getStandingsMatchState(base.standings);
         const hasScorePatch =
-          'rank' in patch || 'kills' in patch || 'bonusPts' in patch || 'eliminated' in patch;
+          'rank' in normalizedPatch ||
+          'kills' in normalizedPatch ||
+          'bonusPts' in normalizedPatch ||
+          'eliminated' in normalizedPatch;
         const clearedRowIds = new Set();
         const nextRows = (base.standings?.rows || []).map((row) => {
           if (row.id !== rowId) {
@@ -2995,8 +3074,28 @@ export default function OverlayMotionStudioView({
             }
             return row;
           }
-          if (row.locked && !('locked' in patch)) return row;
-          return { ...row, ...patch };
+          if (row.locked && !('locked' in normalizedPatch)) return row;
+          const rowPatch = { ...normalizedPatch };
+          if ('teamName' in rowPatch && rowPatch.teamName) {
+            const matchEntry = lookupTeamDirectoryEntry(teamDirectoryRef.current, rowPatch.teamName);
+            if (matchEntry) {
+              if (!('logoUrl' in rowPatch) && !row.logoUrl && matchEntry.logoUrl) {
+                rowPatch.logoUrl = matchEntry.logoUrl;
+              }
+              if (!('teamTag' in rowPatch) && !String(row.teamTag || '').trim() && matchEntry.teamTag) {
+                rowPatch.teamTag = matchEntry.teamTag;
+              }
+            }
+          }
+          const updated = { ...row, ...rowPatch };
+          if (
+            ('teamName' in rowPatch || 'teamTag' in rowPatch || 'logoUrl' in rowPatch) &&
+            String(updated.teamName || '').trim() &&
+            (updated.logoUrl || String(updated.teamTag || '').trim())
+          ) {
+            recalledDirRow = updated;
+          }
+          return updated;
         });
         let nextMatches = matches;
         if (hasScorePatch) {
@@ -3035,6 +3134,12 @@ export default function OverlayMotionStudioView({
       },
       { immediateRemote }
     );
+    if (recalledDirRow) {
+      const { list, changed } = mergeTeamDirectoryEntries(teamDirectoryRef.current, [recalledDirRow]);
+      if (changed) {
+        persistTeamDirectory(list);
+      }
+    }
     return true;
   };
 
@@ -3317,7 +3422,7 @@ export default function OverlayMotionStudioView({
   const updatePosterFontScale = (nextScale) => {
     const n = Number(nextScale);
     const clamped = Number.isFinite(n)
-      ? Math.max(0.75, Math.min(1.35, Math.round(n * 100) / 100))
+      ? Math.max(0.75, Math.min(1.6, Math.round(n * 100) / 100))
       : 1;
     updateConfig(
       (cur) => {
@@ -3327,6 +3432,23 @@ export default function OverlayMotionStudioView({
           standings: {
             ...base.standings,
             posterFontScale: clamped,
+          },
+        };
+      },
+      { immediateRemote: false }
+    );
+  };
+
+  const updatePosterCustomBgUrl = (nextUrl) => {
+    const cleaned = String(nextUrl || '').trim();
+    updateConfig(
+      (cur) => {
+        const base = cur || config;
+        return {
+          ...base,
+          standings: {
+            ...base.standings,
+            posterCustomBgUrl: cleaned,
           },
         };
       },
@@ -3370,6 +3492,171 @@ export default function OverlayMotionStudioView({
           disqualified: false,
         })),
       },
+    });
+  };
+
+  const resetFullStandingsSheets = () => {
+    if (
+      !window.confirm(
+        'Reset SEMUA data Sheets (Tag, Logo, Nama Team, IGN Player, Rank, Kill, Merit, Status, WWCD, Pts & Aksi)? Logo & Tag yang telah disimpan masih kekal dalam Data Manager.'
+      )
+    ) {
+      return;
+    }
+    const { list, changed } = mergeTeamDirectoryEntries(
+      teamDirectoryRef.current,
+      config.standings?.rows || []
+    );
+    if (changed) {
+      persistTeamDirectory(list, { immediate: true });
+    }
+    setElimNotice(null);
+    const { matches, activeIdx } = getStandingsMatchState(config.standings);
+    updateConfig({
+      ...config,
+      standings: {
+        ...config.standings,
+        activeMatchIdx: activeIdx,
+        lastElimNotice: null,
+        matches: matches.map((m) => ({ ...m, scores: {}, mvpIgn: '', mvpKills: '' })),
+        rows: (config.standings?.rows || []).map((r) => ({
+          ...r,
+          teamTag: '',
+          teamName: '',
+          logoUrl: '',
+          players: '',
+          rank: '',
+          kills: 0,
+          bonusPts: 0,
+          eliminated: false,
+          hidden: false,
+          locked: false,
+          disqualified: false,
+        })),
+      },
+    });
+  };
+
+  const handleApplyDirectoryTeamToSlot = (entry) => {
+    if (!entry) return;
+    const rows = config.standings?.rows || [];
+    const target = rows.find((r) => !String(r?.teamName || '').trim() && !r.locked);
+    if (!target) {
+      window.alert('Semua slot dalam Sheets sudah penuh. Tambah slot atau kosongkan satu baris dahulu.');
+      return;
+    }
+    updateStandingsRow(target.id, {
+      teamName: entry.teamName,
+      teamTag: entry.teamTag || '',
+      logoUrl: entry.logoUrl || '',
+    });
+    setStandingsSubView('standings');
+  };
+
+  const handleApplyOcrAttendance = (detectedRoster = []) => {
+    const cleanRoster = Array.isArray(detectedRoster) ? detectedRoster : [];
+    if (cleanRoster.length === 0) return;
+    const maxSlot = cleanRoster.reduce((mx, item) => Math.max(mx, Number(item?.slot) || 0), 0);
+    updateConfig((cur) => {
+      const base = cur || config;
+      const curRows = base.standings?.rows || [];
+      const targetCount = Math.min(25, Math.max(curRows.length || 19, maxSlot || 19));
+      const bySlot = new Map(cleanRoster.map((item) => [Number(item.slot), item]));
+      const nextRows = Array.from({ length: targetCount }, (_, idx) => {
+        const slotNum = idx + 1;
+        const existing = curRows[idx] || {
+          id: `st-slot-${slotNum}`,
+          slot: slotNum,
+          teamName: '',
+          rank: '',
+          kills: 0,
+          bonusPts: 0,
+          eliminated: false,
+        };
+        const hit = bySlot.get(slotNum);
+        if (!hit || existing.locked) return { ...existing, slot: slotNum };
+        const upperName = normalizeTeamDirName(hit.teamName) || existing.teamName || '';
+        const dir = lookupTeamDirectoryEntry(teamDirectoryRef.current, upperName);
+        return {
+          ...existing,
+          slot: slotNum,
+          teamName: upperName,
+          teamTag: String(hit.teamTag || dir?.teamTag || existing.teamTag || '').toUpperCase(),
+          logoUrl: String(hit.logoUrl || dir?.logoUrl || existing.logoUrl || ''),
+          players: (hit.players || []).join(', '),
+        };
+      });
+      return {
+        ...base,
+        standings: {
+          ...base.standings,
+          rows: nextRows,
+        },
+      };
+    });
+  };
+
+  const handleApplyOcrMatchResults = (targetMatchIdx, scanOut) => {
+    if (!scanOut?.results?.length) return;
+    updateConfig((cur) => {
+      const base = cur || config;
+      const { matches } = getStandingsMatchState(base.standings);
+      const safeTargetIdx = Math.max(0, Math.min(matches.length - 1, Number(targetMatchIdx) || 0));
+      const curRows = base.standings?.rows || [];
+      const rowBySlot = new Map(
+        curRows.map((r, idx) => [Number(r?.slot) || idx + 1, r])
+      );
+
+      const nextScores = { ...(matches[safeTargetIdx]?.scores || {}) };
+      for (const resRow of scanOut.results) {
+        if (!resRow?.slot) continue;
+        const targetRow = rowBySlot.get(Number(resRow.slot));
+        if (!targetRow) continue;
+        const existingScore = nextScores[targetRow.id] || {};
+        nextScores[targetRow.id] = {
+          rank: Number(resRow.rank) || '',
+          kills: Math.max(0, Number(resRow.totalKills) || 0),
+          bonusPts: Number(existingScore.bonusPts) || 0,
+          eliminated: Number(resRow.rank) > 1,
+        };
+      }
+
+      const nextMatches = matches.map((m, i) =>
+        i !== safeTargetIdx
+          ? m
+          : {
+              ...m,
+              scores: nextScores,
+              mvpIgn: scanOut.mvp?.ign ? String(scanOut.mvp.ign).slice(0, 32) : m.mvpIgn || '',
+              mvpKills:
+                scanOut.mvp && scanOut.mvp.kills !== undefined
+                  ? Math.max(0, Number(scanOut.mvp.kills) || 0)
+                  : m.mvpKills ?? '',
+            }
+      );
+
+      const nextRows = curRows.map((row) => {
+        if (row.locked) return row;
+        const sc = nextScores[row.id];
+        if (!sc) return row;
+        return {
+          ...row,
+          rank: sc.rank ?? '',
+          kills: Math.max(0, Number(sc.kills) || 0),
+          bonusPts: Number(sc.bonusPts) || 0,
+          eliminated: Boolean(sc.eliminated),
+        };
+      });
+
+      return {
+        ...base,
+        standings: {
+          ...base.standings,
+          activeMatchIdx: safeTargetIdx,
+          matches: nextMatches,
+          rows: nextRows,
+        },
+      };
     });
   };
 
@@ -4759,22 +5046,23 @@ export default function OverlayMotionStudioView({
           />
           <input
             type="text"
+            list="scrimhub-team-dir-list"
             disabled={isLocked}
             value={row.teamName}
             maxLength={32}
             aria-label={`Nama penuh pasukan slot ${slotNum}`}
-            title="Nama penuh pasukan untuk Poster"
+            title="Nama penuh pasukan untuk Poster (Huruf Besar)"
             placeholder={`Squad ${slotNum}...`}
             onChange={(e) =>
               updateStandingsRow(
                 row.id,
-                { teamName: e.target.value },
+                { teamName: e.target.value.toUpperCase() },
                 { immediateRemote: false }
               )
             }
             className={`flex-1 ${
               isAdminLinkMode ? 'min-w-0' : 'min-w-[96px]'
-            } bg-[#19191E] rounded-lg px-2 py-1.5 text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-[#D7FF00] placeholder:text-zinc-600 disabled:opacity-60 disabled:cursor-not-allowed ${
+            } bg-[#19191E] rounded-lg px-2 py-1.5 text-xs font-semibold uppercase focus:outline-none focus:ring-1 focus:ring-[#D7FF00] placeholder:text-zinc-600 disabled:opacity-60 disabled:cursor-not-allowed ${
               isEliminated ? 'text-zinc-400 line-through' : 'text-white'
             }`}
           />
@@ -5075,26 +5363,68 @@ export default function OverlayMotionStudioView({
             {canUseDerhakaPoster && (
               <button
                 type="button"
-                onClick={() => setShowStandingsPoster((prev) => !prev)}
-                aria-pressed={showStandingsPoster}
+                onClick={() =>
+                  setStandingsSubView((prev) => (prev === 'poster' ? 'standings' : 'poster'))
+                }
+                aria-pressed={standingsSubView === 'poster'}
                 title={
-                  showStandingsPoster
+                  standingsSubView === 'poster'
                     ? 'Kembali ke senarai isi markah Standings'
                     : 'Buka paparan Poster Overall Result & WWCD Match MVP'
                 }
                 className={`px-2.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 active:scale-95 cursor-pointer border ${
-                  showStandingsPoster
+                  standingsSubView === 'poster'
                     ? 'bg-[#D7FF00] text-zinc-950 border-[#D7FF00] shadow-xs'
                     : 'bg-[#D7FF00]/12 hover:bg-[#D7FF00]/22 text-[#D7FF00] border-[#D7FF00]/35'
                 }`}
               >
-                {showStandingsPoster ? (
+                {standingsSubView === 'poster' ? (
                   <ArrowLeft className="w-3.5 h-3.5" />
                 ) : (
                   <ImageIcon className="w-3.5 h-3.5" />
                 )}
-                <span>{showStandingsPoster ? 'Isi Markah' : 'Lihat Poster'}</span>
+                <span>{standingsSubView === 'poster' ? 'Isi Markah' : 'Lihat Poster'}</span>
               </button>
+            )}
+            {allowSceneSwitch && (
+              <>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setStandingsSubView((prev) =>
+                      prev === 'data-manager' ? 'standings' : 'data-manager'
+                    )
+                  }
+                  aria-pressed={standingsSubView === 'data-manager'}
+                  title="Urus Data Manager Logo & TAG Team (Auto-recall bila tulis nama team)"
+                  className={`px-2.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 active:scale-95 cursor-pointer border ${
+                    standingsSubView === 'data-manager'
+                      ? 'bg-cyan-400 text-zinc-950 border-cyan-400 shadow-xs'
+                      : 'bg-cyan-500/12 hover:bg-cyan-500/22 text-cyan-300 border-cyan-500/35'
+                  }`}
+                >
+                  <Database className="w-3.5 h-3.5" />
+                  <span>Data Manager</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setStandingsSubView((prev) =>
+                      prev === 'ocr-scanner' ? 'standings' : 'ocr-scanner'
+                    )
+                  }
+                  aria-pressed={standingsSubView === 'ocr-scanner'}
+                  title="Scan screenshot Attendance & Result In-Game untuk Auto-Kira Markah & MVP"
+                  className={`px-2.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 active:scale-95 cursor-pointer border ${
+                    standingsSubView === 'ocr-scanner'
+                      ? 'bg-amber-400 text-zinc-950 border-amber-400 shadow-xs'
+                      : 'bg-amber-500/12 hover:bg-amber-500/22 text-amber-300 border-amber-500/35'
+                  }`}
+                >
+                  <ScanText className="w-3.5 h-3.5" />
+                  <span>Scan OCR</span>
+                </button>
+              </>
             )}
             <button
               type="button"
@@ -5256,15 +5586,34 @@ export default function OverlayMotionStudioView({
               type="button"
               onClick={resetStandingsScores}
               className="px-2.5 py-1.5 bg-[#19191E] hover:bg-rose-950 hover:text-rose-300 text-zinc-200 rounded-xl text-xs font-medium transition flex items-center gap-1 cursor-pointer active:scale-95"
-              title="Reset semua markah ke 0"
+              title="Reset markah & rank sahaja ke 0 (kekalkan nama team)"
             >
               <Trash2 className="w-3.5 h-3.5" />
               <span>Clear</span>
             </button>
+            <button
+              type="button"
+              onClick={resetFullStandingsSheets}
+              className="px-2.5 py-1.5 bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-200 rounded-xl text-xs font-bold transition flex items-center gap-1 cursor-pointer active:scale-95"
+              title="Reset semua data Sheets (Tag, Logo, Nama Team, IGN, Rank, Kill, Merit, Status, WWCD, Pts & Aksi)"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Reset Sheets</span>
+            </button>
           </div>
         </div>
 
-        {canUseDerhakaPoster && showStandingsPoster ? (
+        {teamDirectory.length > 0 && (
+          <datalist id="scrimhub-team-dir-list">
+            {teamDirectory.map((item) => (
+              <option key={item.key} value={item.teamName}>
+                {item.teamTag ? `[${item.teamTag}] ${item.teamName}` : item.teamName}
+              </option>
+            ))}
+          </datalist>
+        )}
+
+        {canUseDerhakaPoster && standingsSubView === 'poster' ? (
           <React.Suspense
             fallback={
               <div className="h-32 rounded-2xl bg-[#0A0A0C] border border-white/[0.08] animate-pulse" />
@@ -5273,11 +5622,43 @@ export default function OverlayMotionStudioView({
             <DerhakaOverallPoster
               standings={config.standings}
               matches={standingsMatches}
+              roomId={roomId}
               onUpdateMatchMvp={updateMatchMvp}
               onUpdatePosterDate={updatePosterDate}
               onUpdatePosterTemplate={updatePosterTemplate}
               onUpdatePosterFontScale={updatePosterFontScale}
               onUpdatePosterUniformTeamFont={updatePosterUniformTeamFont}
+              onUpdatePosterCustomBgUrl={updatePosterCustomBgUrl}
+            />
+          </React.Suspense>
+        ) : standingsSubView === 'data-manager' ? (
+          <React.Suspense
+            fallback={
+              <div className="h-32 rounded-2xl bg-[#0A0A0C] border border-white/[0.08] animate-pulse" />
+            }
+          >
+            <TeamDataManagerPanel
+              entries={teamDirectory}
+              currentRows={allRows}
+              roomId={roomId}
+              onSaveEntries={(nextList) => persistTeamDirectory(nextList, { immediate: true })}
+              onApplyTeamToSlot={handleApplyDirectoryTeamToSlot}
+            />
+          </React.Suspense>
+        ) : standingsSubView === 'ocr-scanner' ? (
+          <React.Suspense
+            fallback={
+              <div className="h-32 rounded-2xl bg-[#0A0A0C] border border-white/[0.08] animate-pulse" />
+            }
+          >
+            <ScrimOcrAutoPanel
+              matches={standingsMatches}
+              activeMatchIdx={activeMatchIdx}
+              currentRows={allRows}
+              directoryEntries={teamDirectory}
+              onSelectMatch={selectStandingsMatch}
+              onApplyAttendanceToSheets={handleApplyOcrAttendance}
+              onApplyMatchResultsToSheets={handleApplyOcrMatchResults}
             />
           </React.Suspense>
         ) : (
@@ -5644,6 +6025,15 @@ export default function OverlayMotionStudioView({
                     <span className="hidden sm:inline text-[#D7FF00]">
                       MATCH {activeMatchIdx + 1} • {activeMapName.toUpperCase()}
                     </span>
+                    <button
+                      type="button"
+                      onClick={resetFullStandingsSheets}
+                      title="Reset semua data Sheets (Tag, Logo, Nama Team, IGN, Rank, Kill, Merit, Status, WWCD, Pts & Aksi)"
+                      className="px-2 py-0.5 rounded-md bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-300 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <RotateCcw className="w-2.5 h-2.5" />
+                      <span>Reset</span>
+                    </button>
                   </div>
                 </div>
                 <div
@@ -5801,7 +6191,7 @@ export default function OverlayMotionStudioView({
                                     if (el) sheetCellRefs.current.set(`${rowIdx}:1`, el);
                                     else sheetCellRefs.current.delete(`${rowIdx}:1`);
                                   }}
-                                  kind="text"
+                                  kind="upperText"
                                   disabled={isLocked}
                                   maxLength={32}
                                   value={row.teamName || ''}
@@ -5811,7 +6201,7 @@ export default function OverlayMotionStudioView({
                                     updateStandingsRow(row.id, { teamName: val }, { immediateRemote: false })
                                   }
                                   onNavigate={(dir) => moveSheetFocus(rowIdx, 1, dir)}
-                                  className={`w-full h-8 px-2 bg-transparent text-xs font-semibold focus:outline-none focus:bg-[#D7FF00]/10 focus:ring-2 focus:ring-inset focus:ring-[#D7FF00] disabled:opacity-50 ${
+                                  className={`w-full h-8 px-2 bg-transparent text-xs font-semibold uppercase focus:outline-none focus:bg-[#D7FF00]/10 focus:ring-2 focus:ring-inset focus:ring-[#D7FF00] disabled:opacity-50 ${
                                     isEliminated ? 'text-zinc-400 line-through' : 'text-white'
                                   }`}
                                 />
@@ -6091,6 +6481,7 @@ export default function OverlayMotionStudioView({
                           {canEditTeamLogo && renderTeamLogoBox(row, slotNum, isLocked)}
                           <input
                             type="text"
+                            list="scrimhub-team-dir-list"
                             disabled={isLocked}
                             value={row.teamName}
                             maxLength={32}
@@ -6099,11 +6490,11 @@ export default function OverlayMotionStudioView({
                             onChange={(e) =>
                               updateStandingsRow(
                                 row.id,
-                                { teamName: e.target.value },
+                                { teamName: e.target.value.toUpperCase() },
                                 { immediateRemote: false }
                               )
                             }
-                            className={`w-full min-w-0 bg-[#1B1B22] rounded-xl px-3 py-1.5 text-[13px] font-semibold focus:outline-none focus:ring-1 focus:ring-[#D7FF00] placeholder:text-zinc-600 disabled:opacity-60 disabled:cursor-not-allowed ${
+                            className={`w-full min-w-0 bg-[#1B1B22] rounded-xl px-3 py-1.5 text-[13px] font-semibold uppercase focus:outline-none focus:ring-1 focus:ring-[#D7FF00] placeholder:text-zinc-600 disabled:opacity-60 disabled:cursor-not-allowed ${
                               isEliminated ? 'text-zinc-400 line-through' : 'text-white'
                             }`}
                           />

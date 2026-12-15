@@ -725,11 +725,14 @@ export function normalizeOverlayConfig(raw) {
       ...(typeof raw.standings.posterUniformTeamFont === 'boolean'
         ? { posterUniformTeamFont: raw.standings.posterUniformTeamFont }
         : {}),
+      ...(raw.standings.posterCustomBgUrl
+        ? { posterCustomBgUrl: String(raw.standings.posterCustomBgUrl).slice(0, 600000) }
+        : {}),
       ...(() => {
         const rv = raw.standings.posterFontScale;
         if (rv === null || rv === undefined || rv === '') return {};
         const num = Number(rv);
-        return Number.isFinite(num) ? { posterFontScale: clampNum(num, 0.75, 1.35, 1) } : {};
+        return Number.isFinite(num) ? { posterFontScale: clampNum(num, 0.75, 1.6, 1) } : {};
       })(),
       ...(raw.standings.lastElimNotice ? { lastElimNotice: raw.standings.lastElimNotice } : {}),
       rows: baseRows.map((r) => ({
