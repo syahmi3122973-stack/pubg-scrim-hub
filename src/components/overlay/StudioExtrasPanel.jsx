@@ -350,7 +350,7 @@ export function TeamDataManagerPanel({
 /**
  * Page/Panel: Free Unlimited Client-Side OCR Auto-Calculator
  * 1) Scan Attendance screenshots (Slot # + IGNs)
- * 2) Scan Match Result R1..R7 screenshots (Rank + Eliminations per player)
+ * 2) Scan Match Result SS1..SS7 screenshots (Rank + Eliminations per player)
  * 3) Auto-match & fill into Sheets + calculate Match MVP & Overall Scrim MVP.
  */
 export function ScrimOcrAutoPanel({
@@ -537,7 +537,7 @@ export function ScrimOcrAutoPanel({
           </div>
           <div className="min-w-0">
             <h3 className="text-xs font-black uppercase tracking-wider text-white truncate">
-              OCR Auto-Calculate (Attendance + Result R1–R7 + MVP)
+              OCR Auto-Calculate (Attendance + Result SS1–SS7 + MVP)
             </h3>
             <p className="text-[11px] text-zinc-400">
               Enjin OCR lokal dalam pelayar (Tesseract) • 100% Percuma &amp; Tiada Had Kuota API
@@ -682,12 +682,12 @@ export function ScrimOcrAutoPanel({
         )}
       </div>
 
-      {/* STEP 2: MATCH RESULT R1-R7 SCANNER */}
+      {/* STEP 2: MATCH RESULT SS1-SS7 SCANNER */}
       <div className="rounded-xl bg-[#0A0A0E] border border-white/[0.08] p-3 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <div className="text-xs font-black text-white">
-              Langkah 2: Result In-Game Match {activeMatchIdx + 1} (R1–R7)
+              Langkah 2: Result In-Game Match {activeMatchIdx + 1} (SS1–SS7)
             </div>
             <p className="text-[11px] text-zinc-400">
               Pilih 5–7 keping gambar result Match {activeMatchIdx + 1}. Sistem automatik gabung, buang rank bertindih &amp; padan ke slot.
@@ -720,7 +720,7 @@ export function ScrimOcrAutoPanel({
               className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-[#D7FF00] hover:bg-[#c2e600] text-zinc-950 text-[11px] font-black inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
             >
               <Sparkles className="w-3.5 h-3.5" />
-              <span>Upload Result R1–R7</span>
+              <span>Upload Result SS1–SS7</span>
             </button>
           </div>
         </div>

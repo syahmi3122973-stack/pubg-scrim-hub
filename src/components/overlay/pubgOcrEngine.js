@@ -583,13 +583,13 @@ async function readRankBlockFromRegion(worker, canvas, ctx, { x, y, w, h, fixedR
 }
 
 /**
- * Extracts Match Placement + Player Eliminations + MVP from R1..R7 PUBG End-of-Match screenshots,
+ * Extracts Match Placement + Player Eliminations + MVP from SS1..SS7 PUBG End-of-Match screenshots,
  * deduplicates overlapping ranks, and maps each rank to the Attendance Roster.
  */
 export async function extractMatchResultsFromFiles(files, attendanceRoster = [], onProgress) {
   const fileList = Array.from(files || []).filter((f) => f && String(f.type || '').startsWith('image/'));
   if (fileList.length === 0) {
-    throw new Error('Pilih sekurang-kurangnya 1 screenshot Result (R1-R7).');
+    throw new Error('Pilih sekurang-kurangnya 1 screenshot Result (SS1-SS7).');
   }
 
   const worker = await createWorker('eng');
