@@ -39,12 +39,13 @@ function normalizeIgnOcrFuzzy(raw) {
     .replace(/RN/g, 'M')
     .replace(/VV/g, 'W')
     .replace(/CL/g, 'D')
+    .replace(/[YV]/g, 'Y')
     .replace(/[93]/g, '3')
     .replace(/[Z2]/g, '2')
-    .replace(/[O0Q]/g, '0')
+    .replace(/[O0]/g, '0')
     .replace(/[IL1]/g, '1')
     .replace(/[S5]/g, '5')
-    .replace(/[BG8]/g, '8');
+    .replace(/[BGQ8]/g, '8');
 }
 
 function ignSimilarity(rawA, rawB) {
