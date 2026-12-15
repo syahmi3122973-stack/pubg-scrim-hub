@@ -340,6 +340,42 @@ function detectAttendanceRowBands(ctx, width, height, hudLeft, hudW) {
   }));
 }
 
+function detectAttendanceIgnSegments(ctx, sx, sy, sw, sh) {
+  const rx = Math.max(0, Math.round(sx));
+  const ry = Math.max(0, Math.round(sy));
+  const rw = Math.max(2, Math.min(ctx.canvas.width - rx, Math.round(sw)));
+  const rh = Math.max(6, Math.min(ctx.canvas.height - ry, Math.round(sh)));
+  const data = ctx.getImageData(rx, ry, rw, rh).data;
+  const active = new Uint8Array(rh);
+
+  for (let y = 0; y < rh; y += 1) {
+    let cnt = 0;
+    const base = y * rw * 4;
+    for (let x = 0; x < rw; x += 2) {
+      const idx = base + x * 4;
+      if ((data[idx] + data[idx + 1] + data[idx + 2]) / 3 > 102) cnt += 1;
+    }
+    if (cnt >= 2) active[y] = 1;
+  }
+
+  const segs = [];
+  let inSeg = false;
+  let s0 = 0;
+  for (let y = 0; y < rh; y += 1) {
+    if (active[y] && !inSeg) {
+      inSeg = true;
+      s0 = y;
+    } else if ((!active[y] || y === rh - 1) && inSeg) {
+      const s1 = active[y] ? y + 1 : y;
+      if (s1 - s0 >= 3) {
+        segs.push({ y: Math.max(0, ry + s0 - 5), h: s1 - s0 + 10 });
+      }
+      inSeg = false;
+    }
+  }
+  return segs.slice(0, 4);
+}
+
 /**
  * Repairs missing or misread slot numbers in ascending 3x3 reading order
  * (e.g. "8" between 17 and 19 -> 18, "" between 04 and 07 -> 05).
@@ -502,12 +538,47 @@ export async function extractAttendanceFromFiles(
             tessedit_pageseg_mode: '6',
           });
           const ignRes = await worker.recognize(ignCrop);
-          const players = String(ignRes?.data?.text || '')
+          const rawLines = String(ignRes?.data?.text || '')
             .replace(/\r/g, '\n')
             .split('\n')
             .map(cleanOcrIgnLine)
-            .filter((line) => line.length >= 2)
+            .filter(Boolean)
             .slice(0, 4);
+          let players = rawLines.filter((line) => line.length >= 2);
+
+          // Rescue dropped short top/middle lines (e.g. '6BS Q' misread as 'a' by PSM 6) via per-line PSM 7
+          if (players.length < 4) {
+            const lineX = ignX + hudW * 0.0025;
+            const lineW = hudW * 0.153;
+            const segs = detectAttendanceIgnSegments(ctx, lineX, band.top, lineW, band.height);
+            if (segs.length > players.length) {
+              const psm7Players = [];
+              await worker.setParameters({
+                tessedit_char_whitelist: '',
+                tessedit_pageseg_mode: '7',
+              });
+              for (let sIdx = 0; sIdx < segs.length; sIdx += 1) {
+                if (rawLines.length === segs.length && rawLines[sIdx]?.length >= 2) {
+                  psm7Players.push(rawLines[sIdx]);
+                  continue;
+                }
+                const seg = segs[sIdx];
+                const lineCrop = prepareOcrCropCanvas(canvas, lineX, seg.y, lineW, seg.h, {
+                  scale: 3.4,
+                  mode: 'luma',
+                  threshold: 76,
+                  gain: 2.2,
+                  pad: 18,
+                });
+                const lr = await worker.recognize(lineCrop);
+                const txt = cleanOcrIgnLine(lr?.data?.text);
+                if (txt.length >= 2) psm7Players.push(txt);
+              }
+              if (psm7Players.length > players.length) {
+                players = psm7Players.slice(0, 4);
+              }
+            }
+          }
 
           if (players.length > 0) {
             pageCards.push({ slot: slotNum, rawDigits, players });
