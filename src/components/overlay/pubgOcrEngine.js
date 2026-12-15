@@ -260,7 +260,8 @@ function parseKillsFromText(rawText) {
   if (!raw) return null;
   const fixed = raw
     .replace(/O(?=\s*(?:elim|e|d))/gi, '0')
-    .replace(/[Il|](?=\s*(?:elim|e|d|1))/g, '1');
+    .replace(/[Il|](?=\s*(?:elim|e|d|1))/g, '1')
+    .replace(/^B(?=\s*(?:elim|e|d))/g, '6');
   const m = fixed.match(/(\d{1,2})\s*(?:e|elim|elims|elimination|eliminations|d[a-z]*on)?/i);
   if (m?.[1]) {
     return clampInt(m[1], 0, 40, 0);
@@ -273,6 +274,65 @@ function parseKillsFromText(rawText) {
     return 1;
   }
   return null;
+}
+
+function matchBlockToAttendance(blockPlayers, attendanceRoster, blockedSlots = null) {
+  if (!Array.isArray(attendanceRoster) || attendanceRoster.length === 0) {
+    return { slot: null, teamName: '', confidence: 0, score: 0, matchedPlayers: [] };
+  }
+
+  let bestSlot = null;
+  let bestScore = 0;
+  let bestMatchedPairs = [];
+
+  for (const team of attendanceRoster) {
+    if (blockedSlots && blockedSlots.has(team.slot)) continue;
+    const rosterIgns = Array.isArray(team.players) ? team.players : [];
+    if (rosterIgns.length === 0) continue;
+    let totalSim = 0;
+    let hits = 0;
+    const pairs = [];
+    for (const bp of blockPlayers) {
+      let rowBestSim = 0;
+      let rowBestIgn = '';
+      for (const rIgn of rosterIgns) {
+        const sim = ignSimilarity(bp.ign, rIgn);
+        if (sim > rowBestSim) {
+          rowBestSim = sim;
+          rowBestIgn = rIgn;
+        }
+      }
+      if (rowBestSim >= 0.46) {
+        hits += 1;
+        totalSim += rowBestSim;
+        pairs.push({ rawIgn: bp.ign, canonicalIgn: rowBestIgn, kills: bp.kills, sim: rowBestSim });
+      }
+    }
+    const combinedScore = hits * 1.5 + totalSim;
+    if (hits > 0 && combinedScore > bestScore) {
+      bestScore = combinedScore;
+      bestSlot = team;
+      bestMatchedPairs = pairs;
+    }
+  }
+
+  if (!bestSlot) {
+    return { slot: null, teamName: '', confidence: 0, score: 0, matchedPlayers: [] };
+  }
+
+  const confidence = Math.min(
+    1,
+    bestMatchedPairs.reduce((s, p) => s + p.sim, 0) / Math.max(1, blockPlayers.length)
+  );
+  return {
+    slot: bestSlot.slot,
+    teamName: bestSlot.teamName,
+    teamTag: bestSlot.teamTag || '',
+    logoUrl: bestSlot.logoUrl || '',
+    confidence: Math.round(confidence * 100),
+    score: bestScore,
+    matchedPlayers: bestMatchedPairs,
+  };
 }
 
 /**
@@ -774,91 +834,29 @@ function detectResultTableGeometry(ctx, width, height) {
   };
 }
 
-function matchBlockToAttendance(blockPlayers, attendanceRoster) {
-  if (!Array.isArray(attendanceRoster) || attendanceRoster.length === 0) {
-    return { slot: null, teamName: '', confidence: 0, matchedPlayers: [] };
-  }
-
-  let bestSlot = null;
-  let bestScore = 0;
-  let bestMatchedPairs = [];
-
-  for (const team of attendanceRoster) {
-    const rosterIgns = Array.isArray(team.players) ? team.players : [];
-    if (rosterIgns.length === 0) continue;
-    let totalSim = 0;
-    let hits = 0;
-    const pairs = [];
-    for (const bp of blockPlayers) {
-      let rowBestSim = 0;
-      let rowBestIgn = '';
-      for (const rIgn of rosterIgns) {
-        const sim = ignSimilarity(bp.ign, rIgn);
-        if (sim > rowBestSim) {
-          rowBestSim = sim;
-          rowBestIgn = rIgn;
-        }
-      }
-      if (rowBestSim >= 0.46) {
-        hits += 1;
-        totalSim += rowBestSim;
-        pairs.push({ rawIgn: bp.ign, canonicalIgn: rowBestIgn, kills: bp.kills, sim: rowBestSim });
-      }
-    }
-    const combinedScore = hits * 1.5 + totalSim;
-    if (hits > 0 && combinedScore > bestScore) {
-      bestScore = combinedScore;
-      bestSlot = team;
-      bestMatchedPairs = pairs;
-    }
-  }
-
-  if (!bestSlot) {
-    return { slot: null, teamName: '', confidence: 0, matchedPlayers: [] };
-  }
-
-  const confidence = Math.min(
-    1,
-    bestMatchedPairs.reduce((s, p) => s + p.sim, 0) / Math.max(1, blockPlayers.length)
-  );
-  return {
-    slot: bestSlot.slot,
-    teamName: bestSlot.teamName,
-    teamTag: bestSlot.teamTag || '',
-    logoUrl: bestSlot.logoUrl || '',
-    confidence: Math.round(confidence * 100),
-    matchedPlayers: bestMatchedPairs,
-  };
-}
-
 /**
  * Reads a large white rank integer on dark or olive/gold card background.
- * Uses blue channel subtraction so gold gradients disappear cleanly, and falls back
- * from PSM 7 -> PSM 10 for single digits like "4".
+ * Uses blue channel subtraction so gold gradients disappear cleanly.
  */
 async function recognizeCardRankNumber(worker, canvas, { x, y, w, h }) {
-  const crop = prepareOcrCropCanvas(canvas, x, y + h * 0.14, w * 0.185, h * 0.72, {
-    scale: 1.7,
+  const crop = prepareOcrCropCanvas(canvas, x + w * 0.01, y + h * 0.14, w * 0.17, h * 0.72, {
+    scale: 1.5,
     mode: 'blue',
-    threshold: 95,
-    gain: 2.8,
-    pad: 14,
+    threshold: 115,
+    gain: 5.0,
+    pad: 20,
   });
-  await worker.setParameters({
-    tessedit_char_whitelist: '0123456789',
-    tessedit_pageseg_mode: '7',
-  });
-  let res = await worker.recognize(crop);
-  let digits = String(res?.data?.text || '').replace(/\D/g, '');
-  if (!digits) {
+  for (const psm of ['10', '7', '8']) {
     await worker.setParameters({
       tessedit_char_whitelist: '0123456789',
-      tessedit_pageseg_mode: '10',
+      tessedit_pageseg_mode: psm,
     });
-    res = await worker.recognize(crop);
-    digits = String(res?.data?.text || '').replace(/\D/g, '');
+    const res = await worker.recognize(crop);
+    const digits = String(res?.data?.text || '').replace(/\D/g, '');
+    const num = clampInt(digits.slice(0, 2), 1, 25, 0);
+    if (num >= 2) return num;
   }
-  return clampInt(digits.slice(0, 2), 1, 25, 0);
+  return 0;
 }
 
 function isolateLeadingDigitCanvas(lineCanvas) {
@@ -869,7 +867,7 @@ function isolateLeadingDigitCanvas(lineCanvas) {
   for (let x = 0; x < width; x += 1) {
     let dark = 0;
     for (let y = 0; y < height; y += 1) {
-      if (data[(y * width + x) * 4] < 190) dark += 1;
+      if (data[(y * width + x) * 4] < 195) dark += 1;
     }
     colInk[x] = dark;
   }
@@ -886,8 +884,9 @@ function isolateLeadingDigitCanvas(lineCanvas) {
       gapCnt = 0;
     } else if (inDigit) {
       gapCnt += 1;
-      if (gapCnt >= 5) {
-        dEnd = x - 4;
+      // Allow narrow intra-number gap inside "10" while stopping at word space before "eliminations"
+      if (gapCnt >= 7) {
+        dEnd = x - gapCnt;
         break;
       }
     }
@@ -895,67 +894,90 @@ function isolateLeadingDigitCanvas(lineCanvas) {
   if (!inDigit || dEnd <= dStart) return null;
   const sliceW = dEnd - dStart + 1;
   const out = document.createElement('canvas');
-  out.width = Math.max(12, sliceW + 24);
+  out.width = Math.max(18, sliceW + 28);
   out.height = height;
   const octx = out.getContext('2d');
   octx.fillStyle = '#FFFFFF';
   octx.fillRect(0, 0, out.width, out.height);
-  octx.drawImage(lineCanvas, dStart, 0, sliceW, height, 12, 0, sliceW, height);
+  octx.drawImage(lineCanvas, dStart, 0, sliceW, height, 14, 0, sliceW, height);
   return out;
 }
 
 /**
- * Splits a single row's "X elimination(s)" strip right before the word "elimination"
- * by finding the first clean white gap to the right of the kill count digit, and
- * cross-checks against the full line so both "2" (2 vs 7) and singular "1" read reliably.
+ * Reads "X elimination(s)" using full-line PSM 7 first so multi-digit "10", "7",
+ * and singular "1 elimination" keep context, then falls back cleanly if unreadable.
  */
 async function recognizeKillsInRow(worker, canvas, band, x, w, isGoldBg) {
   const kx = x + w * 0.72;
-  const kw = w * 0.25;
-  const lineCanvas = prepareOcrCropCanvas(canvas, kx, band.y, kw, band.h, {
-    scale: 4.0,
+  const kw = w * 0.26;
+  const primaryCanvas = prepareOcrCropCanvas(canvas, kx, band.y - 1, kw, band.h + 2, {
+    scale: 3.2,
     mode: isGoldBg ? 'blue' : 'luma',
     adaptiveBg: true,
-    bgMargin: isGoldBg ? 24 : 18,
-    gain: 2.0,
-    pad: 12,
+    bgMargin: isGoldBg ? 12 : 10,
+    gain: 3.4,
+    pad: 14,
   });
 
-  // 1. Isolate leading digit(s) cleanly before "eliminations" (prevents 2 -> 7 drift)
-  const digitOnly = isolateLeadingDigitCanvas(lineCanvas);
-  if (digitOnly) {
-    await worker.setParameters({
-      tessedit_char_whitelist: '0123456789',
-      tessedit_pageseg_mode: '8',
-    });
-    let dRes = await worker.recognize(digitOnly);
-    let dStr = String(dRes?.data?.text || '').replace(/\D/g, '');
-    if (!dStr) {
-      await worker.setParameters({
-        tessedit_char_whitelist: '0123456789',
-        tessedit_pageseg_mode: '10',
-      });
-      dRes = await worker.recognize(digitOnly);
-      dStr = String(dRes?.data?.text || '').replace(/\D/g, '');
-    }
-    if (dStr) {
-      return clampInt(dStr.slice(0, 2), 0, 40, 0);
-    }
-  }
-
-  // 2. Fallback to full line (catches singular "1 elimination" when narrow '1' fails PSM 8/10)
   await worker.setParameters({
     tessedit_char_whitelist: '',
     tessedit_pageseg_mode: '7',
   });
-  const res = await worker.recognize(lineCanvas);
-  const parsed = parseKillsFromText(res?.data?.text);
-  return parsed !== null ? parsed : 0;
+  const res1 = await worker.recognize(primaryCanvas);
+  const parsed1 = parseKillsFromText(res1?.data?.text);
+  if (parsed1 !== null) return parsed1;
+
+  // Fallback 1: higher-scale moderate-gain pass (prevents '6' bloating into 'B')
+  const medCanvas = prepareOcrCropCanvas(canvas, kx, band.y, kw, band.h, {
+    scale: 3.8,
+    mode: isGoldBg ? 'blue' : 'luma',
+    adaptiveBg: true,
+    bgMargin: isGoldBg ? 18 : 16,
+    gain: 2.6,
+    pad: 14,
+  });
+  const res2 = await worker.recognize(medCanvas);
+  const parsed2 = parseKillsFromText(res2?.data?.text);
+  if (parsed2 !== null) return parsed2;
+
+  // Fallback 2: sharper-gain full-line pass (catches faint dark-bg singular "1 elimination")
+  const hiCanvas = prepareOcrCropCanvas(canvas, kx, band.y, kw, band.h, {
+    scale: 4.0,
+    mode: isGoldBg ? 'blue' : 'luma',
+    adaptiveBg: true,
+    bgMargin: 14,
+    gain: 3.8,
+    pad: 14,
+  });
+  const res3 = await worker.recognize(hiCanvas);
+  const parsed3 = parseKillsFromText(res3?.data?.text);
+  if (parsed3 !== null) return parsed3;
+
+  // Fallback 3: isolated leading number chunk
+  const digitOnly = isolateLeadingDigitCanvas(medCanvas);
+  if (digitOnly) {
+    for (const psm of ['7', '8']) {
+      await worker.setParameters({
+        tessedit_char_whitelist: '0123456789',
+        tessedit_pageseg_mode: psm,
+      });
+      const dRes = await worker.recognize(digitOnly);
+      const dStr = String(dRes?.data?.text || '').replace(/\D/g, '');
+      if (dStr) return clampInt(dStr.slice(0, 2), 0, 40, 0);
+    }
+  }
+
+  return 0;
 }
 
-async function readRankBlockFromRegion(worker, canvas, ctx, { x, y, w, h, fixedRank = null, isGoldBg = true }) {
+async function readRankBlockFromRegion(
+  worker,
+  canvas,
+  ctx,
+  { x, y, w, h, fixedRank = null, isGoldBg = true, allowZeroRank = false }
+) {
   const rank = fixedRank || (await recognizeCardRankNumber(worker, canvas, { x, y, w, h }));
-  if (!rank) return null;
+  if (!rank && !allowZeroRank) return null;
 
   const bands = detectActiveRowBands(ctx, x + w * 0.2, y + h * 0.04, w * 0.48, h * 0.92, 4, isGoldBg);
   if (bands.length === 0) return null;
@@ -985,32 +1007,49 @@ async function readRankBlockFromRegion(worker, canvas, ctx, { x, y, w, h, fixedR
 
   if (players.length === 0) return null;
   const totalKills = players.reduce((s, p) => s + (Number(p.kills) || 0), 0);
-  return { rank, players, totalKills };
+  return { rank: rank || 0, players, totalKills };
 }
 
 /**
  * Repairs consecutive ranks within one screenshot's right column (always N, N+1, N+2)
- * so stylized digits like "15" (sometimes read as "12" between 14 and 16) lock reliably.
+ * using consensus anchors so missed/misread rank badges like 6, 7, 9, 11, or 15 recover cleanly.
  */
 function repairConsecutiveRightRanks(blocks) {
-  if (!Array.isArray(blocks) || blocks.length < 2) return blocks;
-  const list = blocks.map((b) => ({ ...b }));
-  if (list.length === 3) {
-    const [a, b, c] = list;
-    if (c.rank - a.rank === 2 && b.rank !== a.rank + 1) {
-      b.rank = a.rank + 1;
-    } else if (b.rank - a.rank === 1 && c.rank !== b.rank + 1) {
-      c.rank = b.rank + 1;
-    } else if (c.rank - b.rank === 1 && a.rank !== b.rank - 1 && b.rank >= 4) {
-      a.rank = b.rank - 1;
+  if (!Array.isArray(blocks) || blocks.length === 0) return [];
+  const list = blocks.map((b) => (b ? { ...b } : null));
+  let bestAnchorIdx = -1;
+  let bestMatches = 0;
+
+  for (let i = 0; i < list.length; i += 1) {
+    const r = Number(list[i]?.rank) || 0;
+    if (r < 3 || r > 25) continue;
+    let matches = 0;
+    for (let j = 0; j < list.length; j += 1) {
+      const rj = Number(list[j]?.rank) || 0;
+      if (rj >= 3 && rj === r + (j - i)) matches += 1;
     }
-  } else if (list.length === 2) {
-    const [a, b] = list;
-    if (a.rank >= 3 && b.rank !== a.rank + 1 && Math.abs(b.rank - a.rank) > 2) {
-      b.rank = a.rank + 1;
+    if (matches > bestMatches || (matches === bestMatches && i > bestAnchorIdx)) {
+      bestMatches = matches;
+      bestAnchorIdx = i;
     }
   }
-  return list;
+
+  if (bestAnchorIdx < 0) {
+    return list.filter((b) => b && b.rank >= 2 && b.rank <= 25);
+  }
+
+  const baseRank = list[bestAnchorIdx].rank;
+  const repaired = [];
+  for (let j = 0; j < list.length; j += 1) {
+    const blk = list[j];
+    if (!blk) continue;
+    const expected = baseRank + (j - bestAnchorIdx);
+    if (expected >= 3 && expected <= 25) {
+      blk.rank = expected;
+      repaired.push(blk);
+    }
+  }
+  return repaired;
 }
 
 /**
@@ -1073,10 +1112,9 @@ export async function extractMatchResultsFromFiles(files, attendanceRoster = [],
           w: geo.rightPanelW,
           h: blk.height,
           isGoldBg: true,
+          allowZeroRank: true,
         });
-        if (parsed && parsed.rank >= 2 && parsed.rank <= 25) {
-          rightRaw.push(parsed);
-        }
+        rightRaw.push(parsed);
       }
       for (const item of repairConsecutiveRightRanks(rightRaw)) {
         candidates.push(item);
@@ -1106,10 +1144,37 @@ export async function extractMatchResultsFromFiles(files, attendanceRoster = [],
   }
 
   const sortedBlocks = Array.from(blocksByRank.values()).sort((a, b) => a.rank - b.rank);
+  const activeRoster = (Array.isArray(attendanceRoster) ? attendanceRoster : []).filter(
+    (t) => Array.isArray(t?.players) && t.players.length > 0
+  );
+
+  // Assign each Rank block to a unique Attendance team (greedy best score prevents duplicates)
+  const assignments = new Map();
+  const usedSlots = new Set();
+  const rankCandidates = sortedBlocks
+    .map((blk) => ({ blk, best: matchBlockToAttendance(blk.players, activeRoster) }))
+    .sort((a, b) => (b.best.score || 0) - (a.best.score || 0));
+
+  for (const { blk, best } of rankCandidates) {
+    const match =
+      best.slot && !usedSlots.has(best.slot)
+        ? best
+        : matchBlockToAttendance(blk.players, activeRoster, usedSlots);
+    if (match.slot) usedSlots.add(match.slot);
+    assignments.set(blk.rank, match);
+  }
+
   let topMvp = { ign: '', kills: -1, teamName: '', slot: null };
 
   const matchedResults = sortedBlocks.map((blk) => {
-    const match = matchBlockToAttendance(blk.players, attendanceRoster);
+    const match = assignments.get(blk.rank) || {
+      slot: null,
+      teamName: '',
+      teamTag: '',
+      logoUrl: '',
+      confidence: 0,
+      matchedPlayers: [],
+    };
     const resolvedPlayers = blk.players.map((bp) => {
       const pair = match.matchedPlayers.find((mp) => mp.rawIgn === bp.ign);
       const displayIgn = pair?.canonicalIgn || bp.ign;
@@ -1139,6 +1204,35 @@ export async function extractMatchResultsFromFiles(files, attendanceRoster = [],
       players: resolvedPlayers,
     };
   });
+
+  // Auto-identify the last missing team when admin skips screenshotting the bottom 0-kill team
+  const unmatchedTeams = activeRoster.filter((t) => !usedSlots.has(t.slot));
+  if (unmatchedTeams.length === 1 && matchedResults.length >= Math.max(2, activeRoster.length - 1)) {
+    const presentRanks = new Set(matchedResults.map((r) => r.rank));
+    const maxRank = matchedResults.reduce((m, r) => Math.max(m, r.rank), 0);
+    let missingRank = 0;
+    for (let rk = 1; rk <= Math.max(maxRank + 1, activeRoster.length); rk += 1) {
+      if (!presentRanks.has(rk)) {
+        missingRank = rk;
+        break;
+      }
+    }
+    if (missingRank > 0) {
+      const lastTeam = unmatchedTeams[0];
+      matchedResults.push({
+        rank: missingRank,
+        slot: lastTeam.slot,
+        teamName: lastTeam.teamName,
+        teamTag: lastTeam.teamTag || '',
+        logoUrl: lastTeam.logoUrl || '',
+        confidence: 100,
+        totalKills: 0,
+        autoInferred: true,
+        players: (lastTeam.players || []).map((ign) => ({ ign, rawIgn: ign, kills: 0 })),
+      });
+      matchedResults.sort((a, b) => a.rank - b.rank);
+    }
+  }
 
   return {
     results: matchedResults,

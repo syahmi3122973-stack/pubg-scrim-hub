@@ -758,7 +758,14 @@ export function ScrimOcrAutoPanel({
                 <tbody className="divide-y divide-white/[0.06]">
                   {activeScan.results.map((r) => (
                     <tr key={r.rank} className="bg-[#0D0D12]">
-                      <td className="py-1.5 px-2 font-black text-[#D7FF00]">#{r.rank}</td>
+                      <td className="py-1.5 px-2 font-black text-[#D7FF00]">
+                        #{r.rank}
+                        {r.autoInferred && (
+                          <span className="ml-1 px-1 py-0.5 rounded bg-emerald-500/20 text-[9px] font-bold text-emerald-300">
+                            AUTO
+                          </span>
+                        )}
+                      </td>
                       <td className="py-1 px-1.5">
                         <select
                           value={r.slot ?? ''}
