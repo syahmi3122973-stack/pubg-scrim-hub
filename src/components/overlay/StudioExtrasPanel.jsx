@@ -191,7 +191,7 @@ export function TeamDataManagerPanel({
       {/* Add / Edit Team Form */}
       <form
         onSubmit={handleSaveTeam}
-        className="rounded-xl bg-[#0A0A0E] border border-white/[0.07] p-3 grid grid-cols-1 sm:grid-cols-[auto_82px_1fr_auto] gap-2 items-center"
+        className="rounded-xl bg-[#0A0A0E] border border-white/[0.07] p-3 flex flex-wrap items-center gap-2"
       >
         <input
           ref={logoInputRef}
@@ -204,7 +204,7 @@ export function TeamDataManagerPanel({
           type="button"
           onClick={() => logoInputRef.current?.click()}
           title="Muat naik / tukar logo team"
-          className="w-11 h-11 rounded-xl bg-[#16161C] border border-white/15 hover:border-cyan-400/50 flex items-center justify-center overflow-hidden shrink-0 cursor-pointer"
+          className="w-10 h-10 rounded-xl bg-[#16161C] border border-white/15 hover:border-cyan-400/50 flex items-center justify-center overflow-hidden shrink-0 cursor-pointer transition"
         >
           {formLogoUrl ? (
             <img src={formLogoUrl} alt="" className="w-full h-full object-contain p-1" />
@@ -218,7 +218,7 @@ export function TeamDataManagerPanel({
           value={formTag}
           onChange={(e) => setFormTag(e.target.value.toUpperCase())}
           placeholder="TAG"
-          className="w-full h-10 bg-[#16161C] border border-white/10 rounded-xl px-2 text-xs font-mono font-bold uppercase text-center text-[#D7FF00] placeholder:text-zinc-600 focus:outline-none focus:ring-1 focus:ring-cyan-400"
+          className="w-24 shrink-0 h-10 bg-[#16161C] border border-white/10 rounded-xl px-2.5 text-xs font-mono font-bold uppercase text-center text-[#D7FF00] placeholder:text-zinc-600 focus:outline-none focus:ring-1 focus:ring-cyan-400"
         />
         <input
           type="text"
@@ -226,9 +226,9 @@ export function TeamDataManagerPanel({
           value={formTeamName}
           onChange={(e) => setFormTeamName(e.target.value.toUpperCase())}
           placeholder="NAMA FULL TEAM (HURUF BESAR)"
-          className="w-full h-10 bg-[#16161C] border border-white/10 rounded-xl px-3 text-xs font-bold uppercase text-white placeholder:text-zinc-600 focus:outline-none focus:ring-1 focus:ring-cyan-400"
+          className="flex-1 min-w-[180px] h-10 bg-[#16161C] border border-white/10 rounded-xl px-3 text-xs font-bold uppercase text-white placeholder:text-zinc-600 focus:outline-none focus:ring-1 focus:ring-cyan-400"
         />
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 ml-auto shrink-0">
           <button
             type="submit"
             className="min-h-[40px] px-3.5 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-zinc-950 text-xs font-black inline-flex items-center gap-1 transition cursor-pointer"
@@ -266,64 +266,86 @@ export function TeamDataManagerPanel({
           Belum ada team tersimpan dalam Data Manager. Upload logo atau klik Import Dari Sheets Semasa.
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-2 max-h-[62vh] overflow-y-auto pr-1">
-          {filtered.map((item) => (
-            <div
-              key={item.key}
-              className="rounded-xl bg-[#0B0B10] border border-white/[0.07] px-2.5 py-2 flex items-center justify-between gap-2"
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                <div className="w-9 h-9 rounded-lg bg-[#16161C] border border-white/10 flex items-center justify-center overflow-hidden shrink-0">
-                  {item.logoUrl ? (
-                    <img src={item.logoUrl} alt="" className="w-full h-full object-contain p-0.5" />
-                  ) : (
-                    <span className="text-[10px] font-mono text-zinc-600">NO</span>
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,270px),1fr))] gap-2.5 max-h-[62vh] overflow-y-auto overflow-x-hidden pr-1 [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.18)_transparent]">
+          {filtered.map((item) => {
+            const ignCount = String(item?.players || '')
+              .split(',')
+              .map((p) => p.trim())
+              .filter(Boolean).length;
+            return (
+              <div
+                key={item.key}
+                className="min-w-0 overflow-hidden rounded-xl bg-[#0B0B10] hover:bg-[#13131B] border border-white/[0.08] hover:border-white/[0.15] px-3 py-2.5 flex items-center justify-between gap-2.5 transition"
+              >
+                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                  <div className="w-10 h-10 rounded-xl bg-[#16161C] border border-white/10 flex items-center justify-center overflow-hidden shrink-0">
+                    {item.logoUrl ? (
+                      <img src={item.logoUrl} alt="" className="w-full h-full object-contain p-1" />
+                    ) : (
+                      <span className="text-[10px] font-mono text-zinc-600">NO</span>
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div
+                      title={item.teamName}
+                      className="text-xs font-black uppercase tracking-tight text-white truncate"
+                    >
+                      {item.teamName}
+                    </div>
+                    <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
+                      {item.teamTag ? (
+                        <span className="px-1.5 py-0.5 rounded bg-[#D7FF00]/10 text-[10px] font-mono font-bold text-[#D7FF00] truncate">
+                          {item.teamTag}
+                        </span>
+                      ) : (
+                        <span className="text-[10px] font-mono text-zinc-500 truncate">
+                          Tiada TAG
+                        </span>
+                      )}
+                      {ignCount > 0 && (
+                        <span className="text-[9px] font-mono text-zinc-500 shrink-0">
+                          • {ignCount} IGN
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  {onApplyTeamToSlot && (
+                    <button
+                      type="button"
+                      onClick={() => onApplyTeamToSlot(item)}
+                      title="Masukkan team ini ke slot kosong seterusnya dalam Sheets"
+                      className="h-8 px-2.5 rounded-lg bg-[#D7FF00]/12 hover:bg-[#D7FF00]/22 border border-[#D7FF00]/20 text-[#D7FF00] text-[11px] font-bold transition cursor-pointer"
+                    >
+                      +Slot
+                    </button>
                   )}
-                </div>
-                <div className="min-w-0">
-                  <div className="text-xs font-black uppercase text-white truncate">
-                    {item.teamName}
-                  </div>
-                  <div className="text-[10px] font-mono text-[#D7FF00] truncate">
-                    {item.teamTag || 'Tiada TAG'}
-                  </div>
-                </div>
-              </div>
-              <div className="flex items-center gap-1 shrink-0">
-                {onApplyTeamToSlot && (
                   <button
                     type="button"
-                    onClick={() => onApplyTeamToSlot(item)}
-                    title="Masukkan team ini ke slot kosong seterusnya dalam Sheets"
-                    className="min-h-[32px] px-2 rounded-lg bg-[#D7FF00]/15 hover:bg-[#D7FF00]/25 text-[#D7FF00] text-[10px] font-bold cursor-pointer"
+                    onClick={() => {
+                      setEditingKey(item.key);
+                      setFormTeamName(item.teamName);
+                      setFormTag(item.teamTag || '');
+                      setFormLogoUrl(item.logoUrl || '');
+                    }}
+                    title="Edit team"
+                    className="h-8 px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.14] text-zinc-200 text-[11px] font-semibold transition cursor-pointer"
                   >
-                    +Slot
+                    Edit
                   </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingKey(item.key);
-                    setFormTeamName(item.teamName);
-                    setFormTag(item.teamTag || '');
-                    setFormLogoUrl(item.logoUrl || '');
-                  }}
-                  title="Edit team"
-                  className="min-h-[32px] px-2 rounded-lg bg-white/[0.06] hover:bg-white/[0.14] text-zinc-200 text-[10px] font-bold cursor-pointer"
-                >
-                  Edit
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleDeleteEntry(item.key, item.teamName)}
-                  aria-label={`Padam ${item.teamName}`}
-                  className="w-8 h-8 rounded-lg hover:bg-rose-500/20 text-zinc-400 hover:text-rose-300 flex items-center justify-center cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteEntry(item.key, item.teamName)}
+                    aria-label={`Padam ${item.teamName}`}
+                    className="w-8 h-8 rounded-lg hover:bg-rose-500/20 text-zinc-400 hover:text-rose-300 flex items-center justify-center transition cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
