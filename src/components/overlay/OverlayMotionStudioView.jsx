@@ -970,6 +970,7 @@ export default function OverlayMotionStudioView({
   const handleToggleSyncMode = useCallback((nextMode) => {
     const clean = setOverlaySyncMode(nextMode);
     setSyncMode(clean);
+    setObsDomainMode(clean === 'local' ? 'local' : 'production');
   }, []);
   const [standingsSubView, setStandingsSubView] = useState(() => {
     try {
@@ -1003,6 +1004,10 @@ export default function OverlayMotionStudioView({
   // Export panel local states
   const [obsLayer, setObsLayer] = useState('all');
   const [obsOrigin, setObsOrigin] = useState(PRODUCTION_ORIGIN);
+  const [obsDomainMode, setObsDomainMode] = useState(() =>
+    getOverlaySyncMode() === 'local' ? 'local' : 'production'
+  );
+  const obsForceLocal = obsDomainMode === 'local';
   const [copiedObsUrl, setCopiedObsUrl] = useState(false);
   const [zipBusy, setZipBusy] = useState(false);
   const [loopExportSec, setLoopExportSec] = useState(() => {
@@ -2265,9 +2270,8 @@ export default function OverlayMotionStudioView({
   }, [addSourceMenuOpen]);
 
   const obsUrl = useMemo(
-    () => buildObsUrl(config, obsLayer, obsOrigin, config.activeSceneId, roomId),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [config, obsLayer, obsOrigin, roomId, syncMode]
+    () => buildObsUrl(config, obsLayer, obsOrigin, config.activeSceneId, roomId, obsForceLocal),
+    [config, obsLayer, obsOrigin, roomId, obsForceLocal]
   );
   const supportedMime = useMemo(() => getSupportedWebmMimeType(), []);
   const activeSceneConfig = useMemo(
@@ -3748,7 +3752,7 @@ export default function OverlayMotionStudioView({
 
   const handleCopySceneObsUrl = async (sceneId) => {
     try {
-      const url = buildObsUrl(config, 'all', obsOrigin, sceneId, roomId);
+      const url = buildObsUrl(config, 'all', obsOrigin, sceneId, roomId, obsForceLocal);
       await navigator.clipboard.writeText(url);
       setCopiedSceneId(sceneId);
       setTimeout(() => setCopiedSceneId(null), 1800);
@@ -3760,7 +3764,7 @@ export default function OverlayMotionStudioView({
   const handleCopyTopObsUrl = async () => {
     try {
       await navigator.clipboard.writeText(
-        buildObsUrl(config, 'all', obsOrigin, config.activeSceneId, roomId)
+        buildObsUrl(config, 'all', obsOrigin, config.activeSceneId, roomId, obsForceLocal)
       );
       setCopiedTopUrl(true);
       setTimeout(() => setCopiedTopUrl(false), 1800);
@@ -8835,7 +8839,7 @@ export default function OverlayMotionStudioView({
                 </p>
                 <div className="pt-2 border-t border-white/[0.08] flex items-center justify-between gap-2">
                   <a
-                    href={buildObsUrl(config, 'all', obsOrigin, activeSceneObj.id, roomId)}
+                    href={buildObsUrl(config, 'all', obsOrigin, activeSceneObj.id, roomId, obsForceLocal)}
                     target="_blank"
                     rel="noreferrer"
                     className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#D7FF00] hover:underline no-underline"
@@ -10836,7 +10840,7 @@ export default function OverlayMotionStudioView({
 
               <div className="space-y-1.5">
                 {(config.scenes || []).map((scene) => {
-                  const perSceneUrl = buildObsUrl(config, 'all', obsOrigin, scene.id, roomId);
+                  const perSceneUrl = buildObsUrl(config, 'all', obsOrigin, scene.id, roomId, obsForceLocal);
                   const isCopied = copiedSceneId === scene.id;
                   return (
                     <div
@@ -11029,12 +11033,20 @@ export default function OverlayMotionStudioView({
                 <div>
                   <label className="block text-[11px] text-zinc-400 mb-1">Domain OBS</label>
                   <select
-                    value={obsOrigin}
-                    onChange={(e) => setObsOrigin(e.target.value)}
+                    aria-label="Pilih Domain OBS"
+                    value={obsDomainMode}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setObsDomainMode(val);
+                      setObsOrigin(val === 'current' ? window.location.origin : PRODUCTION_ORIGIN);
+                    }}
                     className={inputClass}
                   >
-                    <option value={PRODUCTION_ORIGIN}>scrim.rykhor.my (Live)</option>
-                    <option value={window.location.origin}>Origin Semasa</option>
+                    <option value="production">scrim.rykhor.my (Production Jauh)</option>
+                    <option value="local">Local Browser (127.0.0.1 • Jimat Usage)</option>
+                    {window.location.origin !== PRODUCTION_ORIGIN && (
+                      <option value="current">Origin Semasa ({window.location.host})</option>
+                    )}
                   </select>
                 </div>
                 <div>
@@ -11057,6 +11069,16 @@ export default function OverlayMotionStudioView({
                     )}
                   </select>
                 </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 text-[10px] text-zinc-400 px-0.5">
+                <span>
+                  {obsDomainMode === 'local'
+                    ? 'Local Browser: OBS sync terus melalui ws://127.0.0.1:4177 (jimat usage, khas 1 PC).'
+                    : obsDomainMode === 'current'
+                    ? `Menggunakan origin semasa: ${window.location.host}.`
+                    : 'Production Jauh: URL awam scrim.rykhor.my — selamat dikongsi ke PC/OBS jauh.'}
+                </span>
               </div>
 
               <div className="flex gap-1.5">
@@ -11259,7 +11281,7 @@ export default function OverlayMotionStudioView({
                                 onClick={() =>
                                   handleCopyProfileCardLink(
                                     `obs-${pr.id}`,
-                                    buildObsUrl(pr.config, 'all', obsOrigin, null, pr.roomId)
+                                    buildObsUrl(pr.config, 'all', obsOrigin, null, pr.roomId, obsForceLocal)
                                   )
                                 }
                                 title={`Salin OBS Browser URL untuk ${pr.name} (Room ${pr.roomId})`}

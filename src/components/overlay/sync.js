@@ -1204,7 +1204,8 @@ export function buildObsUrl(
   layer = 'all',
   baseOrigin = PRODUCTION_ORIGIN,
   sceneId = null,
-  roomId = null
+  roomId = null,
+  forceLocal = null
 ) {
   const url = new URL('/overlay-studio', baseOrigin || window.location.origin);
   url.searchParams.set('obs', '1');
@@ -1212,7 +1213,8 @@ export function buildObsUrl(
   url.searchParams.set('preset', config.presetMode || 'tournament');
   if (sceneId) url.searchParams.set('scene', sceneId);
   if (roomId) url.searchParams.set('room', roomId);
-  if (getOverlaySyncMode() === 'local') url.searchParams.set('local', '1');
+  const useLocal = forceLocal === null ? getOverlaySyncMode() === 'local' : Boolean(forceLocal);
+  if (useLocal) url.searchParams.set('local', '1');
 
   try {
     let encoded = toBase64Url(JSON.stringify(buildCompactConfigForTransport(config, 7500)));
