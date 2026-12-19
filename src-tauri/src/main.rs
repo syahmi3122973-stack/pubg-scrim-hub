@@ -6,8 +6,10 @@ use std::sync::Arc;
 
 use futures_util::{SinkExt, StreamExt};
 use tauri::webview::NewWindowResponse;
-use tauri::{WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_opener::OpenerExt;
+use tauri_plugin_updater::UpdaterExt;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, Mutex};
@@ -180,9 +182,46 @@ async fn run_local_bridge() {
     }
 }
 
+async fn check_for_desktop_updates(app: AppHandle) {
+    let Ok(updater) = app.updater() else {
+        return;
+    };
+    let Ok(Some(update)) = updater.check().await else {
+        return;
+    };
+
+    let version = update.version.clone();
+    let confirm = app
+        .dialog()
+        .message(format!(
+            "Kemaskini ScrimHub Overlay Station v{version} tersedia!\n\nTekan Yes untuk muat turun & pasang automatik sekarang (app akan restart sendiri)."
+        ))
+        .title("Kemaskini ScrimHub Overlay Station")
+        .kind(MessageDialogKind::Info)
+        .buttons(MessageDialogButtons::YesNo)
+        .blocking_show();
+
+    if !confirm {
+        return;
+    }
+
+    if let Err(err) = update.download_and_install(|_, _| {}, || {}).await {
+        app.dialog()
+            .message(format!("Gagal memasang kemaskini automatik: {err}"))
+            .title("Kemaskini ScrimHub Overlay Station")
+            .kind(MessageDialogKind::Error)
+            .blocking_show();
+        return;
+    }
+
+    app.restart();
+}
+
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             // Spawn embedded local WebSocket room relay for 0-egress 1 PC <-> OBS sync
             tauri::async_runtime::spawn(run_local_bridge());
@@ -205,6 +244,9 @@ fn main() {
                     NewWindowResponse::Deny
                 })
                 .build()?;
+
+            // Check GitHub Releases for signed in-app desktop updates without blocking startup
+            tauri::async_runtime::spawn(check_for_desktop_updates(app.handle().clone()));
 
             Ok(())
         })
