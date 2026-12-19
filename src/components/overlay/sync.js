@@ -11,7 +11,47 @@ export const ROOM_BACKUP_KEY_PREFIX = 'scrimhub:overlay-room-backup:v1:';
 const LEGACY_STORAGE_KEY = 'scrimhub:overlay-motion:v1';
 const USER_PRESETS_STORAGE_KEY = 'scrimhub:overlay-user-presets:v1';
 export const OVERLAY_ROOM_STORAGE_KEY = 'scrimhub:overlay-room-id';
+export const LOCAL_SYNC_MODE_STORAGE_KEY = 'scrimhub:overlay-sync-mode';
+export const LOCAL_BRIDGE_PORT = 4177;
 export const PRIMARY_ADMIN_ROOM_ID = 'diy_t3y39uyt';
+
+export function isDesktopOverlayApp() {
+  if (typeof window === 'undefined') return false;
+  if (window.__SCRIMHUB_DESKTOP__ === true) return true;
+  try {
+    return new URLSearchParams(window.location.search).get('desktop') === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function getOverlaySyncMode() {
+  if (typeof window === 'undefined') return 'remote';
+  try {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('local') === '1') return 'local';
+    if (!isDesktopOverlayApp()) return 'remote';
+    const stored = localStorage.getItem(LOCAL_SYNC_MODE_STORAGE_KEY);
+    return stored === 'remote' ? 'remote' : 'local';
+  } catch {
+    return 'remote';
+  }
+}
+
+export function setOverlaySyncMode(mode) {
+  const clean = mode === 'local' ? 'local' : 'remote';
+  try {
+    localStorage.setItem(LOCAL_SYNC_MODE_STORAGE_KEY, clean);
+  } catch {
+    // Ignore storage errors
+  }
+  return clean;
+}
+
+export function buildLocalWsUrl(roomId) {
+  if (!roomId) return null;
+  return `ws://127.0.0.1:${LOCAL_BRIDGE_PORT}/ws?room=${encodeURIComponent(roomId)}`;
+}
 export const CLOUD_PROFILES_ROOM_ID = 'scrimhub_cloud_profiles';
 export const PRODUCTION_ORIGIN = 'https://scrim.rykhor.my';
 export const CF_REALTIME_URL = String(import.meta.env?.VITE_CF_REALTIME_URL || '')
@@ -461,8 +501,12 @@ function buildCfWsUrl(roomId) {
   }
 }
 
-function createCloudflareSyncChannel(roomId, onMessage, onSubscribed) {
-  const wsUrl = buildCfWsUrl(roomId);
+function createWebSocketSyncChannel(
+  wsUrl,
+  onMessage,
+  onSubscribed,
+  { isCloudflare = false, isLocal = false } = {}
+) {
   if (!wsUrl || typeof WebSocket === 'undefined') return null;
 
   let ws = null;
@@ -539,7 +583,7 @@ function createCloudflareSyncChannel(roomId, onMessage, onSubscribed) {
         return;
       }
       channel.state = 'closed';
-      const delayMs = Math.min(8000, 1000 * Math.pow(2, retryAttempt));
+      const delayMs = Math.min(isLocal ? 3000 : 8000, 1000 * Math.pow(2, retryAttempt));
       retryAttempt = Math.min(4, retryAttempt + 1);
       retryTimer = setTimeout(connect, delayMs);
     };
@@ -547,7 +591,8 @@ function createCloudflareSyncChannel(roomId, onMessage, onSubscribed) {
 
   const channel = {
     state: 'connecting',
-    isCloudflare: true,
+    isCloudflare,
+    isLocal,
     subscribe() {
       if (!disposed) connect();
       return channel;
@@ -579,16 +624,99 @@ function createCloudflareSyncChannel(roomId, onMessage, onSubscribed) {
   return channel;
 }
 
+function createHybridSyncChannel(roomId, onMessage, onSubscribed) {
+  let localCh = null;
+  let cfCh = null;
+  const syncState = () => {
+    channel.state =
+      localCh?.state === 'joined' || cfCh?.state === 'joined'
+        ? 'joined'
+        : localCh?.state === 'connecting' || cfCh?.state === 'connecting'
+          ? 'connecting'
+          : 'closed';
+  };
+  const channel = {
+    state: 'connecting',
+    isHybrid: true,
+    subscribe() {
+      localCh?.subscribe();
+      cfCh?.subscribe();
+      return channel;
+    },
+    send(packet) {
+      const okLocal = localCh ? localCh.send(packet) : false;
+      const okCf = cfCh ? cfCh.send(packet) : false;
+      syncState();
+      return okLocal || okCf;
+    },
+    unsubscribe() {
+      localCh?.unsubscribe();
+      cfCh?.unsubscribe();
+      channel.state = 'closed';
+    },
+  };
+
+  const localUrl = buildLocalWsUrl(roomId);
+  const cfUrl = buildCfWsUrl(roomId);
+
+  localCh = localUrl
+    ? createWebSocketSyncChannel(
+        localUrl,
+        (msg) => {
+          onMessage?.(msg);
+          cfCh?.send(msg);
+        },
+        () => {
+          syncState();
+          onSubscribed?.(channel);
+        },
+        { isLocal: true }
+      )
+    : null;
+
+  cfCh = cfUrl
+    ? createWebSocketSyncChannel(
+        cfUrl,
+        (msg) => {
+          onMessage?.(msg);
+          localCh?.send(msg);
+        },
+        () => {
+          syncState();
+          onSubscribed?.(channel);
+        },
+        { isCloudflare: true }
+      )
+    : null;
+
+  return localCh || cfCh ? channel : null;
+}
+
 export function createRemoteSyncChannel(
   roomId,
   onMessage,
   onSubscribed,
-  { includePresets = true } = {}
+  { includePresets = true, syncMode = null, cloudOnly = false } = {}
 ) {
   if (!roomId) return null;
 
+  const effectiveMode = cloudOnly ? 'remote' : syncMode || getOverlaySyncMode();
+  if (effectiveMode === 'local') {
+    const localUrl = buildLocalWsUrl(roomId);
+    if (localUrl) {
+      return createWebSocketSyncChannel(localUrl, onMessage, onSubscribed, { isLocal: true });
+    }
+  }
+
+  if (!cloudOnly && isDesktopOverlayApp()) {
+    const hybrid = createHybridSyncChannel(roomId, onMessage, onSubscribed);
+    if (hybrid) return hybrid;
+  }
+
   if (CF_REALTIME_URL) {
-    const cfChannel = createCloudflareSyncChannel(roomId, onMessage, onSubscribed);
+    const cfChannel = createWebSocketSyncChannel(buildCfWsUrl(roomId), onMessage, onSubscribed, {
+      isCloudflare: true,
+    });
     if (cfChannel) return cfChannel;
   }
 
@@ -1084,6 +1212,7 @@ export function buildObsUrl(
   url.searchParams.set('preset', config.presetMode || 'tournament');
   if (sceneId) url.searchParams.set('scene', sceneId);
   if (roomId) url.searchParams.set('room', roomId);
+  if (getOverlaySyncMode() === 'local') url.searchParams.set('local', '1');
 
   try {
     let encoded = toBase64Url(JSON.stringify(buildCompactConfigForTransport(config, 7500)));
@@ -1118,6 +1247,8 @@ export function parseObsRouteParams() {
   const sceneParam = params.get('scene') || '';
   const roomParam = params.get('room') || '';
   const tokenParam = params.get('token') || '';
+  const isLocal = params.get('local') === '1';
+  const isDesktop = isDesktopOverlayApp();
 
   const cfgParam = params.get('cfg');
   if (cfgParam) {
@@ -1134,6 +1265,8 @@ export function parseObsRouteParams() {
           lockedSceneId: sceneParam || null,
           roomId: roomParam || null,
           adminToken: tokenParam || null,
+          isLocal,
+          isDesktop,
           initialConfig: normalized,
         };
       }
@@ -1156,6 +1289,8 @@ export function parseObsRouteParams() {
       lockedSceneId: sceneParam || null,
       roomId: roomParam || null,
       adminToken: tokenParam || null,
+      isLocal,
+      isDesktop,
       initialConfig: resolved,
     };
   }
@@ -1170,6 +1305,8 @@ export function parseObsRouteParams() {
     lockedSceneId: isObs && sceneParam ? sceneParam : null,
     roomId: roomParam || null,
     adminToken: tokenParam || null,
+    isLocal,
+    isDesktop,
     initialConfig: fallback,
   };
 }

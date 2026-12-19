@@ -99,7 +99,9 @@ import {
   fetchOverlayRoomFromDb,
   getAccountCloudProfilesRoomId,
   getOrCreateSyncRoomId,
+  getOverlaySyncMode,
   isDerhakaMasterAccount,
+  isDesktopOverlayApp,
   isMasterOverlayOwner,
   loadLocalTeamDirectory,
   loadRoomLocalBackup,
@@ -119,6 +121,7 @@ import {
   saveStoredConfig,
   saveUserPresets,
   sendRemoteSyncMessage,
+  setOverlaySyncMode,
   uploadOverlayFontToStorage,
   uploadOverlayVideoToStorage,
   uploadTeamLogoToStorage,
@@ -959,6 +962,13 @@ export default function OverlayMotionStudioView({
     }
   });
   const [showStandingsIgn, setShowStandingsIgn] = useState(true);
+  const isDesktopApp = useMemo(() => isDesktopOverlayApp(), []);
+  const [syncMode, setSyncMode] = useState(() => getOverlaySyncMode());
+  const isLocalOnlyMode = (isDesktopApp || Boolean(route.isLocal)) && syncMode === 'local';
+  const handleToggleSyncMode = useCallback((nextMode) => {
+    const clean = setOverlaySyncMode(nextMode);
+    setSyncMode(clean);
+  }, []);
   const [standingsSubView, setStandingsSubView] = useState(() => {
     try {
       const view = new URLSearchParams(window.location.search).get('view');
@@ -1423,6 +1433,14 @@ export default function OverlayMotionStudioView({
         setDbSyncState({ status: 'synced', error: null });
         return { ok: true };
       }
+      if (isLocalOnlyMode && !presetsArg && !force && !isStandingsOnly) {
+        saveRoomLocalBackup(roomId, cfg, { synced: true });
+        if (latestConfigRef.current === cfg) {
+          hasPendingDbSaveRef.current = false;
+        }
+        setDbSyncState({ status: 'synced', error: null });
+        return { ok: true };
+      }
       const seq = ++saveSeqRef.current;
       hasPendingDbSaveRef.current = true;
       setDbSyncState({ status: 'syncing', error: null });
@@ -1481,7 +1499,7 @@ export default function OverlayMotionStudioView({
       }
       return res;
     },
-    [roomId, isStandingsOnly, route.isObs, route.adminToken]
+    [roomId, isStandingsOnly, route.isObs, route.adminToken, isLocalOnlyMode]
   );
 
   useEffect(() => {
@@ -1493,7 +1511,7 @@ export default function OverlayMotionStudioView({
     const flushIfPending = () => {
       if (hasPendingDbSaveRef.current && latestConfigRef.current) {
         saveRoomLocalBackup(roomId, latestConfigRef.current, { synced: false });
-        if (!isExternalRoomMode) {
+        if (!isExternalRoomMode && !isLocalOnlyMode) {
           saveOverlayRoomKeepalive(roomId, latestConfigRef.current);
         }
         flushConfigToDb(latestConfigRef.current);
@@ -1510,7 +1528,7 @@ export default function OverlayMotionStudioView({
       window.removeEventListener('beforeunload', flushIfPending);
       document.removeEventListener('visibilitychange', onVisChange);
     };
-  }, [route.isObs, isExternalRoomMode, roomId, flushConfigToDb]);
+  }, [route.isObs, isExternalRoomMode, isLocalOnlyMode, roomId, flushConfigToDb]);
 
   useEffect(() => {
     if (route.isObs || isExternalRoomMode) return;
@@ -1862,7 +1880,7 @@ export default function OverlayMotionStudioView({
           hydrateFromDb({ pushLocalIfEmpty: false, allowRetry: false });
         }
       },
-      { includePresets: false }
+      { includePresets: false, syncMode }
     );
     remoteChannelRef.current = remoteChannel;
 
@@ -1948,7 +1966,7 @@ export default function OverlayMotionStudioView({
       if (standingsPollTimer) clearInterval(standingsPollTimer);
       if (hasPendingDbSaveRef.current && latestConfigRef.current && roomId) {
         saveRoomLocalBackup(roomId, latestConfigRef.current, { synced: false });
-        if (!isExternalRoomMode) {
+        if (!isExternalRoomMode && !isLocalOnlyMode) {
           saveOverlayRoomKeepalive(roomId, latestConfigRef.current);
         }
       }
@@ -1982,6 +2000,8 @@ export default function OverlayMotionStudioView({
     accountProfilesRoomId,
     flushConfigToDb,
     ensureMaster1IngameConfig,
+    syncMode,
+    isLocalOnlyMode,
   ]);
 
   const updateConfig = useCallback(
@@ -2244,7 +2264,8 @@ export default function OverlayMotionStudioView({
 
   const obsUrl = useMemo(
     () => buildObsUrl(config, obsLayer, obsOrigin, config.activeSceneId, roomId),
-    [config, obsLayer, obsOrigin, roomId]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [config, obsLayer, obsOrigin, roomId, syncMode]
   );
   const supportedMime = useMemo(() => getSupportedWebmMimeType(), []);
   const activeSceneConfig = useMemo(
@@ -7690,12 +7711,48 @@ export default function OverlayMotionStudioView({
             />
             {!saveState.ok
               ? 'Storan Penuh'
+              : isLocalOnlyMode
+              ? `Local · ${roomId}`
               : dbSyncState.status === 'error'
               ? 'Ralat DB'
               : dbSyncState.status === 'syncing'
               ? 'Sync DB…'
               : `Live · ${roomId}`}
           </span>
+          {isDesktopApp && (
+            <div
+              role="group"
+              aria-label="Mod Sync Overlay Station"
+              className="inline-flex items-center p-0.5 rounded-full bg-[#141418] border border-white/[0.10]"
+            >
+              <button
+                type="button"
+                aria-pressed={syncMode === 'local'}
+                onClick={() => handleToggleSyncMode('local')}
+                title="Mode 1 PC: Sync terus ke OBS melalui WebSocket local (127.0.0.1:4177) — 0 cloud usage"
+                className={`px-2 py-0.5 rounded-full text-[10px] font-bold transition cursor-pointer ${
+                  syncMode === 'local'
+                    ? 'bg-[#D7FF00] text-zinc-950'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                Local 1 PC
+              </button>
+              <button
+                type="button"
+                aria-pressed={syncMode === 'remote'}
+                onClick={() => handleToggleSyncMode('remote')}
+                title="Mode Remote: Benarkan Admin phone/iOS (Link Admin) sync melalui Cloudflare ke OBS local"
+                className={`px-2 py-0.5 rounded-full text-[10px] font-bold transition cursor-pointer ${
+                  syncMode === 'remote'
+                    ? 'bg-sky-400 text-zinc-950'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                Remote Phone
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Live Profile Selector & Save Profile */}
