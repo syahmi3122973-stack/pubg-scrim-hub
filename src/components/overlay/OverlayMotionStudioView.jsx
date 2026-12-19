@@ -26,6 +26,7 @@ import {
   Layers,
   Link2,
   Lock,
+  LogIn,
   Minus,
   Monitor,
   Pause,
@@ -828,6 +829,7 @@ export default function OverlayMotionStudioView({
   ownerEmail = null,
   ownerUserId = null,
   mode = 'studio',
+  onOpenAuth = null,
 }) {
   const route = useMemo(() => parseObsRouteParams(), []);
   const isStandingsOnly = !route.isObs && mode === 'standings';
@@ -7757,6 +7759,26 @@ export default function OverlayMotionStudioView({
 
         {/* Live Profile Selector & Save Profile */}
         <div className="flex items-center gap-1.5 flex-wrap">
+          {!ownerEmail && onOpenAuth ? (
+            <button
+              type="button"
+              onClick={onOpenAuth}
+              title="Log masuk akaun (contoh: Master1) untuk tarik Profile, Preset & Data Manager dari awan"
+              className="px-2.5 py-1.5 rounded-lg bg-[#D7FF00] hover:bg-[#e5ff47] text-zinc-950 text-xs font-black inline-flex items-center gap-1.5 transition cursor-pointer"
+            >
+              <LogIn className="w-3.5 h-3.5" />
+              <span>Log Masuk</span>
+            </button>
+          ) : (
+            ownerEmail && isDesktopApp && (
+              <span
+                title={`Log masuk sebagai ${ownerEmail}`}
+                className="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/[0.04] border border-white/[0.08] text-[10px] font-mono text-zinc-300 max-w-[140px] truncate"
+              >
+                {String(ownerEmail).split('@')[0]}
+              </span>
+            )
+          )}
           <select
             aria-label="Pilih Profile Live"
             value={selectedPresetId}

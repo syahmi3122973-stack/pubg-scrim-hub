@@ -8352,6 +8352,17 @@ export default function App() {
           <OverlayMotionStudioView
             ownerEmail={currentUser?.email || null}
             ownerUserId={currentUser?.id || null}
+            onOpenAuth={() => {
+              try {
+                window.localStorage.setItem(
+                  'scrimhub:post-auth-overlay-url',
+                  window.location.pathname + window.location.search
+                );
+              } catch {}
+              window.history.pushState({ tab: 'home' }, '', '/');
+              setActiveTab('home');
+              setIsAuthModalOpen(true);
+            }}
           />
         </React.Suspense>
       </>
