@@ -6,5 +6,5 @@
   "remote": {
     "urls": ["https://scrim.rykhor.my/*"]
   },
-  "permissions": ["core:default"]
+  "permissions": ["core:default", "opener:default"]
 }

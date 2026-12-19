@@ -5,7 +5,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use futures_util::{SinkExt, StreamExt};
-use tauri::Manager;
+use tauri::webview::NewWindowResponse;
+use tauri::{WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_opener::OpenerExt;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, Mutex};
@@ -15,6 +17,7 @@ use tokio_tungstenite::tungstenite::http::StatusCode;
 use tokio_tungstenite::tungstenite::Message;
 
 const BRIDGE_ADDR: &str = "127.0.0.1:4177";
+const STUDIO_URL: &str = "https://scrim.rykhor.my/overlay-studio?desktop=1";
 const MAX_PAYLOAD_BYTES: usize = 262_144; // 256 KiB safety limit
 
 type PeerTx = mpsc::UnboundedSender<Message>;
@@ -179,14 +182,30 @@ async fn run_local_bridge() {
 
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             // Spawn embedded local WebSocket room relay for 0-egress 1 PC <-> OBS sync
             tauri::async_runtime::spawn(run_local_bridge());
 
-            // Inject desktop marker on main window before remote scripts run
-            if let Some(win) = app.get_webview_window("main") {
-                let _ = win.eval("window.__SCRIMHUB_DESKTOP__ = true;");
-            }
+            let opener_handle = app.handle().clone();
+            let studio_url: tauri::Url = STUDIO_URL.parse().expect("valid studio URL");
+
+            WebviewWindowBuilder::new(app, "main", WebviewUrl::External(studio_url))
+                .title("ScrimHub Overlay Station")
+                .inner_size(1440.0, 900.0)
+                .min_inner_size(1024.0, 680.0)
+                .resizable(true)
+                .center()
+                .initialization_script("window.__SCRIMHUB_DESKTOP__ = true;")
+                .on_new_window(move |url, _features| {
+                    // Open target="_blank" & window.open() links (e.g. Buka Paparan OBS, Scan OCR) in system browser
+                    if matches!(url.scheme(), "http" | "https") {
+                        let _ = opener_handle.opener().open_url(url.as_str(), None::<&str>);
+                    }
+                    NewWindowResponse::Deny
+                })
+                .build()?;
+
             Ok(())
         })
         .run(tauri::generate_context!())

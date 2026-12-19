@@ -1,6 +1,6 @@
 [package]
 name = "scrimhub-overlay-station"
-version = "1.0.0"
+version = "1.0.1"
 description = "ScrimHub Overlay Station — Live Desktop Shell with Local 127.0.0.1 OBS WebSocket Bridge"
 edition = "2021"
 
@@ -9,6 +9,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = [] }
+tauri-plugin-opener = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "macros", "io-util"] }
 tokio-tungstenite = "0.26"
 futures-util = "0.3"
