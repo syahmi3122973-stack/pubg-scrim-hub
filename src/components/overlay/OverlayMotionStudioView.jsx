@@ -966,6 +966,10 @@ export default function OverlayMotionStudioView({
   const [showStandingsIgn, setShowStandingsIgn] = useState(true);
   const isDesktopApp = useMemo(() => isDesktopOverlayApp(), []);
   const [syncMode, setSyncMode] = useState(() => getOverlaySyncMode());
+  const [obsDomainMode, setObsDomainMode] = useState(() =>
+    getOverlaySyncMode() === 'local' ? 'local' : 'production'
+  );
+  const obsForceLocal = obsDomainMode === 'local';
   const isLocalOnlyMode = (isDesktopApp || Boolean(route.isLocal)) && syncMode === 'local';
   const handleToggleSyncMode = useCallback((nextMode) => {
     const clean = setOverlaySyncMode(nextMode);
@@ -1004,10 +1008,6 @@ export default function OverlayMotionStudioView({
   // Export panel local states
   const [obsLayer, setObsLayer] = useState('all');
   const [obsOrigin, setObsOrigin] = useState(PRODUCTION_ORIGIN);
-  const [obsDomainMode, setObsDomainMode] = useState(() =>
-    getOverlaySyncMode() === 'local' ? 'local' : 'production'
-  );
-  const obsForceLocal = obsDomainMode === 'local';
   const [copiedObsUrl, setCopiedObsUrl] = useState(false);
   const [zipBusy, setZipBusy] = useState(false);
   const [loopExportSec, setLoopExportSec] = useState(() => {
