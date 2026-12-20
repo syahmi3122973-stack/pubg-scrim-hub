@@ -10,6 +10,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  ChevronsUpDown,
   Copy,
   Database,
   Download,
@@ -19,6 +20,7 @@ import {
   FileCode2,
   Film,
   FolderArchive,
+  FolderKanban,
   Grid3X3,
   GripVertical,
   Image as ImageIcon,
@@ -40,6 +42,7 @@ import {
   Settings,
   ShieldCheck,
   Sliders,
+  Smartphone,
   Sparkles,
   Trash2,
   Trophy,
@@ -129,14 +132,40 @@ import {
 } from './sync';
 import { exportOverlayWebm, getSupportedWebmMimeType } from './webmExporter';
 
+import { ScrimOcrAutoPanel, TeamDataManagerPanel } from './StudioExtrasPanel';
+
 const DerhakaOverallPoster = React.lazy(() => import('./DerhakaOverallPoster'));
 const TeamLogoCropper = React.lazy(() => import('../TeamLogoCropper'));
-const TeamDataManagerPanel = React.lazy(() =>
-  import('./StudioExtrasPanel').then((m) => ({ default: m.TeamDataManagerPanel }))
-);
-const ScrimOcrAutoPanel = React.lazy(() =>
-  import('./StudioExtrasPanel').then((m) => ({ default: m.ScrimOcrAutoPanel }))
-);
+
+class PanelErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
+  static getDerivedStateFromError(err) {
+    return { hasError: true, message: err?.message || 'Ralat paparan komponen.' };
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="rounded-2xl border border-rose-500/35 bg-[#111116] p-5 space-y-2.5 text-xs text-zinc-200">
+          <div className="font-black text-rose-300">
+            Gagal memuatkan {this.props.title || 'panel'}
+          </div>
+          <p className="text-zinc-400 font-mono text-[11px]">{this.state.message}</p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="px-3 py-1.5 rounded-lg bg-[#D7FF00] text-zinc-950 font-bold cursor-pointer"
+          >
+            Muat Semula Halaman
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 const CURRENT_BUILD_ID = typeof __APP_BUILD_ID__ !== 'undefined' ? __APP_BUILD_ID__ : null;
 
@@ -219,10 +248,13 @@ function mergeLinkAdminStandingsIntoMasterConfig(masterConfig, adminConfig) {
 }
 
 const TABS = [
-  { id: 'properties', label: 'Properties', Icon: Sliders },
-  { id: 'standings', label: 'Standings', Icon: Trophy },
-  { id: 'sponsors', label: 'Sponsors', Icon: Layers },
-  { id: 'obs', label: 'Stinger & OBS', Icon: Film },
+  { id: 'profiles', label: 'Projects / Profiles', Icon: FolderKanban },
+  { id: 'properties', label: 'OBS Studio & Stage', Icon: Monitor },
+  { id: 'standings', label: 'Standings Live', Icon: Trophy },
+  { id: 'data-manager', label: 'Data Manager', Icon: Database },
+  { id: 'ocr-scanner', label: 'OCR Scanner (SS1–SS7)', Icon: ScanText },
+  { id: 'sponsors', label: 'Sponsor & Loop', Icon: Sparkles },
+  { id: 'obs', label: 'OBS Link & Export', Icon: Link2 },
 ];
 
 const MASTER1_ACCENT_PRESETS = [
@@ -876,7 +908,12 @@ export default function OverlayMotionStudioView({
     }
     return route.initialConfig;
   });
-  const [activeTab, setActiveTab] = useState(() => (isDerhakaMaster ? 'standings' : 'properties'));
+  const [activeTab, setActiveTab] = useState(() => {
+    if (!route.isObs && mode !== 'standings' && !route.roomId) return 'profiles';
+    return isDerhakaMaster ? 'standings' : 'properties';
+  });
+  const [profileSearch, setProfileSearch] = useState('');
+  const [showCreateProfileForm, setShowCreateProfileForm] = useState(false);
 
   useEffect(() => {
     if (isDerhakaMaster && activeTab === 'sponsors') {
@@ -903,9 +940,6 @@ export default function OverlayMotionStudioView({
   const [userPresets, setUserPresets] = useState(() => loadUserPresets(ownerUserId, ownerEmail));
   const [selectedPresetId, setSelectedPresetId] = useState('');
   const [copiedCardLinkKey, setCopiedCardLinkKey] = useState(null);
-  const [profileGateOpen, setProfileGateOpen] = useState(
-    () => !route.isObs && mode !== 'standings' && !route.roomId
-  );
   const [gateHydrating, setGateHydrating] = useState(
     () => !route.isObs && mode !== 'standings' && !route.roomId
   );
@@ -2375,7 +2409,7 @@ export default function OverlayMotionStudioView({
       hasPickedInitialProfileRef.current = true;
       updateConfig(nextCfg);
     }
-    setProfileGateOpen(false);
+    setActiveTab(isDerhakaMaster ? 'standings' : 'properties');
   };
 
   const handleCreateProfileFromGate = (e) => {
@@ -2427,7 +2461,8 @@ export default function OverlayMotionStudioView({
     saveOverlayRoomToDb(newRoomId, baseCfg);
     deletedPresetIdsRef.current = deletedPresetIdsRef.current.filter((d) => d !== id);
     saveCloudProfilesToDb(syncedList, ownerUserId, ownerEmail, deletedPresetIdsRef.current);
-    setProfileGateOpen(false);
+    setShowCreateProfileForm(false);
+    setActiveTab(isDerhakaMaster ? 'standings' : 'properties');
   };
 
   const handleSaveUserPreset = async (e) => {
@@ -5006,6 +5041,10 @@ export default function OverlayMotionStudioView({
   const inputClass =
     'w-full bg-[#070709] border border-white/[0.10] hover:border-white/[0.20] focus:border-[#D7FF00] focus:outline-none rounded-lg px-2.5 py-1.5 text-sm text-zinc-100 transition';
 
+  const { matches: standingsMatches, activeIdx: activeMatchIdx } = getStandingsMatchState(
+    config.standings
+  );
+
   const renderStandingsPanel = ({ allowSceneSwitch = true } = {}) => {
     const standingsMatchScene = allowSceneSwitch
       ? (config.scenes || []).find((s) => s.id === 'standings' || s.kind === 'standings') || null
@@ -5018,9 +5057,6 @@ export default function OverlayMotionStudioView({
             /in\s*game\s*standings/i.test(s.name || '')
         ) || null
       : null;
-    const { matches: standingsMatches, activeIdx: activeMatchIdx } = getStandingsMatchState(
-      config.standings
-    );
     const activeMapName = standingsMatches[activeMatchIdx]?.map || 'Erangel';
 
     const allRows = config.standings?.rows || [];
@@ -5480,15 +5516,19 @@ export default function OverlayMotionStudioView({
               <>
                 <button
                   type="button"
-                  onClick={() =>
-                    setStandingsSubView((prev) =>
-                      prev === 'data-manager' ? 'standings' : 'data-manager'
-                    )
-                  }
-                  aria-pressed={standingsSubView === 'data-manager'}
+                  onClick={() => {
+                    if (allowSceneSwitch) {
+                      setActiveTab('data-manager');
+                    } else {
+                      setStandingsSubView((prev) =>
+                        prev === 'data-manager' ? 'standings' : 'data-manager'
+                      );
+                    }
+                  }}
+                  aria-pressed={allowSceneSwitch ? activeTab === 'data-manager' : standingsSubView === 'data-manager'}
                   title="Urus Data Manager Logo & TAG Team (Auto-recall bila tulis nama team)"
                   className={`px-2.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 active:scale-95 cursor-pointer border ${
-                    standingsSubView === 'data-manager'
+                    (allowSceneSwitch ? activeTab === 'data-manager' : standingsSubView === 'data-manager')
                       ? 'bg-cyan-400 text-zinc-950 border-cyan-400 shadow-xs'
                       : 'bg-cyan-500/12 hover:bg-cyan-500/22 text-cyan-300 border-cyan-500/35'
                   }`}
@@ -5496,24 +5536,34 @@ export default function OverlayMotionStudioView({
                   <Database className="w-3.5 h-3.5" />
                   <span>Data Manager</span>
                 </button>
-                {isStandingsOnly ? (
+                {allowSceneSwitch || isStandingsOnly ? (
                   <button
                     type="button"
-                    onClick={() =>
-                      setStandingsSubView((prev) =>
-                        prev === 'ocr-scanner' ? 'standings' : 'ocr-scanner'
-                      )
-                    }
-                    aria-pressed={standingsSubView === 'ocr-scanner'}
+                    onClick={() => {
+                      if (allowSceneSwitch) {
+                        setActiveTab('ocr-scanner');
+                      } else {
+                        setStandingsSubView((prev) =>
+                          prev === 'ocr-scanner' ? 'standings' : 'ocr-scanner'
+                        );
+                      }
+                    }}
+                    aria-pressed={allowSceneSwitch ? activeTab === 'ocr-scanner' : standingsSubView === 'ocr-scanner'}
                     title="Scan screenshot Attendance & Result SS1–SS7 untuk Auto-Kira Markah & MVP"
                     className={`px-2.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 active:scale-95 cursor-pointer border ${
-                      standingsSubView === 'ocr-scanner'
+                      (allowSceneSwitch ? activeTab === 'ocr-scanner' : standingsSubView === 'ocr-scanner')
                         ? 'bg-amber-400 text-zinc-950 border-amber-400 shadow-xs'
                         : 'bg-amber-500/12 hover:bg-amber-500/22 text-amber-300 border-amber-500/35'
                     }`}
                   >
                     <ScanText className="w-3.5 h-3.5" />
-                    <span>{standingsSubView === 'ocr-scanner' ? 'Isi Markah' : 'Scan OCR'}</span>
+                    <span>
+                      {allowSceneSwitch
+                        ? 'OCR Scanner'
+                        : standingsSubView === 'ocr-scanner'
+                        ? 'Isi Markah'
+                        : 'Scan OCR'}
+                    </span>
                   </button>
                 ) : (
                   <a
@@ -5774,11 +5824,7 @@ export default function OverlayMotionStudioView({
             />
           </React.Suspense>
         ) : standingsSubView === 'data-manager' ? (
-          <React.Suspense
-            fallback={
-              <div className="h-32 rounded-2xl bg-[#0A0A0C] border border-white/[0.08] animate-pulse" />
-            }
-          >
+          <PanelErrorBoundary key={`sub-dm-${roomId}`} title="Data Manager">
             <TeamDataManagerPanel
               entries={teamDirectory}
               currentRows={allRows}
@@ -5786,13 +5832,9 @@ export default function OverlayMotionStudioView({
               onSaveEntries={(nextList) => persistTeamDirectory(nextList, { immediate: true })}
               onApplyTeamToSlot={handleApplyDirectoryTeamToSlot}
             />
-          </React.Suspense>
+          </PanelErrorBoundary>
         ) : standingsSubView === 'ocr-scanner' ? (
-          <React.Suspense
-            fallback={
-              <div className="h-32 rounded-2xl bg-[#0A0A0C] border border-white/[0.08] animate-pulse" />
-            }
-          >
+          <PanelErrorBoundary key={`sub-ocr-${roomId}`} title="OCR Scanner">
             <ScrimOcrAutoPanel
               matches={standingsMatches}
               activeMatchIdx={activeMatchIdx}
@@ -5802,7 +5844,7 @@ export default function OverlayMotionStudioView({
               onApplyAttendanceToSheets={handleApplyOcrAttendance}
               onApplyMatchResultsToSheets={handleApplyOcrMatchResults}
             />
-          </React.Suspense>
+          </PanelErrorBoundary>
         ) : (
           <>
         {/* Match 1 - 6 Selector Strip (Exact Quick Score Bar) */}
@@ -7664,9 +7706,9 @@ export default function OverlayMotionStudioView({
 
   return (
     <div className="min-h-screen lg:h-screen lg:overflow-hidden bg-black text-zinc-100 flex flex-col font-sans antialiased selection:bg-[#D7FF00] selection:text-black">
-      {/* Top ScrimHub Studio Bar */}
-      <header className="bg-[#0A0A0A] border-b border-white/[0.08] px-4 py-2 flex items-center justify-between flex-wrap gap-2.5 shrink-0">
-        <div className="flex items-center gap-2">
+      {/* Top Supabase-Style Header Bar */}
+      <header className="bg-[#0D0D10] border-b border-white/[0.08] px-3 sm:px-4 h-12 flex items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
           <button
             type="button"
             onClick={() => {
@@ -7677,17 +7719,37 @@ export default function OverlayMotionStudioView({
                 window.dispatchEvent(new PopStateEvent('popstate'));
               }
             }}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-white/[0.10] bg-white/[0.03] hover:bg-white/[0.08] text-xs font-semibold text-zinc-300 hover:text-white transition cursor-pointer"
+            title="Kembali ke portal utama SCRIMHUB"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-white/[0.08] bg-white/[0.03] hover:bg-white/[0.08] text-[11px] font-semibold text-zinc-300 hover:text-white transition cursor-pointer shrink-0"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">ScrimHub</span>
+            <span className="hidden xl:inline">ScrimHub</span>
           </button>
           <img
             src="/logo.png"
             alt="SCRIMHUB"
-            className="w-6 h-6 rounded-md border border-white/10 object-cover"
+            className="w-6 h-6 rounded-md border border-white/10 object-cover shrink-0"
           />
-          <span className="text-[13px] font-semibold tracking-tight text-zinc-100">OBS Studio</span>
+          <span className="text-zinc-600 text-xs hidden sm:inline">/</span>
+          <button
+            type="button"
+            onClick={() => setActiveTab('profiles')}
+            title="Pilih atau urus Profile Overlay (seperti Projects Supabase)"
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-bold transition cursor-pointer min-w-0 ${
+              activeTab === 'profiles'
+                ? 'bg-[#D7FF00]/15 border-[#D7FF00]/50 text-[#D7FF00]'
+                : 'bg-[#141418] border-white/[0.10] hover:border-white/[0.22] text-zinc-100'
+            }`}
+          >
+            <span className="truncate max-w-[140px] sm:max-w-[190px]">
+              {(userPresets.find((p) => p.id === selectedPresetId)?.name) || 'Sesi Semasa'}
+            </span>
+            <span className="hidden md:inline-block px-1.5 py-0.5 rounded bg-white/[0.06] text-[9px] font-mono uppercase text-zinc-400">
+              {isLocalOnlyMode ? 'LOCAL' : 'LIVE'}
+            </span>
+            <ChevronsUpDown className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+          </button>
+
           <span
             title={
               !saveState.ok
@@ -7696,9 +7758,9 @@ export default function OverlayMotionStudioView({
                 ? `Autosave lokal aktif, ralat DB: ${dbSyncState.error} (Room ${roomId})`
                 : dbSyncState.status === 'syncing'
                 ? `Menyimpan source ke Realtime Database (${roomId}) untuk OBS…`
-                : `Room ${roomId} • Autosave & Realtime DB disinkron (${new Date(saveState.savedAt).toLocaleTimeString()})`
+                : `Room ${roomId} • Autosave & Sync aktif (${new Date(saveState.savedAt).toLocaleTimeString()})`
             }
-            className={`inline-flex items-center gap-1.5 text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full border ${
+            className={`hidden sm:inline-flex items-center gap-1.5 text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full border shrink-0 ${
               !saveState.ok || dbSyncState.status === 'error'
                 ? 'border-rose-500/40 bg-rose-500/15 text-rose-300'
                 : dbSyncState.status === 'syncing'
@@ -7729,7 +7791,7 @@ export default function OverlayMotionStudioView({
             <div
               role="group"
               aria-label="Mod Sync Overlay Station"
-              className="inline-flex items-center p-0.5 rounded-full bg-[#141418] border border-white/[0.10]"
+              className="hidden md:inline-flex items-center p-0.5 rounded-full bg-[#141418] border border-white/[0.10] shrink-0"
             >
               <button
                 type="button"
@@ -7761,65 +7823,8 @@ export default function OverlayMotionStudioView({
           )}
         </div>
 
-        {/* Live Profile Selector & Save Profile */}
-        <div className="flex items-center gap-1.5 flex-wrap">
-          {!ownerEmail && onOpenAuth ? (
-            <button
-              type="button"
-              onClick={onOpenAuth}
-              title="Log masuk akaun (contoh: Master1) untuk tarik Profile, Preset & Data Manager dari awan"
-              className="px-2.5 py-1.5 rounded-lg bg-[#D7FF00] hover:bg-[#e5ff47] text-zinc-950 text-xs font-black inline-flex items-center gap-1.5 transition cursor-pointer"
-            >
-              <LogIn className="w-3.5 h-3.5" />
-              <span>Log Masuk</span>
-            </button>
-          ) : (
-            ownerEmail && isDesktopApp && (
-              <span
-                title={`Log masuk sebagai ${ownerEmail}`}
-                className="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/[0.04] border border-white/[0.08] text-[10px] font-mono text-zinc-300 max-w-[140px] truncate"
-              >
-                {String(ownerEmail).split('@')[0]}
-              </span>
-            )
-          )}
-          <select
-            aria-label="Pilih Profile Live"
-            value={selectedPresetId}
-            onChange={(e) => handleSelectLivePreset(e.target.value)}
-            className="bg-[#121216] border border-white/[0.12] rounded-lg px-2.5 py-1.5 text-xs font-medium text-zinc-200 focus:outline-none focus:border-[#D7FF00] min-w-[160px] cursor-pointer"
-          >
-            <option value="">
-              {userPresets.length > 0 ? 'Pilih Profile…' : 'Belum ada Profile'}
-            </option>
-            {userPresets.map((pr) => (
-              <option key={pr.id} value={pr.id}>
-                {pr.name}
-              </option>
-            ))}
-          </select>
-
-          <button
-            type="button"
-            onClick={() => setProfileGateOpen(true)}
-            title="Buka senarai penuh Profile untuk tukar atau cipta baharu"
-            className="px-2.5 py-1.5 rounded-lg border border-white/[0.12] bg-white/[0.03] hover:bg-white/[0.08] text-xs font-medium text-zinc-200 transition cursor-pointer"
-          >
-            Tukar Profile
-          </button>
-
-          {selectedPresetId && (
-            <button
-              type="button"
-              onClick={() => handleDeleteUserPreset(selectedPresetId)}
-              title="Padam profile dipilih"
-              aria-label="Padam profile dipilih"
-              className="p-1.5 rounded-lg border border-white/[0.10] bg-white/[0.02] hover:bg-rose-500/15 hover:border-rose-500/30 text-zinc-400 hover:text-rose-300 transition cursor-pointer"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-            </button>
-          )}
-
+        {/* Right Quick Controls */}
+        <div className="flex items-center gap-1.5 shrink-0">
           {savingPreset ? (
             <form onSubmit={handleSaveUserPreset} className="inline-flex items-center gap-1">
               <input
@@ -7829,11 +7834,11 @@ export default function OverlayMotionStudioView({
                 placeholder="Nama profile…"
                 maxLength={32}
                 autoFocus
-                className="bg-[#121216] border border-[#D7FF00]/60 rounded-lg px-2.5 py-1 text-xs text-white focus:outline-none w-36"
+                className="bg-[#121216] border border-[#D7FF00]/60 rounded-lg px-2 py-1 text-xs text-white focus:outline-none w-32"
               />
               <button
                 type="submit"
-                className="px-2.5 py-1 rounded-lg bg-[#D7FF00] hover:bg-[#e5ff47] text-zinc-950 text-xs font-bold cursor-pointer"
+                className="px-2 py-1 rounded-lg bg-[#D7FF00] hover:bg-[#e5ff47] text-zinc-950 text-xs font-bold cursor-pointer"
               >
                 Simpan
               </button>
@@ -7853,83 +7858,168 @@ export default function OverlayMotionStudioView({
                 setNewPresetName(currentPreset ? currentPreset.name : '');
                 setSavingPreset(true);
               }}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition cursor-pointer ${
+              title="Simpan perubahan semasa ke Profile & awan"
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-semibold transition cursor-pointer ${
                 presetSavedFlash
                   ? 'bg-emerald-500/15 border-emerald-500/45 text-emerald-300'
                   : 'bg-[#D7FF00]/12 border-[#D7FF00]/40 hover:bg-[#D7FF00]/20 text-[#D7FF00]'
               }`}
             >
-              {presetSavedFlash ? (
-                <Check className="w-3.5 h-3.5" />
-              ) : (
-                <Save className="w-3.5 h-3.5" />
-              )}
-              {presetSavedFlash ? 'Tersimpan!' : 'Save Profile'}
+              {presetSavedFlash ? <Check className="w-3.5 h-3.5" /> : <Save className="w-3.5 h-3.5" />}
+              <span className="hidden sm:inline">
+                {presetSavedFlash ? 'Tersimpan!' : 'Save Profile'}
+              </span>
             </button>
           )}
-        </div>
-
-        <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={handleUndo}
             disabled={undoCount === 0}
             title="Undo perubahan terakhir (Ctrl+Z)"
             aria-label="Undo perubahan terakhir"
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-white/[0.12] hover:border-[#D7FF00]/50 bg-white/[0.02] hover:bg-white/[0.06] disabled:opacity-35 disabled:hover:border-white/[0.12] disabled:hover:bg-white/[0.02] text-xs font-medium text-zinc-200 transition cursor-pointer disabled:cursor-not-allowed"
+            className="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-white/[0.10] hover:border-[#D7FF00]/50 bg-white/[0.02] hover:bg-white/[0.06] disabled:opacity-35 text-xs font-medium text-zinc-200 transition cursor-pointer disabled:cursor-not-allowed"
           >
             <Undo2 className="w-3.5 h-3.5" />
-            <span>Undo</span>
             {undoCount > 0 && (
-              <span className="font-mono text-[10px] text-zinc-400 tabular-nums">
-                {undoCount}
-              </span>
+              <span className="font-mono text-[10px] text-zinc-400 tabular-nums">{undoCount}</span>
             )}
-          </button>
-          <button
-            type="button"
-            onClick={handleCopyPhoneUrl}
-            title="Salin pautan Studio untuk buka & edit dari Phone secara Cloud Realtime"
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-white/[0.12] hover:border-[#D7FF00]/60 bg-white/[0.02] hover:bg-white/[0.05] text-xs font-medium text-zinc-200 transition cursor-pointer"
-          >
-            {copiedPhoneUrl ? (
-              <Check className="w-3.5 h-3.5 text-emerald-400" />
-            ) : (
-              <Link2 className="w-3.5 h-3.5 text-[#D7FF00]" />
-            )}
-            <span className="hidden sm:inline">
-              {copiedPhoneUrl ? 'Link Phone Disalin' : 'Link Phone'}
-            </span>
-          </button>
-          <button
-            type="button"
-            onClick={handleResetWorkspace}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-white/[0.12] hover:border-white/[0.26] bg-white/[0.02] hover:bg-white/[0.05] text-xs font-medium text-zinc-200 transition cursor-pointer"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            Reset
           </button>
           <button
             type="button"
             onClick={handleCopyTopObsUrl}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-zinc-200 text-zinc-950 text-xs font-semibold transition cursor-pointer"
+            title="Salin pautan OBS Browser Source"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white hover:bg-zinc-200 text-zinc-950 text-xs font-bold transition cursor-pointer"
           >
-            {copiedTopUrl ? (
-              <Check className="w-3.5 h-3.5 text-emerald-600" />
-            ) : (
-              <Copy className="w-3.5 h-3.5" />
-            )}
-            {copiedTopUrl ? 'URL Disalin' : 'Salin URL OBS'}
+            {copiedTopUrl ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+            <span className="hidden sm:inline">{copiedTopUrl ? 'URL Disalin' : 'Salin OBS'}</span>
           </button>
+          {!ownerEmail && onOpenAuth ? (
+            <button
+              type="button"
+              onClick={onOpenAuth}
+              title="Log masuk akaun (contoh: Master1) untuk tarik Profile, Preset & Data Manager dari awan"
+              className="px-2.5 py-1 rounded-lg bg-[#D7FF00] hover:bg-[#e5ff47] text-zinc-950 text-xs font-black inline-flex items-center gap-1 transition cursor-pointer"
+            >
+              <LogIn className="w-3.5 h-3.5" />
+              <span>Log Masuk</span>
+            </button>
+          ) : (
+            ownerEmail && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('profiles')}
+                title={`Log masuk sebagai ${ownerEmail} — klik untuk buka senarai Profile`}
+                className="w-7 h-7 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[11px] font-black uppercase flex items-center justify-center cursor-pointer"
+              >
+                {String(ownerEmail).charAt(0)}
+              </button>
+            )
+          )}
         </div>
       </header>
 
-      {/* Main Workspace (OBS Studio Style) */}
-      <div
-        className={`flex-1 min-h-0 grid grid-cols-1 ${
-          activeTab === 'standings' ? 'lg:grid-cols-[1fr_560px]' : 'lg:grid-cols-[1fr_390px]'
-        }`}
-      >
+      {/* Main Supabase-Style Workspace (Left Icon Rail + Active Feature Canvas) */}
+      <div className="flex-1 min-h-0 flex flex-col md:flex-row bg-[#08080A] overflow-hidden">
+        {/* Left Navigation Icon Rail (Desktop: vertical icons only + hover label; Mobile: compact top strip) */}
+        <nav
+          aria-label="Navigasi Overlay Station"
+          role="tablist"
+          className="bg-[#0B0B0E] border-b md:border-b-0 md:border-r border-white/[0.08] px-2 py-1.5 md:py-3 md:px-1.5 md:w-12 flex md:flex-col items-center justify-between gap-2 shrink-0 z-40 overflow-x-auto md:overflow-visible no-scrollbar"
+        >
+          <div className="flex md:flex-col items-center gap-1.5">
+            {visibleTabs.map((tab, idx) => {
+              const selected = activeTab === tab.id;
+              return (
+                <div key={tab.id} className="relative group shrink-0">
+                  <button
+                    ref={(el) => {
+                      tabRefs.current[idx] = el;
+                    }}
+                    type="button"
+                    role="tab"
+                    id={`scrim-overlay-tab-${tab.id}`}
+                    aria-selected={selected}
+                    aria-label={tab.label}
+                    tabIndex={selected ? 0 : -1}
+                    onClick={() => setActiveTab(tab.id)}
+                    onKeyDown={(e) => handleTabKeyDown(e, idx)}
+                    className={`w-9 h-9 rounded-lg flex items-center justify-center transition cursor-pointer border ${
+                      selected
+                        ? 'bg-white/[0.10] border-white/[0.14] text-[#D7FF00] shadow-xs'
+                        : 'bg-transparent border-transparent text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.05]'
+                    }`}
+                  >
+                    <tab.Icon className="w-[18px] h-[18px]" />
+                  </button>
+                  <span
+                    role="tooltip"
+                    className="hidden md:block pointer-events-none opacity-0 translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 group-focus-within:opacity-100 group-focus-within:translate-x-0 transition-all duration-150 absolute left-full top-1/2 -translate-y-1/2 ml-2.5 px-2.5 py-1.5 rounded-lg bg-[#18181E] border border-white/[0.14] text-white text-xs font-semibold shadow-2xl whitespace-nowrap z-50"
+                  >
+                    {tab.label}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="flex md:flex-col items-center gap-1.5 md:pt-2 md:border-t md:border-white/[0.07] shrink-0">
+            <div className="relative group">
+              <button
+                type="button"
+                onClick={handleCopyPhoneUrl}
+                aria-label="Salin Link Studio Phone"
+                className={`w-9 h-9 rounded-lg flex items-center justify-center transition cursor-pointer ${
+                  copiedPhoneUrl
+                    ? 'bg-emerald-500/20 text-emerald-300'
+                    : 'text-zinc-400 hover:text-[#D7FF00] hover:bg-white/[0.05]'
+                }`}
+              >
+                {copiedPhoneUrl ? (
+                  <Check className="w-[18px] h-[18px]" />
+                ) : (
+                  <Smartphone className="w-[18px] h-[18px]" />
+                )}
+              </button>
+              <span
+                role="tooltip"
+                className="hidden md:block pointer-events-none opacity-0 translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 transition-all duration-150 absolute left-full top-1/2 -translate-y-1/2 ml-2.5 px-2.5 py-1.5 rounded-lg bg-[#18181E] border border-white/[0.14] text-white text-xs font-semibold shadow-2xl whitespace-nowrap z-50"
+              >
+                {copiedPhoneUrl ? 'Link Phone Disalin!' : 'Salin Link Studio Phone'}
+              </span>
+            </div>
+
+            <div className="relative group">
+              <button
+                type="button"
+                onClick={handleResetWorkspace}
+                aria-label="Reset Paparan Overlay"
+                className="w-9 h-9 rounded-lg flex items-center justify-center text-zinc-400 hover:text-rose-300 hover:bg-rose-500/10 transition cursor-pointer"
+              >
+                <RotateCcw className="w-[18px] h-[18px]" />
+              </button>
+              <span
+                role="tooltip"
+                className="hidden md:block pointer-events-none opacity-0 translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 transition-all duration-150 absolute left-full top-1/2 -translate-y-1/2 ml-2.5 px-2.5 py-1.5 rounded-lg bg-[#18181E] border border-white/[0.14] text-white text-xs font-semibold shadow-2xl whitespace-nowrap z-50"
+              >
+                Reset Paparan Asal
+              </span>
+            </div>
+          </div>
+        </nav>
+
+        {/* Right Feature Content Area */}
+        <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
+          {/* FEATURE 2: OBS STUDIO & STAGE (2-Column: Stage + Context Properties) */}
+          <div
+            role="tabpanel"
+            aria-labelledby="scrim-overlay-tab-properties"
+            hidden={activeTab !== 'properties'}
+            className={
+              activeTab === 'properties'
+                ? 'flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[1fr_390px]'
+                : 'hidden'
+            }
+          >
         {/* Left: 16:9 Program Stage + Classic OBS 3-Dock Strip */}
         <section
           aria-label="Paparan Stage & Dock OBS Studio"
@@ -8710,50 +8800,18 @@ export default function OverlayMotionStudioView({
           aria-label="Konfigurasi Overlay Studio"
           className="bg-[#0A0A0A] border-t lg:border-t-0 lg:border-l border-white/[0.08] flex flex-col min-h-0"
         >
-          <div
-            role="tablist"
-            aria-label="Bahagian studio overlay"
-            className={`grid ${isDerhakaMaster ? 'grid-cols-3' : 'grid-cols-4'} border-b border-white/[0.08] px-1.5 gap-1 shrink-0`}
-          >
-            {visibleTabs.map((tab, idx) => {
-              const selected = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  ref={(el) => {
-                    tabRefs.current[idx] = el;
-                  }}
-                  type="button"
-                  role="tab"
-                  id={`scrim-overlay-tab-${tab.id}`}
-                  aria-selected={selected}
-                  tabIndex={selected ? 0 : -1}
-                  onClick={() => setActiveTab(tab.id)}
-                  onKeyDown={(e) => handleTabKeyDown(e, idx)}
-                  className={`relative inline-flex items-center justify-center gap-1 px-1.5 py-2.5 text-[11px] font-semibold whitespace-nowrap transition cursor-pointer ${
-                    selected ? 'text-[#D7FF00]' : 'text-zinc-400 hover:text-zinc-100'
-                  }`}
-                >
-                  <tab.Icon className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">{tab.label}</span>
-                  {selected && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute inset-x-1.5 bottom-0 h-[2.5px] bg-[#D7FF00] rounded-t-full"
-                    />
-                  )}
-                </button>
-              );
-            })}
+          <div className="px-4 py-2.5 border-b border-white/[0.08] flex items-center justify-between gap-2 shrink-0">
+            <span className="text-xs font-bold uppercase tracking-wider text-zinc-200 flex items-center gap-1.5">
+              <Sliders className="w-3.5 h-3.5 text-[#D7FF00]" />
+              <span>Properties</span>
+            </span>
+            <span className="text-[10px] font-mono text-zinc-500 truncate">
+              {activeSceneObj?.name || config.activeSceneId}
+            </span>
           </div>
 
           {/* TAB 1: CONTEXT PROPERTIES (Scene or Selected Source) */}
-          <div
-            role="tabpanel"
-            aria-labelledby="scrim-overlay-tab-properties"
-            hidden={activeTab !== 'properties'}
-            className="p-4 overflow-y-auto flex-1 space-y-3"
-          >
+          <div className="p-4 overflow-y-auto flex-1 space-y-3">
             {videoUploading && (
               <div className="rounded-lg bg-purple-500/15 border border-purple-500/35 px-3 py-2 text-xs text-purple-200 flex items-center justify-between gap-2">
                 <span>Memuat naik video MP4/WebM ke awan OBS…</span>
@@ -10404,25 +10462,350 @@ export default function OverlayMotionStudioView({
               </div>
             )}
           </div>
+        </aside>
+          </div>
 
-          {/* TAB 0.5: STANDINGS LIVE EDITOR */}
+          {/* FEATURE 1: PROJECTS / PROFILES (Supabase-Style Dashboard) */}
+          {activeTab === 'profiles' && (
+            <div
+              role="tabpanel"
+              aria-labelledby="scrim-overlay-tab-profiles"
+              className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 lg:p-8"
+            >
+              <div className="max-w-6xl mx-auto space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h1 className="text-xl sm:text-2xl font-black tracking-tight text-white">
+                      Projects / Profiles
+                    </h1>
+                    <p className="text-xs text-zinc-400 mt-0.5">
+                      Pilih profile design &amp; standings overlay atau cipta projek baharu.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`text-[11px] font-mono px-2.5 py-1 rounded-full border ${
+                        gateHydrating
+                          ? 'border-amber-500/35 bg-amber-500/10 text-amber-300'
+                          : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                      }`}
+                    >
+                      {gateHydrating ? 'Sync Profile…' : `${userPresets.length} Profile`}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowCreateProfileForm((v) => !v)}
+                      className="min-h-[36px] px-3.5 py-1.5 rounded-lg bg-[#D7FF00] hover:bg-[#e5ff47] text-zinc-950 text-xs font-black inline-flex items-center gap-1.5 transition cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Profile Baru</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Search + Continue Current Session */}
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <div className="relative flex-1 min-w-[220px] max-w-sm">
+                    <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="search"
+                      value={profileSearch}
+                      onChange={(e) => setProfileSearch(e.target.value)}
+                      placeholder="Cari nama profile atau room…"
+                      className="w-full bg-[#111115] border border-white/[0.10] rounded-lg pl-8 pr-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#D7FF00]/60"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      hasPickedInitialProfileRef.current = true;
+                      setActiveTab(isDerhakaMaster ? 'standings' : 'properties');
+                    }}
+                    className="min-h-[36px] px-3 py-1.5 rounded-lg bg-[#141419] hover:bg-[#1C1C23] border border-white/[0.10] hover:border-[#D7FF00]/50 text-xs font-semibold text-zinc-200 inline-flex items-center gap-2 transition cursor-pointer"
+                  >
+                    <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                    <span>Teruskan Sesi Semasa ({roomId}) →</span>
+                  </button>
+                </div>
+
+                {showCreateProfileForm && (
+                  <form
+                    onSubmit={handleCreateProfileFromGate}
+                    className="rounded-xl bg-[#111115] border border-[#D7FF00]/35 p-4 space-y-3"
+                  >
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="text-xs font-bold text-white flex items-center gap-1.5">
+                        <Plus className="w-3.5 h-3.5 text-[#D7FF00]" />
+                        Cipta Profile Baharu
+                      </span>
+                      <div className="flex items-center gap-1.5 text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() => setNewProfileGateBase('blank')}
+                          className={`px-2.5 py-1 rounded-lg border transition cursor-pointer ${
+                            newProfileGateBase === 'blank'
+                              ? 'bg-[#D7FF00]/15 border-[#D7FF00]/50 text-[#D7FF00] font-bold'
+                              : 'bg-white/[0.03] border-white/[0.08] text-zinc-400 hover:text-white'
+                          }`}
+                        >
+                          Layout Asas Kosong
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setNewProfileGateBase('current')}
+                          className={`px-2.5 py-1 rounded-lg border transition cursor-pointer ${
+                            newProfileGateBase === 'current'
+                              ? 'bg-[#D7FF00]/15 border-[#D7FF00]/50 text-[#D7FF00] font-bold'
+                              : 'bg-white/[0.03] border-white/[0.08] text-zinc-400 hover:text-white'
+                          }`}
+                        >
+                          Salin Sesi Semasa
+                        </button>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="text"
+                        value={newProfileGateName}
+                        onChange={(e) => setNewProfileGateName(e.target.value)}
+                        placeholder="Nama profile baharu (cth: PMGC Grand Finals)…"
+                        maxLength={32}
+                        className="flex-1 min-w-[200px] bg-[#16161C] border border-white/[0.12] focus:border-[#D7FF00] rounded-lg px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none"
+                      />
+                      <button
+                        type="submit"
+                        disabled={!newProfileGateName.trim()}
+                        className="min-h-[36px] px-4 py-2 rounded-lg bg-[#D7FF00] hover:bg-[#e5ff47] disabled:opacity-40 text-zinc-950 text-xs font-black transition cursor-pointer shrink-0"
+                      >
+                        Cipta &amp; Buka
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {userPresets.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-white/[0.12] bg-[#0D0D11] p-8 text-center space-y-2">
+                    <div className="text-sm font-bold text-zinc-200">
+                      {!ownerEmail
+                        ? 'Log masuk untuk tarik Profile & Preset dari awan'
+                        : 'Belum ada Profile tersimpan'}
+                    </div>
+                    <p className="text-xs text-zinc-500">
+                      {!ownerEmail
+                        ? 'Tekan Log Masuk di penjuru atas kanan (contoh: akaun Master1) atau klik Profile Baru di atas.'
+                        : 'Klik butang Profile Baru di atas untuk mula bina overlay kejohanan.'}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+                    {userPresets
+                      .filter((pr) => {
+                        const q = profileSearch.trim().toLowerCase();
+                        if (!q) return true;
+                        return (
+                          String(pr?.name || '').toLowerCase().includes(q) ||
+                          String(pr?.roomId || '').toLowerCase().includes(q)
+                        );
+                      })
+                      .map((pr) => {
+                        const isActive = selectedPresetId === pr.id;
+                        const sceneCount = Array.isArray(pr.config?.scenes) ? pr.config.scenes.length : 0;
+                        const teamCount = Array.isArray(pr.config?.standings?.rows)
+                          ? pr.config.standings.rows.length
+                          : 0;
+                        const updatedStr = pr.updatedAt
+                          ? new Date(pr.updatedAt).toLocaleDateString('ms-MY', {
+                              day: '2-digit',
+                              month: 'short',
+                            })
+                          : '';
+                        return (
+                          <div
+                            key={pr.id}
+                            className={`rounded-xl border p-4 transition flex flex-col justify-between gap-3 ${
+                              isActive
+                                ? 'bg-[#D7FF00]/[0.07] border-[#D7FF00]/55'
+                                : 'bg-[#0F0F13] border-white/[0.08] hover:border-white/[0.20] hover:bg-[#14141A]'
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <button
+                                type="button"
+                                onClick={() => handleSelectLivePreset(pr.id)}
+                                className="flex-1 min-w-0 text-left cursor-pointer group"
+                              >
+                                <div className="text-sm font-black text-white group-hover:text-[#D7FF00] transition truncate">
+                                  {pr.name}
+                                </div>
+                                <div className="text-[11px] font-mono text-zinc-400 mt-1 tabular-nums truncate">
+                                  {sceneCount} Scene • {teamCount} Team
+                                  {updatedStr ? ` • ${updatedStr}` : ''}
+                                </div>
+                                {pr.roomId && (
+                                  <div className="inline-block mt-2 px-1.5 py-0.5 rounded bg-white/[0.05] text-[10px] font-mono text-zinc-400 truncate max-w-full">
+                                    {pr.roomId}
+                                  </div>
+                                )}
+                              </button>
+                              <div className="flex items-center gap-0.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => handleDuplicateUserPreset(pr)}
+                                  aria-label={`Duplicate profile ${pr.name}`}
+                                  title={`Duplicate "${pr.name}"`}
+                                  className="p-1.5 rounded-lg text-zinc-500 hover:text-[#D7FF00] hover:bg-[#D7FF00]/10 transition cursor-pointer"
+                                >
+                                  <Copy className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (window.confirm(`Padam profile "${pr.name}"?`)) {
+                                      handleDeleteUserPreset(pr.id);
+                                    }
+                                  }}
+                                  aria-label={`Padam profile ${pr.name}`}
+                                  title={`Padam "${pr.name}"`}
+                                  className="p-1.5 rounded-lg text-zinc-500 hover:text-rose-400 hover:bg-rose-500/10 transition cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => handleSelectLivePreset(pr.id)}
+                                className="flex-1 h-8 px-3 rounded-lg bg-white/[0.06] hover:bg-[#D7FF00] hover:text-zinc-950 text-xs font-bold text-zinc-200 transition cursor-pointer"
+                              >
+                                {isActive ? 'Aktif — Edit →' : 'Buka Profile →'}
+                              </button>
+                              {pr.roomId && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleCopyProfileCardLink(
+                                        `obs-${pr.id}`,
+                                        buildObsUrl(pr.config, 'all', obsOrigin, null, pr.roomId, obsForceLocal)
+                                      )
+                                    }
+                                    title={`Salin URL OBS (${pr.name})`}
+                                    className="h-8 px-2.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.12] border border-white/[0.08] text-[10px] font-mono font-bold text-zinc-300 hover:text-[#D7FF00] transition cursor-pointer shrink-0"
+                                  >
+                                    {copiedCardLinkKey === `obs-${pr.id}` ? 'OBS ✓' : 'OBS'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={Boolean(pr.config?.standings?.adminLinkRevoked)}
+                                    onClick={() => {
+                                      const tok =
+                                        pr.roomId === roomId
+                                          ? config.standings?.adminLinkToken
+                                          : pr.config?.standings?.adminLinkToken;
+                                      handleCopyProfileCardLink(
+                                        `st-${pr.id}`,
+                                        buildStandingsAdminUrl(
+                                          pr.roomId,
+                                          typeof window !== 'undefined'
+                                            ? window.location.origin
+                                            : PRODUCTION_ORIGIN,
+                                          tok || null
+                                        )
+                                      );
+                                    }}
+                                    title={
+                                      pr.config?.standings?.adminLinkRevoked
+                                        ? 'Link Admin sedang ditutup (Revoked)'
+                                        : `Salin Link Admin (${pr.name})`
+                                    }
+                                    className="h-8 px-2.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.12] disabled:opacity-40 border border-white/[0.08] text-[10px] font-mono font-bold text-zinc-300 hover:text-emerald-300 transition cursor-pointer disabled:cursor-not-allowed shrink-0"
+                                  >
+                                    {pr.config?.standings?.adminLinkRevoked
+                                      ? 'Revoked'
+                                      : copiedCardLinkKey === `st-${pr.id}`
+                                      ? 'Admin ✓'
+                                      : 'Admin'}
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* FEATURE 3: STANDINGS LIVE EDITOR (Roomy Full View) */}
           <div
             role="tabpanel"
             aria-labelledby="scrim-overlay-tab-standings"
             hidden={activeTab !== 'standings'}
-            className="p-3 sm:p-4 overflow-y-auto flex-1 space-y-3"
+            className="p-3 sm:p-6 overflow-y-auto flex-1"
           >
-            {renderStandingsPanel({ allowSceneSwitch: true })}
+            <div className="max-w-6xl mx-auto w-full space-y-3">
+              <PanelErrorBoundary key={`tab-standings-${roomId}`} title="Standings Live">
+                {renderStandingsPanel({ allowSceneSwitch: true })}
+              </PanelErrorBoundary>
+            </div>
           </div>
 
-          {/* TAB 1: SPONSORS */}
+          {/* FEATURE 4: DATA MANAGER (Dedicated Full Supabase-Style View — No Blank Crash) */}
+          {activeTab === 'data-manager' && (
+            <div
+              role="tabpanel"
+              aria-labelledby="scrim-overlay-tab-data-manager"
+              className="p-3 sm:p-6 overflow-y-auto flex-1"
+            >
+              <div className="max-w-6xl mx-auto w-full">
+                <PanelErrorBoundary key={`tab-dm-${roomId}`} title="Data Manager">
+                  <TeamDataManagerPanel
+                    entries={teamDirectory}
+                    currentRows={config.standings?.rows || []}
+                    roomId={roomId}
+                    onSaveEntries={(nextList) => persistTeamDirectory(nextList, { immediate: true })}
+                    onApplyTeamToSlot={handleApplyDirectoryTeamToSlot}
+                  />
+                </PanelErrorBoundary>
+              </div>
+            </div>
+          )}
+
+          {/* FEATURE 5: OCR SCANNER (SS1–SS7 Auto-Calculate) */}
+          {activeTab === 'ocr-scanner' && (
+            <div
+              role="tabpanel"
+              aria-labelledby="scrim-overlay-tab-ocr-scanner"
+              className="p-3 sm:p-6 overflow-y-auto flex-1"
+            >
+              <div className="max-w-7xl mx-auto w-full">
+                <PanelErrorBoundary key={`tab-ocr-${roomId}`} title="OCR Scanner">
+                  <ScrimOcrAutoPanel
+                    matches={standingsMatches}
+                    activeMatchIdx={activeMatchIdx}
+                    currentRows={config.standings?.rows || []}
+                    directoryEntries={teamDirectory}
+                    onSelectMatch={selectStandingsMatch}
+                    onApplyAttendanceToSheets={handleApplyOcrAttendance}
+                    onApplyMatchResultsToSheets={handleApplyOcrMatchResults}
+                  />
+                </PanelErrorBoundary>
+              </div>
+            </div>
+          )}
+
+          {/* FEATURE 6: SPONSORS */}
           {!isDerhakaMaster && (
             <div
               role="tabpanel"
               aria-labelledby="scrim-overlay-tab-sponsors"
               hidden={activeTab !== 'sponsors'}
-              className="p-4 overflow-y-auto flex-1 space-y-3"
+              className="p-4 sm:p-6 overflow-y-auto flex-1"
             >
+              <div className="max-w-3xl mx-auto w-full space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div>
                 <h2 className="text-sm font-bold text-white tracking-tight">
@@ -10656,16 +11039,18 @@ export default function OverlayMotionStudioView({
                 </div>
               );
             })}
+              </div>
             </div>
           )}
 
-          {/* TAB 4: STINGER & OBS EXPORT */}
+          {/* FEATURE 7: STINGER & OBS EXPORT */}
           <div
             role="tabpanel"
             aria-labelledby="scrim-overlay-tab-obs"
             hidden={activeTab !== 'obs'}
-            className="p-4 overflow-y-auto flex-1 space-y-3"
+            className="p-4 sm:p-6 overflow-y-auto flex-1"
           >
+            <div className="max-w-4xl mx-auto w-full space-y-3">
             {/* Stinger Quick Cue & Customize */}
             {!isDerhakaMaster && (
               <div className="rounded-xl bg-[#0A0A0C] border border-white/[0.10] p-3.5 space-y-3">
@@ -11120,273 +11505,10 @@ export default function OverlayMotionStudioView({
                 </button>
               </div>
             </div>
-          </div>
-        </aside>
-      </div>
-      {profileGateOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="overlay-profile-gate-title"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md"
-        >
-          <div className="w-full max-w-2xl max-h-[90vh] flex flex-col rounded-3xl bg-[#111115] border border-white/[0.12] shadow-2xl overflow-hidden">
-            {/* Modal Header */}
-            <div className="px-5 py-4 border-b border-white/[0.08] flex items-center justify-between gap-3 shrink-0">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-10 h-10 rounded-2xl bg-[#D7FF00]/12 border border-[#D7FF00]/35 flex items-center justify-center text-[#D7FF00] shrink-0">
-                  <Layers className="w-5 h-5" />
-                </div>
-                <div className="min-w-0">
-                  <h2
-                    id="overlay-profile-gate-title"
-                    className="text-base sm:text-lg font-black tracking-tight text-white truncate"
-                  >
-                    Pilih Profile Overlay
-                  </h2>
-                  <p className="text-xs text-zinc-400 truncate">
-                    Pilih layout &amp; design overlay sebelum mula menyunting.
-                  </p>
-                </div>
-              </div>
-              <span
-                className={`text-[10px] font-mono px-2.5 py-1 rounded-full border shrink-0 ${
-                  gateHydrating
-                    ? 'border-amber-500/35 bg-amber-500/10 text-amber-300'
-                    : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                }`}
-              >
-                {gateHydrating ? 'Sync Profile…' : `${userPresets.length} Profile`}
-              </span>
-            </div>
-
-            {/* Modal Body */}
-            <div className="p-4 sm:p-5 overflow-y-auto space-y-4">
-              {/* Continue Current Live Room */}
-              <button
-                type="button"
-                onClick={() => {
-                  hasPickedInitialProfileRef.current = true;
-                  setProfileGateOpen(false);
-                }}
-                className="w-full min-h-[56px] p-3.5 rounded-2xl bg-[#16161B] hover:bg-[#1D1D24] border border-white/[0.12] hover:border-[#D7FF00]/60 transition text-left flex items-center justify-between gap-3 cursor-pointer group"
-              >
-                <div className="min-w-0 space-y-0.5">
-                  <div className="flex items-center gap-2">
-                    <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
-                    <span className="text-xs sm:text-sm font-black text-white group-hover:text-[#D7FF00] transition truncate">
-                      Teruskan Sesi Live Semasa
-                    </span>
-                    <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/[0.06] text-zinc-400 shrink-0">
-                      {roomId}
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-zinc-400 font-mono tabular-nums truncate">
-                    {(config.scenes || []).length} Scene • {(config.standings?.rows || []).length}{' '}
-                    Team • Scene aktif: {activeSceneObj?.name || config.activeSceneId}
-                  </p>
-                </div>
-                <span className="px-3 py-1.5 rounded-xl bg-white/[0.06] group-hover:bg-[#D7FF00] group-hover:text-zinc-950 text-xs font-bold text-zinc-200 transition shrink-0">
-                  Buka →
-                </span>
-              </button>
-
-              {/* Saved Profiles Grid */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
-                    Profile Tersimpan ({userPresets.length})
-                  </span>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {userPresets.map((pr) => {
-                    const isActive = selectedPresetId === pr.id;
-                    const sceneCount = Array.isArray(pr.config?.scenes) ? pr.config.scenes.length : 0;
-                    const teamCount = Array.isArray(pr.config?.standings?.rows)
-                      ? pr.config.standings.rows.length
-                      : 0;
-                    const updatedStr = pr.updatedAt
-                      ? new Date(pr.updatedAt).toLocaleDateString('ms-MY', {
-                          day: '2-digit',
-                          month: 'short',
-                        })
-                      : '';
-                    return (
-                      <div
-                        key={pr.id}
-                        className={`rounded-2xl border p-3.5 transition flex flex-col justify-between gap-2.5 ${
-                          isActive
-                            ? 'bg-[#D7FF00]/[0.08] border-[#D7FF00]/60'
-                            : 'bg-[#0A0A0D] border-white/[0.08] hover:border-[#D7FF00]/45 hover:bg-[#141419]'
-                        }`}
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <button
-                            type="button"
-                            onClick={() => handleSelectLivePreset(pr.id)}
-                            className="flex-1 min-w-0 text-left cursor-pointer group"
-                          >
-                            <div className="text-sm font-black text-white group-hover:text-[#D7FF00] transition truncate">
-                              {pr.name}
-                            </div>
-                            <div className="text-[11px] font-mono text-zinc-400 mt-0.5 tabular-nums truncate">
-                              {sceneCount} Scene • {teamCount} Team
-                              {updatedStr ? ` • ${updatedStr}` : ''}
-                            </div>
-                            {pr.roomId && (
-                              <div className="text-[10px] font-mono text-zinc-500 mt-0.5 truncate">
-                                Room: <span className="text-zinc-300">{pr.roomId}</span>
-                              </div>
-                            )}
-                          </button>
-                          <div className="flex items-center gap-0.5 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => handleDuplicateUserPreset(pr)}
-                              aria-label={`Duplicate profile ${pr.name}`}
-                              title={`Duplicate profile "${pr.name}"`}
-                              className="p-2 rounded-xl text-zinc-500 hover:text-[#D7FF00] hover:bg-[#D7FF00]/10 transition cursor-pointer shrink-0"
-                            >
-                              <Copy className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (
-                                  window.confirm(`Padam profile "${pr.name}"?`)
-                                ) {
-                                  handleDeleteUserPreset(pr.id);
-                                }
-                              }}
-                              aria-label={`Padam profile ${pr.name}`}
-                              title={`Padam profile ${pr.name}`}
-                              className="p-2 rounded-xl text-zinc-500 hover:text-rose-400 hover:bg-rose-500/10 transition cursor-pointer shrink-0"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => handleSelectLivePreset(pr.id)}
-                            className="flex-1 min-h-[38px] py-1.5 px-3 rounded-xl bg-white/[0.05] hover:bg-[#D7FF00] hover:text-zinc-950 text-xs font-bold text-zinc-200 transition cursor-pointer flex items-center justify-center"
-                          >
-                            {isActive ? 'Aktif — Edit →' : 'Pilih Profile →'}
-                          </button>
-                          {pr.roomId && (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleCopyProfileCardLink(
-                                    `obs-${pr.id}`,
-                                    buildObsUrl(pr.config, 'all', obsOrigin, null, pr.roomId, obsForceLocal)
-                                  )
-                                }
-                                title={`Salin OBS Browser URL untuk ${pr.name} (Room ${pr.roomId})`}
-                                className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.12] border border-white/[0.08] text-[10px] font-mono font-bold text-zinc-300 hover:text-[#D7FF00] transition cursor-pointer shrink-0"
-                              >
-                                {copiedCardLinkKey === `obs-${pr.id}` ? 'OBS ✓' : 'OBS'}
-                              </button>
-                              <button
-                                type="button"
-                                disabled={Boolean(pr.config?.standings?.adminLinkRevoked)}
-                                onClick={() => {
-                                  const tok =
-                                    pr.roomId === roomId
-                                      ? config.standings?.adminLinkToken
-                                      : pr.config?.standings?.adminLinkToken;
-                                  handleCopyProfileCardLink(
-                                    `st-${pr.id}`,
-                                    buildStandingsAdminUrl(
-                                      pr.roomId,
-                                      typeof window !== 'undefined'
-                                        ? window.location.origin
-                                        : PRODUCTION_ORIGIN,
-                                      tok || null
-                                    )
-                                  );
-                                }}
-                                title={
-                                  pr.config?.standings?.adminLinkRevoked
-                                    ? 'Link Admin profil ini sedang ditutup (Revoked)'
-                                    : `Salin Link Standings Admin untuk ${pr.name} (Room ${pr.roomId})`
-                                }
-                                className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.12] disabled:opacity-40 border border-white/[0.08] text-[10px] font-mono font-bold text-zinc-300 hover:text-emerald-300 transition cursor-pointer disabled:cursor-not-allowed shrink-0"
-                              >
-                                {pr.config?.standings?.adminLinkRevoked
-                                  ? 'Revoked'
-                                  : copiedCardLinkKey === `st-${pr.id}`
-                                  ? 'Admin ✓'
-                                  : 'Admin'}
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Create New Profile */}
-              <form
-                onSubmit={handleCreateProfileFromGate}
-                className="rounded-2xl bg-[#0B0B0F] border border-white/[0.08] p-3.5 space-y-2.5"
-              >
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <span className="text-xs font-bold text-white flex items-center gap-1.5">
-                    <Plus className="w-3.5 h-3.5 text-[#D7FF00]" />
-                    Cipta Profile Baharu
-                  </span>
-                  <div className="flex items-center gap-1.5 text-[11px]">
-                    <button
-                      type="button"
-                      onClick={() => setNewProfileGateBase('blank')}
-                      className={`px-2.5 py-1 rounded-lg border transition cursor-pointer ${
-                        newProfileGateBase === 'blank'
-                          ? 'bg-[#D7FF00]/15 border-[#D7FF00]/50 text-[#D7FF00] font-bold'
-                          : 'bg-white/[0.03] border-white/[0.08] text-zinc-400 hover:text-white'
-                      }`}
-                    >
-                      Layout Asas Kosong
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setNewProfileGateBase('current')}
-                      className={`px-2.5 py-1 rounded-lg border transition cursor-pointer ${
-                        newProfileGateBase === 'current'
-                          ? 'bg-[#D7FF00]/15 border-[#D7FF00]/50 text-[#D7FF00] font-bold'
-                          : 'bg-white/[0.03] border-white/[0.08] text-zinc-400 hover:text-white'
-                      }`}
-                    >
-                      Salin Sesi Semasa
-                    </button>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    value={newProfileGateName}
-                    onChange={(e) => setNewProfileGateName(e.target.value)}
-                    placeholder="Nama profile baharu (cth: PMGC Grand Finals)…"
-                    maxLength={32}
-                    className="flex-1 min-w-0 bg-[#141418] border border-white/[0.12] focus:border-[#D7FF00] rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none"
-                  />
-                  <button
-                    type="submit"
-                    disabled={!newProfileGateName.trim()}
-                    className="min-h-[38px] px-4 py-2 rounded-xl bg-[#D7FF00] hover:bg-[#e5ff47] disabled:opacity-40 text-zinc-950 text-xs font-black transition cursor-pointer shrink-0"
-                  >
-                    Cipta &amp; Edit
-                  </button>
-                </div>
-              </form>
             </div>
           </div>
         </div>
-      )}
+      </div>
       {importWaModal}
       {teamLogoCropModal}
       {rankConflictToast}

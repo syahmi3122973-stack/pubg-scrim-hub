@@ -49,10 +49,15 @@ export function TeamDataManagerPanel({
   const logoInputRef = useRef(null);
 
   const filtered = useMemo(() => {
+    const safeEntries = (Array.isArray(entries) ? entries : []).filter(
+      (item) => item && typeof item === 'object'
+    );
     const q = search.trim().toUpperCase();
-    if (!q) return entries;
-    return entries.filter(
-      (e) => e.teamName.includes(q) || (e.teamTag && e.teamTag.includes(q))
+    if (!q) return safeEntries;
+    return safeEntries.filter(
+      (e) =>
+        String(e?.teamName || '').toUpperCase().includes(q) ||
+        String(e?.teamTag || '').toUpperCase().includes(q)
     );
   }, [entries, search]);
 
@@ -267,14 +272,15 @@ export function TeamDataManagerPanel({
         </div>
       ) : (
         <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,270px),1fr))] gap-2.5 max-h-[62vh] overflow-y-auto overflow-x-hidden pr-1 [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.18)_transparent]">
-          {filtered.map((item) => {
+          {filtered.map((item, idx) => {
+            const safeName = String(item?.teamName || 'TEAM').trim() || 'TEAM';
             const ignCount = String(item?.players || '')
               .split(',')
               .map((p) => p.trim())
               .filter(Boolean).length;
             return (
               <div
-                key={item.key}
+                key={item?.key || `${safeName}-${idx}`}
                 className="min-w-0 overflow-hidden rounded-xl bg-[#0B0B10] hover:bg-[#13131B] border border-white/[0.08] hover:border-white/[0.15] px-3 py-2.5 flex items-center justify-between gap-2.5 transition"
               >
                 <div className="flex items-center gap-2.5 min-w-0 flex-1">
@@ -287,10 +293,10 @@ export function TeamDataManagerPanel({
                   </div>
                   <div className="min-w-0 flex-1">
                     <div
-                      title={item.teamName}
+                      title={safeName}
                       className="text-xs font-black uppercase tracking-tight text-white truncate"
                     >
-                      {item.teamName}
+                      {safeName}
                     </div>
                     <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
                       {item.teamTag ? (
@@ -324,10 +330,10 @@ export function TeamDataManagerPanel({
                   <button
                     type="button"
                     onClick={() => {
-                      setEditingKey(item.key);
-                      setFormTeamName(item.teamName);
-                      setFormTag(item.teamTag || '');
-                      setFormLogoUrl(item.logoUrl || '');
+                      setEditingKey(item?.key || '');
+                      setFormTeamName(safeName);
+                      setFormTag(item?.teamTag || '');
+                      setFormLogoUrl(item?.logoUrl || '');
                     }}
                     title="Edit team"
                     className="h-8 px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.14] text-zinc-200 text-[11px] font-semibold transition cursor-pointer"
@@ -336,8 +342,8 @@ export function TeamDataManagerPanel({
                   </button>
                   <button
                     type="button"
-                    onClick={() => handleDeleteEntry(item.key, item.teamName)}
-                    aria-label={`Padam ${item.teamName}`}
+                    onClick={() => handleDeleteEntry(item?.key || '', safeName)}
+                    aria-label={`Padam ${safeName}`}
                     className="w-8 h-8 rounded-lg hover:bg-rose-500/20 text-zinc-400 hover:text-rose-300 flex items-center justify-center transition cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
