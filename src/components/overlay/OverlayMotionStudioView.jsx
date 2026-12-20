@@ -1,13 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   AlignCenter,
   AlignLeft,
   AlignRight,
   ArrowDown,
   ArrowLeft,
   ArrowUp,
+  BarChart3,
   Bell,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronsUpDown,
@@ -20,17 +23,18 @@ import {
   FileCode2,
   Film,
   FolderArchive,
-  FolderKanban,
   Grid3X3,
   GripVertical,
   Image as ImageIcon,
   ImagePlus,
   Layers,
+  LayoutGrid,
   Link2,
   Lock,
   LogIn,
   Minus,
   Monitor,
+  MoreHorizontal,
   Pause,
   Play,
   Plus,
@@ -40,6 +44,7 @@ import {
   ScanText,
   Search,
   Settings,
+  Share2,
   ShieldCheck,
   Sliders,
   Smartphone,
@@ -248,13 +253,15 @@ function mergeLinkAdminStandingsIntoMasterConfig(masterConfig, adminConfig) {
 }
 
 const TABS = [
-  { id: 'profiles', label: 'Projects / Profiles', Icon: FolderKanban },
+  { id: 'profiles', label: 'Overview & Profiles', Icon: LayoutGrid },
   { id: 'properties', label: 'OBS Studio & Stage', Icon: Monitor },
   { id: 'standings', label: 'Standings Live', Icon: Trophy },
-  { id: 'data-manager', label: 'Data Manager', Icon: Database },
+  { id: 'analytics', label: 'Analytics & Rekod', Icon: BarChart3 },
+  { id: 'data-manager', label: 'Data Manager · Storage', Icon: Database },
   { id: 'ocr-scanner', label: 'OCR Scanner (SS1–SS7)', Icon: ScanText },
   { id: 'sponsors', label: 'Sponsor & Loop', Icon: Sparkles },
-  { id: 'obs', label: 'OBS Link & Export', Icon: Link2 },
+  { id: 'logs', label: 'Logs & Deployments', Icon: Activity },
+  { id: 'obs', label: 'Settings & OBS Export', Icon: Settings },
 ];
 
 const MASTER1_ACCENT_PRESETS = [
@@ -912,6 +919,26 @@ export default function OverlayMotionStudioView({
     if (!route.isObs && mode !== 'standings' && !route.roomId) return 'profiles';
     return isDerhakaMaster ? 'standings' : 'properties';
   });
+  const [studioRightDockTab, setStudioRightDockTab] = useState('properties');
+  const [standingsAccessMenuOpen, setStandingsAccessMenuOpen] = useState(false);
+  const [standingsMoreMenuOpen, setStandingsMoreMenuOpen] = useState(false);
+  const standingsAccessMenuRef = useRef(null);
+  const standingsMoreMenuRef = useRef(null);
+  const [syncLogEntries, setSyncLogEntries] = useState(() => [
+    {
+      id: `boot-${Date.now()}`,
+      ts: Date.now(),
+      source: 'STATION',
+      level: 'info',
+      text: 'Overlay Station sedia digunakan.',
+    },
+  ]);
+  const appendSyncLog = useCallback((source, text, level = 'info') => {
+    setSyncLogEntries((prev) => [
+      { id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, ts: Date.now(), source, level, text },
+      ...prev.slice(0, 39),
+    ]);
+  }, []);
   const [profileSearch, setProfileSearch] = useState('');
   const [showCreateProfileForm, setShowCreateProfileForm] = useState(false);
 
@@ -920,6 +947,43 @@ export default function OverlayMotionStudioView({
       setActiveTab('standings');
     }
   }, [isDerhakaMaster, activeTab]);
+
+  useEffect(() => {
+    setStandingsAccessMenuOpen(false);
+    setStandingsMoreMenuOpen(false);
+  }, [activeTab]);
+
+  useEffect(() => {
+    if (!standingsAccessMenuOpen && !standingsMoreMenuOpen) return undefined;
+    const onDown = (e) => {
+      if (
+        standingsAccessMenuOpen &&
+        standingsAccessMenuRef.current &&
+        !standingsAccessMenuRef.current.contains(e.target)
+      ) {
+        setStandingsAccessMenuOpen(false);
+      }
+      if (
+        standingsMoreMenuOpen &&
+        standingsMoreMenuRef.current &&
+        !standingsMoreMenuRef.current.contains(e.target)
+      ) {
+        setStandingsMoreMenuOpen(false);
+      }
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        setStandingsAccessMenuOpen(false);
+        setStandingsMoreMenuOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [standingsAccessMenuOpen, standingsMoreMenuOpen]);
   const [inspectorFocus, setInspectorFocus] = useState('source');
   const [backdrop, setBackdrop] = useState('erangel');
   const [customBackdropUrl, setCustomBackdropUrl] = useState(null);
@@ -1010,6 +1074,18 @@ export default function OverlayMotionStudioView({
     setSyncMode(clean);
     setObsDomainMode(clean === 'local' ? 'local' : 'production');
   }, []);
+
+  const prevLoggedSyncRef = useRef('');
+  useEffect(() => {
+    const key = `${roomId}:${dbSyncState.status}:${dbSyncState.error || ''}`;
+    if (prevLoggedSyncRef.current === key) return;
+    prevLoggedSyncRef.current = key;
+    if (dbSyncState.status === 'synced') {
+      appendSyncLog(isLocalOnlyMode ? 'LOCAL' : 'CLOUD', `Room ${roomId} disegerakkan.`, 'ok');
+    } else if (dbSyncState.status === 'error') {
+      appendSyncLog('SYNC', dbSyncState.error || 'Ralat segerak pangkalan data.', 'error');
+    }
+  }, [dbSyncState.status, dbSyncState.error, roomId, isLocalOnlyMode, appendSyncLog]);
   const [standingsSubView, setStandingsSubView] = useState(() => {
     try {
       const view = new URLSearchParams(window.location.search).get('view');
@@ -5045,7 +5121,7 @@ export default function OverlayMotionStudioView({
     config.standings
   );
 
-  const renderStandingsPanel = ({ allowSceneSwitch = true } = {}) => {
+  const renderStandingsPanel = ({ allowSceneSwitch = true, compactDock = false } = {}) => {
     const standingsMatchScene = allowSceneSwitch
       ? (config.scenes || []).find((s) => s.id === 'standings' || s.kind === 'standings') || null
       : null;
@@ -5472,17 +5548,22 @@ export default function OverlayMotionStudioView({
     };
 
     return (
-      <div className="bg-[#111114] rounded-3xl p-4 sm:p-5 space-y-4 border border-white/[0.06]">
-        {/* Header (Quick Score Style — stacked cleanly so action pills never overlap title on narrow panels) */}
-        <div className="flex flex-col gap-2.5 pb-1">
+      <div
+        className={`bg-[#0B0B0E] rounded-2xl ${
+          compactDock ? 'p-3 space-y-2.5' : 'p-4 sm:p-5 space-y-3'
+        } border border-white/[0.08]`}
+      >
+        {/* Header (Vercel-clean top bar + grouped Share/Actions menus + OBS quick controls) */}
+        <div className="flex items-center justify-between gap-2 flex-wrap pb-2.5 border-b border-white/[0.08]">
           <div className="min-w-0">
-            <h2 className="text-sm sm:text-base font-black text-white">
-              Isi Markah Match
-            </h2>
-            <p className="text-[11px] font-mono tabular-nums text-zinc-400 truncate">
-              Match {activeMatchIdx + 1} of {standingsMatches.length} • {allRows.length} Pasukan • [
-              {config.standings?.matchLabel || `Match ${activeMatchIdx + 1} / ${standingsMatches.length}`}]
-            </p>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="text-sm sm:text-base font-bold tracking-tight text-white">
+                Isi Markah Match
+              </h2>
+              <span className="text-[11px] font-mono tabular-nums px-2 py-0.5 rounded-full bg-white/[0.04] border border-white/[0.08] text-zinc-400">
+                M{activeMatchIdx + 1}/{standingsMatches.length} · {activeMapName} · {allRows.length} Team
+              </span>
+            </div>
           </div>
 
           <div className="flex items-center gap-1.5 flex-wrap">
@@ -5498,10 +5579,10 @@ export default function OverlayMotionStudioView({
                     ? 'Kembali ke senarai isi markah Standings'
                     : 'Buka paparan Poster Overall Result & WWCD Match MVP'
                 }
-                className={`px-2.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 active:scale-95 cursor-pointer border ${
+                className={`h-8 px-2.5 rounded-lg text-xs font-semibold transition inline-flex items-center gap-1.5 cursor-pointer border ${
                   standingsSubView === 'poster'
-                    ? 'bg-[#D7FF00] text-zinc-950 border-[#D7FF00] shadow-xs'
-                    : 'bg-[#D7FF00]/12 hover:bg-[#D7FF00]/22 text-[#D7FF00] border-[#D7FF00]/35'
+                    ? 'bg-[#D7FF00] text-zinc-950 border-[#D7FF00] font-bold'
+                    : 'bg-white text-zinc-950 border-white hover:bg-zinc-200 font-bold'
                 }`}
               >
                 {standingsSubView === 'poster' ? (
@@ -5512,112 +5593,130 @@ export default function OverlayMotionStudioView({
                 <span>{standingsSubView === 'poster' ? 'Isi Markah' : 'Lihat Poster'}</span>
               </button>
             )}
-            {(allowSceneSwitch || isStandingsOnly) && (
+
+            <div
+              role="group"
+              aria-label="Mod paparan isi markah"
+              className="inline-flex items-center h-8 rounded-lg bg-[#141418] border border-white/[0.08] p-0.5 shrink-0"
+            >
+              {[
+                { id: 'cards', label: 'Quick Score' },
+                { id: 'sheets', label: 'Sheets' },
+              ].map(({ id, label }) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => {
+                    setStandingsInputMode(id);
+                    try {
+                      window.localStorage.setItem('scrimhub_standings_input_mode_v1', id);
+                    } catch {
+                      // Ignore storage failures
+                    }
+                  }}
+                  aria-pressed={standingsInputMode === id}
+                  className={`px-2.5 h-7 rounded-md text-[11px] font-semibold transition cursor-pointer ${
+                    standingsInputMode === id
+                      ? 'bg-white text-zinc-950 font-bold shadow-xs'
+                      : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            {!allowSceneSwitch && isStandingsOnly && (
               <>
                 <button
                   type="button"
-                  onClick={() => {
-                    if (allowSceneSwitch) {
-                      setActiveTab('data-manager');
-                    } else {
-                      setStandingsSubView((prev) =>
-                        prev === 'data-manager' ? 'standings' : 'data-manager'
-                      );
-                    }
-                  }}
-                  aria-pressed={allowSceneSwitch ? activeTab === 'data-manager' : standingsSubView === 'data-manager'}
-                  title="Urus Data Manager Logo & TAG Team (Auto-recall bila tulis nama team)"
-                  className={`px-2.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 active:scale-95 cursor-pointer border ${
-                    (allowSceneSwitch ? activeTab === 'data-manager' : standingsSubView === 'data-manager')
-                      ? 'bg-cyan-400 text-zinc-950 border-cyan-400 shadow-xs'
-                      : 'bg-cyan-500/12 hover:bg-cyan-500/22 text-cyan-300 border-cyan-500/35'
+                  onClick={() =>
+                    setStandingsSubView((prev) =>
+                      prev === 'data-manager' ? 'standings' : 'data-manager'
+                    )
+                  }
+                  aria-pressed={standingsSubView === 'data-manager'}
+                  className={`h-8 px-2.5 rounded-lg text-xs font-semibold transition inline-flex items-center gap-1.5 cursor-pointer border ${
+                    standingsSubView === 'data-manager'
+                      ? 'bg-cyan-400 text-zinc-950 border-cyan-400 font-bold'
+                      : 'bg-[#141418] hover:bg-[#1C1C22] text-zinc-200 border-white/[0.08]'
                   }`}
                 >
-                  <Database className="w-3.5 h-3.5" />
+                  <Database className="w-3.5 h-3.5 text-cyan-400" />
                   <span>Data Manager</span>
                 </button>
-                {allowSceneSwitch || isStandingsOnly ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (allowSceneSwitch) {
-                        setActiveTab('ocr-scanner');
-                      } else {
-                        setStandingsSubView((prev) =>
-                          prev === 'ocr-scanner' ? 'standings' : 'ocr-scanner'
-                        );
-                      }
-                    }}
-                    aria-pressed={allowSceneSwitch ? activeTab === 'ocr-scanner' : standingsSubView === 'ocr-scanner'}
-                    title="Scan screenshot Attendance & Result SS1–SS7 untuk Auto-Kira Markah & MVP"
-                    className={`px-2.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 active:scale-95 cursor-pointer border ${
-                      (allowSceneSwitch ? activeTab === 'ocr-scanner' : standingsSubView === 'ocr-scanner')
-                        ? 'bg-amber-400 text-zinc-950 border-amber-400 shadow-xs'
-                        : 'bg-amber-500/12 hover:bg-amber-500/22 text-amber-300 border-amber-500/35'
-                    }`}
-                  >
-                    <ScanText className="w-3.5 h-3.5" />
-                    <span>
-                      {allowSceneSwitch
-                        ? 'OCR Scanner'
-                        : standingsSubView === 'ocr-scanner'
-                        ? 'Isi Markah'
-                        : 'Scan OCR'}
-                    </span>
-                  </button>
-                ) : (
-                  <a
-                    href={buildStandingsAdminUrl(
-                      roomId,
-                      typeof window !== 'undefined' ? window.location.origin : obsOrigin,
-                      config.standings?.adminLinkToken || null,
-                      'ocr'
-                    )}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onClick={(e) => {
-                      if (config.standings?.adminLinkRevoked) {
-                        e.preventDefault();
-                        if (
-                          window.confirm(
-                            'Link Admin sedang ditutup (Revoked). Jana token baharu & buka tab Scan OCR sekarang?'
-                          )
-                        ) {
-                          const nextToken = createAdminLinkToken();
-                          updateConfig(
-                            (cur) => {
-                              const base = cur || config;
-                              return {
-                                ...base,
-                                standings: {
-                                  ...base.standings,
-                                  adminLinkToken: nextToken,
-                                  adminLinkRevoked: false,
-                                },
-                              };
-                            },
-                            { immediateRemote: true, flushNow: true }
-                          );
-                          const nextUrl = buildStandingsAdminUrl(
-                            roomId,
-                            window.location.origin,
-                            nextToken,
-                            'ocr'
-                          );
-                          window.open(nextUrl, '_blank', 'noopener,noreferrer');
-                        }
-                      }
-                    }}
-                    title="Buka halaman khas Scan OCR (SS1–SS7) & Isi Point dalam tab baru yang luas"
-                    className="px-2.5 py-1.5 rounded-xl text-xs font-bold transition inline-flex items-center gap-1.5 active:scale-95 cursor-pointer border bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40 no-underline"
-                  >
-                    <ScanText className="w-3.5 h-3.5" />
-                    <span>Scan OCR</span>
-                    <ExternalLink className="w-3 h-3 opacity-80" />
-                  </a>
-                )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setStandingsSubView((prev) =>
+                      prev === 'ocr-scanner' ? 'standings' : 'ocr-scanner'
+                    )
+                  }
+                  aria-pressed={standingsSubView === 'ocr-scanner'}
+                  className={`h-8 px-2.5 rounded-lg text-xs font-semibold transition inline-flex items-center gap-1.5 cursor-pointer border ${
+                    standingsSubView === 'ocr-scanner'
+                      ? 'bg-amber-400 text-zinc-950 border-amber-400 font-bold'
+                      : 'bg-[#141418] hover:bg-[#1C1C22] text-zinc-200 border-white/[0.08]'
+                  }`}
+                >
+                  <ScanText className="w-3.5 h-3.5 text-amber-400" />
+                  <span>Scan OCR</span>
+                </button>
               </>
             )}
+
+            {!allowSceneSwitch && !isStandingsOnly && (
+              <a
+                href={buildStandingsAdminUrl(
+                  roomId,
+                  typeof window !== 'undefined' ? window.location.origin : obsOrigin,
+                  config.standings?.adminLinkToken || null,
+                  'ocr'
+                )}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={(e) => {
+                  if (config.standings?.adminLinkRevoked) {
+                    e.preventDefault();
+                    if (
+                      window.confirm(
+                        'Link Admin sedang ditutup (Revoked). Jana token baharu & buka tab Scan OCR sekarang?'
+                      )
+                    ) {
+                      const nextToken = createAdminLinkToken();
+                      updateConfig(
+                        (cur) => {
+                          const base = cur || config;
+                          return {
+                            ...base,
+                            standings: {
+                              ...base.standings,
+                              adminLinkToken: nextToken,
+                              adminLinkRevoked: false,
+                            },
+                          };
+                        },
+                        { immediateRemote: true, flushNow: true }
+                      );
+                      const nextUrl = buildStandingsAdminUrl(
+                        roomId,
+                        window.location.origin,
+                        nextToken,
+                        'ocr'
+                      );
+                      window.open(nextUrl, '_blank', 'noopener,noreferrer');
+                    }
+                  }
+                }}
+                title="Buka halaman khas Scan OCR (SS1–SS7) & Isi Point dalam tab baru yang luas"
+                className="h-8 px-2.5 rounded-lg text-xs font-semibold transition inline-flex items-center gap-1.5 cursor-pointer border bg-[#141418] hover:bg-[#1C1C22] text-amber-300 border-amber-500/30 no-underline"
+              >
+                <ScanText className="w-3.5 h-3.5" />
+                <span>Scan OCR</span>
+                <ExternalLink className="w-3 h-3 opacity-80" />
+              </a>
+            )}
+
             <button
               type="button"
               onClick={() => {
@@ -5625,173 +5724,249 @@ export default function OverlayMotionStudioView({
                 setIsImportWaModalOpen(true);
               }}
               title="Paste list team dari WhatsApp / Discord"
-              className="px-2.5 py-1.5 bg-emerald-950 hover:bg-emerald-900 text-emerald-300 rounded-xl text-xs font-medium transition flex items-center gap-1.5 active:scale-95 cursor-pointer"
+              className="h-8 px-2.5 bg-[#141418] hover:bg-[#1C1C22] border border-white/[0.10] text-zinc-200 rounded-lg text-xs font-medium transition inline-flex items-center gap-1.5 cursor-pointer"
             >
-              <Copy className="w-3.5 h-3.5 text-emerald-300" />
+              <Copy className="w-3.5 h-3.5 text-emerald-400" />
               <span>Import WA</span>
             </button>
+
             {allowSceneSwitch && (
-              <div className="inline-flex items-center gap-1 rounded-xl bg-[#16161B] border border-white/[0.08] p-0.5">
+              <div ref={standingsAccessMenuRef} className="relative">
                 <button
                   type="button"
-                  onClick={handleCopyStandingsAdminUrl}
-                  title={
-                    config.standings?.adminLinkRevoked
-                      ? 'Link ditutup — klik untuk jana & salin Link Admin baharu'
-                      : 'Salin pautan Link Admin bertoken untuk admin kemas kini point tanpa akses Studio'
-                  }
-                  className={`px-2 py-1 rounded-lg text-xs font-medium transition flex items-center gap-1.5 active:scale-95 cursor-pointer ${
-                    config.standings?.adminLinkRevoked
-                      ? 'bg-rose-500/15 text-rose-300 hover:bg-rose-500/25'
-                      : 'bg-[#19191E] hover:bg-[#23232A] text-zinc-100'
-                  }`}
+                  aria-expanded={standingsAccessMenuOpen}
+                  aria-haspopup="dialog"
+                  onClick={() => {
+                    setStandingsMoreMenuOpen(false);
+                    setStandingsAccessMenuOpen((v) => !v);
+                  }}
+                  className="h-8 px-2.5 rounded-lg bg-[#141418] hover:bg-[#1C1C22] border border-white/[0.10] text-xs font-semibold text-zinc-100 inline-flex items-center gap-1.5 transition cursor-pointer"
                 >
-                  {copiedStandingsUrl ? (
-                    <Check className="w-3.5 h-3.5 text-emerald-400" />
-                  ) : (
-                    <Link2
-                      className={`w-3.5 h-3.5 ${
-                        config.standings?.adminLinkRevoked ? 'text-rose-400' : 'text-[#D7FF00]'
-                      }`}
-                    />
-                  )}
-                  <span>
-                    {copiedStandingsUrl
-                      ? 'Disalin!'
-                      : standingsLinkNotice === 'rotated'
-                      ? 'Link Baru!'
-                      : standingsLinkNotice === 'revoked'
-                      ? 'Ditutup!'
-                      : config.standings?.adminLinkRevoked
-                      ? 'Link Ditutup'
-                      : 'Link Admin'}
-                  </span>
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      config.standings?.adminLinkRevoked ? 'bg-rose-400' : 'bg-emerald-400'
+                    }`}
+                  />
+                  <Share2 className="w-3.5 h-3.5 text-zinc-400" />
+                  <span>Share &amp; Akses</span>
+                  <ChevronDown className="w-3 h-3 text-zinc-400" />
                 </button>
-                <button
-                  type="button"
-                  onClick={handleGenerateNewStandingsAdminUrl}
-                  title="Jana Link Admin baharu & batalkan pautan lama"
-                  aria-label="Jana Link Admin baharu"
-                  className="px-2 py-1 rounded-lg bg-[#19191E] hover:bg-[#23232A] text-zinc-300 hover:text-[#D7FF00] text-[11px] font-medium transition flex items-center gap-1 active:scale-95 cursor-pointer"
-                >
-                  <RotateCcw className="w-3 h-3" />
-                  <span>Link Baru</span>
-                </button>
-                {!config.standings?.adminLinkRevoked && (
-                  <button
-                    type="button"
-                    onClick={handleRevokeStandingsAdminUrl}
-                    title="Revoke akses Link Admin sekarang supaya tidak boleh dipakai selepas perlawanan"
-                    aria-label="Revoke Link Admin"
-                    className="px-2 py-1 rounded-lg bg-rose-950/60 hover:bg-rose-900/80 text-rose-300 text-[11px] font-medium transition flex items-center gap-1 active:scale-95 cursor-pointer"
+
+                {standingsAccessMenuOpen && (
+                  <div
+                    role="dialog"
+                    aria-label="Kongsi Link & Kebenaran Admin"
+                    className="absolute right-0 top-full mt-1.5 w-[290px] rounded-xl bg-[#0F0F13] border border-white/[0.14] shadow-[0_20px_50px_rgba(0,0,0,0.85)] p-3 z-50 space-y-3"
                   >
-                    <Lock className="w-3 h-3" />
-                    <span>Revoke</span>
-                  </button>
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-[11px] font-mono uppercase tracking-wider text-zinc-400">
+                        <span>Pautan Admin &amp; Caster</span>
+                        <span
+                          className={
+                            config.standings?.adminLinkRevoked ? 'text-rose-400' : 'text-emerald-400'
+                          }
+                        >
+                          {config.standings?.adminLinkRevoked ? 'Revoked' : 'Aktif'}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={handleCopyStandingsAdminUrl}
+                          className="h-8 px-2.5 rounded-lg bg-white hover:bg-zinc-200 text-zinc-950 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          {copiedStandingsUrl ? (
+                            <Check className="w-3.5 h-3.5 text-emerald-600" />
+                          ) : (
+                            <Link2 className="w-3.5 h-3.5" />
+                          )}
+                          <span>
+                            {copiedStandingsUrl
+                              ? 'Disalin!'
+                              : standingsLinkNotice === 'rotated'
+                              ? 'Link Baru!'
+                              : config.standings?.adminLinkRevoked
+                              ? 'Jana & Salin'
+                              : 'Link Admin'}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleCopyCasterUrl}
+                          className="h-8 px-2.5 rounded-lg bg-[#18181E] hover:bg-[#22222A] border border-white/[0.10] text-zinc-100 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          {copiedCasterUrl ? (
+                            <Check className="w-3.5 h-3.5 text-emerald-400" />
+                          ) : (
+                            <Monitor className="w-3.5 h-3.5 text-sky-400" />
+                          )}
+                          <span>{copiedCasterUrl ? 'Disalin!' : 'Link Caster'}</span>
+                        </button>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={handleGenerateNewStandingsAdminUrl}
+                          className="flex-1 h-7 px-2 rounded-lg bg-[#16161C] hover:bg-[#202028] border border-white/[0.08] text-[11px] font-medium text-zinc-300 inline-flex items-center justify-center gap-1 cursor-pointer"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>Jana Link Baru</span>
+                        </button>
+                        {!config.standings?.adminLinkRevoked && (
+                          <button
+                            type="button"
+                            onClick={handleRevokeStandingsAdminUrl}
+                            className="h-7 px-2.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-[11px] font-semibold text-rose-300 inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Lock className="w-3 h-3" />
+                            <span>Revoke</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="pt-2.5 border-t border-white/[0.08] space-y-1.5">
+                      <div className="text-[11px] font-mono uppercase tracking-wider text-zinc-400">
+                        Kebenaran Admin Phone
+                      </div>
+                      {[
+                        ...(isDerhakaMaster
+                          ? [
+                              {
+                                key: 'allowAdminLogoEdit',
+                                label: 'Edit Logo Team',
+                                enabled: allowAdminLogoEdit,
+                              },
+                            ]
+                          : []),
+                        {
+                          key: 'allowAdminStatusEdit',
+                          label: 'Butang Status IN/OUT',
+                          enabled: allowAdminStatusEdit,
+                        },
+                        {
+                          key: 'allowAdminWwcdEdit',
+                          label: 'Butang WWCD',
+                          enabled: allowAdminWwcdEdit,
+                        },
+                      ].map(({ key, label, enabled }) => (
+                        <button
+                          key={key}
+                          type="button"
+                          role="switch"
+                          aria-checked={enabled}
+                          onClick={() =>
+                            updateConfig(
+                              (cur) => {
+                                const base = cur || config;
+                                return {
+                                  ...base,
+                                  standings: {
+                                    ...base.standings,
+                                    [key]: !base.standings?.[key],
+                                  },
+                                };
+                              },
+                              { immediateRemote: true, flushNow: true }
+                            )
+                          }
+                          className="w-full px-2.5 py-1.5 rounded-lg bg-[#141418] hover:bg-[#1A1A20] border border-white/[0.06] flex items-center justify-between gap-2 text-xs text-zinc-200 cursor-pointer"
+                        >
+                          <span>{label}</span>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold ${
+                              enabled
+                                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                                : 'bg-white/[0.06] text-zinc-500'
+                            }`}
+                          >
+                            {enabled ? 'ON' : 'OFF'}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 )}
               </div>
             )}
-            {allowSceneSwitch && (
+
+            <div ref={standingsMoreMenuRef} className="relative">
               <button
                 type="button"
-                onClick={handleCopyCasterUrl}
-                title="Salin pautan skrin khas Caster (read-only) untuk phone & desktop"
-                className="px-2.5 py-1.5 bg-[#16161B] hover:bg-[#23232A] border border-white/[0.08] text-zinc-100 rounded-xl text-xs font-medium transition flex items-center gap-1.5 active:scale-95 cursor-pointer"
+                aria-expanded={standingsMoreMenuOpen}
+                aria-haspopup="menu"
+                aria-label="Tindakan lain Standings"
+                onClick={() => {
+                  setStandingsAccessMenuOpen(false);
+                  setStandingsMoreMenuOpen((v) => !v);
+                }}
+                className="w-8 h-8 rounded-lg bg-[#141418] hover:bg-[#1C1C22] border border-white/[0.10] text-zinc-300 hover:text-white inline-flex items-center justify-center transition cursor-pointer"
+                title="Clear, Reset Sheets & alat pantas"
               >
-                {copiedCasterUrl ? (
-                  <Check className="w-3.5 h-3.5 text-emerald-400" />
-                ) : (
-                  <Monitor className="w-3.5 h-3.5 text-sky-400" />
-                )}
-                <span>{copiedCasterUrl ? 'Disalin!' : 'Link Caster'}</span>
+                <MoreHorizontal className="w-4 h-4" />
               </button>
-            )}
-            {allowSceneSwitch &&
-              [
-                ...(isDerhakaMaster
-                  ? [
-                      {
-                        key: 'allowAdminLogoEdit',
-                        label: 'Logo Admin',
-                        enabled: allowAdminLogoEdit,
-                        OpenIcon: ImagePlus,
-                        openTitle: 'Akses ubah logo team di Link Admin: DIBUKA — klik untuk tutup',
-                        closedTitle: 'Akses ubah logo team di Link Admin: DITUTUP — klik untuk buka',
-                      },
-                    ]
-                  : []),
-                {
-                  key: 'allowAdminStatusEdit',
-                  label: 'Status Admin',
-                  enabled: allowAdminStatusEdit,
-                  OpenIcon: Eye,
-                  openTitle: 'Butang Status IN/OUT di Link Admin: DIBUKA — klik untuk tutup',
-                  closedTitle: 'Butang Status IN/OUT di Link Admin: DITUTUP — klik untuk buka',
-                },
-                {
-                  key: 'allowAdminWwcdEdit',
-                  label: 'WWCD Admin',
-                  enabled: allowAdminWwcdEdit,
-                  OpenIcon: Trophy,
-                  openTitle: 'Butang WWCD di Link Admin: DIBUKA — klik untuk tutup',
-                  closedTitle: 'Butang WWCD di Link Admin: DITUTUP — klik untuk buka',
-                },
-              ].map(({ key, label, enabled, OpenIcon, openTitle, closedTitle }) => (
-                <button
-                  key={key}
-                  type="button"
-                  role="switch"
-                  aria-checked={enabled}
-                  onClick={() =>
-                    updateConfig(
-                      (cur) => {
-                        const base = cur || config;
-                        return {
-                          ...base,
-                          standings: {
-                            ...base.standings,
-                            [key]: !base.standings?.[key],
-                          },
-                        };
-                      },
-                      { immediateRemote: true, flushNow: true }
-                    )
-                  }
-                  title={enabled ? openTitle : closedTitle}
-                  className={`px-2.5 py-1.5 rounded-xl text-xs font-medium transition flex items-center gap-1.5 active:scale-95 cursor-pointer border ${
-                    enabled
-                      ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/25'
-                      : 'bg-[#19191E] border-white/[0.08] text-zinc-400 hover:text-zinc-200 hover:border-white/20'
-                  }`}
+
+              {standingsMoreMenuOpen && (
+                <div
+                  role="menu"
+                  className="absolute right-0 top-full mt-1.5 w-52 rounded-xl bg-[#0F0F13] border border-white/[0.14] shadow-[0_20px_50px_rgba(0,0,0,0.85)] p-1.5 z-50 space-y-0.5 text-xs"
                 >
-                  {enabled ? (
-                    <OpenIcon className="w-3.5 h-3.5 text-emerald-300" />
-                  ) : (
-                    <Lock className="w-3.5 h-3.5 text-zinc-400" />
+                  {allowSceneSwitch && (
+                    <>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setStandingsMoreMenuOpen(false);
+                          setActiveTab('data-manager');
+                        }}
+                        className="w-full px-2.5 py-1.5 rounded-lg text-left text-zinc-200 hover:bg-white/[0.06] flex items-center gap-2 cursor-pointer"
+                      >
+                        <Database className="w-3.5 h-3.5 text-cyan-400" />
+                        <span>Buka Data Manager</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setStandingsMoreMenuOpen(false);
+                          setActiveTab('ocr-scanner');
+                        }}
+                        className="w-full px-2.5 py-1.5 rounded-lg text-left text-zinc-200 hover:bg-white/[0.06] flex items-center gap-2 cursor-pointer"
+                      >
+                        <ScanText className="w-3.5 h-3.5 text-amber-400" />
+                        <span>Buka OCR Scanner</span>
+                      </button>
+                      <div className="my-1 border-t border-white/[0.08]" />
+                    </>
                   )}
-                  <span>
-                    {label}: {enabled ? 'ON' : 'OFF'}
-                  </span>
-                </button>
-              ))}
-            <button
-              type="button"
-              onClick={resetStandingsScores}
-              className="px-2.5 py-1.5 bg-[#19191E] hover:bg-rose-950 hover:text-rose-300 text-zinc-200 rounded-xl text-xs font-medium transition flex items-center gap-1 cursor-pointer active:scale-95"
-              title="Reset markah & rank sahaja ke 0 (kekalkan nama team)"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>Clear</span>
-            </button>
-            <button
-              type="button"
-              onClick={resetFullStandingsSheets}
-              className="px-2.5 py-1.5 bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-200 rounded-xl text-xs font-bold transition flex items-center gap-1 cursor-pointer active:scale-95"
-              title="Reset semua data Sheets (Tag, Logo, Nama Team, IGN, Rank, Kill, Merit, Status, WWCD, Pts & Aksi)"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Reset Sheets</span>
-            </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setStandingsMoreMenuOpen(false);
+                      resetStandingsScores();
+                    }}
+                    className="w-full px-2.5 py-1.5 rounded-lg text-left text-zinc-200 hover:bg-white/[0.06] flex items-center gap-2 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5 text-zinc-400" />
+                    <span>Clear Markah (Rank/Kill)</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setStandingsMoreMenuOpen(false);
+                      resetFullStandingsSheets();
+                    }}
+                    className="w-full px-2.5 py-1.5 rounded-lg text-left text-rose-300 hover:bg-rose-500/15 flex items-center gap-2 font-semibold cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Reset Sheets Penuh</span>
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </div>
 
@@ -5847,113 +6022,133 @@ export default function OverlayMotionStudioView({
           </PanelErrorBoundary>
         ) : (
           <>
-        {/* Match 1 - 6 Selector Strip (Exact Quick Score Bar) */}
-        <div className="space-y-2">
-          <div className="p-1 bg-[#16161B] rounded-2xl flex items-center gap-1 overflow-x-auto scroll-smooth no-scrollbar [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            {standingsMatches.map((m, mIdx) => {
-              const isSelected = activeMatchIdx === mIdx;
-              const scoreVals = Object.values(m.scores || {});
-              const hasSaved = scoreVals.some(
-                (sc) =>
-                  Number(sc?.kills) > 0 ||
-                  Number(sc?.bonusPts) !== 0 ||
-                  (sc?.rank !== '' && sc?.rank !== null && sc?.rank !== undefined) ||
-                  Boolean(sc?.eliminated)
-              );
-              return (
-                <button
-                  key={m.matchNo || mIdx + 1}
-                  type="button"
-                  onClick={() => selectStandingsMatch(mIdx)}
-                  className={`py-1.5 px-3 rounded-xl text-xs font-black transition flex flex-col items-center justify-center gap-0.5 min-w-[72px] sm:flex-1 shrink-0 cursor-pointer ${
-                    isSelected
-                      ? 'bg-[#23232A] text-[#D7FF00]'
-                      : 'text-zinc-400 hover:text-white hover:bg-[#1C1C22]'
+        {/* Slim Match Strip (OBS Scene Strip style + inline Next Match pill) */}
+        <div className="p-1 bg-[#121216] border border-white/[0.07] rounded-xl flex items-center gap-1 overflow-x-auto scroll-smooth no-scrollbar [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {standingsMatches.map((m, mIdx) => {
+            const isSelected = activeMatchIdx === mIdx;
+            const scoreVals = Object.values(m.scores || {});
+            const hasSaved = scoreVals.some(
+              (sc) =>
+                Number(sc?.kills) > 0 ||
+                Number(sc?.bonusPts) !== 0 ||
+                (sc?.rank !== '' && sc?.rank !== null && sc?.rank !== undefined) ||
+                Boolean(sc?.eliminated)
+            );
+            return (
+              <button
+                key={m.matchNo || mIdx + 1}
+                type="button"
+                onClick={() => selectStandingsMatch(mIdx)}
+                className={`py-1 px-2.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 shrink-0 cursor-pointer ${
+                  isSelected
+                    ? 'bg-white text-zinc-950 shadow-xs'
+                    : 'text-zinc-400 hover:text-white hover:bg-white/[0.05]'
+                }`}
+              >
+                <span className="text-[11px]">M{mIdx + 1}</span>
+                <span
+                  className={`text-[9px] font-mono uppercase font-semibold ${
+                    isSelected ? 'text-zinc-700' : 'text-zinc-500'
                   }`}
                 >
-                  <div className="flex items-center gap-1">
-                    <span className="text-[11px]">Match {mIdx + 1}</span>
-                    {hasSaved && (
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#D7FF00]" title="Markah diisi" />
-                    )}
-                  </div>
+                  {m.map || 'Erangel'}
+                </span>
+                {hasSaved && (
                   <span
-                    className={`text-[9px] font-mono uppercase px-1.5 py-0.2 rounded font-bold ${
-                      isSelected ? 'bg-[#D7FF00]/20 text-[#D7FF00]' : 'text-zinc-500'
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      isSelected ? 'bg-emerald-600' : 'bg-[#D7FF00]'
                     }`}
-                  >
-                    {m.map || 'Erangel'}
-                  </span>
-                </button>
-              );
-            })}
+                    title="Markah diisi"
+                  />
+                )}
+              </button>
+            );
+          })}
 
-            {/* Dynamic + / - Match (Map) Controls */}
-            <div className="flex items-center gap-1 pl-1 shrink-0">
-              {standingsMatches.length > 1 && (
-                <button
-                  type="button"
-                  onClick={removeLastStandingsMatch}
-                  className="w-8 h-8 rounded-xl bg-zinc-800 hover:bg-rose-500/20 hover:text-rose-400 text-zinc-400 border border-white/10 flex items-center justify-center transition active:scale-90 cursor-pointer"
-                  title="Kurangkan match terakhir"
-                  aria-label="Kurangkan match terakhir"
-                >
-                  <Minus className="w-3.5 h-3.5" />
-                </button>
-              )}
+          <div className="flex items-center gap-1 ml-auto pl-1 shrink-0">
+            {standingsMatches.length > 1 && (
               <button
                 type="button"
-                onClick={addStandingsMatch}
-                disabled={standingsMatches.length >= 12}
-                className="h-8 px-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-[#D7FF00] border border-[#D7FF00]/30 font-black text-xs transition flex items-center gap-1 active:scale-95 disabled:opacity-35 cursor-pointer"
-                title="Tambah match baru (maks 12)"
+                onClick={removeLastStandingsMatch}
+                className="w-7 h-7 rounded-lg bg-[#1A1A20] hover:bg-rose-500/20 hover:text-rose-400 text-zinc-400 border border-white/[0.08] flex items-center justify-center transition cursor-pointer"
+                title="Kurangkan match terakhir"
+                aria-label="Kurangkan match terakhir"
               >
-                <Plus className="w-3.5 h-3.5 text-[#D7FF00]" />
-                <span>Match</span>
+                <Minus className="w-3 h-3" />
               </button>
-            </div>
-          </div>
-
-          {activeMatchIdx < standingsMatches.length - 1 && (
+            )}
             <button
               type="button"
-              onClick={() => selectStandingsMatch(activeMatchIdx + 1)}
-              className="w-full py-1.5 px-3 rounded-xl bg-[#D7FF00]/10 hover:bg-[#D7FF00]/18 border border-[#D7FF00]/30 text-[11px] font-bold text-[#D7FF00] transition cursor-pointer flex items-center justify-between gap-2"
+              onClick={addStandingsMatch}
+              disabled={standingsMatches.length >= 12}
+              className="h-7 px-2 rounded-lg bg-[#1A1A20] hover:bg-[#23232B] text-zinc-200 border border-white/[0.10] font-semibold text-[11px] transition flex items-center gap-1 disabled:opacity-35 cursor-pointer"
+              title="Tambah match baru (maks 12)"
             >
-              <span>Match Seterusnya → Match {activeMatchIdx + 2}</span>
-              <span className="text-[10px] font-mono text-zinc-300 font-normal">
-                Carry PTS • Kosong Kill &amp; Place
-              </span>
+              <Plus className="w-3 h-3 text-[#D7FF00]" />
+              <span>Match</span>
             </button>
-          )}
+            {activeMatchIdx < standingsMatches.length - 1 && (
+              <button
+                type="button"
+                onClick={() => selectStandingsMatch(activeMatchIdx + 1)}
+                title={`Terus ke Match ${activeMatchIdx + 2} (Carry PTS • Kosong Kill & Place)`}
+                className="h-7 px-2 rounded-lg bg-[#D7FF00]/15 hover:bg-[#D7FF00]/25 border border-[#D7FF00]/35 text-[11px] font-bold text-[#D7FF00] transition cursor-pointer shrink-0"
+              >
+                M{activeMatchIdx + 2} →
+              </button>
+            )}
+          </div>
         </div>
 
-        {/* Map Selector + Match Label + IGN Toggle + Slot Stepper (Quick Score Controls Row) */}
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 bg-zinc-950/70 px-3 py-1.5 rounded-xl shrink-0">
-            <span className="text-[11px] font-bold text-zinc-400">
-              Map (M{activeMatchIdx + 1}):
-            </span>
-            <select
-              value={activeMapName}
-              aria-label={`Pilih Map Match ${activeMatchIdx + 1}`}
-              onChange={(e) => updateStandingsMatchMap(e.target.value)}
-              className="bg-[#19191E] rounded-lg px-2 py-0.5 text-xs font-bold text-white focus:outline-none focus:ring-1 focus:ring-[#D7FF00] transition cursor-pointer"
-            >
-              {OVERLAY_MAP_OPTIONS.map((mp) => (
-                <option key={mp} value={mp} className="bg-zinc-950 text-white">
-                  {mp}
-                </option>
-              ))}
-            </select>
+        {/* Unified Vercel Search + OBS Control Toolbar */}
+        <div className="bg-[#09090B] border border-white/[0.08] rounded-xl p-1.5 flex flex-wrap items-center gap-1.5">
+          <div className="relative flex-1 min-w-[160px]">
+            <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="search"
+              enterKeyHint="search"
+              value={standingsSearch}
+              onChange={(e) => setStandingsSearch(e.target.value)}
+              placeholder="Cari team, tag, IGN atau slot…"
+              aria-label="Cari pasukan atau IGN dalam Standings Live"
+              className="w-full h-8 bg-[#121216] border border-white/[0.06] focus:border-white/25 rounded-lg pl-8 pr-16 text-xs text-white placeholder:text-zinc-500 focus:outline-none transition [&::-webkit-search-cancel-button]:hidden"
+            />
+            {q && (
+              <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-1">
+                <span className="text-[10px] font-mono text-[#D7FF00] bg-[#D7FF00]/10 px-1.5 py-0.5 rounded tabular-nums">
+                  {filteredRows.length}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setStandingsSearch('')}
+                  aria-label="Clear carian team"
+                  className="w-5 h-5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+            )}
           </div>
+
+          <select
+            value={activeMapName}
+            aria-label={`Pilih Map Match ${activeMatchIdx + 1}`}
+            onChange={(e) => updateStandingsMatchMap(e.target.value)}
+            className="h-8 bg-[#141418] border border-white/[0.08] rounded-lg px-2 text-xs font-semibold text-zinc-100 focus:outline-none focus:border-white/25 cursor-pointer"
+          >
+            {OVERLAY_MAP_OPTIONS.map((mp) => (
+              <option key={mp} value={mp} className="bg-zinc-950 text-white">
+                {mp}
+              </option>
+            ))}
+          </select>
 
           <input
             type="text"
             value={config.standings?.matchLabel || ''}
             maxLength={32}
             aria-label="Label Match"
-            placeholder={`Match ${activeMatchIdx + 1} / ${standingsMatches.length}`}
+            placeholder={`M${activeMatchIdx + 1}/${standingsMatches.length}`}
             onChange={(e) => {
               const val = e.target.value;
               updateConfig(
@@ -5964,151 +6159,87 @@ export default function OverlayMotionStudioView({
                 { immediateRemote: false }
               );
             }}
-            className="flex-1 min-w-[110px] bg-[#19191E] rounded-xl px-3 py-1.5 text-xs font-semibold text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-1 focus:ring-[#D7FF00]"
+            className="w-24 sm:w-28 h-8 bg-[#141418] border border-white/[0.08] rounded-lg px-2.5 text-xs font-medium text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-white/25"
           />
 
-          <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0 flex-wrap">
-            <div
-              role="group"
-              aria-label="Mod paparan isi markah"
-              className="inline-flex items-center rounded-xl bg-[#16161B] border border-white/[0.08] p-0.5 shrink-0"
-            >
-              {[
-                { id: 'cards', label: 'Quick Score' },
-                { id: 'sheets', label: 'Sheets' },
-              ].map(({ id, label }) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => {
-                    setStandingsInputMode(id);
-                    try {
-                      window.localStorage.setItem('scrimhub_standings_input_mode_v1', id);
-                    } catch {
-                      // Ignore storage failures
-                    }
-                  }}
-                  aria-pressed={standingsInputMode === id}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
-                    standingsInputMode === id
-                      ? 'bg-[#D7FF00] text-black shadow-xs'
-                      : 'text-zinc-300 hover:text-white'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+          <button
+            type="button"
+            onClick={() => setShowStandingsIgn((prev) => !prev)}
+            aria-pressed={showStandingsIgn}
+            title="Tunjuk atau sembunyi ruangan IGN player"
+            className={`h-8 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 transition cursor-pointer border ${
+              showStandingsIgn
+                ? 'bg-white/[0.10] text-white border-white/20'
+                : 'bg-[#141418] hover:bg-[#1C1C22] text-zinc-400 border-white/[0.08]'
+            }`}
+          >
+            <Users className="w-3.5 h-3.5" />
+            <span>IGN</span>
+            {ignFilledCount > 0 && (
+              <span className="font-mono text-[10px] text-zinc-400 tabular-nums">{ignFilledCount}</span>
+            )}
+          </button>
 
+          <div className="h-8 flex items-center gap-1 bg-[#141418] border border-white/[0.08] px-2 rounded-lg shrink-0">
             <button
               type="button"
-              onClick={() => setShowStandingsIgn((prev) => !prev)}
-              aria-pressed={showStandingsIgn}
-              title="Tunjuk atau sembunyi ruangan isi IGN player bagi setiap slot"
-              className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold flex items-center gap-1.5 transition active:scale-95 cursor-pointer border ${
-                showStandingsIgn
-                  ? 'bg-[#D7FF00]/15 text-[#D7FF00] border-[#D7FF00]/40'
-                  : 'bg-[#16161B] hover:bg-[#1F1F26] text-zinc-300 border-white/5'
-              }`}
+              onClick={() => lastSlotRow && removeStandingsTeam(lastSlotRow.id)}
+              disabled={allRows.length <= 1}
+              className="w-5 h-5 rounded bg-[#1E1E24] hover:bg-rose-950 hover:text-rose-300 text-zinc-300 flex items-center justify-center disabled:opacity-30 transition cursor-pointer"
+              title="Buang slot terakhir"
             >
-              <Users className="w-3.5 h-3.5" />
-              <span>IGN</span>
-              {ignFilledCount > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full bg-white/10 text-[10px] font-mono tabular-nums text-zinc-200">
-                  {ignFilledCount}
-                </span>
-              )}
+              <Minus className="w-3 h-3" />
             </button>
+            <span className="font-mono font-bold text-[11px] text-zinc-200 px-1 tabular-nums">
+              {allRows.length} Slot
+            </span>
+            <button
+              type="button"
+              onClick={addStandingsTeam}
+              disabled={allRows.length >= 25}
+              className="w-5 h-5 rounded bg-[#D7FF00] hover:bg-[#c2e600] text-black flex items-center justify-center disabled:opacity-30 transition cursor-pointer"
+              title="Tambah slot (maks 25)"
+            >
+              <Plus className="w-3 h-3" />
+            </button>
+          </div>
 
-            <div className="flex items-center justify-between sm:justify-end gap-2 bg-[#16161B] px-3 py-1.5 rounded-xl shrink-0">
-              <span className="text-[11px] font-bold text-zinc-400">Slot:</span>
-              <div className="flex items-center gap-1.5">
+          {allowSceneSwitch && (standingsMatchScene || inGameStandingsScene) && (
+            <div className="h-8 inline-flex items-center rounded-lg bg-[#141418] border border-white/[0.08] p-0.5 shrink-0">
+              {standingsMatchScene && (
                 <button
                   type="button"
-                  onClick={() => lastSlotRow && removeStandingsTeam(lastSlotRow.id)}
-                  disabled={allRows.length <= 1}
-                  className="w-6 h-6 rounded-lg bg-[#23232A] hover:bg-rose-950 hover:text-rose-300 text-zinc-300 flex items-center justify-center font-bold text-xs disabled:opacity-30 transition cursor-pointer"
-                  title="Buang slot terakhir"
+                  onClick={() => selectScene(standingsMatchScene.id)}
+                  title="Tukar Stage OBS ke Standings Match"
+                  className={`px-2 h-7 rounded-md text-[11px] font-semibold transition cursor-pointer inline-flex items-center gap-1 ${
+                    config.activeSceneId === standingsMatchScene.id
+                      ? 'bg-emerald-500/20 text-emerald-300'
+                      : 'text-zinc-400 hover:text-white'
+                  }`}
                 >
-                  <Minus className="w-3 h-3" />
+                  {config.activeSceneId === standingsMatchScene.id && (
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                  )}
+                  <span>Standings</span>
                 </button>
-                <span className="font-mono font-black text-xs text-white px-1 tabular-nums">
-                  {allRows.length} Slot
-                </span>
+              )}
+              {inGameStandingsScene && (
                 <button
                   type="button"
-                  onClick={addStandingsTeam}
-                  disabled={allRows.length >= 25}
-                  className="w-6 h-6 rounded-lg bg-[#D7FF00] hover:bg-[#c2e600] text-black flex items-center justify-center font-black text-xs disabled:opacity-30 transition shadow-xs cursor-pointer"
-                  title="Tambah slot (maks 25)"
+                  onClick={() => selectScene(inGameStandingsScene.id)}
+                  title="Tukar Stage OBS ke In Game Standings"
+                  className={`px-2 h-7 rounded-md text-[11px] font-semibold transition cursor-pointer inline-flex items-center gap-1 ${
+                    config.activeSceneId === inGameStandingsScene.id
+                      ? 'bg-emerald-500/20 text-emerald-300'
+                      : 'text-zinc-400 hover:text-white'
+                  }`}
                 >
-                  <Plus className="w-3 h-3" />
+                  {config.activeSceneId === inGameStandingsScene.id && (
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                  )}
+                  <span>In-Game</span>
                 </button>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {allowSceneSwitch && (standingsMatchScene || inGameStandingsScene) && (
-          <div className="grid grid-cols-2 gap-1.5">
-            {standingsMatchScene && (
-              <button
-                type="button"
-                onClick={() => selectScene(standingsMatchScene.id)}
-                className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold transition cursor-pointer truncate ${
-                  config.activeSceneId === standingsMatchScene.id
-                    ? 'bg-emerald-500/15 border border-emerald-500/40 text-emerald-300'
-                    : 'bg-[#16161B] border border-white/[0.08] text-zinc-300 hover:border-[#D7FF00]/50'
-                }`}
-              >
-                {config.activeSceneId === standingsMatchScene.id
-                  ? '● Standings Match'
-                  : 'Papar: Standings Match'}
-              </button>
-            )}
-            {inGameStandingsScene && (
-              <button
-                type="button"
-                onClick={() => selectScene(inGameStandingsScene.id)}
-                className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold transition cursor-pointer truncate ${
-                  config.activeSceneId === inGameStandingsScene.id
-                    ? 'bg-emerald-500/15 border border-emerald-500/40 text-emerald-300'
-                    : 'bg-[#16161B] border border-white/[0.08] text-zinc-300 hover:border-[#D7FF00]/50'
-                }`}
-              >
-                {config.activeSceneId === inGameStandingsScene.id
-                  ? '● In Game Standings'
-                  : 'Papar: In Game Standings'}
-              </button>
-            )}
-          </div>
-        )}
-
-        {/* Quick Search Bar (Exact Quick Score Style) */}
-        <div className="relative">
-          <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="search"
-            enterKeyHint="search"
-            value={standingsSearch}
-            onChange={(e) => setStandingsSearch(e.target.value)}
-            placeholder="Cari nama team, tag, IGN player atau nombor slot..."
-            aria-label="Cari pasukan atau IGN dalam Standings Live"
-            className="w-full bg-[#121216] border border-white/[0.07] focus:border-[#D7FF00]/50 rounded-xl pl-8 pr-20 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none transition [&::-webkit-search-cancel-button]:hidden"
-          />
-          {q && (
-            <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1.5">
-              <span className="text-[10px] font-mono text-[#D7FF00] bg-[#D7FF00]/10 px-1.5 py-0.5 rounded-md tabular-nums">
-                {filteredRows.length} padan
-              </span>
-              <button
-                type="button"
-                onClick={() => setStandingsSearch('')}
-                aria-label="Clear carian team"
-                className="w-6 h-6 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 hover:text-white flex items-center justify-center transition cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
+              )}
             </div>
           )}
         </div>
@@ -6620,9 +6751,9 @@ export default function OverlayMotionStudioView({
             </div>
           )}
 
-          {/* Mobile / Narrow Fit-to-Screen Layout for Link Admin (Apple HIG Clean Cards) */}
-          {isAdminLinkMode && (
-            <div className="md:hidden">
+          {/* Mobile / Narrow Fit-to-Screen Layout for Link Admin or Studio Right Dock */}
+          {(isAdminLinkMode || compactDock) && (
+            <div className={compactDock ? '' : 'md:hidden'}>
               <div className="bg-[#16161B] px-3 py-2 border-b border-white/[0.06] flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-zinc-400">
                 <span>Slot • Tag • Nama Team</span>
                 <span>Pts • Hide / Lock / Padam</span>
@@ -6843,7 +6974,7 @@ export default function OverlayMotionStudioView({
             </div>
           )}
 
-          <div className={`relative ${isAdminLinkMode ? 'hidden md:block' : ''}`}>
+          <div className={`relative ${compactDock ? 'hidden' : isAdminLinkMode ? 'hidden md:block' : ''}`}>
             {!isAdminLinkMode && standingsScrollUi.canLeft && (
               <div
                 aria-hidden="true"
@@ -7862,10 +7993,10 @@ export default function OverlayMotionStudioView({
               className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-semibold transition cursor-pointer ${
                 presetSavedFlash
                   ? 'bg-emerald-500/15 border-emerald-500/45 text-emerald-300'
-                  : 'bg-[#D7FF00]/12 border-[#D7FF00]/40 hover:bg-[#D7FF00]/20 text-[#D7FF00]'
+                  : 'bg-[#141418] border-white/[0.10] hover:border-white/[0.24] text-zinc-200 hover:text-white'
               }`}
             >
-              {presetSavedFlash ? <Check className="w-3.5 h-3.5" /> : <Save className="w-3.5 h-3.5" />}
+              {presetSavedFlash ? <Check className="w-3.5 h-3.5" /> : <Save className="w-3.5 h-3.5 text-zinc-400" />}
               <span className="hidden sm:inline">
                 {presetSavedFlash ? 'Tersimpan!' : 'Save Profile'}
               </span>
@@ -7953,7 +8084,7 @@ export default function OverlayMotionStudioView({
                   </button>
                   <span
                     role="tooltip"
-                    className="hidden md:block pointer-events-none opacity-0 translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 group-focus-within:opacity-100 group-focus-within:translate-x-0 transition-all duration-150 absolute left-full top-1/2 -translate-y-1/2 ml-2.5 px-2.5 py-1.5 rounded-lg bg-[#18181E] border border-white/[0.14] text-white text-xs font-semibold shadow-2xl whitespace-nowrap z-50"
+                    className="hidden md:block pointer-events-none opacity-0 translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 group-hover:delay-150 transition-all duration-150 absolute left-full top-1/2 -translate-y-1/2 ml-2.5 px-2.5 py-1.5 rounded-lg bg-[#18181E] border border-white/[0.14] text-white text-xs font-semibold shadow-2xl whitespace-nowrap z-50"
                   >
                     {tab.label}
                   </span>
@@ -8795,23 +8926,61 @@ export default function OverlayMotionStudioView({
           </div>
         </section>
 
-        {/* Right: Context-Sensitive OBS Properties Inspector */}
+        {/* Right: Context-Sensitive OBS Properties Inspector OR Compact Standings Dock */}
         <aside
           aria-label="Konfigurasi Overlay Studio"
           className="bg-[#0A0A0A] border-t lg:border-t-0 lg:border-l border-white/[0.08] flex flex-col min-h-0"
         >
-          <div className="px-4 py-2.5 border-b border-white/[0.08] flex items-center justify-between gap-2 shrink-0">
-            <span className="text-xs font-bold uppercase tracking-wider text-zinc-200 flex items-center gap-1.5">
-              <Sliders className="w-3.5 h-3.5 text-[#D7FF00]" />
-              <span>Properties</span>
-            </span>
-            <span className="text-[10px] font-mono text-zinc-500 truncate">
-              {activeSceneObj?.name || config.activeSceneId}
+          <div className="px-3 py-2 border-b border-white/[0.08] flex items-center justify-between gap-2 shrink-0">
+            <div
+              role="tablist"
+              aria-label="Dock Kanan Studio"
+              className="inline-flex items-center p-0.5 rounded-lg bg-[#141418] border border-white/[0.08]"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={studioRightDockTab === 'properties'}
+                onClick={() => setStudioRightDockTab('properties')}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-bold inline-flex items-center gap-1.5 transition cursor-pointer ${
+                  studioRightDockTab === 'properties'
+                    ? 'bg-white text-zinc-950 shadow-xs'
+                    : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                <Sliders className="w-3 h-3" />
+                <span>Properties</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={studioRightDockTab === 'standings'}
+                onClick={() => setStudioRightDockTab('standings')}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-bold inline-flex items-center gap-1.5 transition cursor-pointer ${
+                  studioRightDockTab === 'standings'
+                    ? 'bg-[#D7FF00] text-zinc-950 shadow-xs'
+                    : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                <Trophy className="w-3 h-3" />
+                <span>Standings</span>
+              </button>
+            </div>
+            <span className="text-[10px] font-mono text-zinc-500 truncate max-w-[120px]">
+              {studioRightDockTab === 'standings'
+                ? `${config.standings?.rows?.length || 0} Team`
+                : activeSceneObj?.name || config.activeSceneId}
             </span>
           </div>
 
-          {/* TAB 1: CONTEXT PROPERTIES (Scene or Selected Source) */}
-          <div className="p-4 overflow-y-auto flex-1 space-y-3">
+          {studioRightDockTab === 'standings' ? (
+            <div className="p-2.5 overflow-y-auto flex-1">
+              <PanelErrorBoundary key={`dock-standings-${roomId}`} title="Standings Dock">
+                {renderStandingsPanel({ allowSceneSwitch: true, compactDock: true })}
+              </PanelErrorBoundary>
+            </div>
+          ) : (
+            <div className="p-4 overflow-y-auto flex-1 space-y-3">
             {videoUploading && (
               <div className="rounded-lg bg-purple-500/15 border border-purple-500/35 px-3 py-2 text-xs text-purple-200 flex items-center justify-between gap-2">
                 <span>Memuat naik video MP4/WebM ke awan OBS…</span>
@@ -10462,24 +10631,39 @@ export default function OverlayMotionStudioView({
               </div>
             )}
           </div>
+          )}
         </aside>
           </div>
 
-          {/* FEATURE 1: PROJECTS / PROFILES (Supabase-Style Dashboard) */}
-          {activeTab === 'profiles' && (
+          {/* FEATURE 1: OVERVIEW & PROFILES (Vercel Overview + Projects Dashboard) */}
+          {activeTab === 'profiles' && (() => {
+            const liveSorted = computeStandingsSorted(config.standings);
+            const leader = liveSorted[0] || null;
+            const totalKillsAll = liveSorted.reduce((s, r) => s + (Number(r.kills) || 0), 0);
+            const totalTeams = (config.standings?.rows || []).length;
+            const filledMatchCount = standingsMatches.filter((m) =>
+              Object.values(m.scores || {}).some(
+                (sc) =>
+                  Number(sc?.kills) > 0 ||
+                  Number(sc?.bonusPts) !== 0 ||
+                  (sc?.rank !== '' && sc?.rank !== null && sc?.rank !== undefined) ||
+                  Boolean(sc?.eliminated)
+              )
+            ).length;
+            return (
             <div
               role="tabpanel"
               aria-labelledby="scrim-overlay-tab-profiles"
-              className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 lg:p-8"
+              className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6"
             >
               <div className="max-w-6xl mx-auto space-y-5">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <h1 className="text-xl sm:text-2xl font-black tracking-tight text-white">
-                      Projects / Profiles
+                    <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white">
+                      Overview &amp; Profiles
                     </h1>
                     <p className="text-xs text-zinc-400 mt-0.5">
-                      Pilih profile design &amp; standings overlay atau cipta projek baharu.
+                      Ringkasan sesi siaran semasa, status segerak OBS dan pengurus profile overlay.
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
@@ -10487,7 +10671,7 @@ export default function OverlayMotionStudioView({
                       className={`text-[11px] font-mono px-2.5 py-1 rounded-full border ${
                         gateHydrating
                           ? 'border-amber-500/35 bg-amber-500/10 text-amber-300'
-                          : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                          : 'border-white/[0.10] bg-[#111115] text-zinc-300'
                       }`}
                     >
                       {gateHydrating ? 'Sync Profile…' : `${userPresets.length} Profile`}
@@ -10495,12 +10679,167 @@ export default function OverlayMotionStudioView({
                     <button
                       type="button"
                       onClick={() => setShowCreateProfileForm((v) => !v)}
-                      className="min-h-[36px] px-3.5 py-1.5 rounded-lg bg-[#D7FF00] hover:bg-[#e5ff47] text-zinc-950 text-xs font-black inline-flex items-center gap-1.5 transition cursor-pointer"
+                      className="min-h-[34px] px-3.5 py-1.5 rounded-lg bg-white hover:bg-zinc-200 text-zinc-950 text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
                     >
                       <Plus className="w-3.5 h-3.5" />
                       <span>Profile Baru</span>
                     </button>
                   </div>
+                </div>
+
+                {/* Vercel-Style Active Production / Live Room Card */}
+                <div className="rounded-xl bg-[#0A0A0D] border border-white/[0.10] overflow-hidden">
+                  <div className="px-4 py-3 border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-2 bg-[#0F0F13]">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className={`w-2 h-2 rounded-full shrink-0 ${
+                          dbSyncState.status === 'error'
+                            ? 'bg-rose-400'
+                            : isLocalOnlyMode
+                            ? 'bg-[#D7FF00]'
+                            : 'bg-emerald-400'
+                        }`}
+                      />
+                      <span className="text-xs font-bold text-white truncate">
+                        {(userPresets.find((p) => p.id === selectedPresetId)?.name) || 'Sesi Semasa'}
+                      </span>
+                      <span className="text-[11px] font-mono text-zinc-500 truncate">
+                        {roomId}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          hasPickedInitialProfileRef.current = true;
+                          setActiveTab('properties');
+                        }}
+                        className="h-7 px-2.5 rounded-md bg-white hover:bg-zinc-200 text-zinc-950 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Monitor className="w-3 h-3" />
+                        <span>Buka Stage</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          hasPickedInitialProfileRef.current = true;
+                          setActiveTab('standings');
+                        }}
+                        className="h-7 px-2.5 rounded-md bg-[#16161C] hover:bg-[#202028] border border-white/[0.10] text-zinc-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Trophy className="w-3 h-3 text-[#D7FF00]" />
+                        <span>Isi Markah</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleCopyTopObsUrl}
+                        className="h-7 px-2.5 rounded-md bg-[#16161C] hover:bg-[#202028] border border-white/[0.10] text-zinc-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        {copiedTopUrl ? (
+                          <Check className="w-3 h-3 text-emerald-400" />
+                        ) : (
+                          <Copy className="w-3 h-3 text-zinc-400" />
+                        )}
+                        <span>{copiedTopUrl ? 'Disalin' : 'Salin OBS'}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="p-4 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                    <div className="space-y-1">
+                      <div className="text-[11px] text-zinc-500">Mod Broadcast</div>
+                      <div className="font-mono font-semibold text-zinc-100">
+                        {isLocalOnlyMode ? 'Local 1 PC (4177)' : 'Cloud Sync (Live)'}
+                      </div>
+                    </div>
+                    <div className="space-y-1">
+                      <div className="text-[11px] text-zinc-500">Scene Aktif</div>
+                      <div className="font-semibold text-zinc-100 truncate">
+                        {activeSceneObj?.name || 'Standings Match'} ({(config.scenes || []).length} Scene)
+                      </div>
+                    </div>
+                    <div className="space-y-1">
+                      <div className="text-[11px] text-zinc-500">Match &amp; Pasukan</div>
+                      <div className="font-mono font-semibold text-zinc-100 tabular-nums">
+                        M{activeMatchIdx + 1}/{standingsMatches.length} · {totalTeams} Team
+                      </div>
+                    </div>
+                    <div className="space-y-1">
+                      <div className="text-[11px] text-zinc-500">Pendahulu &amp; Elims</div>
+                      <div className="font-mono font-semibold text-[#D7FF00] truncate tabular-nums">
+                        {leader && leader.totalPts > 0
+                          ? `${leader.teamTag || leader.teamName} (${leader.totalPts} PTS)`
+                          : `${totalKillsAll} Total Elims`}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="px-4 py-2.5 border-t border-white/[0.06] bg-[#070709] flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-400">
+                    <span>
+                      Resolusi Stage: <strong className="text-zinc-200 font-mono">{getStageOutputSize(config).label}</strong> · Data Manager: <strong className="text-zinc-200 font-mono">{teamDirectory.length} Team</strong> · Match Diisi: <strong className="text-zinc-200 font-mono">{filledMatchCount}/{standingsMatches.length}</strong>
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('analytics')}
+                        className="text-zinc-300 hover:text-white font-medium cursor-pointer"
+                      >
+                        Analytics →
+                      </button>
+                      <span className="text-zinc-700">·</span>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('logs')}
+                        className="text-zinc-300 hover:text-white font-medium cursor-pointer"
+                      >
+                        Logs →
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Quick Access Feature Cards (Vercel Pages inside Overlay Station) */}
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                  {[
+                    {
+                      tab: 'data-manager',
+                      title: 'Storage · Data Manager',
+                      desc: `${teamDirectory.length} logo & tag team tersimpan`,
+                      Icon: Database,
+                    },
+                    {
+                      tab: 'ocr-scanner',
+                      title: 'OCR Auto Scanner',
+                      desc: 'Imbas Attendance & SS1–SS7',
+                      Icon: ScanText,
+                    },
+                    {
+                      tab: 'analytics',
+                      title: 'Analytics & Rekod',
+                      desc: `${filledMatchCount}/${standingsMatches.length} match · ${totalKillsAll} elims`,
+                      Icon: BarChart3,
+                    },
+                    {
+                      tab: 'logs',
+                      title: 'Logs & Deployments',
+                      desc: `${syncLogEntries.length} log · ${undoCount} undo`,
+                      Icon: Activity,
+                    },
+                  ].map((item) => (
+                    <button
+                      key={item.tab}
+                      type="button"
+                      onClick={() => setActiveTab(item.tab)}
+                      className="rounded-xl bg-[#0A0A0D] hover:bg-[#111116] border border-white/[0.08] hover:border-white/[0.18] p-3.5 text-left transition cursor-pointer group"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <item.Icon className="w-4 h-4 text-zinc-400 group-hover:text-[#D7FF00] transition" />
+                        <ChevronRight className="w-3.5 h-3.5 text-zinc-600 group-hover:text-zinc-300 transition" />
+                      </div>
+                      <div className="text-xs font-bold text-white mt-2.5 truncate">{item.title}</div>
+                      <div className="text-[11px] text-zinc-400 mt-0.5 truncate">{item.desc}</div>
+                    </button>
+                  ))}
                 </div>
 
                 {/* Search + Continue Current Session */}
@@ -10584,17 +10923,69 @@ export default function OverlayMotionStudioView({
                 )}
 
                 {userPresets.length === 0 ? (
-                  <div className="rounded-2xl border border-dashed border-white/[0.12] bg-[#0D0D11] p-8 text-center space-y-2">
-                    <div className="text-sm font-bold text-zinc-200">
-                      {!ownerEmail
-                        ? 'Log masuk untuk tarik Profile & Preset dari awan'
-                        : 'Belum ada Profile tersimpan'}
+                  <div className="rounded-xl border border-white/[0.10] bg-[#0B0B0E] p-5 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <div className="text-sm font-bold text-zinc-100">
+                          {!ownerEmail
+                            ? 'Log masuk untuk tarik Profile & Preset dari awan'
+                            : 'Belum ada Profile tersimpan'}
+                        </div>
+                        <p className="text-xs text-zinc-400 mt-0.5">
+                          {!ownerEmail
+                            ? 'Tekan Log Masuk di penjuru atas kanan (contoh: akaun Master1), atau mula terus dengan sesi tempatan di bawah.'
+                            : 'Klik butang Profile Baru di atas atau pilih templat pantas untuk mula membina overlay.'}
+                        </p>
+                      </div>
+                      {!ownerEmail && onOpenAuth && (
+                        <button
+                          type="button"
+                          onClick={onOpenAuth}
+                          className="h-8 px-3 rounded-lg bg-[#D7FF00] hover:bg-[#e5ff47] text-zinc-950 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <LogIn className="w-3.5 h-3.5" />
+                          <span>Log Masuk Sekarang</span>
+                        </button>
+                      )}
                     </div>
-                    <p className="text-xs text-zinc-500">
-                      {!ownerEmail
-                        ? 'Tekan Log Masuk di penjuru atas kanan (contoh: akaun Master1) atau klik Profile Baru di atas.'
-                        : 'Klik butang Profile Baru di atas untuk mula bina overlay kejohanan.'}
-                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-white/[0.06]">
+                      {[
+                        {
+                          title: 'OBS Studio & Stage',
+                          sub: 'Susun frame scene, logo & safe zones 16:9',
+                          tab: 'properties',
+                          Icon: Monitor,
+                        },
+                        {
+                          title: 'Isi Markah Live',
+                          sub: 'Quick Score, Sheets & Link Admin Phone',
+                          tab: 'standings',
+                          Icon: Trophy,
+                        },
+                        {
+                          title: 'Imbas OCR (SS1–SS7)',
+                          sub: 'Auto-kira Placement, Kills & MVP percuma',
+                          tab: 'ocr-scanner',
+                          Icon: ScanText,
+                        },
+                      ].map((tpl) => (
+                        <button
+                          key={tpl.tab}
+                          type="button"
+                          onClick={() => {
+                            hasPickedInitialProfileRef.current = true;
+                            setActiveTab(tpl.tab);
+                          }}
+                          className="rounded-lg bg-[#121217] hover:bg-[#191920] border border-white/[0.08] p-3 text-left transition cursor-pointer"
+                        >
+                          <div className="flex items-center gap-2 text-xs font-bold text-white">
+                            <tpl.Icon className="w-3.5 h-3.5 text-[#D7FF00]" />
+                            <span>{tpl.title}</span>
+                          </div>
+                          <div className="text-[11px] text-zinc-400 mt-1">{tpl.sub}</div>
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
@@ -10737,7 +11128,8 @@ export default function OverlayMotionStudioView({
                 )}
               </div>
             </div>
-          )}
+            );
+          })()}
 
           {/* FEATURE 3: STANDINGS LIVE EDITOR (Roomy Full View) */}
           <div
@@ -10753,7 +11145,205 @@ export default function OverlayMotionStudioView({
             </div>
           </div>
 
-          {/* FEATURE 4: DATA MANAGER (Dedicated Full Supabase-Style View — No Blank Crash) */}
+          {/* FEATURE 4: ANALYTICS & REKOD (Vercel Analytics Style) */}
+          {activeTab === 'analytics' && (() => {
+            const sortedOverall = computeStandingsSorted(config.standings);
+            const topPts = Math.max(1, sortedOverall[0]?.totalPts || 1);
+            const totalKills = sortedOverall.reduce((acc, r) => acc + (Number(r.kills) || 0), 0);
+            const totalWwcd = sortedOverall.reduce((acc, r) => acc + (Number(r.wwcd) || 0), 0);
+            const filledMatches = standingsMatches.filter((m) =>
+              Object.values(m.scores || {}).some(
+                (sc) =>
+                  Number(sc?.kills) > 0 ||
+                  Number(sc?.bonusPts) !== 0 ||
+                  (sc?.rank !== '' && sc?.rank !== null && sc?.rank !== undefined) ||
+                  Boolean(sc?.eliminated)
+              )
+            ).length;
+            return (
+              <div
+                role="tabpanel"
+                aria-labelledby="scrim-overlay-tab-analytics"
+                className="p-4 sm:p-6 overflow-y-auto flex-1"
+              >
+                <div className="max-w-6xl mx-auto space-y-5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h1 className="text-lg sm:text-xl font-bold tracking-tight text-white">
+                        Analytics &amp; Rekod Kejohanan
+                      </h1>
+                      <p className="text-xs text-zinc-400">
+                        Kedudukan keseluruhan live, agihan markah Match 1–{standingsMatches.length} dan prestasi elims pasukan.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('standings')}
+                      className="h-8 px-3 rounded-lg bg-white hover:bg-zinc-200 text-zinc-950 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Trophy className="w-3.5 h-3.5" />
+                      <span>Edit Standings</span>
+                    </button>
+                  </div>
+
+                  {/* Vercel-Style 4-Tab KPI Strip */}
+                  <div className="grid grid-cols-2 lg:grid-cols-4 rounded-xl border border-white/[0.08] bg-[#0A0A0D] divide-y lg:divide-y-0 lg:divide-x divide-white/[0.08] overflow-hidden">
+                    <div className="p-4">
+                      <div className="text-[11px] font-medium text-zinc-400">Pendahulu Semasa</div>
+                      <div className="text-base sm:text-lg font-bold text-white mt-1 truncate">
+                        {sortedOverall[0]
+                          ? sortedOverall[0].teamTag || sortedOverall[0].teamName || 'Slot #1'
+                          : '—'}
+                      </div>
+                      <div className="text-[11px] font-mono text-[#D7FF00] mt-0.5 tabular-nums">
+                        {sortedOverall[0]?.totalPts ?? 0} PTS
+                      </div>
+                    </div>
+                    <div className="p-4">
+                      <div className="text-[11px] font-medium text-zinc-400">Match Diisi</div>
+                      <div className="text-base sm:text-lg font-bold text-white mt-1 tabular-nums">
+                        {filledMatches} / {standingsMatches.length}
+                      </div>
+                      <div className="text-[11px] text-zinc-500 mt-0.5">
+                        Aktif: Match {activeMatchIdx + 1}
+                      </div>
+                    </div>
+                    <div className="p-4">
+                      <div className="text-[11px] font-medium text-zinc-400">Jumlah Elims</div>
+                      <div className="text-base sm:text-lg font-bold text-white mt-1 tabular-nums">
+                        {totalKills}
+                      </div>
+                      <div className="text-[11px] text-zinc-500 mt-0.5">
+                        Merentas semua match
+                      </div>
+                    </div>
+                    <div className="p-4">
+                      <div className="text-[11px] font-medium text-zinc-400">Pasukan &amp; WWCD</div>
+                      <div className="text-base sm:text-lg font-bold text-white mt-1 tabular-nums">
+                        {sortedOverall.length} Team
+                      </div>
+                      <div className="text-[11px] text-emerald-400 mt-0.5 font-mono tabular-nums">
+                        {totalWwcd} WWCD direkodkan
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Per-Match Progress Strip */}
+                  <div className="rounded-xl border border-white/[0.08] bg-[#0A0A0D] p-4 space-y-3">
+                    <div className="text-xs font-bold text-white">Status Setiap Match</div>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+                      {standingsMatches.map((m, idx) => {
+                        const entriesCount = Object.values(m.scores || {}).filter(
+                          (sc) =>
+                            Number(sc?.kills) > 0 ||
+                            (sc?.rank !== '' && sc?.rank !== null && sc?.rank !== undefined)
+                        ).length;
+                        return (
+                          <button
+                            key={m.matchNo || idx + 1}
+                            type="button"
+                            onClick={() => {
+                              selectStandingsMatch(idx);
+                              setActiveTab('standings');
+                            }}
+                            className={`rounded-lg border p-2.5 text-left transition cursor-pointer ${
+                              idx === activeMatchIdx
+                                ? 'bg-white/[0.06] border-white/25'
+                                : 'bg-[#101014] border-white/[0.07] hover:border-white/[0.16]'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between text-xs font-bold text-white">
+                              <span>Match {idx + 1}</span>
+                              <span
+                                className={`w-1.5 h-1.5 rounded-full ${
+                                  entriesCount > 0 ? 'bg-emerald-400' : 'bg-zinc-600'
+                                }`}
+                              />
+                            </div>
+                            <div className="text-[10px] font-mono text-zinc-400 mt-1">
+                              {m.map || 'Erangel'} · {entriesCount} rekod
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Overall Leaderboard Table */}
+                  <div className="rounded-xl border border-white/[0.08] bg-[#0A0A0D] overflow-hidden">
+                    <div className="px-4 py-3 border-b border-white/[0.08] flex items-center justify-between">
+                      <span className="text-xs font-bold text-white">Kedudukan Keseluruhan Live</span>
+                      <span className="text-[11px] font-mono text-zinc-500">
+                        Place + Elims + Merit
+                      </span>
+                    </div>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs font-mono tabular-nums">
+                        <thead className="bg-[#111116] text-[10px] font-sans uppercase tracking-wider text-zinc-400 border-b border-white/[0.08]">
+                          <tr>
+                            <th className="py-2.5 px-3 w-12 text-center">#</th>
+                            <th className="py-2.5 px-3">Team</th>
+                            <th className="py-2.5 px-3 text-center">WWCD</th>
+                            <th className="py-2.5 px-3 text-center">Place</th>
+                            <th className="py-2.5 px-3 text-center">Elims</th>
+                            <th className="py-2.5 px-3 text-center">Merit</th>
+                            <th className="py-2.5 px-3 text-right text-[#D7FF00]">Total PTS</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-white/[0.05]">
+                          {sortedOverall.map((item, idx) => {
+                            const barPct = Math.max(4, Math.round(((item.totalPts || 0) / topPts) * 100));
+                            return (
+                              <tr key={item.id} className="hover:bg-white/[0.02]">
+                                <td className="py-2 px-3 text-center text-zinc-400 font-bold">
+                                  {idx + 1}
+                                </td>
+                                <td className="py-2 px-3 font-sans">
+                                  <div className="flex items-center gap-2">
+                                    {item.teamTag && (
+                                      <span className="px-1.5 py-0.5 rounded bg-white/[0.06] text-[10px] font-mono font-bold text-[#D7FF00]">
+                                        {item.teamTag}
+                                      </span>
+                                    )}
+                                    <span className="font-semibold text-white truncate max-w-[220px]">
+                                      {item.teamName || `Slot #${item.slot || idx + 1}`}
+                                    </span>
+                                  </div>
+                                  <div className="mt-1 h-1 w-full max-w-[200px] rounded-full bg-white/[0.05] overflow-hidden">
+                                    <div
+                                      className="h-full bg-white/50 rounded-full"
+                                      style={{ width: `${barPct}%` }}
+                                    />
+                                  </div>
+                                </td>
+                                <td className="py-2 px-3 text-center text-amber-300">
+                                  {item.wwcd || 0}
+                                </td>
+                                <td className="py-2 px-3 text-center text-zinc-300">
+                                  {item.placePts || 0}
+                                </td>
+                                <td className="py-2 px-3 text-center text-zinc-300">
+                                  {item.kills || 0}
+                                </td>
+                                <td className="py-2 px-3 text-center text-zinc-400">
+                                  {item.bonusPts || 0}
+                                </td>
+                                <td className="py-2 px-3 text-right font-black text-[#D7FF00]">
+                                  {item.disqualified ? 'DISQ' : item.totalPts || 0}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* FEATURE 5: DATA MANAGER (Dedicated Full Supabase-Style View — No Blank Crash) */}
           {activeTab === 'data-manager' && (
             <div
               role="tabpanel"
@@ -10797,7 +11387,7 @@ export default function OverlayMotionStudioView({
             </div>
           )}
 
-          {/* FEATURE 6: SPONSORS */}
+          {/* FEATURE 7: SPONSORS & LOOP (2-Column Balanced Vercel/OBS Split) */}
           {!isDerhakaMaster && (
             <div
               role="tabpanel"
@@ -10805,7 +11395,8 @@ export default function OverlayMotionStudioView({
               hidden={activeTab !== 'sponsors'}
               className="p-4 sm:p-6 overflow-y-auto flex-1"
             >
-              <div className="max-w-3xl mx-auto w-full space-y-3">
+              <div className="max-w-6xl mx-auto w-full grid grid-cols-1 xl:grid-cols-[1fr_340px] gap-5 items-start">
+                <div className="space-y-3 min-w-0">
             <div className="flex items-center justify-between gap-2">
               <div>
                 <h2 className="text-sm font-bold text-white tracking-tight">
@@ -11039,20 +11630,223 @@ export default function OverlayMotionStudioView({
                 </div>
               );
             })}
+                </div>
+
+                {/* Right Column: Live Loop Playback & Timing Dock */}
+                <div className="rounded-xl bg-[#0A0A0D] border border-white/[0.10] p-4 space-y-3.5 xl:sticky xl:top-0">
+                  <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-white/[0.08]">
+                    <div>
+                      <h3 className="text-xs font-bold text-white">Kawalan Loop Siaran</h3>
+                      <p className="text-[11px] text-zinc-400">
+                        On Air: <strong className="text-[#D7FF00]">{currentSponsor ? currentSponsor.name : 'TIADA'}</strong>
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={toggleLoopPaused}
+                      className={`h-8 px-3 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer border ${
+                        loopPaused
+                          ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
+                          : 'bg-[#141418] border-white/[0.10] text-zinc-200 hover:bg-[#1C1C22]'
+                      }`}
+                    >
+                      {loopPaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
+                      <span>{loopPaused ? 'Play' : 'Pause'}</span>
+                    </button>
+                  </div>
+
+                  <div className="space-y-3 text-xs">
+                    <div>
+                      <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
+                        <span>Hold Logo Box</span>
+                        <span className="font-mono text-zinc-200">{activeSceneConfig.loop.logoDurationSec ?? 3.2}s</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={1.5}
+                        max={12}
+                        step={0.5}
+                        value={activeSceneConfig.loop.logoDurationSec ?? 3.2}
+                        onChange={(e) => updateActiveSceneLoop({ logoDurationSec: Number(e.target.value) })}
+                        className="w-full accent-[#D7FF00]"
+                      />
+                    </div>
+                    <div>
+                      <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
+                        <span>Hold Sponsor Corner</span>
+                        <span className="font-mono text-zinc-200">{activeSceneConfig.loop.cornerDurationSec}s</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={2}
+                        max={15}
+                        step={0.5}
+                        value={activeSceneConfig.loop.cornerDurationSec}
+                        onChange={(e) => updateActiveSceneLoop({ cornerDurationSec: Number(e.target.value) })}
+                        className="w-full accent-[#D7FF00]"
+                      />
+                    </div>
+                    <div>
+                      <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
+                        <span>Hold Podium</span>
+                        <span className="font-mono text-zinc-200">{activeSceneConfig.loop.podiumDurationSec}s</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={3}
+                        max={15}
+                        step={0.5}
+                        value={activeSceneConfig.loop.podiumDurationSec}
+                        onChange={(e) => updateActiveSceneLoop({ podiumDurationSec: Number(e.target.value) })}
+                        className="w-full accent-[#D7FF00]"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="pt-2.5 border-t border-white/[0.08] flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-mono text-zinc-500">
+                      {activeSponsors.length} aktif / {config.sponsors.length} jumlah
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('properties')}
+                      className="h-8 px-3 rounded-lg bg-white hover:bg-zinc-200 text-zinc-950 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <span>Uji di Stage →</span>
+                    </button>
+                  </div>
+                </div>
               </div>
             </div>
           )}
 
-          {/* FEATURE 7: STINGER & OBS EXPORT */}
-          <div
-            role="tabpanel"
-            aria-labelledby="scrim-overlay-tab-obs"
-            hidden={activeTab !== 'obs'}
-            className="p-4 sm:p-6 overflow-y-auto flex-1"
-          >
-            <div className="max-w-4xl mx-auto w-full space-y-3">
-            {/* Stinger Quick Cue & Customize */}
+          {/* FEATURE 8: LOGS & DEPLOYMENTS (Vercel Logs + Snapshot Rollback Style) */}
+          {activeTab === 'logs' && (
+            <div
+              role="tabpanel"
+              aria-labelledby="scrim-overlay-tab-logs"
+              className="p-4 sm:p-6 overflow-y-auto flex-1"
+            >
+              <div className="max-w-6xl mx-auto space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h1 className="text-lg sm:text-xl font-bold tracking-tight text-white">
+                      Logs &amp; Deployments
+                    </h1>
+                    <p className="text-xs text-zinc-400">
+                      Pantau segerak Local WebSocket, Cloud DB dan rekod snapshot Undo sesi ini.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleUndo}
+                      disabled={undoCount === 0}
+                      className="h-8 px-3 rounded-lg bg-[#141418] hover:bg-[#1C1C22] border border-white/[0.10] text-xs font-semibold text-zinc-200 disabled:opacity-40 inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      <Undo2 className="w-3.5 h-3.5" />
+                      <span>Rollback Undo ({undoCount})</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        appendSyncLog('MANUAL', 'Segerak manual dicetuskan ke awan/OBS.', 'info');
+                        flushConfigToDbRef.current?.(latestConfigRef.current, undefined, { force: true });
+                      }}
+                      className="h-8 px-3 rounded-lg bg-white hover:bg-zinc-200 text-zinc-950 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Sync Sekarang</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="rounded-xl bg-[#0A0A0D] border border-white/[0.08] p-3.5 space-y-1">
+                    <div className="text-[11px] text-zinc-400">Broadcast Transport</div>
+                    <div className="text-xs font-mono font-bold text-white">
+                      {isLocalOnlyMode ? 'Local Bridge ws://127.0.0.1:4177' : 'Cloud Realtime + OBS'}
+                    </div>
+                    <div className="text-[11px] text-emerald-400 font-mono">● Sedia ({roomId})</div>
+                  </div>
+                  <div className="rounded-xl bg-[#0A0A0D] border border-white/[0.08] p-3.5 space-y-1">
+                    <div className="text-[11px] text-zinc-400">Status Simpanan</div>
+                    <div className="text-xs font-mono font-bold text-white uppercase">
+                      {dbSyncState.status}
+                    </div>
+                    <div className="text-[11px] text-zinc-500 font-mono">
+                      Simpan terakhir: {new Date(saveState.savedAt).toLocaleTimeString()}
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-[#0A0A0D] border border-white/[0.08] p-3.5 space-y-1">
+                    <div className="text-[11px] text-zinc-400">Versi Aplikasi</div>
+                    <div className="text-xs font-mono font-bold text-white">
+                      {isDesktopApp ? 'ScrimHub Desktop Station' : 'Web Studio'} · {obsDomainMode}
+                    </div>
+                    <div className="text-[11px] text-zinc-500 font-mono">
+                      {userPresets.length} Profile · {teamDirectory.length} Team Dir
+                    </div>
+                  </div>
+                </div>
+
+                <div className="rounded-xl bg-[#0A0A0D] border border-white/[0.08] overflow-hidden">
+                  <div className="px-4 py-2.5 border-b border-white/[0.08] flex items-center justify-between gap-2 bg-[#0F0F13]">
+                    <span className="text-xs font-bold text-white">Log Aktiviti &amp; Segerak ({syncLogEntries.length})</span>
+                    <button
+                      type="button"
+                      onClick={() => setSyncLogEntries([])}
+                      className="text-[11px] text-zinc-400 hover:text-white cursor-pointer"
+                    >
+                      Kosongkan Log
+                    </button>
+                  </div>
+                  {syncLogEntries.length === 0 ? (
+                    <div className="p-6 text-center text-xs text-zinc-500">
+                      Tiada log aktiviti baharu.
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-white/[0.05] max-h-[420px] overflow-y-auto font-mono text-[11px]">
+                      {syncLogEntries.map((log) => (
+                        <div key={log.id} className="px-4 py-2 flex items-center gap-3 hover:bg-white/[0.02]">
+                          <span className="text-zinc-500 shrink-0 tabular-nums">
+                            {new Date(log.ts).toLocaleTimeString()}
+                          </span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${
+                              log.level === 'error'
+                                ? 'bg-rose-500/15 text-rose-300'
+                                : log.level === 'ok'
+                                ? 'bg-emerald-500/15 text-emerald-300'
+                                : 'bg-white/[0.06] text-zinc-300'
+                            }`}
+                          >
+                            {log.source}
+                          </span>
+                          <span className="text-zinc-200 truncate">{log.text}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* FEATURE 9: SETTINGS & OBS EXPORT (Vercel Settings 2-Column Layout) */}
+          {activeTab === 'obs' && (
+            <div
+              role="tabpanel"
+              aria-labelledby="scrim-overlay-tab-obs"
+              className="p-4 sm:p-6 overflow-y-auto flex-1"
+            >
+            <div
+              className={`mx-auto w-full grid grid-cols-1 gap-4 items-start ${
+                isDerhakaMaster ? 'max-w-3xl' : 'max-w-6xl lg:grid-cols-2'
+              }`}
+            >
             {!isDerhakaMaster && (
+              <div className="space-y-4 min-w-0">
+            {/* Stinger Quick Cue & Customize */}
               <div className="rounded-xl bg-[#0A0A0C] border border-white/[0.10] p-3.5 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <div>
@@ -11207,205 +12001,10 @@ export default function OverlayMotionStudioView({
                 </div>
               </div>
               </div>
-            )}
-            {/* Dedicated OBS Browser Source Link Per Scene */}
-            <div className="rounded-xl bg-[#0A0A0C] border border-[#D7FF00]/30 p-3.5 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-white">
-                  Pautan Browser Source Setiap Scene (OBS)
-                </h3>
-                <span className="text-[10px] font-mono text-emerald-300">
-                  ROOM {roomId}
-                </span>
-              </div>
-              <p className="text-[11px] text-zinc-400 leading-relaxed">
-                Setiap scene di bawah mempunyai pautan OBS sendiri ({getStageOutputSize(config).label} transparan). Perubahan
-                Standings, posisi logo &amp; rename akan terus disegerakkan secara live ke OBS.
-              </p>
-
-              <div className="space-y-1.5">
-                {(config.scenes || []).map((scene) => {
-                  const perSceneUrl = buildObsUrl(config, 'all', obsOrigin, scene.id, roomId, obsForceLocal);
-                  const isCopied = copiedSceneId === scene.id;
-                  return (
-                    <div
-                      key={scene.id}
-                      className="rounded-lg bg-[#070709] border border-white/[0.08] px-2.5 py-2 flex items-center justify-between gap-2"
-                    >
-                      <div className="min-w-0">
-                        <div className="text-xs font-bold text-white truncate">{scene.name}</div>
-                        <div className="text-[10px] font-mono text-zinc-500 truncate">
-                          {perSceneUrl}
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-1 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => handleCopySceneObsUrl(scene.id)}
-                          className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-[11px] font-bold transition cursor-pointer ${
-                            isCopied
-                              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                              : 'bg-[#D7FF00] hover:bg-[#e5ff47] text-zinc-950'
-                          }`}
-                        >
-                          {isCopied ? (
-                            <Check className="w-3 h-3" />
-                          ) : (
-                            <Copy className="w-3 h-3" />
-                          )}
-                          {isCopied ? 'Disalin' : 'Salin'}
-                        </button>
-                        <a
-                          href={perSceneUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          aria-label={`Buka OBS URL ${scene.name}`}
-                          className="p-1.5 rounded-md bg-[#141418] border border-white/[0.10] hover:border-white/[0.24] text-zinc-300"
-                        >
-                          <ExternalLink className="w-3.5 h-3.5" />
-                        </a>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
             </div>
-
-            {!isDerhakaMaster && (
-              <div className="rounded-xl bg-[#0A0A0C] border border-white/[0.10] p-3.5 space-y-2.5">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-white">
-                  Client Delivery Pack (.ZIP)
-                </h3>
-                <p className="text-xs text-zinc-400 leading-relaxed">
-                  Muat turun semua fail HTML berasingan (Corner, Ticker, Podium, Stinger) + panduan saiz
-                  OBS. Client buka terus melalui <span className="font-mono text-zinc-200">Local file</span>{' '}
-                  tanpa server.
-                </p>
-                <button
-                  type="button"
-                  disabled={zipBusy}
-                  onClick={handleDownloadClientZip}
-                  className="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg bg-[#D7FF00] hover:bg-[#e5ff47] text-zinc-950 text-xs font-extrabold transition cursor-pointer disabled:opacity-50"
-                >
-                  <FolderArchive className="w-4 h-4" />
-                  {zipBusy ? 'Membungkus Pack…' : 'Muat Turun Semua Fail Client (.zip)'}
-                </button>
-              </div>
             )}
-
-            {!isDerhakaMaster && (
-              <div className="rounded-xl bg-[#0A0A0C] border border-white/[0.10] p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-white">
-                    Fail Berasingan (.HTML / .WebM)
-                  </h3>
-                  <span className="text-[10px] font-mono font-bold text-[#D7FF00] whitespace-nowrap">
-                    BEBAS SUSUN POSISI
-                  </span>
-                </div>
-
-                <div>
-                  <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
-                    <span>Durasi Export Video Sponsor Loop (.webm)</span>
-                    <span className="font-mono tabular-nums">{loopExportSec}s</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={4}
-                    max={40}
-                    step={1}
-                    value={loopExportSec}
-                    onChange={(e) => setLoopExportSec(Number(e.target.value))}
-                    className="w-full accent-[#D7FF00]"
-                  />
-                </div>
-
-                {!supportedMime && (
-                  <div
-                    role="alert"
-                    className="p-2 rounded-lg bg-rose-500/10 border border-rose-500/25 text-rose-300 text-xs"
-                  >
-                    MediaRecorder WebM tidak disokong pada browser ini. Gunakan fail{' '}
-                    <span className="font-mono">.html</span> atau <span className="font-mono">.zip</span>.
-                  </div>
-                )}
-
-                <div className="space-y-2">
-                  {deliverables.map((item) => (
-                    <div
-                      key={item.id}
-                      className="rounded-lg bg-[#070709] border border-white/[0.08] p-2.5 space-y-2"
-                    >
-                      <div className="flex items-baseline justify-between gap-2 flex-wrap">
-                        <span className="text-xs font-bold text-white">{item.title}</span>
-                        <span className="text-[10px] font-mono tabular-nums text-emerald-300">
-                          {item.sizeLabel}
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-zinc-400 leading-snug">{item.note}</p>
-                      <div className="grid grid-cols-2 gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => handleDownloadStandaloneHtml(item.id)}
-                          className="inline-flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-md bg-[#141418] border border-white/[0.10] hover:border-white/[0.24] text-[11px] font-semibold text-zinc-100 transition cursor-pointer"
-                        >
-                          <FileCode2 className="w-3.5 h-3.5 text-[#D7FF00]" />
-                          Local .HTML
-                        </button>
-                        <button
-                          type="button"
-                          disabled={!supportedMime || exportState.running}
-                          onClick={() => handleExportWebm(item.id)}
-                          className="inline-flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-md bg-[#141418] border border-white/[0.10] hover:border-white/[0.24] text-[11px] font-semibold text-zinc-100 transition cursor-pointer disabled:opacity-45"
-                        >
-                          <Film className="w-3.5 h-3.5 text-emerald-300" />
-                          Alpha .WebM
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
-                {exportState.running && (
-                  <div className="space-y-1.5 pt-1">
-                    <div className="flex justify-between text-xs text-zinc-300">
-                      <span>Merakam {exportState.target} WebM (60fps)…</span>
-                      <span className="font-mono tabular-nums">
-                        {Math.round(exportState.progress * 100)}%
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <progress value={exportState.progress} max={1} className="flex-1 h-2" />
-                      <button
-                        type="button"
-                        onClick={() => abortRef.current?.abort()}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded bg-rose-500/15 border border-rose-500/30 text-rose-300 text-[11px] font-semibold cursor-pointer"
-                      >
-                        <X className="w-3 h-3" />
-                        Batal
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {exportState.lastFile && !exportState.running && (
-                  <div className="p-2 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs">
-                    Fail dimuat turun: <span className="font-mono">{exportState.lastFile}</span>
-                  </div>
-                )}
-
-                {exportState.error && !exportState.running && (
-                  <div
-                    role="alert"
-                    className="p-2 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs"
-                  >
-                    {exportState.error}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Live Studio OBS URL */}
+            <div className="space-y-4 min-w-0">
+              {/* Live Studio OBS URL */}
             <div className="rounded-xl bg-[#0A0A0C] border border-white/[0.10] p-3.5 space-y-2.5">
               <div className="flex items-center justify-between">
                 <h3 className="text-xs font-bold uppercase tracking-wider text-white">
@@ -11505,8 +12104,206 @@ export default function OverlayMotionStudioView({
                 </button>
               </div>
             </div>
+
+              {/* Dedicated OBS Browser Source Link Per Scene */}
+              <div className="rounded-xl bg-[#0A0A0D] border border-white/[0.10] p-4 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-white">
+                    Pautan Browser Source Setiap Scene (OBS)
+                  </h3>
+                  <span className="text-[10px] font-mono text-emerald-300">
+                    ROOM {roomId}
+                  </span>
+                </div>
+                <p className="text-[11px] text-zinc-400 leading-relaxed">
+                  Setiap scene mempunyai pautan OBS sendiri ({getStageOutputSize(config).label} transparan).
+                </p>
+
+                <div className="space-y-1.5">
+                  {(config.scenes || []).map((scene) => {
+                    const perSceneUrl = buildObsUrl(config, 'all', obsOrigin, scene.id, roomId, obsForceLocal);
+                    const maskedUrl = `${perSceneUrl.split('?')[0]}?obs=1&room=${roomId}&scene=${scene.id}`;
+                    const isCopied = copiedSceneId === scene.id;
+                    return (
+                      <div
+                        key={scene.id}
+                        className="rounded-lg bg-[#070709] border border-white/[0.08] px-2.5 py-2 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-white truncate">{scene.name}</div>
+                          <div className="text-[10px] font-mono text-zinc-500 truncate">
+                            {maskedUrl}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleCopySceneObsUrl(scene.id)}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-[11px] font-bold transition cursor-pointer ${
+                              isCopied
+                                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                                : 'bg-white hover:bg-zinc-200 text-zinc-950'
+                            }`}
+                          >
+                            {isCopied ? (
+                              <Check className="w-3 h-3" />
+                            ) : (
+                              <Copy className="w-3 h-3" />
+                            )}
+                            {isCopied ? 'Disalin' : 'Salin'}
+                          </button>
+                          <a
+                            href={perSceneUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            aria-label={`Buka OBS URL ${scene.name}`}
+                            className="p-1.5 rounded-md bg-[#141418] border border-white/[0.10] hover:border-white/[0.24] text-zinc-300"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                          </a>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {!isDerhakaMaster && (
+                <div className="rounded-xl bg-[#0A0A0D] border border-white/[0.10] p-4 space-y-2.5">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-white">
+                    Client Delivery Pack (.ZIP)
+                  </h3>
+                  <p className="text-xs text-zinc-400 leading-relaxed">
+                    Muat turun semua fail HTML berasingan (Corner, Ticker, Podium, Stinger) + panduan saiz
+                    OBS.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={zipBusy}
+                    onClick={handleDownloadClientZip}
+                    className="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg bg-[#D7FF00] hover:bg-[#e5ff47] text-zinc-950 text-xs font-extrabold transition cursor-pointer disabled:opacity-50"
+                  >
+                    <FolderArchive className="w-4 h-4" />
+                    {zipBusy ? 'Membungkus Pack…' : 'Muat Turun Semua Fail Client (.zip)'}
+                  </button>
+                </div>
+              )}
+
+              {!isDerhakaMaster && (
+                <div className="rounded-xl bg-[#0A0A0D] border border-white/[0.10] p-4 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-white">
+                      Fail Berasingan (.HTML / .WebM)
+                    </h3>
+                    <span className="text-[10px] font-mono font-bold text-[#D7FF00] whitespace-nowrap">
+                      BEBAS SUSUN POSISI
+                    </span>
+                  </div>
+
+                  <div>
+                    <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
+                      <span>Durasi Export Video Sponsor Loop (.webm)</span>
+                      <span className="font-mono tabular-nums">{loopExportSec}s</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={4}
+                      max={40}
+                      step={1}
+                      value={loopExportSec}
+                      onChange={(e) => setLoopExportSec(Number(e.target.value))}
+                      className="w-full accent-[#D7FF00]"
+                    />
+                  </div>
+
+                  {!supportedMime && (
+                    <div
+                      role="alert"
+                      className="p-2 rounded-lg bg-rose-500/10 border border-rose-500/25 text-rose-300 text-xs"
+                    >
+                      MediaRecorder WebM tidak disokong pada browser ini. Gunakan fail{' '}
+                      <span className="font-mono">.html</span> atau <span className="font-mono">.zip</span>.
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {deliverables.map((item) => (
+                      <div
+                        key={item.id}
+                        className="rounded-lg bg-[#070709] border border-white/[0.08] p-2.5 space-y-2"
+                      >
+                        <div className="flex items-baseline justify-between gap-2 flex-wrap">
+                          <span className="text-xs font-bold text-white">{item.title}</span>
+                          <span className="text-[10px] font-mono tabular-nums text-emerald-300">
+                            {item.sizeLabel}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-zinc-400 leading-snug">{item.note}</p>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleDownloadStandaloneHtml(item.id)}
+                            className="inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-md bg-[#141418] border border-white/[0.10] hover:border-white/[0.24] text-[11px] font-semibold text-zinc-100 transition cursor-pointer"
+                          >
+                            <FileCode2 className="w-3 h-3 text-[#D7FF00]" />
+                            .HTML
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!supportedMime || exportState.running}
+                            onClick={() => handleExportWebm(item.id)}
+                            className="inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-md bg-[#141418] border border-white/[0.10] hover:border-white/[0.24] text-[11px] font-semibold text-zinc-100 transition cursor-pointer disabled:opacity-45"
+                          >
+                            <Film className="w-3 h-3 text-emerald-300" />
+                            .WebM
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {exportState.running && (
+                    <div className="space-y-1.5 pt-1">
+                      <div className="flex justify-between text-xs text-zinc-300">
+                        <span>Merakam {exportState.target} WebM (60fps)…</span>
+                        <span className="font-mono tabular-nums">
+                          {Math.round(exportState.progress * 100)}%
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <progress value={exportState.progress} max={1} className="flex-1 h-2" />
+                        <button
+                          type="button"
+                          onClick={() => abortRef.current?.abort()}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded bg-rose-500/15 border border-rose-500/30 text-rose-300 text-[11px] font-semibold cursor-pointer"
+                        >
+                          <X className="w-3 h-3" />
+                          Batal
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {exportState.lastFile && !exportState.running && (
+                    <div className="p-2 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs">
+                      Fail dimuat turun: <span className="font-mono">{exportState.lastFile}</span>
+                    </div>
+                  )}
+
+                  {exportState.error && !exportState.running && (
+                    <div
+                      role="alert"
+                      className="p-2 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs"
+                    >
+                      {exportState.error}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
-          </div>
+            </div>
+            </div>
+          )}
         </div>
       </div>
       {importWaModal}
