@@ -675,6 +675,9 @@ export function normalizeOverlayConfig(raw) {
       ...(typeof raw.standings.allowAdminWwcdEdit === 'boolean'
         ? { allowAdminWwcdEdit: raw.standings.allowAdminWwcdEdit }
         : {}),
+      ...(typeof raw.standings.allowAdminPosterView === 'boolean'
+        ? { allowAdminPosterView: raw.standings.allowAdminPosterView }
+        : {}),
       ...(raw.standings.adminLinkToken
         ? {
             adminLinkToken: String(raw.standings.adminLinkToken)

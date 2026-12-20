@@ -219,6 +219,7 @@ function patchMasterStandingsFlags(targetConfig, masterStandings) {
     Boolean(curSt.allowAdminLogoEdit) !== Boolean(masterStandings.allowAdminLogoEdit) ||
     Boolean(curSt.allowAdminStatusEdit) !== Boolean(masterStandings.allowAdminStatusEdit) ||
     Boolean(curSt.allowAdminWwcdEdit) !== Boolean(masterStandings.allowAdminWwcdEdit) ||
+    (curSt.allowAdminPosterView !== false) !== (masterStandings.allowAdminPosterView !== false) ||
     String(curSt.adminLinkToken || '') !== String(masterStandings.adminLinkToken || '') ||
     Boolean(curSt.adminLinkRevoked) !== Boolean(masterStandings.adminLinkRevoked) ||
     String(curSt.ingameHudVariant || '') !== String(masterStandings.ingameHudVariant || '');
@@ -230,6 +231,7 @@ function patchMasterStandingsFlags(targetConfig, masterStandings) {
       allowAdminLogoEdit: Boolean(masterStandings.allowAdminLogoEdit),
       allowAdminStatusEdit: Boolean(masterStandings.allowAdminStatusEdit),
       allowAdminWwcdEdit: Boolean(masterStandings.allowAdminWwcdEdit),
+      allowAdminPosterView: masterStandings.allowAdminPosterView !== false,
       adminLinkToken: masterStandings.adminLinkToken ? String(masterStandings.adminLinkToken) : '',
       adminLinkRevoked: Boolean(masterStandings.adminLinkRevoked),
       ...(masterStandings.ingameHudVariant
@@ -1327,6 +1329,15 @@ export default function OverlayMotionStudioView({
     }
     return 'standings';
   });
+  useEffect(() => {
+    if (
+      isStandingsOnly &&
+      standingsSubView === 'poster' &&
+      config.standings?.allowAdminPosterView === false
+    ) {
+      setStandingsSubView('standings');
+    }
+  }, [isStandingsOnly, standingsSubView, config.standings?.allowAdminPosterView]);
   const [teamDirectory, setTeamDirectory] = useState(() =>
     loadLocalTeamDirectory(ownerUserId, ownerEmail)
   );
@@ -2472,6 +2483,7 @@ export default function OverlayMotionStudioView({
               allowAdminLogoEdit: Boolean(next.standings.allowAdminLogoEdit),
               allowAdminStatusEdit: Boolean(next.standings.allowAdminStatusEdit),
               allowAdminWwcdEdit: Boolean(next.standings.allowAdminWwcdEdit),
+              allowAdminPosterView: next.standings.allowAdminPosterView !== false,
               adminLinkToken: next.standings.adminLinkToken || '',
               adminLinkRevoked: Boolean(next.standings.adminLinkRevoked),
               ...(next.standings.ingameHudVariant
@@ -5476,11 +5488,14 @@ export default function OverlayMotionStudioView({
     const allowAdminLogoEdit = Boolean(config.standings?.allowAdminLogoEdit);
     const allowAdminStatusEdit = Boolean(config.standings?.allowAdminStatusEdit);
     const allowAdminWwcdEdit = Boolean(config.standings?.allowAdminWwcdEdit);
+    const allowAdminPosterView = config.standings?.allowAdminPosterView !== false;
     const canEditTeamLogo = allowSceneSwitch ? isDerhakaMaster : allowAdminLogoEdit;
     const showStatusControl = allowSceneSwitch || allowAdminStatusEdit;
     const showWwcdControl = allowSceneSwitch || allowAdminWwcdEdit;
     const canUseDerhakaPoster =
       isDerhakaMaster || config.standings?.ingameHudVariant === 'master1';
+    const showPosterControlInStandings =
+      allowSceneSwitch || (canUseDerhakaPoster && allowAdminPosterView);
     const tableColCount = 7 + (showStatusControl ? 1 : 0) + (showWwcdControl ? 1 : 0);
     const filteredRows = q
       ? slotSortedRows.filter(
@@ -5883,7 +5898,7 @@ export default function OverlayMotionStudioView({
           </div>
 
           <div className="flex items-center gap-1.5 flex-wrap">
-            {(allowSceneSwitch || canUseDerhakaPoster) && (
+            {showPosterControlInStandings && (
               <button
                 type="button"
                 onClick={() => {
@@ -6177,8 +6192,15 @@ export default function OverlayMotionStudioView({
                           key: 'allowAdminWwcdEdit',
                           label: 'Butang WWCD',
                           enabled: allowAdminWwcdEdit,
+                          defaultVal: false,
                         },
-                      ].map(({ key, label, enabled }) => (
+                        {
+                          key: 'allowAdminPosterView',
+                          label: 'Lihat Poster Result',
+                          enabled: allowAdminPosterView,
+                          defaultVal: true,
+                        },
+                      ].map(({ key, label, enabled, defaultVal }) => (
                         <button
                           key={key}
                           type="button"
@@ -6188,11 +6210,12 @@ export default function OverlayMotionStudioView({
                             updateConfig(
                               (cur) => {
                                 const base = cur || config;
+                                const curVal = base.standings?.[key] ?? Boolean(defaultVal);
                                 return {
                                   ...base,
                                   standings: {
                                     ...base.standings,
-                                    [key]: !base.standings?.[key],
+                                    [key]: !curVal,
                                   },
                                 };
                               },
@@ -6309,7 +6332,7 @@ export default function OverlayMotionStudioView({
           </datalist>
         )}
 
-        {canUseDerhakaPoster && standingsSubView === 'poster' ? (
+        {showPosterControlInStandings && canUseDerhakaPoster && standingsSubView === 'poster' ? (
           <React.Suspense
             fallback={
               <div className="h-32 rounded-2xl bg-[#0A0A0C] border border-white/[0.08] animate-pulse" />
