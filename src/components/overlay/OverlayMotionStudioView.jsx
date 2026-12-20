@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
   AlignCenter,
   AlignLeft,
   AlignRight,
@@ -22,6 +23,7 @@ import {
   EyeOff,
   FileCode2,
   Film,
+  Flame,
   FolderArchive,
   Grid3X3,
   GripVertical,
@@ -49,8 +51,10 @@ import {
   Sliders,
   Smartphone,
   Sparkles,
+  StickyNote,
   Trash2,
   Trophy,
+  Tv,
   Type,
   Undo2,
   Unlock,
@@ -256,6 +260,7 @@ const TABS = [
   { id: 'profiles', label: 'Overview & Profiles', Icon: LayoutGrid },
   { id: 'properties', label: 'OBS Studio & Stage', Icon: Monitor },
   { id: 'standings', label: 'Standings Live', Icon: Trophy },
+  { id: 'caster-deck', label: 'Caster Deck', Icon: Tv },
   { id: 'analytics', label: 'Analytics & Rekod', Icon: BarChart3 },
   { id: 'data-manager', label: 'Data Manager · Storage', Icon: Database },
   { id: 'ocr-scanner', label: 'OCR Scanner (SS1–SS7)', Icon: ScanText },
@@ -920,6 +925,59 @@ export default function OverlayMotionStudioView({
     return isDerhakaMaster ? 'standings' : 'properties';
   });
   const [studioRightDockTab, setStudioRightDockTab] = useState('properties');
+  const [studioDockWidth, setStudioDockWidth] = useState(() => {
+    try {
+      const saved = Number(window.localStorage.getItem('scrimhub_studio_dock_width_v1'));
+      return Number.isFinite(saved) && saved >= 300 && saved <= 860 ? saved : 390;
+    } catch {
+      return 390;
+    }
+  });
+  const studioSplitContainerRef = useRef(null);
+  const updateStudioDockWidth = useCallback((nextOrUpdater) => {
+    setStudioDockWidth((prev) => {
+      const raw = typeof nextOrUpdater === 'function' ? nextOrUpdater(prev) : nextOrUpdater;
+      const containerW = studioSplitContainerRef.current?.clientWidth || 1360;
+      const maxAllowed = Math.min(860, Math.max(420, containerW - 360));
+      const clamped = Math.max(300, Math.min(maxAllowed, Math.round(Number(raw) || 390)));
+      try {
+        window.localStorage.setItem('scrimhub_studio_dock_width_v1', String(clamped));
+      } catch {
+        // Ignore storage failures
+      }
+      return clamped;
+    });
+  }, []);
+  const handleDockResizeStart = useCallback(
+    (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      const prevCursor = document.body.style.cursor;
+      const prevSelect = document.body.style.userSelect;
+      document.body.style.cursor = 'col-resize';
+      document.body.style.userSelect = 'none';
+      const onMove = (ev) => {
+        const rect = studioSplitContainerRef.current?.getBoundingClientRect();
+        if (!rect) return;
+        updateStudioDockWidth(rect.right - ev.clientX);
+      };
+      const onUp = () => {
+        document.body.style.cursor = prevCursor;
+        document.body.style.userSelect = prevSelect;
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+    },
+    [updateStudioDockWidth]
+  );
+  const [casterDeckTab, setCasterDeckTab] = useState('deck');
+  const [casterFreeNote, setCasterFreeNote] = useState('');
+  const [casterNotesList, setCasterNotesList] = useState([]);
+  const [casterNoteDraft, setCasterNoteDraft] = useState('');
+  const [casterAlertInput, setCasterAlertInput] = useState('');
+  const [localCasterAlert, setLocalCasterAlert] = useState(null);
   const [standingsAccessMenuOpen, setStandingsAccessMenuOpen] = useState(false);
   const [standingsMoreMenuOpen, setStandingsMoreMenuOpen] = useState(false);
   const standingsAccessMenuRef = useRef(null);
@@ -1086,6 +1144,46 @@ export default function OverlayMotionStudioView({
       appendSyncLog('SYNC', dbSyncState.error || 'Ralat segerak pangkalan data.', 'error');
     }
   }, [dbSyncState.status, dbSyncState.error, roomId, isLocalOnlyMode, appendSyncLog]);
+
+  // Hydrate persistent Caster Deck notes per roomId
+  useEffect(() => {
+    const scope = roomId || 'default';
+    try {
+      setCasterFreeNote(window.localStorage.getItem(`scrimhub_caster_scratch_v1_${scope}`) || '');
+      const rawList = window.localStorage.getItem(`scrimhub_caster_notes_v1_${scope}`);
+      const parsed = rawList ? JSON.parse(rawList) : [];
+      setCasterNotesList(Array.isArray(parsed) ? parsed : []);
+    } catch {
+      setCasterFreeNote('');
+      setCasterNotesList([]);
+    }
+  }, [roomId]);
+
+  const handleChangeCasterFreeNote = useCallback(
+    (val) => {
+      setCasterFreeNote(val);
+      const scope = roomId || 'default';
+      try {
+        window.localStorage.setItem(`scrimhub_caster_scratch_v1_${scope}`, val);
+      } catch {
+        // Ignore storage failure
+      }
+    },
+    [roomId]
+  );
+
+  const persistCasterNotesList = useCallback(
+    (nextList) => {
+      setCasterNotesList(nextList);
+      const scope = roomId || 'default';
+      try {
+        window.localStorage.setItem(`scrimhub_caster_notes_v1_${scope}`, JSON.stringify(nextList));
+      } catch {
+        // Ignore storage failure
+      }
+    },
+    [roomId]
+  );
   const [standingsSubView, setStandingsSubView] = useState(() => {
     try {
       const view = new URLSearchParams(window.location.search).get('view');
@@ -5798,9 +5896,9 @@ export default function OverlayMotionStudioView({
                           {copiedCasterUrl ? (
                             <Check className="w-3.5 h-3.5 text-emerald-400" />
                           ) : (
-                            <Monitor className="w-3.5 h-3.5 text-sky-400" />
+                            <Tv className="w-3.5 h-3.5 text-sky-400" />
                           )}
-                          <span>{copiedCasterUrl ? 'Disalin!' : 'Link Caster'}</span>
+                          <span>{copiedCasterUrl ? 'Disalin!' : 'Caster Deck'}</span>
                         </button>
                       </div>
                       <div className="flex items-center gap-1.5">
@@ -7302,18 +7400,711 @@ export default function OverlayMotionStudioView({
     </div>
   ) : null;
 
-  // Dedicated read-only Caster Live Monitor (/overlay-caster?room=...)
+  const renderCasterDeck = ({ standalone = false } = {}) => {
+    const st = config.standings || {};
+    const sortedCasterRows = computeStandingsSorted(st);
+    const aliveCount = sortedCasterRows.filter((r) => !r.eliminated).length;
+    const totalCount = sortedCasterRows.length;
+    const casterMatches = normalizeStandingsMatches(st, st.rows || []);
+    const casterMatchIdx = Math.max(
+      0,
+      Math.min(casterMatches.length - 1, Math.floor(Number(st.activeMatchIdx) || 0))
+    );
+    const casterMapName = casterMatches[casterMatchIdx]?.map || 'Erangel';
+    const casterMatchLabel =
+      st.matchLabel || `Match ${casterMatchIdx + 1} / ${casterMatches.length}`;
+    const playersById = new Map((st.rows || []).map((r) => [r?.id, r?.players || '']));
+    const hudStyle = getMaster1HudStyle(st, Math.max(1, sortedCasterRows.length));
+    const z = Math.max(0.35, Math.min(2.5, Number(casterScale) || 0.9));
+    const colTemplate = `${Math.max(36, Math.round(hudStyle.layout.rankW))}px minmax(0, 1fr) 56px 104px ${Math.max(44, Math.round(hudStyle.layout.ptsW * 0.9))}px`;
+    const justifyFromAlign = (al) =>
+      al === 'left'
+        ? 'justify-start text-left'
+        : al === 'right'
+        ? 'justify-end text-right'
+        : 'justify-center text-center';
+
+    const killsRanking = [...sortedCasterRows].sort(
+      (a, b) =>
+        (Number(b.kills) || 0) - (Number(a.kills) || 0) ||
+        (Number(b.totalPts) || 0) - (Number(a.totalPts) || 0)
+    );
+    const killRankById = new Map(killsRanking.map((r, idx) => [r.id, idx + 1]));
+    const top1Pts = Math.round(Number(sortedCasterRows[0]?.totalPts) || 0);
+    const top8CutoffPts =
+      sortedCasterRows.length >= 8 ? Math.round(Number(sortedCasterRows[7]?.totalPts) || 0) : null;
+    const rank9Pts =
+      sortedCasterRows.length > 8 ? Math.round(Number(sortedCasterRows[8]?.totalPts) || 0) : null;
+
+    const remoteAlert = st.casterAlert || null;
+    const activeAlert = localCasterAlert?.dismissed
+      ? remoteAlert && Number(remoteAlert.at) > Number(localCasterAlert.at)
+        ? remoteAlert
+        : null
+      : localCasterAlert || remoteAlert || null;
+
+    const triggerCasterAlert = (title, tone = 'hype') => {
+      const clean = String(title || '').trim();
+      if (!clean) return;
+      const payload = {
+        id: `al-${Date.now()}`,
+        title: clean.slice(0, 80),
+        tone,
+        at: Date.now(),
+      };
+      setLocalCasterAlert(payload);
+      if (!standalone) {
+        updateConfig(
+          (cur) => ({
+            ...(cur || config),
+            standings: { ...(cur || config).standings, casterAlert: payload },
+          }),
+          { immediateRemote: true }
+        );
+      }
+      setCasterAlertInput('');
+    };
+
+    const dismissCasterAlert = () => {
+      setLocalCasterAlert({ dismissed: true, at: Date.now() });
+      if (!standalone && st.casterAlert) {
+        updateConfig(
+          (cur) => ({
+            ...(cur || config),
+            standings: { ...(cur || config).standings, casterAlert: null },
+          }),
+          { immediateRemote: true }
+        );
+      }
+    };
+
+    const addCasterNote = (e) => {
+      e?.preventDefault?.();
+      const txt = casterNoteDraft.trim();
+      if (!txt) return;
+      const nowStr = new Date().toLocaleTimeString('ms-MY', {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      persistCasterNotesList([
+        { id: `cn-${Date.now()}`, matchNo: casterMatchIdx + 1, time: nowStr, text: txt },
+        ...casterNotesList.slice(0, 49),
+      ]);
+      setCasterNoteDraft('');
+    };
+
+    const casterBrowserUrl = buildCasterMonitorUrl(roomId, obsOrigin);
+    const alertToneClasses =
+      activeAlert?.tone === 'wwcd'
+        ? 'bg-[#D7FF00]/15 border-[#D7FF00]/50 text-[#D7FF00]'
+        : activeAlert?.tone === 'kills'
+        ? 'bg-sky-500/15 border-sky-400/50 text-sky-200'
+        : activeAlert?.tone === 'warn'
+        ? 'bg-rose-500/15 border-rose-400/50 text-rose-200'
+        : 'bg-amber-500/15 border-amber-400/50 text-amber-200';
+
+    const renderDeckBoardRows = () =>
+      sortedCasterRows.length === 0 ? (
+        <div className="py-10 text-center text-xs font-sans text-zinc-500">
+          Belum ada pasukan aktif dalam bilik ini.
+        </div>
+      ) : (
+        <div>
+          {sortedCasterRows.map((row, idx) => {
+            const rankNo = idx + 1;
+            const isDimmed = Boolean(row.eliminated);
+            const ignText = playersById.get(row.id) || '';
+            const primaryLabel = casterShowFullName
+              ? row.teamName || row.teamTag
+              : row.teamTag || row.teamName;
+            const dividerStyle =
+              hudStyle.dividerPx > 0.05 && hudStyle.dividerOpacity > 0.005
+                ? `${Math.max(1, Math.round(hudStyle.dividerPx))}px solid ${hudStyle.css.divider}`
+                : 'none';
+            const killsNum = Math.max(0, Math.round(Number(row.kills) || 0));
+            const killRank = killRankById.get(row.id) || rankNo;
+            const ptsNum = Math.round(Number(row.totalPts) || 0);
+            const gapTo1 = Math.max(0, top1Pts - ptsNum);
+            const gapToTop8 = top8CutoffPts !== null ? Math.max(0, top8CutoffPts - ptsNum) : null;
+            const safeAbove9 = rank9Pts !== null ? Math.max(0, ptsNum - rank9Pts) : null;
+
+            return (
+              <div
+                key={row.id}
+                style={{
+                  gridTemplateColumns: colTemplate,
+                  borderBottom: idx < sortedCasterRows.length - 1 ? dividerStyle : 'none',
+                }}
+                className="grid items-stretch min-h-[38px] text-[14px] leading-tight"
+              >
+                <div
+                  style={{
+                    backgroundColor: isDimmed ? hudStyle.css.rankBgDim : hudStyle.css.rankBg,
+                    color: isDimmed ? 'rgba(212, 212, 216, 0.45)' : hudStyle.text.rank,
+                  }}
+                  className={`px-1 py-1.5 flex items-center font-bold tabular-nums ${justifyFromAlign(hudStyle.align.rank)}`}
+                >
+                  {rankNo}
+                </div>
+
+                <div
+                  style={{
+                    backgroundColor: isDimmed ? hudStyle.css.teamBgDim : hudStyle.css.teamBg,
+                  }}
+                  className={`min-w-0 flex items-center gap-1.5 ${hudStyle.showLogo ? 'px-1.5' : 'px-2'} py-1`}
+                >
+                  {hudStyle.showLogo && row.logoUrl && (
+                    <img
+                      src={row.logoUrl}
+                      alt=""
+                      className={`w-5 h-5 object-contain shrink-0 ${isDimmed ? 'opacity-45' : ''}`}
+                    />
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div
+                      style={{
+                        color: isDimmed ? 'rgba(161, 161, 170, 0.58)' : hudStyle.text.team,
+                      }}
+                      className={`font-bold uppercase truncate ${justifyFromAlign(hudStyle.align.team)}`}
+                    >
+                      {primaryLabel}
+                    </div>
+                    {casterShowIgn && ignText && (
+                      <p className="text-[10px] font-mono text-zinc-400/90 truncate leading-tight">
+                        {ignText}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <div
+                  style={{
+                    backgroundColor: isDimmed ? hudStyle.css.elmBgDim : hudStyle.css.elmBg,
+                    color: row.disqualified
+                      ? 'rgba(251, 113, 133, 0.78)'
+                      : isDimmed
+                      ? 'rgba(161, 161, 170, 0.58)'
+                      : hudStyle.text.elm,
+                  }}
+                  className="px-1 py-1 flex items-center justify-center gap-1 font-bold tabular-nums"
+                >
+                  <span>{row.disqualified ? '-' : String(killsNum).padStart(2, '0')}</span>
+                  {!row.disqualified && killsNum > 0 && killRank <= 3 && (
+                    <span className="px-1 py-0.2 rounded bg-sky-500/25 text-sky-300 text-[9px] font-mono">
+                      K{killRank}
+                    </span>
+                  )}
+                </div>
+
+                <div className="px-1.5 py-1 flex flex-col items-center justify-center bg-[#090B10] border-l border-white/[0.05] font-mono text-[10px] tabular-nums leading-tight">
+                  {row.disqualified ? (
+                    <span className="text-rose-400">DISQ</span>
+                  ) : rankNo === 1 ? (
+                    <span className="text-[#D7FF00] font-bold">
+                      LEAD{sortedCasterRows[1] ? ` +${Math.max(0, ptsNum - (Number(sortedCasterRows[1].totalPts) || 0))}` : ''}
+                    </span>
+                  ) : (
+                    <>
+                      <span className="text-zinc-300">-{gapTo1} ke #1</span>
+                      {rankNo <= 8 && safeAbove9 !== null ? (
+                        <span className="text-emerald-400/90 text-[9px]">+{safeAbove9} &gt;#9</span>
+                      ) : gapToTop8 !== null ? (
+                        <span
+                          className={`text-[9px] ${
+                            gapToTop8 <= 8 ? 'text-amber-300 font-bold' : 'text-zinc-500'
+                          }`}
+                        >
+                          -{gapToTop8} ke T8
+                        </span>
+                      ) : null}
+                    </>
+                  )}
+                </div>
+
+                <div
+                  style={{
+                    backgroundColor: isDimmed ? hudStyle.css.ptsBgDim : hudStyle.css.ptsBg,
+                    color: row.disqualified
+                      ? 'rgba(251, 113, 133, 0.92)'
+                      : isDimmed
+                      ? 'rgba(161, 161, 170, 0.58)'
+                      : hudStyle.text.pts,
+                  }}
+                  className={`px-1 py-1 flex items-center font-bold tabular-nums ${justifyFromAlign(hudStyle.align.pts)} ${
+                    row.disqualified ? 'text-[11px] tracking-wider' : ''
+                  }`}
+                >
+                  {row.disqualified ? 'DISQ' : String(ptsNum).padStart(2, '0')}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      );
+
+    return (
+      <div className="flex-1 min-h-0 flex flex-col">
+        {/* Caster Deck Sub-Header (Tabs: Live Deck / Nota + Controls + Buka di Browser / Copy) */}
+        <div
+          className={`${
+            standalone ? 'px-2.5 sm:px-4 py-2 bg-[#0A0A0E] border-b border-white/[0.08]' : 'pb-3 border-b border-white/[0.08]'
+          } flex flex-wrap items-center justify-between gap-2 shrink-0`}
+        >
+          <div className="flex items-center gap-2 flex-wrap">
+            {!standalone && (
+              <div className="flex items-center gap-2 mr-1">
+                <h1 className="text-base sm:text-lg font-bold tracking-tight text-white">
+                  Caster Deck
+                </h1>
+                <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/12 border border-emerald-500/30 text-emerald-300">
+                  {aliveCount}/{totalCount} Hidup · {casterMatchLabel} ({casterMapName.toUpperCase()})
+                </span>
+              </div>
+            )}
+
+            <div
+              role="tablist"
+              aria-label="Tab Caster Deck"
+              className="inline-flex items-center h-8 rounded-lg bg-[#141418] border border-white/[0.08] p-0.5"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={casterDeckTab === 'deck'}
+                onClick={() => setCasterDeckTab('deck')}
+                className={`px-2.5 h-7 rounded-md text-[11px] font-bold inline-flex items-center gap-1.5 transition cursor-pointer ${
+                  casterDeckTab === 'deck'
+                    ? 'bg-white text-zinc-950 shadow-xs'
+                    : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                <Tv className="w-3.5 h-3.5" />
+                <span>Deck Live</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={casterDeckTab === 'note'}
+                onClick={() => setCasterDeckTab('note')}
+                className={`px-2.5 h-7 rounded-md text-[11px] font-bold inline-flex items-center gap-1.5 transition cursor-pointer ${
+                  casterDeckTab === 'note'
+                    ? 'bg-[#D7FF00] text-zinc-950 shadow-xs'
+                    : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                <StickyNote className="w-3.5 h-3.5" />
+                <span>Nota</span>
+                {(casterNotesList.length > 0 || casterFreeNote.trim().length > 0) && (
+                  <span className="px-1.5 py-0.2 rounded-full bg-black/20 text-[10px] font-mono tabular-nums">
+                    {casterNotesList.length}
+                  </span>
+                )}
+              </button>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <button
+              type="button"
+              onClick={() => setCasterShowFullName((prev) => !prev)}
+              aria-pressed={casterShowFullName}
+              className={`h-7 px-2 rounded-md text-[10px] font-bold border transition cursor-pointer ${
+                casterShowFullName
+                  ? 'bg-[#D7FF00]/15 border-[#D7FF00]/40 text-[#D7FF00]'
+                  : 'bg-[#15151C] border-white/[0.08] text-zinc-300 hover:text-white'
+              }`}
+            >
+              {casterShowFullName ? 'Nama' : 'Tag'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setCasterShowIgn((prev) => !prev)}
+              aria-pressed={casterShowIgn}
+              className={`h-7 px-2 rounded-md text-[10px] font-bold border transition cursor-pointer ${
+                casterShowIgn
+                  ? 'bg-[#D7FF00]/15 border-[#D7FF00]/40 text-[#D7FF00]'
+                  : 'bg-[#15151C] border-white/[0.08] text-zinc-300 hover:text-white'
+              }`}
+            >
+              IGN
+            </button>
+            {!standalone && (
+              <>
+                <button
+                  type="button"
+                  onClick={handleCopyCasterUrl}
+                  className="h-7 px-2.5 rounded-md bg-[#141418] hover:bg-[#1E1E24] border border-white/[0.10] text-zinc-200 text-[11px] font-semibold inline-flex items-center gap-1.5 transition cursor-pointer"
+                >
+                  {copiedCasterUrl ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-400" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5 text-zinc-400" />
+                  )}
+                  <span>{copiedCasterUrl ? 'Disalin!' : 'Copy Link'}</span>
+                </button>
+                <a
+                  href={casterBrowserUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="h-7 px-2.5 rounded-md bg-white hover:bg-zinc-200 text-zinc-950 text-[11px] font-bold inline-flex items-center gap-1.5 transition no-underline"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>Buka di Browser</span>
+                </a>
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* Active Live Alert Banner */}
+        {activeAlert?.title && (
+          <div
+            role="status"
+            className={`mt-2.5 ${standalone ? 'mx-2.5 sm:mx-4' : ''} rounded-xl border px-3 py-2 flex items-center justify-between gap-2 animate-pulse ${alertToneClasses}`}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span className="text-xs font-black uppercase tracking-wide truncate">
+                {activeAlert.title}
+              </span>
+              {activeAlert.at && (
+                <span className="text-[10px] font-mono opacity-80 shrink-0">
+                  {new Date(activeAlert.at).toLocaleTimeString('ms-MY', {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={dismissCasterAlert}
+              aria-label="Tutup Alert Caster"
+              className="p-1 rounded-md hover:bg-black/25 shrink-0 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        {/* TAB CONTENT: NOTE OR DECK LIVE */}
+        {casterDeckTab === 'note' ? (
+          <div
+            className={`flex-1 min-h-0 overflow-y-auto ${
+              standalone ? 'p-2.5 sm:p-4' : 'pt-4'
+            } grid grid-cols-1 lg:grid-cols-2 gap-4 items-start`}
+          >
+            {/* Left: Timestamped Storyline Notes */}
+            <div className="rounded-xl bg-[#0A0A0D] border border-white/[0.10] p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h2 className="text-xs font-bold text-white">Nota Pantas Live (Match {casterMatchIdx + 1})</h2>
+                  <p className="text-[11px] text-zinc-400">
+                    Simpan fakta clutch, drop spot atau hantar terus sebagai Alert ke Deck.
+                  </p>
+                </div>
+                <span className="text-[10px] font-mono text-zinc-500">
+                  {casterNotesList.length} rekod
+                </span>
+              </div>
+
+              <form onSubmit={addCasterNote} className="flex gap-1.5">
+                <input
+                  type="text"
+                  value={casterNoteDraft}
+                  onChange={(e) => setCasterNoteDraft(e.target.value)}
+                  maxLength={140}
+                  placeholder={`Tulis nota M${casterMatchIdx + 1} (cth: Team Alpha squad wipe di Pochinki)…`}
+                  className="flex-1 min-w-0 h-8 bg-[#121217] border border-white/[0.10] focus:border-[#D7FF00] rounded-lg px-2.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={!casterNoteDraft.trim()}
+                  className="h-8 px-3 rounded-lg bg-[#D7FF00] hover:bg-[#e5ff47] disabled:opacity-40 text-zinc-950 text-xs font-bold shrink-0 cursor-pointer"
+                >
+                  Simpan
+                </button>
+              </form>
+
+              {casterNotesList.length === 0 ? (
+                <div className="rounded-lg border border-dashed border-white/[0.08] p-5 text-center text-xs text-zinc-500">
+                  Belum ada nota disimpan untuk bilik {roomId}.
+                </div>
+              ) : (
+                <div className="space-y-1.5 max-h-[380px] overflow-y-auto">
+                  {casterNotesList.map((n) => (
+                    <div
+                      key={n.id}
+                      className="rounded-lg bg-[#111116] border border-white/[0.07] px-3 py-2 flex items-start justify-between gap-2"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="text-[10px] font-mono text-[#D7FF00]">
+                          M{n.matchNo} · {n.time}
+                        </div>
+                        <p className="text-xs text-zinc-100 break-words">{n.text}</p>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            triggerCasterAlert(n.text, 'hype');
+                            setCasterDeckTab('deck');
+                          }}
+                          title="Pin nota ini sebagai Banner Alert"
+                          className="px-2 py-1 rounded bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-300 text-[10px] font-bold cursor-pointer"
+                        >
+                          Alert
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            persistCasterNotesList(casterNotesList.filter((item) => item.id !== n.id))
+                          }
+                          aria-label="Padam nota"
+                          className="p-1 rounded text-zinc-500 hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Right: Persistent Freeform Scratchpad */}
+            <div className="rounded-xl bg-[#0A0A0D] border border-white/[0.10] p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-xs font-bold text-white">Pad Nota Bebas Caster</h2>
+                  <p className="text-[11px] text-zinc-400">
+                    Catatan storyline kejohanan, rival, MVP calon — auto-simpan setempat.
+                  </p>
+                </div>
+                <span className="text-[10px] font-mono text-emerald-400">Disimpan automatik</span>
+              </div>
+              <textarea
+                rows={12}
+                value={casterFreeNote}
+                onChange={(e) => handleChangeCasterFreeNote(e.target.value)}
+                placeholder="Tulis skrip opening, storyline pasukan top 8, atau catatan penting untuk ulasan langsung..."
+                className="w-full bg-[#111116] border border-white/[0.10] focus:border-[#D7FF00] rounded-xl p-3 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none leading-relaxed resize-y"
+              />
+            </div>
+          </div>
+        ) : (
+          <div className={`flex-1 min-h-0 flex flex-col gap-2.5 ${standalone ? 'p-2 sm:p-4' : 'pt-3'}`}>
+            {/* Butang Alert Quick Triggers + Kedudukan Kills Semasa */}
+            <div className="grid grid-cols-1 lg:grid-cols-[1.2fr_1fr] gap-2.5 shrink-0">
+              {/* Butang Alert Controls */}
+              <div className="rounded-xl bg-[#0A0A0D] border border-white/[0.08] p-2.5 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
+                    <Flame className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Butang Alert Pantas</span>
+                  </span>
+                  <div className="flex items-center gap-1 flex-wrap">
+                    {[
+                      { label: 'Clutch / Fight', tone: 'hype' },
+                      { label: 'WWCD Alert!', tone: 'wwcd' },
+                      { label: 'Kills Leader!', tone: 'kills' },
+                      { label: 'Rapat Top 8!', tone: 'warn' },
+                    ].map((preset) => (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        onClick={() => triggerCasterAlert(preset.label, preset.tone)}
+                        className="px-2 py-0.5 rounded-md bg-[#16161C] hover:bg-[#23232D] border border-white/[0.10] text-[10px] font-bold text-zinc-200 transition cursor-pointer"
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    triggerCasterAlert(casterAlertInput, 'hype');
+                  }}
+                  className="flex gap-1.5"
+                >
+                  <input
+                    type="text"
+                    value={casterAlertInput}
+                    onChange={(e) => setCasterAlertInput(e.target.value)}
+                    maxLength={80}
+                    placeholder="Tulis mesej alert khas untuk caster…"
+                    className="flex-1 min-w-0 h-7 bg-[#121217] border border-white/[0.08] focus:border-amber-400 rounded-md px-2 text-[11px] text-white placeholder:text-zinc-500 focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!casterAlertInput.trim()}
+                    className="h-7 px-2.5 rounded-md bg-amber-400 hover:bg-amber-300 disabled:opacity-40 text-zinc-950 text-[11px] font-black inline-flex items-center gap-1 cursor-pointer shrink-0"
+                  >
+                    <Bell className="w-3 h-3" />
+                    <span>Alert</span>
+                  </button>
+                </form>
+              </div>
+
+              {/* Kedudukan Kills Semasa (Top 5 Kills Leaderboard) */}
+              <div className="rounded-xl bg-[#0A0A0D] border border-white/[0.08] p-2.5 space-y-1.5">
+                <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-zinc-400">
+                  <span>Kedudukan Kills Semasa (Top 5)</span>
+                  <span className="text-sky-400">Live Elims</span>
+                </div>
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                  {killsRanking.slice(0, 5).map((kr, kIdx) => (
+                    <div
+                      key={kr.id}
+                      className={`px-2 py-1 rounded-lg border shrink-0 flex items-center gap-1.5 ${
+                        kIdx === 0
+                          ? 'bg-sky-500/15 border-sky-400/40 text-sky-200'
+                          : 'bg-[#131318] border-white/[0.07] text-zinc-300'
+                      }`}
+                    >
+                      <span className="text-[10px] font-mono font-bold opacity-80">#{kIdx + 1}</span>
+                      <span className="text-[11px] font-bold uppercase truncate max-w-[80px]">
+                        {kr.teamTag || kr.teamName || `S${kr.slot || '?'}`}
+                      </span>
+                      <span className="text-[11px] font-mono font-black text-[#D7FF00] tabular-nums">
+                        {Math.max(0, Math.round(Number(kr.kills) || 0))}K
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Standings + Gap #1 / Top 8 Table */}
+            {standalone ? (
+              <div
+                ref={casterViewportRef}
+                style={{ touchAction: 'pan-x pan-y' }}
+                className="flex-1 w-full border border-white/[0.16] bg-[#050507] overflow-auto p-2 sm:p-4"
+              >
+                {!standingsReady ? (
+                  <div className="py-16 flex items-center justify-center">
+                    <div className="inline-flex items-center gap-2.5 text-xs font-mono text-zinc-400">
+                      <progress
+                        aria-label="Memuatkan Caster Deck"
+                        className="loading-spinner"
+                        style={{ '--size': '14px', '--thickness': '2px' }}
+                      />
+                      <span>Memuatkan Caster Deck…</span>
+                    </div>
+                  </div>
+                ) : (
+                  <div ref={casterSizerRef} className="mx-auto relative shrink-0">
+                    <div
+                      ref={casterBoardRef}
+                      style={{
+                        fontFamily: hudStyle.fontFamily,
+                        transform: `scale(${z})`,
+                        transformOrigin: '0 0',
+                        touchAction: 'pan-x pan-y',
+                      }}
+                      className="w-[460px] sm:w-[560px] overflow-hidden border border-white/[0.12] bg-[#07080C] shadow-2xl"
+                    >
+                      <div
+                        style={{
+                          gridTemplateColumns: colTemplate,
+                          color: hudStyle.text.hasExplicitHdr ? hudStyle.text.hdr : 'rgba(255, 255, 255, 0.92)',
+                        }}
+                        className="grid items-stretch text-[12px] font-bold tracking-wide uppercase leading-none"
+                      >
+                        <div
+                          style={{ backgroundColor: hudStyle.css.hdrRank }}
+                          className={`py-2 px-1 flex items-center ${justifyFromAlign(hudStyle.align.rank)}`}
+                        >
+                          RANK
+                        </div>
+                        <div
+                          style={{ backgroundColor: hudStyle.css.hdrTeam }}
+                          className={`py-2 px-2 flex items-center ${justifyFromAlign(hudStyle.align.team)}`}
+                        >
+                          TEAM
+                        </div>
+                        <div
+                          style={{ backgroundColor: hudStyle.css.hdrElm }}
+                          className="py-2 px-1 flex items-center justify-center"
+                        >
+                          ELM
+                        </div>
+                        <div className="py-2 px-1 flex items-center justify-center bg-[#12151E]">
+                          GAP #1 / T8
+                        </div>
+                        <div
+                          style={{ backgroundColor: hudStyle.css.hdrPts }}
+                          className={`py-2 px-1 flex items-center ${justifyFromAlign(hudStyle.align.pts)}`}
+                        >
+                          PTS
+                        </div>
+                      </div>
+                      {renderDeckBoardRows()}
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="flex-1 min-h-0 overflow-y-auto rounded-xl border border-white/[0.12] bg-[#07080C]">
+                <div
+                  style={{
+                    gridTemplateColumns: colTemplate,
+                    fontFamily: hudStyle.fontFamily,
+                    color: hudStyle.text.hasExplicitHdr ? hudStyle.text.hdr : 'rgba(255, 255, 255, 0.92)',
+                  }}
+                  className="sticky top-0 z-10 grid items-stretch text-[12px] font-bold tracking-wide uppercase leading-none border-b border-white/[0.10]"
+                >
+                  <div
+                    style={{ backgroundColor: hudStyle.css.hdrRank }}
+                    className={`py-2.5 px-1 flex items-center ${justifyFromAlign(hudStyle.align.rank)}`}
+                  >
+                    RANK
+                  </div>
+                  <div
+                    style={{ backgroundColor: hudStyle.css.hdrTeam }}
+                    className={`py-2.5 px-2 flex items-center ${justifyFromAlign(hudStyle.align.team)}`}
+                  >
+                    TEAM
+                  </div>
+                  <div
+                    style={{ backgroundColor: hudStyle.css.hdrElm }}
+                    className="py-2.5 px-1 flex items-center justify-center"
+                  >
+                    ELM
+                  </div>
+                  <div className="py-2.5 px-1 flex items-center justify-center bg-[#12151E]">
+                    GAP #1 / T8
+                  </div>
+                  <div
+                    style={{ backgroundColor: hudStyle.css.hdrPts }}
+                    className={`py-2.5 px-1 flex items-center ${justifyFromAlign(hudStyle.align.pts)}`}
+                  >
+                    PTS
+                  </div>
+                </div>
+                <div style={{ fontFamily: hudStyle.fontFamily }}>{renderDeckBoardRows()}</div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  // Dedicated read-only Caster Deck Live Monitor (/overlay-caster?room=...)
   if (isCasterOnly) {
     if (!roomId) {
       return (
         <div className="min-h-screen bg-[#050506] text-zinc-100 flex items-center justify-center p-4">
           <div className="rounded-3xl bg-[#0A0A0C] border border-white/[0.10] max-w-md w-full p-6 text-center space-y-3">
             <div className="w-12 h-12 mx-auto rounded-2xl bg-sky-500/12 border border-sky-500/30 flex items-center justify-center text-sky-300">
-              <Monitor className="w-5 h-5" />
+              <Tv className="w-5 h-5" />
             </div>
-            <h1 className="text-base font-black text-white">Pautan Caster Tidak Lengkap</h1>
+            <h1 className="text-base font-black text-white">Pautan Caster Deck Tidak Lengkap</h1>
             <p className="text-xs text-zinc-400 leading-relaxed">
-              Sila buka pautan Link Caster penuh yang dikongsi oleh penganjur
+              Sila buka pautan Caster Deck penuh yang dikongsi oleh penganjur
               (mengandungi <span className="font-mono text-zinc-300">?room=...</span>).
             </p>
           </div>
@@ -7333,12 +8124,7 @@ export default function OverlayMotionStudioView({
     const casterMapName = casterMatches[casterMatchIdx]?.map || 'Erangel';
     const casterMatchLabel =
       st.matchLabel || `Match ${casterMatchIdx + 1} / ${casterMatches.length}`;
-    const playersById = new Map((st.rows || []).map((r) => [r?.id, r?.players || '']));
-    const hudStyle = getMaster1HudStyle(st, Math.max(1, sortedCasterRows.length));
     const z = Math.max(0.35, Math.min(2.5, Number(casterScale) || 0.9));
-    const colTemplate = `${Math.max(38, Math.round(hudStyle.layout.rankW * 1.1))}px minmax(0, 1fr) ${Math.max(46, Math.round(hudStyle.layout.elmW * 0.9))}px ${Math.max(46, Math.round(hudStyle.layout.ptsW * 0.9))}px`;
-    const justifyFromAlign = (al) =>
-      al === 'left' ? 'justify-start text-left' : al === 'right' ? 'justify-end text-right' : 'justify-center text-center';
 
     return (
       <div
@@ -7354,7 +8140,7 @@ export default function OverlayMotionStudioView({
               className="w-5 h-5 rounded border border-white/10 object-cover shrink-0"
             />
             <span className="hidden sm:inline text-xs font-bold tracking-tight text-white truncate">
-              Caster
+              Caster Deck
             </span>
             <span
               className={`inline-flex items-center gap-1 text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded-full border shrink-0 ${
@@ -7410,206 +8196,11 @@ export default function OverlayMotionStudioView({
                 +
               </button>
             </div>
-            <button
-              type="button"
-              onClick={() => setCasterShowFullName((prev) => !prev)}
-              aria-pressed={casterShowFullName}
-              className={`px-2 py-0.5 rounded-md text-[10px] font-bold border transition cursor-pointer ${
-                casterShowFullName
-                  ? 'bg-[#D7FF00]/15 border-[#D7FF00]/40 text-[#D7FF00]'
-                  : 'bg-[#15151C] border-white/[0.08] text-zinc-300 hover:text-white'
-              }`}
-            >
-              {casterShowFullName ? 'Nama' : 'Tag'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setCasterShowIgn((prev) => !prev)}
-              aria-pressed={casterShowIgn}
-              className={`px-2 py-0.5 rounded-md text-[10px] font-bold border transition cursor-pointer ${
-                casterShowIgn
-                  ? 'bg-[#D7FF00]/15 border-[#D7FF00]/40 text-[#D7FF00]'
-                  : 'bg-[#15151C] border-white/[0.08] text-zinc-300 hover:text-white'
-              }`}
-            >
-              IGN
-            </button>
           </div>
         </header>
 
-        <main className="flex-1 w-full p-2 sm:p-4 flex flex-col min-h-0">
-          <div
-            ref={casterViewportRef}
-            style={{ touchAction: 'pan-x pan-y' }}
-            className="flex-1 w-full border border-white/[0.16] bg-[#050507] overflow-auto p-2 sm:p-4"
-          >
-            {!standingsReady ? (
-              <div className="py-16 flex items-center justify-center">
-                <div className="inline-flex items-center gap-2.5 text-xs font-mono text-zinc-400">
-                  <progress
-                    aria-label="Memuatkan Caster Monitor"
-                    className="loading-spinner"
-                    style={{ '--size': '14px', '--thickness': '2px' }}
-                  />
-                  <span>Memuatkan Side Ranking…</span>
-                </div>
-              </div>
-            ) : (
-              <div ref={casterSizerRef} className="mx-auto relative shrink-0">
-                <div
-                  ref={casterBoardRef}
-                  style={{
-                    fontFamily: hudStyle.fontFamily,
-                    transform: `scale(${z})`,
-                    transformOrigin: '0 0',
-                    touchAction: 'pan-x pan-y',
-                  }}
-                  className="w-[380px] sm:w-[440px] overflow-hidden border border-white/[0.12] bg-[#07080C] shadow-2xl"
-                >
-              {/* Header Bar matching Master 1 Side Ranking */}
-              <div
-                style={{
-                  gridTemplateColumns: colTemplate,
-                  color: hudStyle.text.hasExplicitHdr ? hudStyle.text.hdr : 'rgba(255, 255, 255, 0.92)',
-                }}
-                className="grid items-stretch text-[13px] font-bold tracking-wide uppercase leading-none"
-              >
-                <div
-                  style={{ backgroundColor: hudStyle.css.hdrRank }}
-                  className={`py-2 px-1 flex items-center ${justifyFromAlign(hudStyle.align.rank)}`}
-                >
-                  RANK
-                </div>
-                <div
-                  style={{ backgroundColor: hudStyle.css.hdrTeam }}
-                  className={`py-2 px-2 flex items-center ${justifyFromAlign(hudStyle.align.team)}`}
-                >
-                  TEAM
-                </div>
-                <div
-                  style={{ backgroundColor: hudStyle.css.hdrElm }}
-                  className={`py-2 px-1 flex items-center ${justifyFromAlign(hudStyle.align.elm)}`}
-                >
-                  ELM
-                </div>
-                <div
-                  style={{ backgroundColor: hudStyle.css.hdrPts }}
-                  className={`py-2 px-1 flex items-center ${justifyFromAlign(hudStyle.align.pts)}`}
-                >
-                  PTS
-                </div>
-              </div>
-
-              {sortedCasterRows.length === 0 ? (
-                <div className="py-10 text-center text-xs font-sans text-zinc-500">
-                  Belum ada pasukan aktif dalam bilik ini.
-                </div>
-              ) : (
-                <div>
-                  {sortedCasterRows.map((row, idx) => {
-                    const isDimmed = Boolean(row.eliminated);
-                    const ignText = playersById.get(row.id) || '';
-                    const primaryLabel = casterShowFullName
-                      ? row.teamName || row.teamTag
-                      : row.teamTag || row.teamName;
-                    const dividerStyle =
-                      hudStyle.dividerPx > 0.05 && hudStyle.dividerOpacity > 0.005
-                        ? `${Math.max(1, Math.round(hudStyle.dividerPx))}px solid ${hudStyle.css.divider}`
-                        : 'none';
-
-                    return (
-                      <div
-                        key={row.id}
-                        style={{
-                          gridTemplateColumns: colTemplate,
-                          borderBottom: idx < sortedCasterRows.length - 1 ? dividerStyle : 'none',
-                        }}
-                        className="grid items-stretch min-h-[36px] text-[15px] leading-tight"
-                      >
-                        <div
-                          style={{
-                            backgroundColor: isDimmed ? hudStyle.css.rankBgDim : hudStyle.css.rankBg,
-                            color: isDimmed ? 'rgba(212, 212, 216, 0.45)' : hudStyle.text.rank,
-                          }}
-                          className={`px-1 py-1.5 flex items-center font-bold tabular-nums ${justifyFromAlign(hudStyle.align.rank)}`}
-                        >
-                          {idx + 1}
-                        </div>
-
-                        <div
-                          style={{
-                            backgroundColor: isDimmed ? hudStyle.css.teamBgDim : hudStyle.css.teamBg,
-                          }}
-                          className={`min-w-0 flex items-center gap-1.5 ${hudStyle.showLogo ? 'px-1.5' : 'px-2'} py-1`}
-                        >
-                          {hudStyle.showLogo && row.logoUrl && (
-                            <img
-                              src={row.logoUrl}
-                              alt=""
-                              className={`w-6 h-6 object-contain shrink-0 ${
-                                isDimmed ? 'opacity-45' : ''
-                              }`}
-                            />
-                          )}
-                          <div className="min-w-0 flex-1">
-                            <div
-                              style={{
-                                color: isDimmed ? 'rgba(161, 161, 170, 0.58)' : hudStyle.text.team,
-                              }}
-                              className={`font-bold uppercase truncate ${justifyFromAlign(hudStyle.align.team)}`}
-                            >
-                              {primaryLabel}
-                            </div>
-                            {casterShowIgn && ignText && (
-                              <p className="text-[10px] font-mono text-zinc-400/90 truncate leading-tight">
-                                {ignText}
-                              </p>
-                            )}
-                          </div>
-                        </div>
-
-                        <div
-                          style={{
-                            backgroundColor: isDimmed ? hudStyle.css.elmBgDim : hudStyle.css.elmBg,
-                            color: row.disqualified
-                              ? 'rgba(251, 113, 133, 0.78)'
-                              : isDimmed
-                              ? 'rgba(161, 161, 170, 0.58)'
-                              : hudStyle.text.elm,
-                          }}
-                          className={`px-1 py-1 flex items-center font-bold tabular-nums ${justifyFromAlign(hudStyle.align.elm)}`}
-                        >
-                          {row.disqualified
-                            ? '-'
-                            : String(Math.max(0, Math.round(Number(row.kills) || 0))).padStart(2, '0')}
-                        </div>
-
-                        <div
-                          style={{
-                            backgroundColor: isDimmed ? hudStyle.css.ptsBgDim : hudStyle.css.ptsBg,
-                            color: row.disqualified
-                              ? 'rgba(251, 113, 133, 0.92)'
-                              : isDimmed
-                              ? 'rgba(161, 161, 170, 0.58)'
-                              : hudStyle.text.pts,
-                          }}
-                          className={`px-1 py-1 flex items-center font-bold tabular-nums ${justifyFromAlign(hudStyle.align.pts)} ${
-                            row.disqualified ? 'text-[11px] tracking-wider' : ''
-                          }`}
-                        >
-                          {row.disqualified
-                            ? 'DISQ'
-                            : String(Math.round(Number(row.totalPts) || 0)).padStart(2, '0')}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-                </div>
-              </div>
-            )}
-          </div>
+        <main className="flex-1 w-full flex flex-col min-h-0">
+          {renderCasterDeck({ standalone: true })}
         </main>
       </div>
     );
@@ -8142,19 +8733,20 @@ export default function OverlayMotionStudioView({
         <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
           {/* FEATURE 2: OBS STUDIO & STAGE (2-Column: Stage + Context Properties) */}
           <div
+            ref={studioSplitContainerRef}
             role="tabpanel"
             aria-labelledby="scrim-overlay-tab-properties"
             hidden={activeTab !== 'properties'}
             className={
               activeTab === 'properties'
-                ? 'flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[1fr_390px]'
+                ? 'flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden'
                 : 'hidden'
             }
           >
         {/* Left: 16:9 Program Stage + Classic OBS 3-Dock Strip */}
         <section
           aria-label="Paparan Stage & Dock OBS Studio"
-          className="bg-[#050506] p-3 lg:p-4 flex flex-col gap-3 overflow-y-auto"
+          className="bg-[#050506] p-3 lg:p-4 flex flex-col gap-3 overflow-y-auto flex-1 min-w-0"
         >
           {/* Stage Wrapper */}
           <div className="relative z-0 w-full max-w-[960px] mx-auto flex flex-col gap-2">
@@ -8926,10 +9518,37 @@ export default function OverlayMotionStudioView({
           </div>
         </section>
 
+        {/* Horizontal Splitter Handle for Right Side Panel (Left/Right cursor resize) */}
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Ubah lebar panel kanan Properties dan Standings"
+          aria-valuemin={300}
+          aria-valuemax={860}
+          aria-valuenow={studioDockWidth}
+          tabIndex={0}
+          title="Seret kiri/kanan untuk ubah lebar panel • Double-click untuk reset (390px)"
+          onPointerDown={handleDockResizeStart}
+          onDoubleClick={() => updateStudioDockWidth(390)}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowLeft') {
+              e.preventDefault();
+              updateStudioDockWidth((w) => w + 24);
+            } else if (e.key === 'ArrowRight') {
+              e.preventDefault();
+              updateStudioDockWidth((w) => w - 24);
+            }
+          }}
+          className="hidden lg:flex w-1.5 shrink-0 cursor-col-resize bg-[#0E0E12] hover:bg-[#D7FF00]/55 active:bg-[#D7FF00] transition-colors items-center justify-center select-none group focus:outline-none focus:bg-[#D7FF00]/55"
+        >
+          <span className="w-0.5 h-8 rounded-full bg-white/20 group-hover:bg-black/80 transition-colors" />
+        </div>
+
         {/* Right: Context-Sensitive OBS Properties Inspector OR Compact Standings Dock */}
         <aside
           aria-label="Konfigurasi Overlay Studio"
-          className="bg-[#0A0A0A] border-t lg:border-t-0 lg:border-l border-white/[0.08] flex flex-col min-h-0"
+          style={{ '--studio-dock-w': `${studioDockWidth}px` }}
+          className="bg-[#0A0A0A] border-t lg:border-t-0 lg:border-l border-white/[0.08] flex flex-col min-h-0 shrink-0 w-full lg:w-[var(--studio-dock-w)]"
         >
           <div className="px-3 py-2 border-b border-white/[0.08] flex items-center justify-between gap-2 shrink-0">
             <div
@@ -11144,6 +11763,21 @@ export default function OverlayMotionStudioView({
               </PanelErrorBoundary>
             </div>
           </div>
+
+          {/* FEATURE 3B: CASTER DECK (Desktop App View + Buka di Browser + Note + Gap + Kills + Alert) */}
+          {activeTab === 'caster-deck' && (
+            <div
+              role="tabpanel"
+              aria-labelledby="scrim-overlay-tab-caster-deck"
+              className="p-4 sm:p-6 overflow-hidden flex-1 flex flex-col min-h-0"
+            >
+              <div className="max-w-6xl mx-auto w-full flex-1 min-h-0 flex flex-col">
+                <PanelErrorBoundary key={`tab-caster-deck-${roomId}`} title="Caster Deck">
+                  {renderCasterDeck({ standalone: false })}
+                </PanelErrorBoundary>
+              </div>
+            </div>
+          )}
 
           {/* FEATURE 4: ANALYTICS & REKOD (Vercel Analytics Style) */}
           {activeTab === 'analytics' && (() => {
