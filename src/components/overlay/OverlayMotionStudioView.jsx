@@ -3939,6 +3939,24 @@ export default function OverlayMotionStudioView({
     );
   };
 
+  const updatePosterLayout = (nextLayout) => {
+    const safeLayout =
+      nextLayout && typeof nextLayout === 'object' && !Array.isArray(nextLayout) ? nextLayout : {};
+    updateConfig(
+      (cur) => {
+        const base = cur || config;
+        return {
+          ...base,
+          standings: {
+            ...base.standings,
+            posterLayout: safeLayout,
+          },
+        };
+      },
+      { immediateRemote: false }
+    );
+  };
+
   const updatePosterCustomFont = ({ url, name } = {}) => {
     const cleanUrl = String(url || '').trim();
     const cleanName = String(name || 'Font Custom').trim().slice(0, 64);
@@ -6299,6 +6317,7 @@ export default function OverlayMotionStudioView({
               onUpdatePosterUniformTeamFont={updatePosterUniformTeamFont}
               onUpdatePosterCustomBgUrl={updatePosterCustomBgUrl}
               onUpdatePosterStyle={updatePosterStyle}
+              onUpdatePosterLayout={updatePosterLayout}
               onUpdatePosterCustomFont={updatePosterCustomFont}
             />
           </React.Suspense>
@@ -12787,6 +12806,7 @@ export default function OverlayMotionStudioView({
                       onUpdatePosterUniformTeamFont={updatePosterUniformTeamFont}
                       onUpdatePosterCustomBgUrl={updatePosterCustomBgUrl}
                       onUpdatePosterStyle={updatePosterStyle}
+                      onUpdatePosterLayout={updatePosterLayout}
                       onUpdatePosterCustomFont={updatePosterCustomFont}
                     />
                   </React.Suspense>

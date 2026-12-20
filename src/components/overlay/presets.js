@@ -756,6 +756,30 @@ export function normalizeOverlayConfig(raw) {
         return Object.keys(nextStyle).length > 0 ? { posterStyle: nextStyle } : {};
       })(),
       ...(() => {
+        const pl = raw.standings.posterLayout;
+        if (!pl || typeof pl !== 'object' || Array.isArray(pl)) return {};
+        const nextLayout = {};
+        for (const boxKey of ['table', 'mvp']) {
+          const item = pl[boxKey];
+          if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+          const clean = {};
+          if (item.x !== null && item.x !== undefined && item.x !== '') {
+            const nx = Number(item.x);
+            if (Number.isFinite(nx)) clean.x = Math.round(clampNum(nx, -200, 760, 25));
+          }
+          if (item.y !== null && item.y !== undefined && item.y !== '') {
+            const ny = Number(item.y);
+            if (Number.isFinite(ny)) clean.y = Math.round(clampNum(ny, -80, 980, 256));
+          }
+          if (item.scale !== null && item.scale !== undefined && item.scale !== '') {
+            const ns = Number(item.scale);
+            if (Number.isFinite(ns)) clean.scale = Math.round(clampNum(ns, 0.65, 1.35, 1) * 100) / 100;
+          }
+          if (Object.keys(clean).length > 0) nextLayout[boxKey] = clean;
+        }
+        return Object.keys(nextLayout).length > 0 ? { posterLayout: nextLayout } : {};
+      })(),
+      ...(() => {
         const rv = raw.standings.posterFontScale;
         if (rv === null || rv === undefined || rv === '') return {};
         const num = Number(rv);

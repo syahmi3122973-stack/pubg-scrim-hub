@@ -1,16 +1,20 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlignCenter,
   Calendar,
   Crown,
   Download,
   Image as ImageIcon,
   ImagePlus,
+  Lock,
   Minus,
+  Move,
   Palette,
   Plus,
   RotateCcw,
   Share2,
   Type,
+  Unlock,
   Upload,
   X,
 } from 'lucide-react';
@@ -81,6 +85,33 @@ function isAppleTouchDevice() {
     (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) ||
     (/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1)
   );
+}
+
+const MOVABLE_POSTER_BLOCKS = [
+  {
+    key: 'table',
+    label: 'Kotak Atas (#1–20)',
+    shortLabel: 'Jadual #1–20',
+    sub: 'Kedua-dua kolum team, rank, elims, PTS & WWCD',
+  },
+  {
+    key: 'mvp',
+    label: 'Kotak Bawah (MVP & WWCD)',
+    shortLabel: 'Match MVP',
+    sub: 'Deretan kad WWCD × Match MVP',
+  },
+];
+
+function clampBlockCoord(val, min, max, fallback) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.round(Math.max(min, Math.min(max, n)));
+}
+
+function clampBlockScale(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return 1;
+  return Math.round(Math.max(0.65, Math.min(1.35, n)) * 100) / 100;
 }
 
 const POSTER_THEMES = {
@@ -561,10 +592,12 @@ export default function DerhakaOverallPoster({
   onUpdatePosterUniformTeamFont,
   onUpdatePosterCustomBgUrl,
   onUpdatePosterStyle,
+  onUpdatePosterLayout,
   onUpdatePosterCustomFont,
 }) {
   const wrapRef = useRef(null);
   const artboardRef = useRef(null);
+  const mvpBlockRef = useRef(null);
   const bgInputRef = useRef(null);
   const fontInputRef = useRef(null);
   const [scale, setScale] = useState(0.55);
@@ -578,6 +611,12 @@ export default function DerhakaOverallPoster({
   const [selectedBoxKey, setSelectedBoxKey] = useState('header');
   const [editorInspectorTab, setEditorInspectorTab] = useState('appearance');
   const [compactStyleOpen, setCompactStyleOpen] = useState(false);
+  const [moveMode, setMoveMode] = useState(Boolean(editorLayout));
+  const [selectedMoveBlock, setSelectedMoveBlock] = useState('table');
+  const [mvpMeasuredH, setMvpMeasuredH] = useState(96);
+  const [dragState, setDragState] = useState(null);
+  const dragLatestRef = useRef(null);
+  const dragContextRef = useRef({});
   const exportedBlobUrlRef = useRef('');
 
   useEffect(() => {
@@ -594,6 +633,10 @@ export default function DerhakaOverallPoster({
   const posterStyle = useMemo(
     () => (standings?.posterStyle && typeof standings.posterStyle === 'object' ? standings.posterStyle : {}),
     [standings?.posterStyle]
+  );
+  const posterLayout = useMemo(
+    () => (standings?.posterLayout && typeof standings.posterLayout === 'object' ? standings.posterLayout : {}),
+    [standings?.posterLayout]
   );
   const fontScale = clampFontScale(standings?.posterFontScale ?? 1);
   const uniformTeamFont = Boolean(standings?.posterUniformTeamFont);
@@ -686,6 +729,163 @@ export default function DerhakaOverallPoster({
       (m?.mvpKills !== '' && m?.mvpKills !== null && m?.mvpKills !== undefined)
   );
   const compactMvpGrid = safeMatches.length > 6;
+  const blockBases = useMemo(
+    () => ({
+      table: {
+        x: theme.tableLeft,
+        y: theme.tableTop,
+        width: theme.tableWidth,
+        height: theme.tableHeight,
+      },
+      mvp: {
+        x: theme.mvpLeft,
+        y: compactMvpGrid ? theme.mvpTopCompact : theme.mvpTopNormal,
+        width: theme.mvpWidth,
+        height: mvpMeasuredH,
+      },
+    }),
+    [theme, compactMvpGrid, mvpMeasuredH]
+  );
+
+  const resolvedBlocks = useMemo(() => {
+    const resolveOne = (key) => {
+      const base = blockBases[key];
+      const saved = posterLayout[key] && typeof posterLayout[key] === 'object' ? posterLayout[key] : {};
+      const boxScale = clampBlockScale(saved.scale);
+      const baseX = clampBlockCoord(saved.x, -200, 760, base.x);
+      const baseY = clampBlockCoord(saved.y, -80, 980, base.y);
+      const isDragging = dragState?.key === key;
+      return {
+        x: isDragging ? dragState.draftX : baseX,
+        y: isDragging ? dragState.draftY : baseY,
+        scale: boxScale,
+        baseWidth: base.width,
+        baseHeight: base.height,
+        hasOverride:
+          saved.x !== undefined || saved.y !== undefined || (saved.scale !== undefined && boxScale !== 1),
+      };
+    };
+    return { table: resolveOne('table'), mvp: resolveOne('mvp') };
+  }, [blockBases, posterLayout, dragState]);
+
+  useEffect(() => {
+    const el = mvpBlockRef.current;
+    if (!el) return;
+    const h = el.offsetHeight;
+    if (h > 20 && h !== mvpMeasuredH) {
+      setMvpMeasuredH(h);
+    }
+  }, [safeMatches.length, fontScale, activeTemplateId, compactMvpGrid, mvpMeasuredH]);
+
+  useEffect(() => {
+    dragContextRef.current = {
+      scale,
+      posterLayout,
+      onUpdatePosterLayout,
+    };
+  }, [scale, posterLayout, onUpdatePosterLayout]);
+
+  const isDraggingAny = Boolean(dragState);
+  useEffect(() => {
+    if (!isDraggingAny || typeof window === 'undefined') return undefined;
+    const handleMove = (ev) => {
+      const ctx = dragContextRef.current;
+      const curScale = Math.max(0.25, ctx.scale || 0.55);
+      const prev = dragLatestRef.current;
+      if (!prev) return;
+      const dx = (ev.clientX - prev.startClientX) / curScale;
+      const dy = (ev.clientY - prev.startClientY) / curScale;
+      let nextX = clampBlockCoord(prev.origX + dx, -200, 760, prev.origX);
+      const nextY = clampBlockCoord(prev.origY + dy, -80, 980, prev.origY);
+      const centerX = nextX + (prev.baseWidth * prev.boxScale) / 2;
+      let snapCenter = false;
+      if (Math.abs(centerX - TEMPLATE_WIDTH / 2) <= 7) {
+        nextX = Math.round((TEMPLATE_WIDTH - prev.baseWidth * prev.boxScale) / 2);
+        snapCenter = true;
+      }
+      const nextSnap = { ...prev, draftX: nextX, draftY: nextY, snapCenter };
+      dragLatestRef.current = nextSnap;
+      setDragState(nextSnap);
+    };
+    const handleUp = () => {
+      const finalDrag = dragLatestRef.current;
+      dragLatestRef.current = null;
+      setDragState(null);
+      if (!finalDrag) return;
+      const ctx = dragContextRef.current;
+      const curSaved =
+        ctx.posterLayout[finalDrag.key] && typeof ctx.posterLayout[finalDrag.key] === 'object'
+          ? ctx.posterLayout[finalDrag.key]
+          : {};
+      ctx.onUpdatePosterLayout?.({
+        ...ctx.posterLayout,
+        [finalDrag.key]: {
+          ...curSaved,
+          x: Math.round(finalDrag.draftX),
+          y: Math.round(finalDrag.draftY),
+        },
+      });
+    };
+    window.addEventListener('pointermove', handleMove);
+    window.addEventListener('pointerup', handleUp);
+    window.addEventListener('pointercancel', handleUp);
+    return () => {
+      window.removeEventListener('pointermove', handleMove);
+      window.removeEventListener('pointerup', handleUp);
+      window.removeEventListener('pointercancel', handleUp);
+    };
+  }, [isDraggingAny]);
+
+  const handleStartBlockDrag = (blockKey, ev) => {
+    if (!moveMode || !onUpdatePosterLayout) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    setSelectedMoveBlock(blockKey);
+    const blk = resolvedBlocks[blockKey];
+    const startSnap = {
+      key: blockKey,
+      startClientX: ev.clientX,
+      startClientY: ev.clientY,
+      origX: blk.x,
+      origY: blk.y,
+      draftX: blk.x,
+      draftY: blk.y,
+      baseWidth: blk.baseWidth,
+      boxScale: blk.scale,
+      snapCenter: false,
+    };
+    dragLatestRef.current = startSnap;
+    setDragState(startSnap);
+  };
+
+  const handlePatchBlockLayout = (blockKey, patch) => {
+    if (!onUpdatePosterLayout) return;
+    const cur =
+      posterLayout[blockKey] && typeof posterLayout[blockKey] === 'object'
+        ? posterLayout[blockKey]
+        : {};
+    onUpdatePosterLayout({
+      ...posterLayout,
+      [blockKey]: { ...cur, ...patch },
+    });
+  };
+
+  const handleCenterBlockX = (blockKey) => {
+    const blk = resolvedBlocks[blockKey];
+    const centeredX = Math.round((TEMPLATE_WIDTH - blk.baseWidth * blk.scale) / 2);
+    handlePatchBlockLayout(blockKey, { x: centeredX });
+  };
+
+  const handleResetBlockLayout = (blockKey) => {
+    if (!onUpdatePosterLayout) return;
+    const next = { ...posterLayout };
+    delete next[blockKey];
+    onUpdatePosterLayout(next);
+  };
+
+  const handleResetAllPosterLayouts = () => {
+    onUpdatePosterLayout?.({});
+  };
 
   useEffect(() => {
     const el = wrapRef.current;
@@ -1191,6 +1391,200 @@ export default function DerhakaOverallPoster({
     </section>
   );
 
+  const activeMoveSpec =
+    MOVABLE_POSTER_BLOCKS.find((b) => b.key === selectedMoveBlock) || MOVABLE_POSTER_BLOCKS[0];
+  const activeMoveBlk = resolvedBlocks[activeMoveSpec.key];
+  const hasAnyCustomLayout = Boolean(posterLayout.table || posterLayout.mvp);
+
+  const renderLayoutInspectorSection = () => (
+    <section className="bg-[#111114] rounded-3xl p-4 sm:p-5 space-y-4 border border-white/[0.06]">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="w-7 h-7 rounded-lg bg-[#D7FF00]/15 border border-[#D7FF00]/30 text-[#D7FF00] flex items-center justify-center shrink-0">
+            <Move className="w-3.5 h-3.5" />
+          </div>
+          <div className="min-w-0">
+            <h3 className="text-xs font-black uppercase tracking-wider text-white truncate">
+              Susun Posisi &amp; Saiz Kotak
+            </h3>
+            <p className="text-[10px] text-zinc-400 truncate">
+              Seret terus di pratonton poster atau laras halus di bawah
+            </p>
+          </div>
+        </div>
+        {hasAnyCustomLayout && (
+          <button
+            type="button"
+            onClick={handleResetAllPosterLayouts}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#19191E] hover:bg-rose-950/60 border border-white/[0.08] text-[10px] font-bold text-zinc-300 hover:text-rose-300 transition cursor-pointer shrink-0"
+          >
+            <RotateCcw className="w-3 h-3" />
+            <span>Reset Asal</span>
+          </button>
+        )}
+      </div>
+
+      {/* Drag Mode Status Switch */}
+      <button
+        type="button"
+        role="switch"
+        aria-checked={moveMode}
+        onClick={() => setMoveMode((v) => !v)}
+        className={`w-full min-h-[40px] px-3 py-2 rounded-xl border flex items-center justify-between text-xs font-bold transition cursor-pointer ${
+          moveMode
+            ? 'bg-[#D7FF00]/12 border-[#D7FF00]/50 text-[#D7FF00]'
+            : 'bg-[#16161B] border-white/[0.08] text-zinc-300 hover:border-white/20'
+        }`}
+      >
+        <span className="inline-flex items-center gap-2">
+          {moveMode ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+          <span>{moveMode ? 'Mod Seret Kotak: AKTIF' : 'Mod Seret Kotak: DIKUNCI'}</span>
+        </span>
+        <span className="text-[10px] font-mono uppercase opacity-80">
+          {moveMode ? 'Klik untuk kunci' : 'Klik untuk gerak'}
+        </span>
+      </button>
+
+      {/* Select Movable Block */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2" role="tablist" aria-label="Pilih blok untuk digerakkan">
+        {MOVABLE_POSTER_BLOCKS.map((blkSpec) => {
+          const active = selectedMoveBlock === blkSpec.key;
+          const blk = resolvedBlocks[blkSpec.key];
+          return (
+            <button
+              key={blkSpec.key}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setSelectedMoveBlock(blkSpec.key)}
+              className={`min-h-[46px] p-2.5 rounded-xl border text-left transition cursor-pointer ${
+                active
+                  ? 'bg-[#D7FF00]/12 border-[#D7FF00]/60 text-white'
+                  : 'bg-[#16161B] border-white/[0.07] text-zinc-300 hover:border-white/20 hover:text-white'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="text-[11px] font-black truncate">{blkSpec.label}</span>
+                {blk.hasOverride && (
+                  <span className="text-[9px] font-mono text-[#D7FF00] uppercase shrink-0">Diubah</span>
+                )}
+              </div>
+              <div className="text-[10px] font-mono text-zinc-400 mt-0.5 tabular-nums">
+                X:{blk.x} · Y:{blk.y} · {Math.round(blk.scale * 100)}%
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Selected Block Controls */}
+      <div className="rounded-2xl bg-[#141418] border border-white/[0.07] p-3.5 space-y-3">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <div className="text-xs font-black text-white">{activeMoveSpec.label}</div>
+            <div className="text-[10px] text-zinc-400">{activeMoveSpec.sub}</div>
+          </div>
+          {activeMoveBlk.hasOverride && (
+            <button
+              type="button"
+              onClick={() => handleResetBlockLayout(activeMoveSpec.key)}
+              className="px-2 py-1 rounded-lg bg-[#1C1C22] hover:bg-white/10 text-[10px] font-bold text-zinc-300 hover:text-white transition cursor-pointer shrink-0"
+            >
+              Reset Blok
+            </button>
+          )}
+        </div>
+
+        {/* Scale Control */}
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="font-semibold text-zinc-300">Saiz Keseluruhan Blok</span>
+            <span className="font-mono font-bold text-[#D7FF00] tabular-nums">
+              {Math.round(activeMoveBlk.scale * 100)}%
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              aria-label={`Kecilkan saiz ${activeMoveSpec.label}`}
+              onClick={() =>
+                handlePatchBlockLayout(activeMoveSpec.key, {
+                  scale: clampBlockScale(activeMoveBlk.scale - 0.05),
+                })
+              }
+              className="w-8 h-8 rounded-lg bg-[#19191E] hover:bg-white/10 border border-white/[0.08] text-zinc-200 flex items-center justify-center cursor-pointer"
+            >
+              <Minus className="w-3.5 h-3.5" />
+            </button>
+            <input
+              type="range"
+              aria-label={`Skala ${activeMoveSpec.label}`}
+              min={0.65}
+              max={1.35}
+              step={0.01}
+              value={activeMoveBlk.scale}
+              onChange={(e) =>
+                handlePatchBlockLayout(activeMoveSpec.key, {
+                  scale: clampBlockScale(e.target.value),
+                })
+              }
+              className="flex-1 accent-[#D7FF00] cursor-pointer"
+            />
+            <button
+              type="button"
+              aria-label={`Besarkan saiz ${activeMoveSpec.label}`}
+              onClick={() =>
+                handlePatchBlockLayout(activeMoveSpec.key, {
+                  scale: clampBlockScale(activeMoveBlk.scale + 0.05),
+                })
+              }
+              className="w-8 h-8 rounded-lg bg-[#19191E] hover:bg-white/10 border border-white/[0.08] text-zinc-200 flex items-center justify-center cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Fine X / Y Coordinates + Center X */}
+        <div className="grid grid-cols-2 gap-2">
+          {[
+            { axis: 'x', label: 'Kiri–Kanan (X)', min: -200, max: 760, val: activeMoveBlk.x },
+            { axis: 'y', label: 'Atas–Bawah (Y)', min: -80, max: 980, val: activeMoveBlk.y },
+          ].map((ctl) => (
+            <label
+              key={ctl.axis}
+              className="bg-[#16161B] border border-white/[0.06] rounded-xl px-2.5 py-2 space-y-1 block"
+            >
+              <span className="block text-[10px] font-bold text-zinc-400">{ctl.label}</span>
+              <input
+                type="number"
+                min={ctl.min}
+                max={ctl.max}
+                aria-label={`${ctl.label} ${activeMoveSpec.label}`}
+                value={ctl.val}
+                onChange={(e) =>
+                  handlePatchBlockLayout(activeMoveSpec.key, {
+                    [ctl.axis]: clampBlockCoord(e.target.value, ctl.min, ctl.max, ctl.val),
+                  })
+                }
+                className="w-full bg-[#0E0E12] border border-white/[0.08] rounded-lg px-2 py-1 text-xs font-mono font-bold text-white focus:outline-none focus:border-[#D7FF00]"
+              />
+            </label>
+          ))}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => handleCenterBlockX(activeMoveSpec.key)}
+          className="w-full min-h-[38px] px-3 py-2 rounded-xl bg-[#19191E] hover:bg-white/[0.09] border border-white/[0.08] text-xs font-bold text-zinc-200 inline-flex items-center justify-center gap-1.5 transition cursor-pointer"
+        >
+          <AlignCenter className="w-3.5 h-3.5 text-[#D7FF00]" />
+          <span>Ratakan Tengah Kanvas (Center X)</span>
+        </button>
+      </div>
+    </section>
+  );
+
   const renderMvpEditorSection = () => (
       <section className="bg-[#111114] rounded-3xl p-4 sm:p-5 space-y-4 border border-white/[0.06]">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1599,6 +1993,28 @@ export default function DerhakaOverallPoster({
               Saiz Sama: {uniformTeamFont ? 'ON' : 'OFF'}
             </button>
 
+            {onUpdatePosterLayout && (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={moveMode}
+                onClick={() => setMoveMode((v) => !v)}
+                title={
+                  moveMode
+                    ? 'Mod Seret Kotak aktif — klik untuk kunci posisi supaya tidak terseret'
+                    : 'Aktifkan untuk seret & susun kedudukan kotak #1–20 dan MVP'
+                }
+                className={`inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1 rounded-xl text-[11px] font-black tracking-wide border transition cursor-pointer ${
+                  moveMode
+                    ? 'bg-[#D7FF00]/18 border-[#D7FF00]/55 text-[#D7FF00]'
+                    : 'bg-[#19191E] border-white/[0.08] text-zinc-400 hover:text-white hover:border-white/20'
+                }`}
+              >
+                {moveMode ? <Move className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+                <span>Gerak Kotak: {moveMode ? 'ON' : 'OFF'}</span>
+              </button>
+            )}
+
             <input
               ref={bgInputRef}
               type="file"
@@ -1768,14 +2184,19 @@ export default function DerhakaOverallPoster({
                 </div>
               )}
 
-              {/* Exact 2-Column Standings Table */}
+              {/* Exact 2-Column Standings Table (Movable Group 1: #1–20) */}
               <div
                 className="absolute flex items-start justify-between"
                 style={{
-                  left: `${theme.tableLeft}px`,
-                  top: `${theme.tableTop}px`,
+                  left: `${resolvedBlocks.table.x}px`,
+                  top: `${resolvedBlocks.table.y}px`,
                   width: `${theme.tableWidth}px`,
                   height: `${theme.tableHeight}px`,
+                  transform:
+                    resolvedBlocks.table.scale !== 1
+                      ? `scale(${resolvedBlocks.table.scale})`
+                      : undefined,
+                  transformOrigin: 'top left',
                 }}
               >
                 <PosterHalfTable
@@ -1798,13 +2219,17 @@ export default function DerhakaOverallPoster({
                 />
               </div>
 
-              {/* WWCD x Match MVP Dynamic Cards */}
+              {/* WWCD x Match MVP Dynamic Cards (Movable Group 2: MVP & WWCD) */}
               <div
+                ref={mvpBlockRef}
                 className="absolute grid select-none pointer-events-none"
                 style={{
-                  left: `${theme.mvpLeft}px`,
+                  left: `${resolvedBlocks.mvp.x}px`,
                   width: `${theme.mvpWidth}px`,
-                  top: `${compactMvpGrid ? theme.mvpTopCompact : theme.mvpTopNormal}px`,
+                  top: `${resolvedBlocks.mvp.y}px`,
+                  transform:
+                    resolvedBlocks.mvp.scale !== 1 ? `scale(${resolvedBlocks.mvp.scale})` : undefined,
+                  transformOrigin: 'top left',
                   gridTemplateColumns: `repeat(${Math.max(1, Math.min(compactMvpGrid ? 6 : safeMatches.length, 6))}, minmax(0, 1fr))`,
                   gap: compactMvpGrid ? '5px' : '9px',
                 }}
@@ -1906,6 +2331,77 @@ export default function DerhakaOverallPoster({
                 })}
               </div>
             </div>
+
+            {/* Interactive Drag Overlay (kept outside artboardRef so PNG exports stay 100% clean) */}
+            {moveMode && onUpdatePosterLayout && !downloading && (
+              <div
+                aria-label="Kawasan seret susunan kotak poster"
+                className="absolute inset-0 pointer-events-none select-none z-20"
+              >
+                {dragState?.snapCenter && (
+                  <div
+                    aria-hidden="true"
+                    className="absolute top-0 bottom-0 left-1/2 -translate-x-px border-l border-dashed border-[#D7FF00]"
+                  />
+                )}
+                {MOVABLE_POSTER_BLOCKS.map((blkSpec) => {
+                  const blk = resolvedBlocks[blkSpec.key];
+                  const isSel = selectedMoveBlock === blkSpec.key;
+                  const isDrag = dragState?.key === blkSpec.key;
+                  return (
+                    <div
+                      key={blkSpec.key}
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`Seret ${blkSpec.label}`}
+                      onPointerDown={(ev) => handleStartBlockDrag(blkSpec.key, ev)}
+                      onKeyDown={(ev) => {
+                        const step = ev.shiftKey ? 10 : 2;
+                        if (ev.key === 'ArrowLeft') {
+                          ev.preventDefault();
+                          handlePatchBlockLayout(blkSpec.key, { x: clampBlockCoord(blk.x - step, -200, 760, blk.x) });
+                        } else if (ev.key === 'ArrowRight') {
+                          ev.preventDefault();
+                          handlePatchBlockLayout(blkSpec.key, { x: clampBlockCoord(blk.x + step, -200, 760, blk.x) });
+                        } else if (ev.key === 'ArrowUp') {
+                          ev.preventDefault();
+                          handlePatchBlockLayout(blkSpec.key, { y: clampBlockCoord(blk.y - step, -80, 980, blk.y) });
+                        } else if (ev.key === 'ArrowDown') {
+                          ev.preventDefault();
+                          handlePatchBlockLayout(blkSpec.key, { y: clampBlockCoord(blk.y + step, -80, 980, blk.y) });
+                        }
+                      }}
+                      style={{
+                        left: `${Math.round(blk.x * scale)}px`,
+                        top: `${Math.round(blk.y * scale)}px`,
+                        width: `${Math.max(40, Math.round(blk.baseWidth * blk.scale * scale))}px`,
+                        height: `${Math.max(24, Math.round(blk.baseHeight * blk.scale * scale))}px`,
+                        touchAction: 'none',
+                      }}
+                      className={`absolute pointer-events-auto rounded-md border-2 border-dashed transition-colors cursor-grab active:cursor-grabbing ${
+                        isDrag
+                          ? 'border-[#D7FF00] bg-[#D7FF00]/[0.08] shadow-[0_0_0_1px_rgba(215,255,0,0.4)]'
+                          : isSel
+                            ? 'border-[#D7FF00]/80 hover:border-[#D7FF00]'
+                            : 'border-white/35 hover:border-[#D7FF00]/70'
+                      }`}
+                    >
+                      <span
+                        className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-br-md text-[10px] font-mono font-bold shadow ${
+                          isDrag || isSel
+                            ? 'bg-[#D7FF00] text-zinc-950'
+                            : 'bg-black/80 text-zinc-200 border-r border-b border-white/20'
+                        }`}
+                      >
+                        <Move className="w-2.5 h-2.5" />
+                        <span>{blkSpec.shortLabel}</span>
+                        {isDrag && <span className="opacity-80">({blk.x},{blk.y})</span>}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
       </section>
@@ -1983,11 +2479,12 @@ export default function DerhakaOverallPoster({
           <div
             role="tablist"
             aria-label="Bahagian Poster Editor"
-            className="grid grid-cols-2 p-1 rounded-2xl bg-[#111114] border border-white/[0.08] gap-1"
+            className="grid grid-cols-3 p-1 rounded-2xl bg-[#111114] border border-white/[0.08] gap-1"
           >
             {[
-              { id: 'appearance', label: 'Warna, Gradient & Font', Icon: Palette },
-              { id: 'mvp', label: 'Tarikh & Match MVP', Icon: Crown },
+              { id: 'appearance', label: 'Rupa Kotak', Icon: Palette },
+              { id: 'layout', label: 'Posisi & Saiz', Icon: Move },
+              { id: 'mvp', label: 'Match MVP', Icon: Crown },
             ].map((tab) => {
               const active = editorInspectorTab === tab.id;
               return (
@@ -1996,14 +2493,17 @@ export default function DerhakaOverallPoster({
                   type="button"
                   role="tab"
                   aria-selected={active}
-                  onClick={() => setEditorInspectorTab(tab.id)}
-                  className={`min-h-[40px] px-3 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                  onClick={() => {
+                    setEditorInspectorTab(tab.id);
+                    if (tab.id === 'layout') setMoveMode(true);
+                  }}
+                  className={`min-h-[40px] px-2.5 rounded-xl text-[11px] sm:text-xs font-bold inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
                     active
                       ? 'bg-[#D7FF00] text-zinc-950 shadow-xs'
                       : 'text-zinc-400 hover:text-white hover:bg-white/[0.04]'
                   }`}
                 >
-                  <tab.Icon className="w-3.5 h-3.5" />
+                  <tab.Icon className="w-3.5 h-3.5 shrink-0" />
                   <span className="truncate">{tab.label}</span>
                 </button>
               );
@@ -2011,6 +2511,8 @@ export default function DerhakaOverallPoster({
           </div>
           {editorInspectorTab === 'appearance' ? (
             renderBoxInspectorSection()
+          ) : editorInspectorTab === 'layout' ? (
+            renderLayoutInspectorSection()
           ) : (
             renderMvpEditorSection()
           )}
