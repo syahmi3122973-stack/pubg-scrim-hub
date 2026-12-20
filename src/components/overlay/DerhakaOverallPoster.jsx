@@ -1,7 +1,26 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Calendar, Crown, Download, Image as ImageIcon, ImagePlus, Minus, Plus, RotateCcw, Share2, X } from 'lucide-react';
-import { computeStandingsSorted, resolveMasterFontFamily } from './overlayEngine';
-import { uploadPosterBgToStorage } from './sync';
+import {
+  Calendar,
+  Crown,
+  Download,
+  Image as ImageIcon,
+  ImagePlus,
+  Minus,
+  Palette,
+  Plus,
+  RotateCcw,
+  Share2,
+  Type,
+  Upload,
+  X,
+} from 'lucide-react';
+import {
+  OVERLAY_FONT_PRESETS,
+  computeStandingsSorted,
+  resolveFontFamilyByName,
+  resolveMasterFontFamily,
+} from './overlayEngine';
+import { uploadOverlayFontToStorage, uploadPosterBgToStorage } from './sync';
 
 const TEMPLATE_WIDTH = 819;
 const TEMPLATE_HEIGHT = 1024;
@@ -135,6 +154,152 @@ const POSTER_THEMES = {
   },
 };
 
+const GRADIENT_DIRS = [
+  { id: '180deg', label: 'Menegak ↓' },
+  { id: '90deg', label: 'Mendatar →' },
+  { id: '135deg', label: 'Pepenjuru ↘' },
+];
+
+const POSTER_BOX_SPECS = [
+  {
+    key: 'header',
+    label: 'Header Jadual',
+    sub: 'Baris tajuk RANK • TEAM • ELIMS • PTS',
+    allowTransparent: false,
+    hasBorder: true,
+    hasSubText: false,
+    defaults: {
+      derhaka: { bgType: 'gradient', gradientDir: '180deg', color1: '#3D2908', color2: '#1C140A', textColor: '#F5EFE0', borderColor: '#D99B16' },
+      gempur: { bgType: 'gradient', gradientDir: '180deg', color1: '#0E7490', color2: '#061E28', textColor: '#F8FAFC', borderColor: '#22D3EE' },
+    },
+  },
+  {
+    key: 'rank',
+    label: 'Kotak Rank (#)',
+    sub: 'Lajur nombor kedudukan #1 hingga #20',
+    allowTransparent: true,
+    hasBorder: false,
+    hasSubText: false,
+    defaults: {
+      derhaka: { bgType: 'gradient', gradientDir: '180deg', color1: '#F2A912', color2: '#DF9208', textColor: '#0A0A0C' },
+      gempur: { bgType: 'transparent', gradientDir: '180deg', color1: '#0E7490', color2: '#061E28', textColor: '#F8FAFC' },
+    },
+  },
+  {
+    key: 'table',
+    label: 'Baris Team & PTS',
+    sub: 'Latar kotak senarai team, teks, bingkai & garis row',
+    allowTransparent: true,
+    hasBorder: true,
+    hasRowBorder: true,
+    hasSubText: false,
+    defaults: {
+      derhaka: { bgType: 'solid', gradientDir: '180deg', color1: '#0B0A09', color2: '#1B150E', textColor: '#F6EFE0', borderColor: '#D99410', rowBorder: '#D08E0E' },
+      gempur: { bgType: 'solid', gradientDir: '180deg', color1: '#05161E', color2: '#0A2C3B', textColor: '#F8FAFC', borderColor: '#38BDF8', rowBorder: '#22D3EE' },
+    },
+  },
+  {
+    key: 'mvpHeader',
+    label: 'Header Match MVP',
+    sub: 'Kotak tajuk MATCH 1–N di bahagian bawah',
+    allowTransparent: false,
+    hasBorder: false,
+    hasSubText: false,
+    defaults: {
+      derhaka: { bgType: 'gradient', gradientDir: '180deg', color1: '#F5B81D', color2: '#DA9410', textColor: '#0A0A0C' },
+      gempur: { bgType: 'gradient', gradientDir: '180deg', color1: '#0E7490', color2: '#06202C', textColor: '#F8FAFC' },
+    },
+  },
+  {
+    key: 'mvpBody',
+    label: 'Kad Isi MVP',
+    sub: 'Latar, teks Team/Kills, IGN player & garis kad MVP',
+    allowTransparent: true,
+    hasBorder: true,
+    hasRowBorder: true,
+    hasSubText: true,
+    subTextLabel: 'Teks IGN',
+    defaults: {
+      derhaka: { bgType: 'solid', gradientDir: '180deg', color1: '#09090C', color2: '#18140E', textColor: '#F6EFE0', subTextColor: '#FFFFFF', borderColor: '#D99B16', rowBorder: '#D99B16' },
+      gempur: { bgType: 'solid', gradientDir: '180deg', color1: '#05161E', color2: '#0B2D3D', textColor: '#F8FAFC', subTextColor: '#FFFFFF', borderColor: '#38BDF8', rowBorder: '#38BDF8' },
+    },
+  },
+  {
+    key: 'date',
+    label: 'Tarikh Poster',
+    sub: 'Teks tarikh di penjuru atas kanan poster',
+    allowTransparent: true,
+    hasBorder: false,
+    hasSubText: false,
+    defaults: {
+      derhaka: { bgType: 'transparent', gradientDir: '180deg', color1: '#0B0A09', color2: '#251C0E', textColor: '#F6EFE0' },
+      gempur: { bgType: 'transparent', gradientDir: '180deg', color1: '#05161E', color2: '#0E7490', textColor: '#F8FAFC' },
+    },
+  },
+];
+
+function buildBoxBgStyle(override, defaultBg) {
+  if (!override || !override.bgType) return defaultBg;
+  if (override.bgType === 'transparent') return 'transparent';
+  const c1 = override.color1 || '#111114';
+  if (override.bgType === 'solid') return c1;
+  const c2 = override.color2 || c1;
+  const dir = override.gradientDir || '180deg';
+  return `linear-gradient(${dir}, ${c1} 0%, ${c2} 100%)`;
+}
+
+function getSpecDefaults(spec, templateId) {
+  return spec.defaults[templateId] || spec.defaults.derhaka;
+}
+
+function resolveEffectivePosterTheme(baseTheme, posterStyle, defaultFontFamily, customFontUrl) {
+  const ps = posterStyle && typeof posterStyle === 'object' ? posterStyle : {};
+  const resolveBoxFont = (boxKey) => {
+    const f = ps[boxKey]?.fontFamily;
+    if (!f || f === 'inherit') return defaultFontFamily;
+    return resolveFontFamilyByName(f, customFontUrl);
+  };
+  const h = ps.header;
+  const r = ps.rank;
+  const t = ps.table;
+  const mh = ps.mvpHeader;
+  const mb = ps.mvpBody;
+  const dt = ps.date;
+
+  return {
+    ...baseTheme,
+    headerBg: buildBoxBgStyle(h, baseTheme.headerBg),
+    headerColor: h?.textColor || baseTheme.headerColor,
+    headerBorderBottom: h?.borderColor ? `1.5px solid ${h.borderColor}` : baseTheme.headerBorderBottom,
+    headerFontFamily: resolveBoxFont('header'),
+
+    rankBadgeBg: buildBoxBgStyle(r, baseTheme.rankBadgeBg),
+    rankBadgeColor: r?.textColor || baseTheme.rankBadgeColor,
+    rankFontFamily: resolveBoxFont('rank'),
+
+    tableBg: buildBoxBgStyle(t, baseTheme.tableBg),
+    textColor: t?.textColor || baseTheme.textColor,
+    borderColor: t?.borderColor || baseTheme.borderColor,
+    rowBorder: t?.rowBorder || baseTheme.rowBorder,
+    tableFontFamily: resolveBoxFont('table'),
+
+    mvpHeaderBg: buildBoxBgStyle(mh, baseTheme.mvpHeaderBg),
+    mvpHeaderColor: mh?.textColor || baseTheme.mvpHeaderColor,
+    mvpHeaderFontFamily: resolveBoxFont('mvpHeader'),
+
+    mvpBg: buildBoxBgStyle(mb, baseTheme.mvpBg),
+    mvpTextColor: mb?.textColor || baseTheme.mvpTextColor,
+    mvpIgnColor: mb?.subTextColor || baseTheme.mvpIgnColor,
+    mvpBorder: mb?.borderColor || baseTheme.mvpBorder,
+    mvpDivider: mb?.rowBorder || baseTheme.mvpDivider,
+    mvpBodyFontFamily: resolveBoxFont('mvpBody'),
+
+    dateBg: buildBoxBgStyle(dt, 'transparent'),
+    dateColor: dt?.textColor || t?.textColor || baseTheme.textColor,
+    dateFontFamily: resolveBoxFont('date'),
+  };
+}
+
 function clampFontScale(raw) {
   const n = Number(raw);
   if (!Number.isFinite(n)) return 1;
@@ -193,7 +358,7 @@ function ChickenHeaderIcon() {
   return (
     <svg
       viewBox="0 0 32 22"
-      className="w-[24px] h-[16px] text-white"
+      className="w-[24px] h-[16px]"
       fill="currentColor"
       aria-hidden="true"
     >
@@ -206,7 +371,6 @@ function PosterHalfTable({
   startRank,
   rows,
   rowCount,
-  fontFamily,
   fontScale,
   theme,
   uniformTeamFontPx,
@@ -224,8 +388,8 @@ function PosterHalfTable({
         width: `${theme.halfWidth}px`,
         height: `${theme.tableHeight}px`,
         border: `1px solid ${theme.borderColor}`,
-        backgroundColor: theme.tableBg,
-        fontFamily,
+        background: theme.tableBg,
+        fontFamily: theme.tableFontFamily,
       }}
     >
       {/* Header Row */}
@@ -236,6 +400,7 @@ function PosterHalfTable({
           borderBottom: theme.headerBorderBottom,
           background: theme.headerBg,
           color: theme.headerColor,
+          fontFamily: theme.headerFontFamily,
           fontSize: '10.5px',
           lineHeight: 1.05,
         }}
@@ -299,6 +464,7 @@ function PosterHalfTable({
                 style={{
                   background: theme.rankBadgeBg,
                   color: theme.rankBadgeColor,
+                  fontFamily: theme.rankFontFamily,
                   fontSize: `${rankFontPx}px`,
                   borderRight: theme.rankDivider,
                   borderBottom:
@@ -387,23 +553,31 @@ export default function DerhakaOverallPoster({
   standings,
   matches,
   roomId = 'shared',
+  editorLayout = false,
   onUpdateMatchMvp,
   onUpdatePosterDate,
   onUpdatePosterTemplate,
   onUpdatePosterFontScale,
   onUpdatePosterUniformTeamFont,
   onUpdatePosterCustomBgUrl,
+  onUpdatePosterStyle,
+  onUpdatePosterCustomFont,
 }) {
   const wrapRef = useRef(null);
   const artboardRef = useRef(null);
   const bgInputRef = useRef(null);
+  const fontInputRef = useRef(null);
   const [scale, setScale] = useState(0.55);
   const [, setFontEpoch] = useState(0);
   const [downloading, setDownloading] = useState(false);
   const [bgUploading, setBgUploading] = useState(false);
+  const [fontUploading, setFontUploading] = useState(false);
   const [downloadError, setDownloadError] = useState('');
   const [exportedPoster, setExportedPoster] = useState(null);
   const [showSaveModal, setShowSaveModal] = useState(false);
+  const [selectedBoxKey, setSelectedBoxKey] = useState('header');
+  const [editorInspectorTab, setEditorInspectorTab] = useState('appearance');
+  const [compactStyleOpen, setCompactStyleOpen] = useState(false);
   const exportedBlobUrlRef = useRef('');
 
   useEffect(() => {
@@ -416,13 +590,23 @@ export default function DerhakaOverallPoster({
 
   const defaultDate = useMemo(() => formatDefaultUpperDate(), []);
   const activeTemplateId = standings?.posterTemplate === 'gempur' ? 'gempur' : 'derhaka';
-  const theme = POSTER_THEMES[activeTemplateId];
+  const baseTheme = POSTER_THEMES[activeTemplateId];
+  const posterStyle = useMemo(
+    () => (standings?.posterStyle && typeof standings.posterStyle === 'object' ? standings.posterStyle : {}),
+    [standings?.posterStyle]
+  );
   const fontScale = clampFontScale(standings?.posterFontScale ?? 1);
   const uniformTeamFont = Boolean(standings?.posterUniformTeamFont);
   const customBgUrl = String(standings?.posterCustomBgUrl || '').trim();
   const posterFontFamily = resolveMasterFontFamily(standings);
   const customFontUrl = standings?.ingameCustomFontUrl || '';
+  const customFontName = standings?.ingameCustomFontName || 'Font Custom';
   const ingameFontFamily = standings?.ingameFontFamily || 'default';
+  const theme = useMemo(
+    () => resolveEffectivePosterTheme(baseTheme, posterStyle, posterFontFamily, customFontUrl),
+    [baseTheme, posterStyle, posterFontFamily, customFontUrl]
+  );
+  const posterStyleSignature = useMemo(() => JSON.stringify(posterStyle), [posterStyle]);
 
   useEffect(() => {
     if (typeof document === 'undefined' || !document.fonts) return undefined;
@@ -436,7 +620,7 @@ export default function DerhakaOverallPoster({
       active = false;
       document.fonts.removeEventListener?.('loadingdone', bump);
     };
-  }, [ingameFontFamily, customFontUrl]);
+  }, [ingameFontFamily, customFontUrl, posterStyleSignature]);
 
   const rows = useMemo(
     () => (Array.isArray(standings?.rows) ? standings.rows : []),
@@ -534,6 +718,67 @@ export default function DerhakaOverallPoster({
       setDownloadError(err?.message || 'Gagal memuat naik background poster.');
     } finally {
       setBgUploading(false);
+    }
+  };
+
+  const handlePatchBoxStyle = (boxKey, patch) => {
+    if (!onUpdatePosterStyle) return;
+    const cur = posterStyle[boxKey] && typeof posterStyle[boxKey] === 'object' ? posterStyle[boxKey] : {};
+    onUpdatePosterStyle({
+      ...posterStyle,
+      [boxKey]: { ...cur, ...patch },
+    });
+  };
+
+  const handleSwitchBoxBgType = (spec, nextBgType) => {
+    const def = getSpecDefaults(spec, activeTemplateId);
+    const cur = posterStyle[spec.key] || {};
+    handlePatchBoxStyle(spec.key, {
+      bgType: nextBgType,
+      gradientDir: cur.gradientDir || def.gradientDir || '180deg',
+      color1: cur.color1 || def.color1 || '#111114',
+      ...(nextBgType === 'gradient' ? { color2: cur.color2 || def.color2 || '#1E1E24' } : {}),
+    });
+  };
+
+  const handleApplyFontToAllBoxes = (fontKey) => {
+    if (!onUpdatePosterStyle) return;
+    const next = { ...posterStyle };
+    for (const spec of POSTER_BOX_SPECS) {
+      const cur = next[spec.key] && typeof next[spec.key] === 'object' ? next[spec.key] : {};
+      next[spec.key] = { ...cur, fontFamily: fontKey };
+    }
+    onUpdatePosterStyle(next);
+  };
+
+  const handleResetBoxStyle = (boxKey) => {
+    if (!onUpdatePosterStyle) return;
+    const next = { ...posterStyle };
+    delete next[boxKey];
+    onUpdatePosterStyle(next);
+  };
+
+  const handleResetAllPosterStyles = () => {
+    onUpdatePosterStyle?.({});
+  };
+
+  const handleSelectCustomPosterFont = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setDownloadError('');
+    setFontUploading(true);
+    try {
+      const url = await uploadOverlayFontToStorage(file, roomId);
+      const cleanName = String(file.name || 'Custom Font')
+        .replace(/\.[^/.]+$/, '')
+        .slice(0, 40);
+      onUpdatePosterCustomFont?.({ url, name: cleanName || 'Custom Font' });
+      handlePatchBoxStyle(selectedBoxKey, { fontFamily: 'custom' });
+    } catch (err) {
+      setDownloadError(err?.message || 'Gagal memuat naik fail font custom.');
+    } finally {
+      setFontUploading(false);
     }
   };
 
@@ -659,9 +904,294 @@ export default function DerhakaOverallPoster({
     }
   };
 
-  return (
-    <div className="space-y-4 pt-2">
-      {/* Match MVP Admin Editor (Quick Score Table Style) */}
+  const activeBoxSpec =
+    POSTER_BOX_SPECS.find((s) => s.key === selectedBoxKey) || POSTER_BOX_SPECS[0];
+  const activeBoxOverride = posterStyle[activeBoxSpec.key] || {};
+  const activeBoxDefaults = getSpecDefaults(activeBoxSpec, activeTemplateId);
+  const activeBgType =
+    activeBoxOverride.bgType || activeBoxDefaults.bgType || (activeBoxSpec.allowTransparent ? 'transparent' : 'solid');
+  const activeGradDir = activeBoxOverride.gradientDir || activeBoxDefaults.gradientDir || '180deg';
+  const activeColor1 = activeBoxOverride.color1 || activeBoxDefaults.color1 || '#111114';
+  const activeColor2 = activeBoxOverride.color2 || activeBoxDefaults.color2 || '#1E1E26';
+  const activeTextColor = activeBoxOverride.textColor || activeBoxDefaults.textColor || '#FFFFFF';
+  const activeSubTextColor =
+    activeBoxOverride.subTextColor || activeBoxDefaults.subTextColor || '#FFFFFF';
+  const activeBorderColor =
+    activeBoxOverride.borderColor || activeBoxDefaults.borderColor || '#D99B16';
+  const activeRowBorder = activeBoxOverride.rowBorder || activeBoxDefaults.rowBorder || '#D08E0E';
+  const activeBoxFont = activeBoxOverride.fontFamily || 'inherit';
+  const hasCustomBoxOverrides = Object.keys(posterStyle).length > 0;
+
+  const renderColorInputRow = (label, value, onChange) => (
+    <div className="flex items-center justify-between gap-1.5 bg-[#16161B] border border-white/[0.06] rounded-xl px-2.5 py-2">
+      <span className="text-[11px] font-semibold text-zinc-200 whitespace-nowrap">{label}</span>
+      <div className="flex items-center gap-1.5 shrink-0">
+        <span className="text-[10px] font-mono uppercase text-zinc-400">{value}</span>
+        <input
+          type="color"
+          aria-label={label}
+          value={/^#[0-9a-f]{6}$/i.test(String(value || '')) ? value : '#111114'}
+          onChange={(e) => onChange(e.target.value)}
+          className="w-7 h-6 rounded-md bg-transparent border border-white/15 cursor-pointer p-0.5"
+        />
+      </div>
+    </div>
+  );
+
+  const renderBoxInspectorSection = () => (
+    <section className="bg-[#111114] rounded-3xl p-4 sm:p-5 space-y-4 border border-white/[0.06]">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="w-7 h-7 rounded-lg bg-[#D7FF00]/15 border border-[#D7FF00]/30 text-[#D7FF00] flex items-center justify-center shrink-0">
+            <Palette className="w-3.5 h-3.5" />
+          </div>
+          <div className="min-w-0">
+            <h3 className="text-xs font-black uppercase tracking-wider text-white truncate">
+              Rupa, Warna &amp; Font Kotak
+            </h3>
+            <p className="text-[10px] text-zinc-400 truncate">
+              Pilih mana-mana kotak untuk ubah warna, gradient &amp; jenis font
+            </p>
+          </div>
+        </div>
+        {hasCustomBoxOverrides && (
+          <button
+            type="button"
+            onClick={handleResetAllPosterStyles}
+            title="Kembalikan semua kotak kepada tema asal template"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#19191E] hover:bg-rose-950/60 border border-white/[0.08] text-[10px] font-bold text-zinc-300 hover:text-rose-300 transition cursor-pointer shrink-0"
+          >
+            <RotateCcw className="w-3 h-3" />
+            <span>Reset Semua</span>
+          </button>
+        )}
+      </div>
+
+      {/* Box Selector Pills */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-2 gap-1.5" role="tablist" aria-label="Pilih kotak poster">
+        {POSTER_BOX_SPECS.map((spec) => {
+          const isSel = selectedBoxKey === spec.key;
+          const ov = posterStyle[spec.key] || {};
+          const def = getSpecDefaults(spec, activeTemplateId);
+          const previewBg = buildBoxBgStyle(
+            ov.bgType ? ov : { bgType: def.bgType, color1: def.color1, color2: def.color2, gradientDir: def.gradientDir },
+            'transparent'
+          );
+          const hasEdited = Object.keys(ov).length > 0;
+          return (
+            <button
+              key={spec.key}
+              type="button"
+              role="tab"
+              aria-selected={isSel}
+              onClick={() => setSelectedBoxKey(spec.key)}
+              className={`min-h-[42px] px-2.5 py-2 rounded-xl border text-left transition flex items-center gap-2 cursor-pointer ${
+                isSel
+                  ? 'bg-[#D7FF00]/12 border-[#D7FF00]/60 text-white shadow-xs'
+                  : 'bg-[#16161B] border-white/[0.07] text-zinc-300 hover:border-white/20 hover:text-white'
+              }`}
+            >
+              <span
+                className="w-4 h-4 rounded-md border border-white/25 shrink-0"
+                style={{
+                  background: previewBg === 'transparent' ? '#19191E' : previewBg,
+                }}
+              />
+              <div className="min-w-0 flex-1">
+                <div className="text-[11px] font-bold truncate">{spec.label}</div>
+                {hasEdited && (
+                  <div className="text-[9px] font-mono text-[#D7FF00] uppercase">Diubah</div>
+                )}
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Active Box Appearance Controls */}
+      <div className="rounded-2xl bg-[#141418] border border-white/[0.07] p-3.5 space-y-3">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <div className="text-xs font-black text-white">{activeBoxSpec.label}</div>
+            <div className="text-[10px] text-zinc-400">{activeBoxSpec.sub}</div>
+          </div>
+          {posterStyle[activeBoxSpec.key] && (
+            <button
+              type="button"
+              onClick={() => handleResetBoxStyle(activeBoxSpec.key)}
+              className="px-2 py-1 rounded-lg bg-[#1C1C22] hover:bg-white/10 text-[10px] font-bold text-zinc-300 hover:text-white transition cursor-pointer shrink-0"
+            >
+              Reset Kotak
+            </button>
+          )}
+        </div>
+
+        {/* Fill Type: Solid vs Gradient (vs Transparent where supported) */}
+        <div className="space-y-2">
+          <span className="block text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+            Jenis Warna Kotak
+          </span>
+          <div className="flex items-center gap-1 p-1 rounded-xl bg-[#0E0E12] border border-white/[0.07]">
+            {[
+              { id: 'solid', label: 'Solid Color' },
+              { id: 'gradient', label: 'Gradient' },
+              ...(activeBoxSpec.allowTransparent ? [{ id: 'transparent', label: 'Lutsinar' }] : []),
+            ].map((modeOpt) => {
+              const active = activeBgType === modeOpt.id;
+              return (
+                <button
+                  key={modeOpt.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => handleSwitchBoxBgType(activeBoxSpec, modeOpt.id)}
+                  className={`flex-1 min-h-[34px] rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                    active
+                      ? 'bg-[#D7FF00] text-zinc-950'
+                      : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  {modeOpt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Color Pickers for Fill */}
+        {activeBgType !== 'transparent' && (
+          <div className="space-y-2">
+            <div className={`grid gap-2 ${activeBgType === 'gradient' ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}>
+              {renderColorInputRow(
+                activeBgType === 'gradient' ? 'Warna Mula (1)' : 'Warna Latar',
+                activeColor1,
+                (val) =>
+                  handlePatchBoxStyle(activeBoxSpec.key, {
+                    bgType: activeBgType,
+                    color1: val,
+                  })
+              )}
+              {activeBgType === 'gradient' &&
+                renderColorInputRow('Warna Akhir (2)', activeColor2, (val) =>
+                  handlePatchBoxStyle(activeBoxSpec.key, {
+                    bgType: 'gradient',
+                    gradientDir: activeGradDir,
+                    color1: activeColor1,
+                    color2: val,
+                  })
+                )}
+            </div>
+            {activeBgType === 'gradient' && (
+              <div className="flex items-center gap-1.5">
+                {GRADIENT_DIRS.map((dir) => (
+                  <button
+                    key={dir.id}
+                    type="button"
+                    aria-pressed={activeGradDir === dir.id}
+                    onClick={() =>
+                      handlePatchBoxStyle(activeBoxSpec.key, {
+                        bgType: 'gradient',
+                        gradientDir: dir.id,
+                        color1: activeColor1,
+                        color2: activeColor2,
+                      })
+                    }
+                    className={`flex-1 min-h-[32px] rounded-lg text-[10px] font-bold border transition cursor-pointer ${
+                      activeGradDir === dir.id
+                        ? 'bg-[#D7FF00]/15 border-[#D7FF00]/50 text-[#D7FF00]'
+                        : 'bg-[#19191E] border-white/[0.06] text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    {dir.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Text & Border Color Pickers */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          {renderColorInputRow('Teks', activeTextColor, (val) =>
+            handlePatchBoxStyle(activeBoxSpec.key, { textColor: val })
+          )}
+          {activeBoxSpec.hasSubText &&
+            renderColorInputRow(activeBoxSpec.subTextLabel || 'Teks IGN', activeSubTextColor, (val) =>
+              handlePatchBoxStyle(activeBoxSpec.key, { subTextColor: val })
+            )}
+          {activeBoxSpec.hasBorder &&
+            renderColorInputRow('Bingkai', activeBorderColor, (val) =>
+              handlePatchBoxStyle(activeBoxSpec.key, { borderColor: val })
+            )}
+          {activeBoxSpec.hasRowBorder &&
+            renderColorInputRow('Garis Row', activeRowBorder, (val) =>
+              handlePatchBoxStyle(activeBoxSpec.key, { rowBorder: val })
+            )}
+        </div>
+
+        {/* Font Selector per Box + Apply All */}
+        <div className="pt-2 border-t border-white/[0.06] space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+              <Type className="w-3 h-3 text-[#D7FF00]" />
+              <span>Jenis Font Kotak Ini</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => handleApplyFontToAllBoxes(activeBoxFont)}
+              className="text-[10px] font-bold text-[#D7FF00] hover:underline cursor-pointer"
+            >
+              Guna Untuk Semua Kotak
+            </button>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <select
+              aria-label={`Pilih font untuk ${activeBoxSpec.label}`}
+              value={activeBoxFont}
+              onChange={(e) => handlePatchBoxStyle(activeBoxSpec.key, { fontFamily: e.target.value })}
+              className="flex-1 min-w-0 min-h-[38px] bg-[#0E0E12] border border-white/[0.10] rounded-xl px-2.5 text-xs font-semibold text-white focus:outline-none focus:border-[#D7FF00] cursor-pointer"
+            >
+              <option value="inherit" className="bg-zinc-950 text-zinc-200">
+                Ikut Font Profile Semasa
+              </option>
+              {customFontUrl && (
+                <option value="custom" className="bg-zinc-950 text-[#D7FF00]">
+                  ★ Custom: {customFontName}
+                </option>
+              )}
+              {OVERLAY_FONT_PRESETS.map((f) => (
+                <option key={f.id} value={f.id} className="bg-zinc-950 text-white">
+                  {f.label}
+                </option>
+              ))}
+            </select>
+            {onUpdatePosterCustomFont && (
+              <>
+                <input
+                  ref={fontInputRef}
+                  type="file"
+                  accept=".ttf,.otf,.woff,.woff2,font/ttf,font/otf,font/woff,font/woff2"
+                  hidden
+                  onChange={handleSelectCustomPosterFont}
+                />
+                <button
+                  type="button"
+                  disabled={fontUploading}
+                  onClick={() => fontInputRef.current?.click()}
+                  title="Muat naik fail font sendiri (.ttf, .otf, .woff2)"
+                  className="min-h-[38px] px-3 rounded-xl bg-[#D7FF00]/15 hover:bg-[#D7FF00]/25 border border-[#D7FF00]/35 text-[11px] font-bold text-[#D7FF00] inline-flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50 shrink-0"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>{fontUploading ? 'Memuat…' : 'Upload'}</span>
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+
+  const renderMvpEditorSection = () => (
       <section className="bg-[#111114] rounded-3xl p-4 sm:p-5 space-y-4 border border-white/[0.06]">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="min-w-0">
@@ -956,8 +1486,9 @@ export default function DerhakaOverallPoster({
           </datalist>
         )}
       </section>
+  );
 
-      {/* Live Overall Result Poster Preview & PNG Export */}
+  const renderPreviewSection = () => (
       <section className="bg-[#111114] rounded-3xl p-4 sm:p-5 space-y-3 border border-white/[0.06]">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-center gap-2 min-w-0">
@@ -1224,7 +1755,11 @@ export default function DerhakaOverallPoster({
                   style={{
                     top: '19px',
                     right: '24px',
-                    color: theme.textColor,
+                    background: theme.dateBg,
+                    padding: theme.dateBg && theme.dateBg !== 'transparent' ? '4px 10px' : undefined,
+                    borderRadius: theme.dateBg && theme.dateBg !== 'transparent' ? '6px' : undefined,
+                    color: theme.dateColor,
+                    fontFamily: theme.dateFontFamily,
                     fontSize: `${scalePx(18, fontScale, 14, 24)}px`,
                     textShadow: '0 2px 6px rgba(0,0,0,0.85)',
                   }}
@@ -1247,7 +1782,6 @@ export default function DerhakaOverallPoster({
                   startRank={1}
                   rows={topLeftRows}
                   rowCount={rowsPerSide}
-                  fontFamily={posterFontFamily}
                   fontScale={fontScale}
                   theme={theme}
                   uniformTeamFontPx={uniformTeamFontPx}
@@ -1257,7 +1791,6 @@ export default function DerhakaOverallPoster({
                   startRank={rowsPerSide + 1}
                   rows={topRightRows}
                   rowCount={rowsPerSide}
-                  fontFamily={posterFontFamily}
                   fontScale={fontScale}
                   theme={theme}
                   uniformTeamFontPx={uniformTeamFontPx}
@@ -1302,8 +1835,8 @@ export default function DerhakaOverallPoster({
                       key={m?.matchNo || idx}
                       style={{
                         border: `1.5px solid ${theme.mvpBorder}`,
-                        backgroundColor: theme.mvpBg,
-                        fontFamily: posterFontFamily,
+                        background: theme.mvpBg,
+                        fontFamily: theme.mvpBodyFontFamily,
                         lineHeight: 1,
                       }}
                     >
@@ -1312,6 +1845,7 @@ export default function DerhakaOverallPoster({
                         style={{
                           background: theme.mvpHeaderBg,
                           color: theme.mvpHeaderColor,
+                          fontFamily: theme.mvpHeaderFontFamily,
                           fontSize: `${mvpHeaderFont}px`,
                           height: compactMvpGrid ? '18px' : activeTemplateId === 'gempur' ? '22px' : '21px',
                           lineHeight: 1,
@@ -1375,70 +1909,139 @@ export default function DerhakaOverallPoster({
           </div>
         </div>
       </section>
+  );
 
-      {showSaveModal && exportedPoster && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Simpan Poster PNG"
-          onClick={() => setShowSaveModal(false)}
-          className="fixed inset-0 z-[120] bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-2xl border border-white/15 bg-[#121217] p-4 shadow-2xl space-y-3"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <h4 className="text-sm font-black text-white truncate">Poster PNG Siap</h4>
-                <p className="text-[11px] font-mono text-zinc-400 truncate">{exportedPoster.fileName}</p>
-              </div>
-              <button
-                type="button"
-                aria-label="Tutup modal simpan poster"
-                onClick={() => setShowSaveModal(false)}
-                className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-zinc-400 hover:text-white hover:bg-white/10 transition cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="rounded-xl border border-white/10 bg-black/60 p-2 flex items-center justify-center max-h-[55vh] overflow-hidden">
-              <img
-                src={exportedPoster.dataUrl || exportedPoster.blobUrl}
-                alt={`Preview ${exportedPoster.fileName}`}
-                style={{ WebkitTouchCallout: 'default', WebkitUserSelect: 'auto', userSelect: 'auto' }}
-                className="max-h-[50vh] w-auto object-contain rounded-lg"
-              />
-            </div>
-
-            <p className="text-xs text-zinc-300 leading-relaxed text-center">
-              <strong>Simpan ke Photos iPad/iPhone:</strong> Tap <strong>Simpan ke Photos / Share</strong> → <strong>Save Image</strong>, atau <strong>tekan &amp; tahan gambar di atas</strong> → <strong>Add to Photos</strong>.
-            </p>
-
-            <div className="flex flex-col sm:flex-row gap-2">
-              {typeof navigator !== 'undefined' && typeof navigator.share === 'function' && (
-                <button
-                  type="button"
-                  onClick={handleShareExportedPoster}
-                  className="flex-1 inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-zinc-950 text-xs font-black transition cursor-pointer"
-                >
-                  <Share2 className="w-4 h-4" />
-                  <span>Simpan ke Photos / Share</span>
-                </button>
-              )}
-              <a
-                href={exportedPoster.blobUrl}
-                download={exportedPoster.fileName}
-                className="flex-1 inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold transition"
-              >
-                <Download className="w-4 h-4" />
-                <span>Muat Turun ke Files</span>
-              </a>
-            </div>
+  const saveModalNode = showSaveModal && exportedPoster && (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Simpan Poster PNG"
+      onClick={() => setShowSaveModal(false)}
+      className="fixed inset-0 z-[120] bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-md rounded-2xl border border-white/15 bg-[#121217] p-4 shadow-2xl space-y-3"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <h4 className="text-sm font-black text-white truncate">Poster PNG Siap</h4>
+            <p className="text-[11px] font-mono text-zinc-400 truncate">{exportedPoster.fileName}</p>
           </div>
+          <button
+            type="button"
+            aria-label="Tutup modal simpan poster"
+            onClick={() => setShowSaveModal(false)}
+            className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-zinc-400 hover:text-white hover:bg-white/10 transition cursor-pointer"
+          >
+            <X className="w-5 h-5" />
+          </button>
         </div>
-      )}
+
+        <div className="rounded-xl border border-white/10 bg-black/60 p-2 flex items-center justify-center max-h-[55vh] overflow-hidden">
+          <img
+            src={exportedPoster.dataUrl || exportedPoster.blobUrl}
+            alt={`Preview ${exportedPoster.fileName}`}
+            style={{ WebkitTouchCallout: 'default', WebkitUserSelect: 'auto', userSelect: 'auto' }}
+            className="max-h-[50vh] w-auto object-contain rounded-lg"
+          />
+        </div>
+
+        <p className="text-xs text-zinc-300 leading-relaxed text-center">
+          <strong>Simpan ke Photos iPad/iPhone:</strong> Tap <strong>Simpan ke Photos / Share</strong> → <strong>Save Image</strong>, atau <strong>tekan &amp; tahan gambar di atas</strong> → <strong>Add to Photos</strong>.
+        </p>
+
+        <div className="flex flex-col sm:flex-row gap-2">
+          {typeof navigator !== 'undefined' && typeof navigator.share === 'function' && (
+            <button
+              type="button"
+              onClick={handleShareExportedPoster}
+              className="flex-1 inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-zinc-950 text-xs font-black transition cursor-pointer"
+            >
+              <Share2 className="w-4 h-4" />
+              <span>Simpan ke Photos / Share</span>
+            </button>
+          )}
+          <a
+            href={exportedPoster.blobUrl}
+            download={exportedPoster.fileName}
+            className="flex-1 inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold transition"
+          >
+            <Download className="w-4 h-4" />
+            <span>Muat Turun ke Files</span>
+          </a>
+        </div>
+      </div>
+    </div>
+  );
+
+  if (editorLayout) {
+    return (
+      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_440px] gap-4 items-start">
+        <div className="min-w-0">{renderPreviewSection()}</div>
+        <div className="space-y-3 xl:sticky xl:top-4">
+          <div
+            role="tablist"
+            aria-label="Bahagian Poster Editor"
+            className="grid grid-cols-2 p-1 rounded-2xl bg-[#111114] border border-white/[0.08] gap-1"
+          >
+            {[
+              { id: 'appearance', label: 'Warna, Gradient & Font', Icon: Palette },
+              { id: 'mvp', label: 'Tarikh & Match MVP', Icon: Crown },
+            ].map((tab) => {
+              const active = editorInspectorTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setEditorInspectorTab(tab.id)}
+                  className={`min-h-[40px] px-3 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                    active
+                      ? 'bg-[#D7FF00] text-zinc-950 shadow-xs'
+                      : 'text-zinc-400 hover:text-white hover:bg-white/[0.04]'
+                  }`}
+                >
+                  <tab.Icon className="w-3.5 h-3.5" />
+                  <span className="truncate">{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+          {editorInspectorTab === 'appearance' ? (
+            renderBoxInspectorSection()
+          ) : (
+            renderMvpEditorSection()
+          )}
+        </div>
+        {saveModalNode}
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4 pt-2">
+      {renderMvpEditorSection()}
+      <div className="space-y-2">
+        <button
+          type="button"
+          onClick={() => setCompactStyleOpen((v) => !v)}
+          aria-expanded={compactStyleOpen}
+          className="w-full min-h-[42px] px-4 py-2 rounded-2xl bg-[#141418] hover:bg-[#19191F] border border-white/[0.08] flex items-center justify-between text-xs font-bold text-zinc-200 transition cursor-pointer"
+        >
+          <span className="inline-flex items-center gap-2">
+            <Palette className="w-4 h-4 text-[#D7FF00]" />
+            <span>Edit Warna, Gradient &amp; Font Kotak Poster</span>
+          </span>
+          <span className="text-[11px] font-mono text-zinc-400">
+            {compactStyleOpen ? 'Tutup ▲' : 'Buka ▼'}
+          </span>
+        </button>
+        {compactStyleOpen && renderBoxInspectorSection()}
+      </div>
+      {renderPreviewSection()}
+      {saveModalNode}
     </div>
   );
 }

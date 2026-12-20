@@ -729,6 +729,33 @@ export function normalizeOverlayConfig(raw) {
         ? { posterCustomBgUrl: String(raw.standings.posterCustomBgUrl).slice(0, 600000) }
         : {}),
       ...(() => {
+        const ps = raw.standings.posterStyle;
+        if (!ps || typeof ps !== 'object' || Array.isArray(ps)) return {};
+        const validBoxes = ['header', 'rank', 'table', 'mvpHeader', 'mvpBody', 'date'];
+        const nextStyle = {};
+        for (const boxKey of validBoxes) {
+          const bx = ps[boxKey];
+          if (!bx || typeof bx !== 'object' || Array.isArray(bx)) continue;
+          const clean = {};
+          if (bx.bgType === 'solid' || bx.bgType === 'gradient' || bx.bgType === 'transparent') {
+            clean.bgType = bx.bgType;
+          }
+          if (bx.gradientDir === '90deg' || bx.gradientDir === '135deg' || bx.gradientDir === '180deg') {
+            clean.gradientDir = bx.gradientDir;
+          }
+          for (const fk of ['color1', 'color2', 'textColor', 'subTextColor', 'borderColor', 'rowBorder']) {
+            if (typeof bx[fk] === 'string' && bx[fk].trim()) {
+              clean[fk] = bx[fk].trim().slice(0, 48);
+            }
+          }
+          if (typeof bx.fontFamily === 'string' && bx.fontFamily.trim()) {
+            clean.fontFamily = bx.fontFamily.trim().slice(0, 64);
+          }
+          if (Object.keys(clean).length > 0) nextStyle[boxKey] = clean;
+        }
+        return Object.keys(nextStyle).length > 0 ? { posterStyle: nextStyle } : {};
+      })(),
+      ...(() => {
         const rv = raw.standings.posterFontScale;
         if (rv === null || rv === undefined || rv === '') return {};
         const num = Number(rv);

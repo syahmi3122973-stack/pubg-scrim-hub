@@ -2184,6 +2184,19 @@ function getMaster1HudLayout(st, rowCount) {
 const loadedGoogleFonts = new Set();
 const loadedCustomFonts = new Map();
 
+export const OVERLAY_FONT_PRESETS = [
+  { id: 'default', label: 'Default Condensed (PMGC)' },
+  { id: 'Barlow Condensed', label: 'Barlow Condensed' },
+  { id: 'Teko', label: 'Teko (Tinggi • Padat)' },
+  { id: 'Rajdhani', label: 'Rajdhani (Esports)' },
+  { id: 'Chakra Petch', label: 'Chakra Petch (Cyber)' },
+  { id: 'Oswald', label: 'Oswald (Broadcast)' },
+  { id: 'Bebas Neue', label: 'Bebas Neue (All Caps)' },
+  { id: 'Russo One', label: 'Russo One (Tebal)' },
+  { id: 'Geist', label: 'Geist (Moden)' },
+  { id: 'Impact', label: 'Impact' },
+];
+
 const MASTER_GOOGLE_FONT_QUERIES = {
   'Barlow Condensed': 'Barlow+Condensed:wght@600;700;800',
   Teko: 'Teko:wght@500;600;700',
@@ -2203,11 +2216,14 @@ function hashFontKey(str) {
   return (h >>> 0).toString(36);
 }
 
-export function resolveMasterFontFamily(st) {
+/**
+ * Resolve and inject a CSS font-family stack for a preset key or custom uploaded font URL.
+ */
+export function resolveFontFamilyByName(fontKey, customUrl = '') {
   const defaultStack =
     '"Bahnschrift Condensed", "DIN Condensed", "Barlow Condensed", "Arial Narrow", "Geist", sans-serif';
-  const rawKey = String(st?.ingameFontFamily || 'default').trim();
-  const customUrl = String(st?.ingameCustomFontUrl || '').trim();
+  const rawKey = String(fontKey || 'default').trim();
+  const safeCustomUrl = String(customUrl || '').trim();
 
   if (typeof document !== 'undefined') {
     const query = MASTER_GOOGLE_FONT_QUERIES[rawKey];
@@ -2220,13 +2236,13 @@ export function resolveMasterFontFamily(st) {
       document.head.appendChild(link);
     }
 
-    if (rawKey === 'custom' && customUrl) {
-      let entry = loadedCustomFonts.get(customUrl);
+    if (rawKey === 'custom' && safeCustomUrl) {
+      let entry = loadedCustomFonts.get(safeCustomUrl);
       if (!entry) {
-        const familyName = `MasterCustom_${hashFontKey(customUrl)}`;
+        const familyName = `MasterCustom_${hashFontKey(safeCustomUrl)}`;
         entry = { familyName, ready: false };
-        loadedCustomFonts.set(customUrl, entry);
-        const safeUrl = customUrl.replace(/"/g, '%22');
+        loadedCustomFonts.set(safeCustomUrl, entry);
+        const safeUrl = safeCustomUrl.replace(/"/g, '%22');
         if (!document.querySelector(`style[data-master-custom-font="${familyName}"]`)) {
           const styleEl = document.createElement('style');
           styleEl.setAttribute('data-master-custom-font', familyName);
@@ -2260,6 +2276,10 @@ export function resolveMasterFontFamily(st) {
   }
   const safeFamily = rawKey.replace(/["\\;{}]/g, '').trim();
   return safeFamily ? `"${safeFamily}", ${defaultStack}` : defaultStack;
+}
+
+export function resolveMasterFontFamily(st) {
+  return resolveFontFamilyByName(st?.ingameFontFamily, st?.ingameCustomFontUrl);
 }
 
 function resolveOpacityVal(val, fallback) {

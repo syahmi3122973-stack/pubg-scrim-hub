@@ -38,7 +38,9 @@ import {
   Minus,
   Monitor,
   MoreHorizontal,
+  Palette,
   Pause,
+  Pencil,
   PictureInPicture2,
   Play,
   Plus,
@@ -68,6 +70,7 @@ import OverlayStage from './OverlayStage';
 import { parseWhatsAppTeamImport } from '../../utils/waImport';
 import {
   ELEMENT_BOXES,
+  OVERLAY_FONT_PRESETS,
   buildElimBannerGuideDataUrl,
   buildSideRankingGuideDataUrl,
   computeStandingsSorted,
@@ -261,6 +264,7 @@ const TABS = [
   { id: 'profiles', label: 'Overview & Profiles', Icon: LayoutGrid },
   { id: 'properties', label: 'OBS Studio & Stage', Icon: Monitor },
   { id: 'standings', label: 'Standings Live', Icon: Trophy },
+  { id: 'poster-editor', label: 'Poster Editor', Icon: Palette },
   { id: 'caster-deck', label: 'Caster Deck', Icon: Tv },
   { id: 'analytics', label: 'Analytics & Rekod', Icon: BarChart3 },
   { id: 'data-manager', label: 'Data Manager · Storage', Icon: Database },
@@ -286,18 +290,7 @@ const MASTER1_COLUMN_SLOTS = [
   { label: 'PTS', textKey: 'ingamePtsTextColor', bgKey: 'ingamePtsBgColor', hdrBgKey: 'ingameHeaderPtsBgColor', widthKey: 'ingamePtsW', fontKey: 'ingamePtsFontPx', opacityKey: 'ingamePtsBgOpacity', alignKey: 'ingamePtsTextAlign', defAlign: 'center', minW: 36, maxW: 130, defW: 64 },
 ];
 
-const MASTER1_FONT_PRESETS = [
-  { id: 'default', label: 'Default Condensed (PMGC)' },
-  { id: 'Barlow Condensed', label: 'Barlow Condensed' },
-  { id: 'Teko', label: 'Teko (Tinggi • Padat)' },
-  { id: 'Rajdhani', label: 'Rajdhani (Esports)' },
-  { id: 'Chakra Petch', label: 'Chakra Petch (Cyber)' },
-  { id: 'Oswald', label: 'Oswald (Broadcast)' },
-  { id: 'Bebas Neue', label: 'Bebas Neue (All Caps)' },
-  { id: 'Russo One', label: 'Russo One (Tebal)' },
-  { id: 'Geist', label: 'Geist (Moden)' },
-  { id: 'Impact', label: 'Impact' },
-];
+const MASTER1_FONT_PRESETS = OVERLAY_FONT_PRESETS;
 
 function computeMasterStatsTintHex(accentHex) {
   const m = String(accentHex || '').trim().match(/^#?([0-9a-f]{6})$/i);
@@ -1124,6 +1117,8 @@ export default function OverlayMotionStudioView({
   }, []);
   const [profileSearch, setProfileSearch] = useState('');
   const [showCreateProfileForm, setShowCreateProfileForm] = useState(false);
+  const [renamingPresetId, setRenamingPresetId] = useState(null);
+  const [renamingPresetName, setRenamingPresetName] = useState('');
 
   useEffect(() => {
     if (isDerhakaMaster && activeTab === 'sponsors') {
@@ -2872,6 +2867,27 @@ export default function OverlayMotionStudioView({
     saveCloudProfilesToDb(nextList, ownerUserId, ownerEmail, nextDeleted);
   };
 
+  const handleRenameUserPreset = (id, rawNextName) => {
+    const cleanName = String(rawNextName || '').trim().slice(0, 48);
+    if (!id || !cleanName) {
+      setRenamingPresetId(null);
+      return;
+    }
+    const existing = userPresets.find((p) => p.id === id);
+    if (!existing || existing.name === cleanName) {
+      setRenamingPresetId(null);
+      return;
+    }
+    const nextList = userPresets.map((p) =>
+      p.id === id ? { ...p, name: cleanName, updatedAt: Date.now() } : p
+    );
+    const res = saveUserPresets(nextList, ownerUserId, ownerEmail);
+    const syncedList = res.presets || nextList;
+    setUserPresets(syncedList);
+    setRenamingPresetId(null);
+    saveCloudProfilesToDb(syncedList, ownerUserId, ownerEmail, deletedPresetIdsRef.current);
+  };
+
   const handleDuplicateUserPreset = async (sourcePreset) => {
     if (!sourcePreset) return;
     let baseRaw = sourcePreset.roomId === roomId ? latestConfigRef.current : sourcePreset.config;
@@ -3898,6 +3914,43 @@ export default function OverlayMotionStudioView({
           standings: {
             ...base.standings,
             posterUniformTeamFont: Boolean(enabled),
+          },
+        };
+      },
+      { immediateRemote: false }
+    );
+  };
+
+  const updatePosterStyle = (nextStyle) => {
+    const safeStyle =
+      nextStyle && typeof nextStyle === 'object' && !Array.isArray(nextStyle) ? nextStyle : {};
+    updateConfig(
+      (cur) => {
+        const base = cur || config;
+        return {
+          ...base,
+          standings: {
+            ...base.standings,
+            posterStyle: safeStyle,
+          },
+        };
+      },
+      { immediateRemote: false }
+    );
+  };
+
+  const updatePosterCustomFont = ({ url, name } = {}) => {
+    const cleanUrl = String(url || '').trim();
+    const cleanName = String(name || 'Font Custom').trim().slice(0, 64);
+    updateConfig(
+      (cur) => {
+        const base = cur || config;
+        return {
+          ...base,
+          standings: {
+            ...base.standings,
+            ingameCustomFontUrl: cleanUrl,
+            ingameCustomFontName: cleanName,
           },
         };
       },
@@ -5803,30 +5856,43 @@ export default function OverlayMotionStudioView({
           </div>
 
           <div className="flex items-center gap-1.5 flex-wrap">
-            {canUseDerhakaPoster && (
+            {(allowSceneSwitch || canUseDerhakaPoster) && (
               <button
                 type="button"
-                onClick={() =>
-                  setStandingsSubView((prev) => (prev === 'poster' ? 'standings' : 'poster'))
-                }
-                aria-pressed={standingsSubView === 'poster'}
+                onClick={() => {
+                  if (allowSceneSwitch) {
+                    setStandingsSubView('standings');
+                    setActiveTab('poster-editor');
+                    return;
+                  }
+                  setStandingsSubView((prev) => (prev === 'poster' ? 'standings' : 'poster'));
+                }}
+                aria-pressed={!allowSceneSwitch && standingsSubView === 'poster'}
                 title={
-                  standingsSubView === 'poster'
-                    ? 'Kembali ke senarai isi markah Standings'
-                    : 'Buka paparan Poster Overall Result & WWCD Match MVP'
+                  allowSceneSwitch
+                    ? 'Buka halaman khas Poster Editor (warna, gradient, font & muat turun)'
+                    : standingsSubView === 'poster'
+                      ? 'Kembali ke senarai isi markah Standings'
+                      : 'Buka paparan Poster Overall Result & WWCD Match MVP'
                 }
                 className={`h-8 px-2.5 rounded-lg text-xs font-semibold transition inline-flex items-center gap-1.5 cursor-pointer border ${
-                  standingsSubView === 'poster'
+                  !allowSceneSwitch && standingsSubView === 'poster'
                     ? 'bg-[#D7FF00] text-zinc-950 border-[#D7FF00] font-bold'
                     : 'bg-white text-zinc-950 border-white hover:bg-zinc-200 font-bold'
                 }`}
               >
-                {standingsSubView === 'poster' ? (
+                {!allowSceneSwitch && standingsSubView === 'poster' ? (
                   <ArrowLeft className="w-3.5 h-3.5" />
                 ) : (
                   <ImageIcon className="w-3.5 h-3.5" />
                 )}
-                <span>{standingsSubView === 'poster' ? 'Isi Markah' : 'Lihat Poster'}</span>
+                <span>
+                  {allowSceneSwitch
+                    ? 'Poster Editor'
+                    : standingsSubView === 'poster'
+                      ? 'Isi Markah'
+                      : 'Lihat Poster'}
+                </span>
               </button>
             )}
 
@@ -6232,6 +6298,8 @@ export default function OverlayMotionStudioView({
               onUpdatePosterFontScale={updatePosterFontScale}
               onUpdatePosterUniformTeamFont={updatePosterUniformTeamFont}
               onUpdatePosterCustomBgUrl={updatePosterCustomBgUrl}
+              onUpdatePosterStyle={updatePosterStyle}
+              onUpdatePosterCustomFont={updatePosterCustomFont}
             />
           </React.Suspense>
         ) : standingsSubView === 'data-manager' ? (
@@ -11901,48 +11969,106 @@ export default function OverlayMotionStudioView({
                             }`}
                           >
                             <div className="flex items-start justify-between gap-2">
-                              <button
-                                type="button"
-                                onClick={() => handleSelectLivePreset(pr.id)}
-                                className="flex-1 min-w-0 text-left cursor-pointer group"
-                              >
-                                <div className="text-sm font-black text-white group-hover:text-[#D7FF00] transition truncate">
-                                  {pr.name}
-                                </div>
-                                <div className="text-[11px] font-mono text-zinc-400 mt-1 tabular-nums truncate">
-                                  {sceneCount} Scene • {teamCount} Team
-                                  {updatedStr ? ` • ${updatedStr}` : ''}
-                                </div>
-                                {pr.roomId && (
-                                  <div className="inline-block mt-2 px-1.5 py-0.5 rounded bg-white/[0.05] text-[10px] font-mono text-zinc-400 truncate max-w-full">
-                                    {pr.roomId}
-                                  </div>
-                                )}
-                              </button>
-                              <div className="flex items-center gap-0.5 shrink-0">
-                                <button
-                                  type="button"
-                                  onClick={() => handleDuplicateUserPreset(pr)}
-                                  aria-label={`Duplicate profile ${pr.name}`}
-                                  title={`Duplicate "${pr.name}"`}
-                                  className="p-1.5 rounded-lg text-zinc-500 hover:text-[#D7FF00] hover:bg-[#D7FF00]/10 transition cursor-pointer"
-                                >
-                                  <Copy className="w-3.5 h-3.5" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    if (window.confirm(`Padam profile "${pr.name}"?`)) {
-                                      handleDeleteUserPreset(pr.id);
-                                    }
+                              {renamingPresetId === pr.id ? (
+                                <form
+                                  onSubmit={(e) => {
+                                    e.preventDefault();
+                                    handleRenameUserPreset(pr.id, renamingPresetName);
                                   }}
-                                  aria-label={`Padam profile ${pr.name}`}
-                                  title={`Padam "${pr.name}"`}
-                                  className="p-1.5 rounded-lg text-zinc-500 hover:text-rose-400 hover:bg-rose-500/10 transition cursor-pointer"
+                                  className="flex-1 min-w-0 flex items-center gap-1.5"
                                 >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
+                                  <input
+                                    type="text"
+                                    autoFocus
+                                    maxLength={48}
+                                    aria-label={`Nama baru untuk profile ${pr.name}`}
+                                    value={renamingPresetName}
+                                    onChange={(e) => setRenamingPresetName(e.target.value)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Escape') {
+                                        e.stopPropagation();
+                                        setRenamingPresetId(null);
+                                      }
+                                    }}
+                                    placeholder="Nama profile..."
+                                    className="flex-1 min-w-0 h-8 px-2.5 rounded-lg bg-[#09090B] border border-[#D7FF00]/60 text-xs font-bold text-white focus:outline-none focus:ring-1 focus:ring-[#D7FF00]"
+                                  />
+                                  <button
+                                    type="submit"
+                                    aria-label="Simpan nama profile"
+                                    title="Simpan nama baru"
+                                    className="w-8 h-8 rounded-lg bg-[#D7FF00] hover:bg-[#c5e800] text-zinc-950 flex items-center justify-center transition cursor-pointer shrink-0"
+                                  >
+                                    <Check className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    aria-label="Batal tukar nama"
+                                    title="Batal"
+                                    onClick={() => setRenamingPresetId(null)}
+                                    className="w-8 h-8 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-zinc-300 flex items-center justify-center transition cursor-pointer shrink-0"
+                                  >
+                                    <X className="w-3.5 h-3.5" />
+                                  </button>
+                                </form>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSelectLivePreset(pr.id)}
+                                    className="flex-1 min-w-0 text-left cursor-pointer group"
+                                  >
+                                    <div className="text-sm font-black text-white group-hover:text-[#D7FF00] transition truncate">
+                                      {pr.name}
+                                    </div>
+                                    <div className="text-[11px] font-mono text-zinc-400 mt-1 tabular-nums truncate">
+                                      {sceneCount} Scene • {teamCount} Team
+                                      {updatedStr ? ` • ${updatedStr}` : ''}
+                                    </div>
+                                    {pr.roomId && (
+                                      <div className="inline-block mt-2 px-1.5 py-0.5 rounded bg-white/[0.05] text-[10px] font-mono text-zinc-400 truncate max-w-full">
+                                        {pr.roomId}
+                                      </div>
+                                    )}
+                                  </button>
+                                  <div className="flex items-center gap-0.5 shrink-0">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setRenamingPresetId(pr.id);
+                                        setRenamingPresetName(pr.name || '');
+                                      }}
+                                      aria-label={`Tukar nama profile ${pr.name}`}
+                                      title={`Rename "${pr.name}"`}
+                                      className="p-1.5 rounded-lg text-zinc-500 hover:text-cyan-300 hover:bg-cyan-400/10 transition cursor-pointer"
+                                    >
+                                      <Pencil className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDuplicateUserPreset(pr)}
+                                      aria-label={`Duplicate profile ${pr.name}`}
+                                      title={`Duplicate "${pr.name}"`}
+                                      className="p-1.5 rounded-lg text-zinc-500 hover:text-[#D7FF00] hover:bg-[#D7FF00]/10 transition cursor-pointer"
+                                    >
+                                      <Copy className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        if (window.confirm(`Padam profile "${pr.name}"?`)) {
+                                          handleDeleteUserPreset(pr.id);
+                                        }
+                                      }}
+                                      aria-label={`Padam profile ${pr.name}`}
+                                      title={`Padam "${pr.name}"`}
+                                      className="p-1.5 rounded-lg text-zinc-500 hover:text-rose-400 hover:bg-rose-500/10 transition cursor-pointer"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                </>
+                              )}
                             </div>
                             <div className="flex items-center gap-1.5">
                               <button
@@ -12612,6 +12738,59 @@ export default function OverlayMotionStudioView({
                     </button>
                   </div>
                 </div>
+              </div>
+            </div>
+          )}
+
+          {/* DEDICATED POSTER EDITOR PAGE */}
+          {activeTab === 'poster-editor' && (
+            <div
+              role="tabpanel"
+              aria-labelledby="scrim-overlay-tab-poster-editor"
+              className="p-4 sm:p-6 overflow-y-auto flex-1"
+            >
+              <div className="max-w-7xl mx-auto space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/[0.08]">
+                  <div className="min-w-0">
+                    <h1 className="text-lg sm:text-xl font-bold tracking-tight text-white">
+                      Poster Editor · Overall Results
+                    </h1>
+                    <p className="text-xs text-zinc-400">
+                      Ubah warna solid/gradient &amp; jenis font setiap kotak poster secara langsung tanpa mengganggu jadual markah.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('standings')}
+                    className="h-8 px-3 rounded-lg bg-[#141418] hover:bg-[#1C1C22] border border-white/[0.10] text-xs font-semibold text-zinc-200 inline-flex items-center gap-1.5 transition cursor-pointer"
+                  >
+                    <Trophy className="w-3.5 h-3.5 text-[#D7FF00]" />
+                    <span>Buka Standings Live</span>
+                  </button>
+                </div>
+
+                <PanelErrorBoundary key={`poster-editor-${roomId}`} title="Poster Editor">
+                  <React.Suspense
+                    fallback={
+                      <div className="h-64 rounded-3xl bg-[#0A0A0C] border border-white/[0.08] animate-pulse" />
+                    }
+                  >
+                    <DerhakaOverallPoster
+                      editorLayout
+                      standings={config.standings}
+                      matches={standingsMatches}
+                      roomId={roomId}
+                      onUpdateMatchMvp={updateMatchMvp}
+                      onUpdatePosterDate={updatePosterDate}
+                      onUpdatePosterTemplate={updatePosterTemplate}
+                      onUpdatePosterFontScale={updatePosterFontScale}
+                      onUpdatePosterUniformTeamFont={updatePosterUniformTeamFont}
+                      onUpdatePosterCustomBgUrl={updatePosterCustomBgUrl}
+                      onUpdatePosterStyle={updatePosterStyle}
+                      onUpdatePosterCustomFont={updatePosterCustomFont}
+                    />
+                  </React.Suspense>
+                </PanelErrorBoundary>
               </div>
             </div>
           )}
