@@ -48,6 +48,7 @@ export default function OverlayStage({
   onUpdateSponsorTransform = null,
   onUpdateSource = null,
   elimNoticeEvent = null,
+  elimPreviewOverride = null,
 }) {
   const canvasRef = useRef(null);
   const stageRef = useRef(null);
@@ -74,6 +75,7 @@ export default function OverlayStage({
   const onUpdateSourceRef = useRef(onUpdateSource);
   const interactiveLayersRef = useRef([]);
   const elimNoticeRef = useRef(elimNoticeEvent);
+  const elimPreviewOverrideRef = useRef(elimPreviewOverride);
 
   useEffect(() => {
     configRef.current = config;
@@ -90,6 +92,7 @@ export default function OverlayStage({
     onStingerActiveChangeRef.current = onStingerActiveChange;
     onUpdateSourceRef.current = onUpdateSource;
     elimNoticeRef.current = elimNoticeEvent;
+    elimPreviewOverrideRef.current = elimPreviewOverride;
   });
 
   const stingerStartRef = useRef(null);
@@ -241,25 +244,38 @@ export default function OverlayStage({
         ? elimSrc.visible !== false
         : !activeScene?.elimNotificationSeeded && isInGameStandingsScene;
 
+      const elimDuration = Math.max(2000, Number(elimSrc?.durationMs) || 6000);
+      const elimOverride = !isObs ? elimPreviewOverrideRef.current : null;
       if (
-        canShowElim &&
+        (canShowElim || elimOverride) &&
         (activeLayer === 'all' || activeLayer === 'scene' || activeLayer === 'loop')
       ) {
-        const elimElapsed = activeElimRef.current.notice
-          ? now - activeElimRef.current.startPerf
-          : Infinity;
-        if (activeElimRef.current.notice && elimElapsed < 6000) {
-          const rawNotice = activeElimRef.current.notice;
-          const matchedRow = !rawNotice.logoUrl
-            ? (cfg?.standings?.rows || []).find((r) => r?.id === rawNotice.teamId)
-            : null;
-          const enrichedNotice =
-            matchedRow?.logoUrl && !rawNotice.logoUrl
-              ? { ...rawNotice, logoUrl: matchedRow.logoUrl }
-              : rawNotice;
-          renderEliminatedNotification(ctx, enrichedNotice, elimElapsed, 6000, elimSrc);
-        } else if (!isObs && elimSrc && selectedLayerKeyRef.current === elimSrc.id) {
-          renderElimNotificationGuide(ctx, elimSrc);
+        if (elimOverride?.notice) {
+          const overrideNotice = elimOverride.notice;
+          renderEliminatedNotification(
+            ctx,
+            overrideNotice,
+            Math.max(0, Math.min(elimDuration, Number(elimOverride.elapsedMs) || 0)),
+            elimDuration,
+            elimSrc
+          );
+        } else {
+          const elimElapsed = activeElimRef.current.notice
+            ? now - activeElimRef.current.startPerf
+            : Infinity;
+          if (activeElimRef.current.notice && elimElapsed < elimDuration) {
+            const rawNotice = activeElimRef.current.notice;
+            const matchedRow = !rawNotice.logoUrl
+              ? (cfg?.standings?.rows || []).find((r) => r?.id === rawNotice.teamId)
+              : null;
+            const enrichedNotice =
+              matchedRow?.logoUrl && !rawNotice.logoUrl
+                ? { ...rawNotice, logoUrl: matchedRow.logoUrl }
+                : rawNotice;
+            renderEliminatedNotification(ctx, enrichedNotice, elimElapsed, elimDuration, elimSrc);
+          } else if (!isObs && elimSrc && selectedLayerKeyRef.current === elimSrc.id) {
+            renderElimNotificationGuide(ctx, elimSrc);
+          }
         }
       }
 

@@ -195,14 +195,55 @@ export function normalizeSceneSource(src, idx = 0) {
       ? src.animPreset
       : 'pmgc-crimson';
     const defaultYPct = animPreset === 'pmgc-crimson' ? 18.5 : 11.3;
-    const primaryColor = /^#[0-9a-f]{6}$/i.test(String(src?.primaryColor || ''))
-      ? String(src.primaryColor)
-      : '#CF1C27';
+    const optHex = (val) => (/^#[0-9a-f]{6}$/i.test(String(val || '').trim()) ? String(val).trim() : '');
+    const primaryColor = optHex(src?.primaryColor) || '#CF1C27';
+    const badgeShape = ['rect', 'rounded', 'circle', 'hex', 'none'].includes(src?.badgeShape)
+      ? src.badgeShape
+      : 'rect';
+    const bannerShape = ['skewed', 'rect', 'rounded'].includes(src?.bannerShape)
+      ? src.bannerShape
+      : 'skewed';
+    const surfaceStyle = ['faceted', 'gradient', 'solid'].includes(src?.surfaceStyle)
+      ? src.surfaceStyle
+      : 'faceted';
     return {
       ...base,
       dataUrl: src?.dataUrl || diyEliminatedBanner,
       animPreset,
       primaryColor,
+      ...(optHex(src?.primaryColor2) ? { primaryColor2: optHex(src.primaryColor2) } : {}),
+      ...(optHex(src?.wingColor) ? { wingColor: optHex(src.wingColor) } : {}),
+      ...(optHex(src?.teamBarBgColor) ? { teamBarBgColor: optHex(src.teamBarBgColor) } : {}),
+      ...(optHex(src?.mainTextColor) ? { mainTextColor: optHex(src.mainTextColor) } : {}),
+      ...(optHex(src?.rankTextColor) ? { rankTextColor: optHex(src.rankTextColor) } : {}),
+      ...(optHex(src?.teamBarTextColor) ? { teamBarTextColor: optHex(src.teamBarTextColor) } : {}),
+      ...(optHex(src?.badgeBgColor) ? { badgeBgColor: optHex(src.badgeBgColor) } : {}),
+      ...(optHex(src?.badgeTextColor) ? { badgeTextColor: optHex(src.badgeTextColor) } : {}),
+      ...(optHex(src?.badgeBorderColor) ? { badgeBorderColor: optHex(src.badgeBorderColor) } : {}),
+      badgeShape,
+      badgeBorderEnabled: Boolean(src?.badgeBorderEnabled),
+      ...(src?.badgeBorderWidth !== undefined
+        ? { badgeBorderWidth: clampNum(src.badgeBorderWidth, 0, 6, 2) }
+        : {}),
+      badgeBackplateOnLogo: Boolean(src?.badgeBackplateOnLogo),
+      bannerShape,
+      ...(src?.bannerSkewPx !== undefined
+        ? { bannerSkewPx: Math.round(clampNum(src.bannerSkewPx, 0, 36, 22)) }
+        : {}),
+      surfaceStyle,
+      showWing: src?.showWing !== false,
+      showTeamBar: src?.showTeamBar !== false,
+      showSheen: src?.showSheen !== false,
+      showSlamFlash: src?.showSlamFlash !== false,
+      durationMs: Math.round(clampNum(src?.durationMs, 2500, 12000, 6000)),
+      slamMs: Math.round(clampNum(src?.slamMs, 250, 1500, 620)),
+      morphStartMs: Math.round(clampNum(src?.morphStartMs, 800, 9500, 2750)),
+      morphDurationMs: Math.round(clampNum(src?.morphDurationMs, 200, 2500, 750)),
+      exitMs: Math.round(clampNum(src?.exitMs, 180, 1500, 550)),
+      ...(src?.fontFamily ? { fontFamily: String(src.fontFamily).slice(0, 64) } : {}),
+      ...(src?.fontWeightStyle === 'normal' || src?.fontWeightStyle === 'italic'
+        ? { fontWeightStyle: src.fontWeightStyle }
+        : {}),
       ...(src?.pmgcCrimsonSeeded ? { pmgcCrimsonSeeded: true } : {}),
       xPct: clampNum(src?.xPct, 4, 96, 50),
       yPct: clampNum(src?.yPct, 4, 96, defaultYPct),

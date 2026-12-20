@@ -148,6 +148,7 @@ import { exportOverlayWebm, getSupportedWebmMimeType } from './webmExporter';
 import { ScrimOcrAutoPanel, TeamDataManagerPanel } from './StudioExtrasPanel';
 
 const DerhakaOverallPoster = React.lazy(() => import('./DerhakaOverallPoster'));
+const ElimAnimationStudioPanel = React.lazy(() => import('./ElimAnimationStudioPanel'));
 const TeamLogoCropper = React.lazy(() => import('../TeamLogoCropper'));
 
 class PanelErrorBoundary extends React.Component {
@@ -267,6 +268,7 @@ const TABS = [
   { id: 'properties', label: 'OBS Studio & Stage', Icon: Monitor },
   { id: 'standings', label: 'Standings Live', Icon: Trophy },
   { id: 'poster-editor', label: 'Poster Editor', Icon: Palette },
+  { id: 'anim-studio', label: 'Animation Studio', Icon: Film },
   { id: 'caster-deck', label: 'Caster Deck', Icon: Tv },
   { id: 'analytics', label: 'Analytics & Rekod', Icon: BarChart3 },
   { id: 'data-manager', label: 'Data Manager · Storage', Icon: Database },
@@ -2976,11 +2978,32 @@ export default function OverlayMotionStudioView({
     updateConfig({ ...cur, scenes: nextScenes }, opts);
   };
 
+  const handleUpdateSceneSource = (
+    sceneId,
+    sourceId,
+    patch,
+    opts = { immediateRemote: true }
+  ) => {
+    const cur = latestConfigRef.current;
+    const nextScenes = (cur.scenes || []).map((sc) => {
+      if (sc.id !== sceneId) return sc;
+      const prev = Array.isArray(sc.sources) ? sc.sources : [];
+      const exists = prev.some((src) => src.id === sourceId);
+      const nextSources = exists
+        ? prev.map((src) => (src.id === sourceId ? { ...src, ...patch } : src))
+        : [normalizeSceneSource({ id: sourceId, ...patch }), ...prev];
+      return {
+        ...sc,
+        sources: nextSources,
+      };
+    });
+    updateConfig({ ...cur, scenes: nextScenes }, opts);
+  };
+
   const handleUpdateSource = (sourceId, patch, opts = { immediateRemote: true }) => {
-    updateActiveSceneSources(
-      (prev) => prev.map((src) => (src.id === sourceId ? { ...src, ...patch } : src)),
-      opts
-    );
+    const cur = latestConfigRef.current;
+    const targetId = cur.activeSceneId || cur.scenes?.[0]?.id;
+    handleUpdateSceneSource(targetId, sourceId, patch, opts);
   };
 
   const updateActiveSceneSponsor = (sponsorId, patch, opts = { immediateRemote: true }) => {
@@ -10542,25 +10565,36 @@ export default function OverlayMotionStudioView({
                       Pratonton panduan aktif di Stage semasa layer dipilih
                     </span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const sampleRow = (config.standings?.rows || []).find((r) => r?.logoUrl) || {
-                        id: 'preview-elim',
-                        slot: 7,
-                        teamName: 'MENA #1',
-                        kills: 11,
-                      };
-                      triggerEliminatedNotice(
-                        { ...sampleRow, kills: Math.max(11, Number(sampleRow.kills) || 11) },
-                        7
-                      );
-                    }}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-400 text-white text-[11px] font-bold transition cursor-pointer shrink-0"
-                  >
-                    <Play className="w-3 h-3" />
-                    Uji Animasi
-                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('anim-studio')}
+                      className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-[#D7FF00]/15 hover:bg-[#D7FF00]/25 border border-[#D7FF00]/40 text-[#D7FF00] text-[11px] font-bold transition cursor-pointer"
+                      title="Buka halaman khas Animation Studio untuk edit bentuk, warna & timing"
+                    >
+                      <Film className="w-3 h-3" />
+                      <span>Studio</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const sampleRow = (config.standings?.rows || []).find((r) => r?.logoUrl) || {
+                          id: 'preview-elim',
+                          slot: 7,
+                          teamName: 'MENA #1',
+                          kills: 11,
+                        };
+                        triggerEliminatedNotice(
+                          { ...sampleRow, kills: Math.max(11, Number(sampleRow.kills) || 11) },
+                          7
+                        );
+                      }}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-400 text-white text-[11px] font-bold transition cursor-pointer shrink-0"
+                    >
+                      <Play className="w-3 h-3" />
+                      Uji Animasi
+                    </button>
+                  </div>
                 </div>
 
                 {/* Preset Animasi */}
@@ -12848,6 +12882,43 @@ export default function OverlayMotionStudioView({
                   </React.Suspense>
                 </PanelErrorBoundary>
               </div>
+            </div>
+          )}
+
+          {/* DEDICATED ANIMATION STUDIO PAGE */}
+          {activeTab === 'anim-studio' && (
+            <div
+              role="tabpanel"
+              aria-labelledby="scrim-overlay-tab-anim-studio"
+              className="flex-1 min-h-0 flex flex-col overflow-hidden"
+            >
+              <PanelErrorBoundary key={`anim-studio-${roomId}`} title="Animation Studio">
+                <React.Suspense
+                  fallback={
+                    <div className="m-6 h-64 rounded-3xl bg-[#0A0A0C] border border-white/[0.08] animate-pulse" />
+                  }
+                >
+                  <ElimAnimationStudioPanel
+                    config={config}
+                    backdrop={backdrop}
+                    customBackdropUrl={customBackdropUrl}
+                    onSetBackdrop={setBackdrop}
+                    onUpdateSceneSource={handleUpdateSceneSource}
+                    onSwitchToStage={() => setActiveTab('properties')}
+                    onTriggerRealNotice={(sample) => {
+                      const rowObj = {
+                        id: sample?.id || 'anim-studio-test',
+                        slot: Number(sample?.rank) || 7,
+                        teamName: sample?.teamName || 'DIY REVENANT',
+                        kills: Math.max(0, Number(sample?.kills) || 11),
+                        logoUrl: sample?.logoUrl || '',
+                      };
+                      triggerEliminatedNotice(rowObj, Number(sample?.rank) || 7);
+                      setActiveTab('properties');
+                    }}
+                  />
+                </React.Suspense>
+              </PanelErrorBoundary>
             </div>
           )}
 

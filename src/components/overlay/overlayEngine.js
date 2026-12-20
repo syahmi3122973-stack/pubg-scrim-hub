@@ -3442,7 +3442,7 @@ function easeInOutCubic(t) {
   return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 }
 
-function parsePmgcElimRgb(hex) {
+function parseOptionalElimRgb(hex) {
   const s = String(hex || '').trim();
   if (/^#[0-9a-f]{6}$/i.test(s)) {
     return [
@@ -3451,7 +3451,11 @@ function parsePmgcElimRgb(hex) {
       parseInt(s.slice(5, 7), 16),
     ];
   }
-  return [207, 28, 39];
+  return null;
+}
+
+function parsePmgcElimRgb(hex) {
+  return parseOptionalElimRgb(hex) || [207, 28, 39];
 }
 
 function rgbTone([r, g, b], mul, lift = 0, alpha = 1) {
@@ -3459,6 +3463,19 @@ function rgbTone([r, g, b], mul, lift = 0, alpha = 1) {
   const cg = Math.max(0, Math.min(255, Math.round(g * mul + lift)));
   const cb = Math.max(0, Math.min(255, Math.round(b * mul + lift)));
   return alpha < 1 ? `rgba(${cr}, ${cg}, ${cb}, ${alpha})` : `rgb(${cr}, ${cg}, ${cb})`;
+}
+
+function drawPmgcShapePath(ctx, x, y, w, h, bannerShape = 'skewed', skewPx = 22) {
+  if (bannerShape === 'rect') {
+    ctx.beginPath();
+    ctx.rect(x, y, w, h);
+    return;
+  }
+  if (bannerShape === 'rounded') {
+    drawRoundedRect(ctx, x, y, w, h, Math.min(14, h * 0.28));
+    return;
+  }
+  drawSkewedBlock(ctx, x, y, w, h, skewPx);
 }
 
 function drawPmgcFacetedParallelogram(
@@ -3469,106 +3486,157 @@ function drawPmgcFacetedParallelogram(
   h,
   skewPx,
   variant = 'crimson',
-  baseRgb = [207, 28, 39]
+  baseRgb = [207, 28, 39],
+  opts = {}
 ) {
+  const bannerShape = opts.bannerShape || 'skewed';
+  const surfaceStyle = opts.surfaceStyle || 'faceted';
+  const effSkew = bannerShape === 'skewed' ? skewPx : 0;
+
   ctx.save();
-  drawSkewedBlock(ctx, x, y, w, h, skewPx);
+  drawPmgcShapePath(ctx, x, y, w, h, bannerShape, effSkew);
   ctx.clip();
 
-  const bg = ctx.createLinearGradient(x, y, x + w + skewPx, y + h);
+  const bg = ctx.createLinearGradient(x, y, x + w + effSkew, y + h);
   if (variant === 'wing') {
-    bg.addColorStop(0, rgbTone(baseRgb, 0.36, 4));
-    bg.addColorStop(0.55, rgbTone(baseRgb, 0.52, 6));
-    bg.addColorStop(1, rgbTone(baseRgb, 0.28, 2));
+    const wRgb = opts.wingRgb || baseRgb;
+    if (opts.wingRgb) {
+      bg.addColorStop(0, rgbTone(wRgb, 0.92, 0));
+      bg.addColorStop(1, rgbTone(wRgb, 0.72, 0));
+    } else {
+      bg.addColorStop(0, rgbTone(baseRgb, 0.36, 4));
+      bg.addColorStop(0.55, rgbTone(baseRgb, 0.52, 6));
+      bg.addColorStop(1, rgbTone(baseRgb, 0.28, 2));
+    }
   } else if (variant === 'dark-bar') {
-    bg.addColorStop(0, rgbTone(baseRgb, 0.11, 6));
-    bg.addColorStop(1, rgbTone(baseRgb, 0.2, 8));
+    const bRgb = opts.barRgb;
+    if (bRgb) {
+      bg.addColorStop(0, rgbTone(bRgb, 0.95));
+      bg.addColorStop(1, rgbTone(bRgb, 0.85));
+    } else {
+      bg.addColorStop(0, rgbTone(baseRgb, 0.11, 6));
+      bg.addColorStop(1, rgbTone(baseRgb, 0.2, 8));
+    }
+  } else if (surfaceStyle === 'solid') {
+    bg.addColorStop(0, rgbTone(baseRgb, 1));
+    bg.addColorStop(1, rgbTone(baseRgb, 1));
+  } else if (opts.color2Rgb) {
+    bg.addColorStop(0, rgbTone(baseRgb, 1));
+    bg.addColorStop(1, rgbTone(opts.color2Rgb, 1));
   } else {
     bg.addColorStop(0, rgbTone(baseRgb, 0.68));
     bg.addColorStop(0.48, rgbTone(baseRgb, 1, 8));
     bg.addColorStop(1, rgbTone(baseRgb, 0.74));
   }
   ctx.fillStyle = bg;
-  ctx.fillRect(x - 4, y - 4, w + skewPx + 8, h + 8);
+  ctx.fillRect(x - 4, y - 4, w + effSkew + 8, h + 8);
 
-  if (variant === 'crimson') {
+  if (variant === 'crimson' && surfaceStyle === 'faceted') {
     // Low-poly esports crystal facets inside the main body
     ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
     ctx.beginPath();
-    ctx.moveTo(x + skewPx, y);
-    ctx.lineTo(x + w * 0.44 + skewPx, y);
+    ctx.moveTo(x + effSkew, y);
+    ctx.lineTo(x + w * 0.44 + effSkew, y);
     ctx.lineTo(x + w * 0.24, y + h);
     ctx.closePath();
     ctx.fill();
 
     ctx.fillStyle = 'rgba(0, 0, 0, 0.24)';
     ctx.beginPath();
-    ctx.moveTo(x + w * 0.44 + skewPx, y);
-    ctx.lineTo(x + w * 0.78 + skewPx, y);
+    ctx.moveTo(x + w * 0.44 + effSkew, y);
+    ctx.lineTo(x + w * 0.78 + effSkew, y);
     ctx.lineTo(x + w * 0.58, y + h);
     ctx.closePath();
     ctx.fill();
 
     ctx.fillStyle = 'rgba(255, 235, 180, 0.13)';
     ctx.beginPath();
-    ctx.moveTo(x + w * 0.76 + skewPx, y);
-    ctx.lineTo(x + w + skewPx, y);
+    ctx.moveTo(x + w * 0.76 + effSkew, y);
+    ctx.lineTo(x + w + effSkew, y);
     ctx.lineTo(x + w * 0.88, y + h * 0.65);
     ctx.closePath();
     ctx.fill();
-  } else if (variant === 'wing') {
-    ctx.fillStyle = rgbTone(baseRgb, 1.05, 18);
-    ctx.fillRect(x, y, w + skewPx, 3);
+  } else if (variant === 'wing' && surfaceStyle !== 'solid') {
+    ctx.fillStyle = rgbTone(opts.wingRgb || baseRgb, 1.05, 18);
+    ctx.fillRect(x, y, w + effSkew, 3);
   }
 
-  // Subtle top bevel highlight
-  ctx.fillStyle =
-    variant === 'dark-bar' ? rgbTone(baseRgb, 0.9, 60, 0.32) : 'rgba(255, 255, 255, 0.36)';
-  ctx.fillRect(x, y, w + skewPx, 1.5);
+  // Subtle top bevel highlight (skipped in pure solid mode)
+  if (surfaceStyle !== 'solid') {
+    ctx.fillStyle =
+      variant === 'dark-bar' ? rgbTone(baseRgb, 0.9, 60, 0.32) : 'rgba(255, 255, 255, 0.36)';
+    ctx.fillRect(x, y, w + effSkew, 1.5);
+  }
   ctx.restore();
 }
 
-function drawPmgcTeamCrest(ctx, logoUrl, teamName, cx, cy, size) {
+function drawPmgcTeamCrest(ctx, logoUrl, teamName, cx, cy, size, src = null, fontStack = null) {
   const logoImg = logoUrl ? getCachedImage(logoUrl) : null;
+  const badgeShape = src?.badgeShape || 'rect';
+  const showBackplate = (!logoImg && badgeShape !== 'none') || (Boolean(logoImg) && Boolean(src?.badgeBackplateOnLogo) && badgeShape !== 'none');
+  const badgeBgColor = src?.badgeBgColor || '#18090D';
+  const badgeTextColor = src?.badgeTextColor || '#FFFFFF';
+  const borderEnabled = Boolean(src?.badgeBorderEnabled);
+  const borderW = Math.max(0, Math.min(6, Number(src?.badgeBorderWidth ?? 2)));
+  const borderColor = src?.badgeBorderColor || '#F59E0B';
+
   ctx.save();
   ctx.shadowColor = 'rgba(0, 0, 0, 0.78)';
   ctx.shadowBlur = 14;
   ctx.shadowOffsetY = 4;
 
+  if (showBackplate) {
+    const bw = size * 0.82;
+    const bh = size * 0.72;
+    if (badgeShape === 'circle') {
+      ctx.beginPath();
+      ctx.arc(cx, cy, size * 0.42, 0, Math.PI * 2);
+    } else if (badgeShape === 'rounded') {
+      drawRoundedRect(ctx, cx - bw / 2, cy - bh / 2, bw, bh, 9);
+    } else if (badgeShape === 'hex') {
+      const r = size * 0.44;
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const ang = -Math.PI / 2 + (i * Math.PI) / 3;
+        const px = cx + Math.cos(ang) * r;
+        const py = cy + Math.sin(ang) * r;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+    } else {
+      // Default: clean simple rectangle without colored border
+      ctx.beginPath();
+      ctx.rect(cx - bw / 2, cy - bh / 2, bw, bh);
+    }
+    ctx.fillStyle = badgeBgColor;
+    ctx.fill();
+    if (borderEnabled && borderW > 0) {
+      ctx.lineWidth = borderW;
+      ctx.strokeStyle = borderColor;
+      ctx.stroke();
+    }
+  }
+
   if (logoImg) {
+    const drawSz = showBackplate ? size * 0.62 : size;
     const aspect = logoImg.naturalWidth / Math.max(1, logoImg.naturalHeight);
-    const dw = aspect >= 1 ? size : size * aspect;
-    const dh = aspect >= 1 ? size / aspect : size;
+    const dw = aspect >= 1 ? drawSz : drawSz * aspect;
+    const dh = aspect >= 1 ? drawSz / aspect : drawSz;
     ctx.drawImage(logoImg, cx - dw / 2, cy - dh / 2, dw, dh);
   } else {
-    // Fallback crisp hexagonal esports shield with team initials
-    const r = size * 0.44;
-    ctx.beginPath();
-    for (let i = 0; i < 6; i++) {
-      const ang = -Math.PI / 2 + (i * Math.PI) / 3;
-      const px = cx + Math.cos(ang) * r;
-      const py = cy + Math.sin(ang) * r;
-      if (i === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
-    }
-    ctx.closePath();
-    ctx.fillStyle = '#18090D';
-    ctx.fill();
-    ctx.lineWidth = 2.5;
-    ctx.strokeStyle = '#F59E0B';
-    ctx.stroke();
-
     const initials =
       String(teamName || 'TM')
         .replace(/[^A-Za-z0-9]/g, '')
         .slice(0, 3)
         .toUpperCase() || 'TM';
     ctx.shadowColor = 'transparent';
-    ctx.fillStyle = '#FFFFFF';
-    ctx.font = `900 ${Math.round(size * 0.28)}px "Geist", "Arial Narrow", system-ui, sans-serif`;
+    ctx.fillStyle = badgeTextColor;
+    const stack = fontStack || '"Geist", "Arial Narrow", system-ui, sans-serif';
+    ctx.font = `900 ${Math.round(size * 0.28)}px ${stack}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(initials, cx, cy + 1, r * 1.5);
+    ctx.fillText(initials, cx, cy + 1, size * 0.68);
   }
   ctx.restore();
 }
@@ -3576,56 +3644,80 @@ function drawPmgcTeamCrest(ctx, logoUrl, teamName, cx, cy, size) {
 function renderPmgcCrimsonElimNotification(ctx, notice, elapsedMs, durationMs = 6000, src = null) {
   const rect = getElimNotificationRect(src);
   const baseRgb = parsePmgcElimRgb(src?.primaryColor);
+  const color2Rgb = parseOptionalElimRgb(src?.primaryColor2);
+  const wingRgb = parseOptionalElimRgb(src?.wingColor);
+  const barRgb = parseOptionalElimRgb(src?.teamBarBgColor);
+  const bannerShape = src?.bannerShape || 'skewed';
+  const skewPx =
+    bannerShape === 'skewed' ? Math.max(0, Math.min(36, Number(src?.bannerSkewPx ?? 22))) : 0;
+  const barSkewPx = bannerShape === 'skewed' ? Math.round(skewPx * 0.36) : 0;
+  const surfaceStyle = src?.surfaceStyle || 'faceted';
+  const showWing = src?.showWing !== false;
+  const showTeamBar = src?.showTeamBar !== false;
+  const showSheen = src?.showSheen !== false;
+  const showSlamFlash = src?.showSlamFlash !== false;
+  const mainTextColor = src?.mainTextColor || '#FFFFFF';
+  const rankTextColor = src?.rankTextColor || '#FFFFFF';
+  const teamBarTextColor = src?.teamBarTextColor || '#FFFFFF';
+  const fontStack = resolveFontFamilyByName(src?.fontFamily);
+  const fontWeightPrefix = src?.fontWeightStyle === 'normal' ? '900' : 'italic 900';
+
   const killsCount = Math.max(0, Number(notice?.kills) || 0);
   const killsLabel = `${killsCount} ELIM${killsCount === 1 ? '' : 'S'}`;
   const rankLabel = `#${Math.max(1, Number(notice?.rank) || 1)}`;
   const teamLabel = String(notice?.teamName || 'TEAM').trim().toUpperCase();
   const logoUrl = notice?.logoUrl ? String(notice.logoUrl) : '';
 
-  const slamEnd = 620;
-  const morphStart = 2750;
-  const morphEnd = 3500;
-  const exitStart = Math.max(morphEnd + 200, durationMs - 550);
+  const dur = clamp(Number(src?.durationMs) || durationMs || 6000, 2000, 15000);
+  const slamEnd = clamp(Number(src?.slamMs) || 620, 200, Math.min(1600, dur * 0.45));
+  const morphStart = clamp(Number(src?.morphStartMs) || 2750, slamEnd + 150, dur - 800);
+  const morphDur = clamp(Number(src?.morphDurationMs) || 750, 200, dur - morphStart - 250);
+  const morphEnd = Math.min(dur - 350, morphStart + morphDur);
+  const exitDur = clamp(Number(src?.exitMs) || 550, 180, Math.min(1600, dur - morphEnd));
+  const exitStart = Math.max(morphEnd + 100, dur - exitDur);
+  const facetOpts = { bannerShape, surfaceStyle, color2Rgb, wingRgb, barRgb };
 
   ctx.save();
   ctx.globalAlpha *= rect.opacity;
   ctx.translate(rect.cx, rect.cy);
   ctx.scale(rect.scale, rect.scale);
 
-  // PHASE 1 (0..620ms): Giant Kinetic Split-Text "ELIMINATED" Slam -> Snap into Banner
+  // PHASE 1: Giant Kinetic Split-Text "ELIMINATED" Slam -> Snap into Banner
   if (elapsedMs < slamEnd) {
-    const splitT = clamp(elapsedMs / 360);
+    const slamHalf = slamEnd * 0.58;
+    const splitT = clamp(elapsedMs / Math.max(120, slamHalf));
     const splitEase = easeOutExpo(splitT);
-    const snapT = elapsedMs > 320 ? clamp((elapsedMs - 320) / (slamEnd - 320)) : 0;
+    const snapStart = slamEnd * 0.5;
+    const snapT = elapsedMs > snapStart ? clamp((elapsedMs - snapStart) / Math.max(100, slamEnd - snapStart)) : 0;
     const snapEase = easeOutExpo(snapT);
 
-    // Reveal crimson banner expanding from center during snap (300..620ms)
-    if (elapsedMs >= 300) {
-      const bt = clamp((elapsedMs - 300) / 320);
+    // Reveal crimson banner expanding from center during snap
+    if (elapsedMs >= slamEnd * 0.48) {
+      const bt = clamp((elapsedMs - slamEnd * 0.48) / Math.max(100, slamEnd * 0.52));
       const be = easeOutExpo(bt);
       const revW = 432 * (0.25 + 0.75 * be);
       ctx.save();
       ctx.shadowColor = 'rgba(0, 0, 0, 0.72)';
       ctx.shadowBlur = 24;
       ctx.shadowOffsetY = 8;
-      drawPmgcFacetedParallelogram(ctx, -revW / 2, -46, revW, 72, 22, 'crimson', baseRgb);
-      if (bt > 0.45) {
+      drawPmgcFacetedParallelogram(ctx, -revW / 2, -46, revW, 72, skewPx, 'crimson', baseRgb, facetOpts);
+      if (showTeamBar && bt > 0.45) {
         ctx.globalAlpha *= (bt - 0.45) / 0.55;
-        drawPmgcFacetedParallelogram(ctx, -224, 26, 432, 26, 8, 'dark-bar', baseRgb);
+        drawPmgcFacetedParallelogram(ctx, -224, 26, 432, 26, barSkewPx, 'dark-bar', baseRgb, facetOpts);
       }
       ctx.restore();
     }
 
-    // Kinetic white shutter bars (0..320ms)
-    if (elapsedMs < 340) {
-      const barAlpha = elapsedMs < 150 ? elapsedMs / 150 : 1 - (elapsedMs - 150) / 190;
+    // Kinetic white shutter bars
+    if (showSlamFlash && elapsedMs < slamHalf) {
+      const barAlpha = elapsedMs < slamHalf * 0.45 ? elapsedMs / (slamHalf * 0.45) : 1 - (elapsedMs - slamHalf * 0.45) / Math.max(60, slamHalf * 0.55);
       ctx.save();
       ctx.globalAlpha *= clamp(barAlpha) * 0.9;
       ctx.fillStyle = '#FFFFFF';
       const slide = (1 - splitEase) * 240;
-      drawSkewedBlock(ctx, -340 + slide, -42, 680, 16, 20);
+      drawPmgcShapePath(ctx, -340 + slide, -42, 680, 16, bannerShape, skewPx);
       ctx.fill();
-      drawSkewedBlock(ctx, -340 - slide, 10, 680, 14, 20);
+      drawPmgcShapePath(ctx, -340 - slide, 10, 680, 14, bannerShape, skewPx);
       ctx.fill();
       ctx.restore();
     }
@@ -3637,14 +3729,13 @@ function renderPmgcCrimsonElimNotification(ctx, notice, elapsedMs, durationMs = 
 
     ctx.save();
     ctx.scale(textScale, textScale);
-    ctx.font = 'italic 900 54px "Geist", "Arial Narrow", system-ui, sans-serif';
+    ctx.font = `${fontWeightPrefix} 54px ${fontStack}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#FFFFFF';
+    ctx.fillStyle = mainTextColor;
     ctx.shadowColor = 'rgba(0, 0, 0, 0.65)';
     ctx.shadowBlur = 14;
 
-    // Upper half slice
     ctx.save();
     ctx.beginPath();
     ctx.rect(-480, -70, 960, 62);
@@ -3652,7 +3743,6 @@ function renderPmgcCrimsonElimNotification(ctx, notice, elapsedMs, durationMs = 
     ctx.fillText('ELIMINATED', topSlideX - 6 * snapEase, -10);
     ctx.restore();
 
-    // Lower half slice
     ctx.save();
     ctx.beginPath();
     ctx.rect(-480, -8, 960, 70);
@@ -3661,12 +3751,12 @@ function renderPmgcCrimsonElimNotification(ctx, notice, elapsedMs, durationMs = 
     ctx.restore();
     ctx.restore();
 
-    // Impact white flash at lock-in (320..560ms)
-    if (elapsedMs >= 320 && elapsedMs <= 580) {
-      const fa = (1 - (elapsedMs - 320) / 260) * 0.55;
+    // Impact white flash at lock-in
+    if (showSlamFlash && elapsedMs >= snapStart && elapsedMs <= slamEnd * 0.94) {
+      const fa = (1 - (elapsedMs - snapStart) / Math.max(80, slamEnd * 0.44)) * 0.55;
       ctx.save();
-      drawSkewedBlock(ctx, -216, -46, 432, 72, 22);
-      ctx.fillStyle = `rgba(255, 255, 245, ${fa})`;
+      drawPmgcShapePath(ctx, -216, -46, 432, 72, bannerShape, skewPx);
+      ctx.fillStyle = `rgba(255, 255, 245, ${clamp(fa)})`;
       ctx.fill();
       ctx.restore();
     }
@@ -3675,10 +3765,10 @@ function renderPmgcCrimsonElimNotification(ctx, notice, elapsedMs, durationMs = 
     return;
   }
 
-  // Exit collapse envelope (5450..6000ms)
+  // Exit collapse envelope
   let exitWingT = 1;
   if (elapsedMs > exitStart) {
-    const et = clamp((elapsedMs - exitStart) / Math.max(120, durationMs - exitStart));
+    const et = clamp((elapsedMs - exitStart) / Math.max(120, dur - exitStart));
     exitWingT = clamp(1 - et / 0.36);
     if (et > 0.28) {
       const ct = (et - 0.28) / 0.72;
@@ -3696,13 +3786,12 @@ function renderPmgcCrimsonElimNotification(ctx, notice, elapsedMs, durationMs = 
       ? 0
       : elapsedMs >= morphEnd
       ? 1
-      : clamp((elapsedMs - morphStart) / (morphEnd - morphStart));
+      : clamp((elapsedMs - morphStart) / Math.max(100, morphEnd - morphStart));
   const me = easeInOutCubic(mt);
 
   const mainW = 432;
   const mainH = 72;
-  const skewPx = 22;
-  const bodyX = -mainW / 2 - 54 * me;
+  const bodyX = -mainW / 2 - (showWing ? 54 : 0) * me;
   const bodyY = -46;
 
   ctx.save();
@@ -3710,8 +3799,8 @@ function renderPmgcCrimsonElimNotification(ctx, notice, elapsedMs, durationMs = 
   ctx.shadowBlur = 24;
   ctx.shadowOffsetY = 8;
 
-  // Right Dark-Maroon Rank Wing (#7 / ELIMINATED) unfolding behind right edge in Stage 2
-  const wingOpenT = mt > 0.24 ? easeOutExpo(clamp((mt - 0.24) / 0.76)) * exitWingT : 0;
+  // Right Rank Wing (#7 / ELIMINATED) unfolding behind right edge in Stage 2
+  const wingOpenT = showWing && mt > 0.24 ? easeOutExpo(clamp((mt - 0.24) / 0.76)) * exitWingT : 0;
   if (wingOpenT > 0.01) {
     const wingW = 128;
     const wingFinalX = bodyX + mainW + 7;
@@ -3720,56 +3809,61 @@ function renderPmgcCrimsonElimNotification(ctx, notice, elapsedMs, durationMs = 
 
     ctx.save();
     ctx.globalAlpha *= clamp(wingOpenT * 1.25);
-    drawPmgcFacetedParallelogram(ctx, wingX, bodyY, wingW, mainH, skewPx, 'wing', baseRgb);
+    drawPmgcFacetedParallelogram(ctx, wingX, bodyY, wingW, mainH, skewPx, 'wing', baseRgb, facetOpts);
 
     ctx.shadowColor = 'transparent';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     const wingCenterX = wingX + wingW / 2 + skewPx * 0.48;
-    ctx.fillStyle = '#FFFFFF';
-    ctx.font = 'italic 900 28px "Geist", "Arial Narrow", system-ui, sans-serif';
+    ctx.fillStyle = rankTextColor;
+    ctx.font = `${fontWeightPrefix} 28px ${fontStack}`;
     ctx.fillText(rankLabel, wingCenterX, bodyY + 24, wingW - 14);
 
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
-    ctx.font = '800 12px "Geist", "Arial Narrow", system-ui, sans-serif';
+    ctx.fillStyle = rankTextColor;
+    ctx.globalAlpha *= 0.92;
+    ctx.font = `800 12px ${fontStack}`;
     ctx.fillText('ELIMINATED', wingCenterX - 2, bodyY + 52, wingW - 12);
     ctx.restore();
   }
 
-  // Main Faceted Parallelogram
-  drawPmgcFacetedParallelogram(ctx, bodyX, bodyY, mainW, mainH, skewPx, 'crimson', baseRgb);
+  // Main Banner Body
+  drawPmgcFacetedParallelogram(ctx, bodyX, bodyY, mainW, mainH, skewPx, 'crimson', baseRgb, facetOpts);
 
-  // Lower Dark Team Nameplate Bar (narrows under left/logo zone in Stage 2 just like PMGC)
-  const barX = bodyX - 8;
-  const barW = mainW - 178 * me;
-  const barY = bodyY + mainH;
+  // Lower Dark Team Nameplate Bar
   const barH = 26;
-  drawPmgcFacetedParallelogram(ctx, barX, barY, barW, barH, 8, 'dark-bar', baseRgb);
+  if (showTeamBar) {
+    const barX = bodyX - (bannerShape === 'skewed' ? 8 : 0);
+    const barW = mainW - 178 * me;
+    const barY = bodyY + mainH;
+    drawPmgcFacetedParallelogram(ctx, barX, barY, barW, barH, barSkewPx, 'dark-bar', baseRgb, facetOpts);
 
-  ctx.shadowColor = 'transparent';
-  ctx.fillStyle = '#FFFFFF';
-  ctx.font = '800 14.5px "Geist", "Arial Narrow", system-ui, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(teamLabel, barX + barW / 2 + 4, barY + barH / 2 + 0.5, barW - 24);
+    ctx.shadowColor = 'transparent';
+    ctx.fillStyle = teamBarTextColor;
+    ctx.font = `800 14.5px ${fontStack}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(teamLabel, barX + barW / 2 + (bannerShape === 'skewed' ? 4 : 0), barY + barH / 2 + 0.5, barW - 24);
+  }
 
   // Stage 1 Left Rank Pill (fades out as wing unfolds on right)
   if (mt < 0.45) {
     const pillAlpha = 1 - mt / 0.45;
     ctx.save();
     ctx.globalAlpha *= pillAlpha;
-    drawSkewedBlock(ctx, bodyX + 14, bodyY + 14, 62, 44, 12);
+    drawPmgcShapePath(ctx, bodyX + 14, bodyY + 14, 62, 44, bannerShape, Math.round(skewPx * 0.55));
     ctx.fillStyle = 'rgba(12, 4, 7, 0.42)';
     ctx.fill();
-    ctx.fillStyle = '#FFFFFF';
-    ctx.font = 'italic 900 22px "Geist", "Arial Narrow", system-ui, sans-serif';
-    ctx.fillText(rankLabel, bodyX + 51, bodyY + 37, 54);
+    ctx.fillStyle = rankTextColor;
+    ctx.font = `${fontWeightPrefix} 22px ${fontStack}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(rankLabel, bodyX + 45 + (bannerShape === 'skewed' ? 6 : 0), bodyY + 37, 54);
     ctx.restore();
   }
 
-  // Center Crimson Text: "ELIMINATED" (Stage 1) -> Cross-wipe to "{kills} ELIMS" (Stage 2)
+  // Center Main Text: "ELIMINATED" (Stage 1) -> Cross-wipe to "{kills} ELIMS" (Stage 2)
   ctx.save();
-  drawSkewedBlock(ctx, bodyX, bodyY, mainW, mainH, skewPx);
+  drawPmgcShapePath(ctx, bodyX, bodyY, mainW, mainH, bannerShape, skewPx);
   ctx.clip();
 
   if (mt < 0.46) {
@@ -3777,10 +3871,10 @@ function renderPmgcCrimsonElimNotification(ctx, notice, elapsedMs, durationMs = 
     ctx.save();
     ctx.globalAlpha *= 1 - outT;
     ctx.translate(-outT * 42, 0);
-    ctx.fillStyle = '#FFFFFF';
+    ctx.fillStyle = mainTextColor;
     ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
     ctx.shadowBlur = 8;
-    ctx.font = 'italic 900 36px "Geist", "Arial Narrow", system-ui, sans-serif';
+    ctx.font = `${fontWeightPrefix} 36px ${fontStack}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('ELIMINATED', bodyX + mainW * 0.48 + 4, bodyY + mainH / 2 + 1, 240);
@@ -3796,10 +3890,10 @@ function renderPmgcCrimsonElimNotification(ctx, notice, elapsedMs, durationMs = 
     ctx.globalAlpha *= clamp(inT * 1.2);
     ctx.translate(killsX + (1 - inT) * 38, killsY);
     ctx.scale(popS, popS);
-    ctx.fillStyle = '#FFFFFF';
+    ctx.fillStyle = mainTextColor;
     ctx.shadowColor = 'rgba(0, 0, 0, 0.5)';
     ctx.shadowBlur = 10;
-    ctx.font = 'italic 900 41px "Geist", "Arial Narrow", system-ui, sans-serif';
+    ctx.font = `${fontWeightPrefix} 41px ${fontStack}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(killsLabel, 0, 0, 250);
@@ -3808,10 +3902,12 @@ function renderPmgcCrimsonElimNotification(ctx, notice, elapsedMs, durationMs = 
 
   // Specular diagonal light glint across crimson body after Slam & after Morph
   let sheenT = -1;
-  if (elapsedMs >= 640 && elapsedMs <= 1160) {
-    sheenT = (elapsedMs - 640) / 520;
-  } else if (elapsedMs >= 3520 && elapsedMs <= 4120) {
-    sheenT = (elapsedMs - 3520) / 600;
+  if (showSheen) {
+    if (elapsedMs >= slamEnd + 20 && elapsedMs <= slamEnd + 540) {
+      sheenT = (elapsedMs - (slamEnd + 20)) / 520;
+    } else if (elapsedMs >= morphEnd + 20 && elapsedMs <= morphEnd + 620) {
+      sheenT = (elapsedMs - (morphEnd + 20)) / 600;
+    }
   }
   if (sheenT >= 0 && sheenT <= 1) {
     const sw = 130;
@@ -3825,17 +3921,17 @@ function renderPmgcCrimsonElimNotification(ctx, notice, elapsedMs, durationMs = 
   }
   ctx.restore();
 
-  // Floating Team Logo: Glides smoothly from Right (+154) in Stage 1 -> Left (-204) in Stage 2!
+  // Floating Team Logo / Badge: Glides smoothly from Right in Stage 1 -> Left in Stage 2!
   const startLogoX = bodyX + mainW - 60;
   const endLogoX = bodyX + 66;
   const logoX = startLogoX + (endLogoX - startLogoX) * me;
   const logoY = bodyY + mainH / 2 - 2;
   const midFlightPop = 1 + 0.1 * Math.sin(mt * Math.PI);
-  drawPmgcTeamCrest(ctx, logoUrl, teamLabel, logoX, logoY, 76 * midFlightPop);
+  drawPmgcTeamCrest(ctx, logoUrl, teamLabel, logoX, logoY, 76 * midFlightPop, src, fontStack);
 
   // Crisp horizontal white slit flash on final collapse
-  if (elapsedMs > exitStart) {
-    const et = clamp((elapsedMs - exitStart) / Math.max(120, durationMs - exitStart));
+  if (showSlamFlash && elapsedMs > exitStart) {
+    const et = clamp((elapsedMs - exitStart) / Math.max(120, dur - exitStart));
     if (et > 0.35) {
       ctx.fillStyle = `rgba(255, 255, 255, ${clamp((et - 0.35) * 1.1)})`;
       ctx.fillRect(bodyX - 20, bodyY, mainW + 60, mainH + barH);
@@ -3854,7 +3950,11 @@ export function renderElimNotificationGuide(ctx, src, sampleNotice = null) {
   const notice = sampleNotice || { rank: 7, teamName: 'DIY REVENANT', kills: 11 };
   const preset = src?.animPreset || 'pmgc-crimson';
   if (preset === 'pmgc-crimson') {
-    renderPmgcCrimsonElimNotification(ctx, notice, 4200, 6000, src);
+    const dur = Math.max(2000, Number(src?.durationMs) || 6000);
+    const morphEnd = clamp(Number(src?.morphStartMs) || 2750, 400, dur - 800) +
+      clamp(Number(src?.morphDurationMs) || 750, 200, 2500);
+    const sampleAt = Math.min(dur - 600, Math.max(morphEnd + 150, dur * 0.68));
+    renderPmgcCrimsonElimNotification(ctx, notice, sampleAt, dur, src);
     return;
   }
   const bannerUrl = src?.dataUrl || diyEliminatedBanner;
