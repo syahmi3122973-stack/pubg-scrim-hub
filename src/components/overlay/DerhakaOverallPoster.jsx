@@ -378,7 +378,7 @@ function computeFittedTeamFontPx(text, basePx, fontScale, reserveLogoSpace) {
     lengthFactor = Math.max(0.6, lengthFactor - 0.04);
   }
   const scaled = basePx * lengthFactor * fontScale;
-  return Math.max(8, Math.min(22.5, Math.round(scaled * 10) / 10));
+  return Math.max(7.5, Math.min(26, Math.round(scaled * 10) / 10));
 }
 
 function scalePx(basePx, fontScale, minPx, maxPx) {
@@ -403,6 +403,8 @@ function PosterHalfTable({
   rows,
   rowCount,
   fontScale,
+  teamFontScale = 1,
+  statsFontScale = 1,
   theme,
   uniformTeamFontPx,
   reserveLogoCol,
@@ -475,10 +477,10 @@ function PosterHalfTable({
             computeFittedTeamFontPx(
               teamLabel,
               showLogoCol ? 13 : 13.2,
-              fontScale,
+              fontScale * teamFontScale,
               anyRowHasLogo
             );
-          const numFontPx = scalePx(13.5, fontScale, 10.5, 17);
+          const numFontPx = scalePx(13.5, fontScale * statsFontScale, 8, 22);
           const rankFontPx = scalePx(showLogoCol ? 15.5 : 15.5, fontScale, 11.5, 19);
 
           return (
@@ -564,7 +566,7 @@ function PosterHalfTable({
               {/* WWCD */}
               <div
                 className="w-[40px] shrink-0 flex items-center justify-center tabular-nums font-black"
-                style={{ color: theme.textColor, fontSize: `${Math.max(10, numFontPx - 0.5)}px` }}
+                style={{ color: theme.textColor, fontSize: `${Math.max(7.5, numFontPx - 0.5)}px` }}
               >
                 {row ? (row.disqualified ? 'Q' : `x${Math.max(0, Number(row.wwcd) || 0)}`) : ''}
               </div>
@@ -589,6 +591,8 @@ export default function DerhakaOverallPoster({
   onUpdatePosterDate,
   onUpdatePosterTemplate,
   onUpdatePosterFontScale,
+  onUpdatePosterTeamFontScale,
+  onUpdatePosterStatsFontScale,
   onUpdatePosterUniformTeamFont,
   onUpdatePosterCustomBgUrl,
   onUpdatePosterStyle,
@@ -638,7 +642,13 @@ export default function DerhakaOverallPoster({
     () => (standings?.posterLayout && typeof standings.posterLayout === 'object' ? standings.posterLayout : {}),
     [standings?.posterLayout]
   );
+  const clampColScale = (raw) => {
+    const n = Number(raw);
+    return Number.isFinite(n) ? Math.max(0.65, Math.min(1.8, Math.round(n * 100) / 100)) : 1;
+  };
   const fontScale = clampFontScale(standings?.posterFontScale ?? 1);
+  const teamFontScale = clampColScale(standings?.posterTeamFontScale);
+  const statsFontScale = clampColScale(standings?.posterStatsFontScale);
   const uniformTeamFont = Boolean(standings?.posterUniformTeamFont);
   const customBgUrl = String(standings?.posterCustomBgUrl || '').trim();
   const posterFontFamily = resolveMasterFontFamily(standings);
@@ -711,10 +721,10 @@ export default function DerhakaOverallPoster({
     return computeFittedTeamFontPx(
       'D2W 7KILLER',
       theme.showLogo ? 13 : 13.2,
-      fontScale,
+      fontScale * teamFontScale,
       reserveLogoCol
     );
-  }, [uniformTeamFont, theme.showLogo, fontScale, reserveLogoCol]);
+  }, [uniformTeamFont, theme.showLogo, fontScale, teamFontScale, reserveLogoCol]);
 
   const rawPosterDate = String(standings?.posterDate || '').trim();
   const displayDate = activeTemplateId === 'gempur' ? rawPosterDate : rawPosterDate || defaultDate;
@@ -1104,6 +1114,95 @@ export default function DerhakaOverallPoster({
     }
   };
 
+  const resultTextSizers = [
+    {
+      key: 'team',
+      label: 'Saiz Nama Team',
+      sub: 'Teks nama pasukan dalam senarai #1–20',
+      value: teamFontScale,
+      onChange: (v) => onUpdatePosterTeamFontScale?.(clampColScale(v)),
+    },
+    {
+      key: 'stats',
+      label: 'Saiz ELMS / PP / Total PTS / Chicken',
+      sub: 'Nombor kills, place pts, total pts & x0 WWCD',
+      value: statsFontScale,
+      onChange: (v) => onUpdatePosterStatsFontScale?.(clampColScale(v)),
+    },
+  ];
+
+  const renderResultTextSizingControls = () => (
+    <div className="space-y-2.5">
+      <div className="flex items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+          <Type className="w-3 h-3 text-[#D7FF00]" />
+          <span>Saiz Teks Bahagian Result</span>
+        </span>
+        {(teamFontScale !== 1 || statsFontScale !== 1) && (
+          <button
+            type="button"
+            onClick={() => {
+              onUpdatePosterTeamFontScale?.(1);
+              onUpdatePosterStatsFontScale?.(1);
+            }}
+            className="text-[10px] font-bold text-[#D7FF00] hover:underline cursor-pointer"
+          >
+            Reset 100%
+          </button>
+        )}
+      </div>
+      {resultTextSizers.map((sz) => (
+        <div
+          key={sz.key}
+          className="rounded-xl bg-[#16161B] border border-white/[0.06] p-2.5 space-y-1.5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="text-[11px] font-bold text-white truncate">{sz.label}</div>
+              <div className="text-[10px] text-zinc-400 truncate">{sz.sub}</div>
+            </div>
+            <button
+              type="button"
+              onClick={() => sz.onChange(1)}
+              title="Klik untuk reset ke 100%"
+              className="px-2 py-0.5 rounded-md bg-white/[0.05] hover:bg-white/[0.12] text-[11px] font-mono font-bold text-[#D7FF00] tabular-nums shrink-0 cursor-pointer"
+            >
+              {Math.round(sz.value * 100)}%
+            </button>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              aria-label={`Kecilkan ${sz.label}`}
+              onClick={() => sz.onChange(sz.value - 0.05)}
+              className="w-7 h-7 rounded-lg bg-[#1E1E25] hover:bg-white/10 border border-white/[0.08] text-zinc-200 flex items-center justify-center cursor-pointer"
+            >
+              <Minus className="w-3 h-3" />
+            </button>
+            <input
+              type="range"
+              aria-label={sz.label}
+              min={0.65}
+              max={1.8}
+              step={0.05}
+              value={sz.value}
+              onChange={(e) => sz.onChange(Number(e.target.value))}
+              className="flex-1 accent-[#D7FF00] cursor-pointer"
+            />
+            <button
+              type="button"
+              aria-label={`Besarkan ${sz.label}`}
+              onClick={() => sz.onChange(sz.value + 0.05)}
+              className="w-7 h-7 rounded-lg bg-[#1E1E25] hover:bg-white/10 border border-white/[0.08] text-zinc-200 flex items-center justify-center cursor-pointer"
+            >
+              <Plus className="w-3 h-3" />
+            </button>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+
   const activeBoxSpec =
     POSTER_BOX_SPECS.find((s) => s.key === selectedBoxKey) || POSTER_BOX_SPECS[0];
   const activeBoxOverride = posterStyle[activeBoxSpec.key] || {};
@@ -1387,6 +1486,11 @@ export default function DerhakaOverallPoster({
             )}
           </div>
         </div>
+        {activeBoxSpec.key === 'table' && (
+          <div className="pt-2 border-t border-white/[0.06] space-y-2.5">
+            {renderResultTextSizingControls()}
+          </div>
+        )}
       </div>
     </section>
   );
@@ -1581,6 +1685,10 @@ export default function DerhakaOverallPoster({
           <AlignCenter className="w-3.5 h-3.5 text-[#D7FF00]" />
           <span>Ratakan Tengah Kanvas (Center X)</span>
         </button>
+
+        <div className="pt-2 border-t border-white/[0.06]">
+          {renderResultTextSizingControls()}
+        </div>
       </div>
     </section>
   );
@@ -2204,6 +2312,8 @@ export default function DerhakaOverallPoster({
                   rows={topLeftRows}
                   rowCount={rowsPerSide}
                   fontScale={fontScale}
+                  teamFontScale={teamFontScale}
+                  statsFontScale={statsFontScale}
                   theme={theme}
                   uniformTeamFontPx={uniformTeamFontPx}
                   reserveLogoCol={reserveLogoCol}
@@ -2213,6 +2323,8 @@ export default function DerhakaOverallPoster({
                   rows={topRightRows}
                   rowCount={rowsPerSide}
                   fontScale={fontScale}
+                  teamFontScale={teamFontScale}
+                  statsFontScale={statsFontScale}
                   theme={theme}
                   uniformTeamFontPx={uniformTeamFontPx}
                   reserveLogoCol={reserveLogoCol}

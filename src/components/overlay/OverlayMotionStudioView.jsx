@@ -3868,10 +3868,10 @@ export default function OverlayMotionStudioView({
     );
   };
 
-  const updatePosterFontScale = (nextScale) => {
+  const updatePosterScaleField = (field, nextScale, min = 0.75, max = 1.6) => {
     const n = Number(nextScale);
     const clamped = Number.isFinite(n)
-      ? Math.max(0.75, Math.min(1.6, Math.round(n * 100) / 100))
+      ? Math.max(min, Math.min(max, Math.round(n * 100) / 100))
       : 1;
     updateConfig(
       (cur) => {
@@ -3880,13 +3880,22 @@ export default function OverlayMotionStudioView({
           ...base,
           standings: {
             ...base.standings,
-            posterFontScale: clamped,
+            [field]: clamped,
           },
         };
       },
       { immediateRemote: false }
     );
   };
+
+  const updatePosterFontScale = (nextScale) =>
+    updatePosterScaleField('posterFontScale', nextScale, 0.75, 1.6);
+
+  const updatePosterTeamFontScale = (nextScale) =>
+    updatePosterScaleField('posterTeamFontScale', nextScale, 0.65, 1.8);
+
+  const updatePosterStatsFontScale = (nextScale) =>
+    updatePosterScaleField('posterStatsFontScale', nextScale, 0.65, 1.8);
 
   const updatePosterCustomBgUrl = (nextUrl) => {
     const cleaned = String(nextUrl || '').trim();
@@ -6314,6 +6323,8 @@ export default function OverlayMotionStudioView({
               onUpdatePosterDate={updatePosterDate}
               onUpdatePosterTemplate={updatePosterTemplate}
               onUpdatePosterFontScale={updatePosterFontScale}
+              onUpdatePosterTeamFontScale={updatePosterTeamFontScale}
+              onUpdatePosterStatsFontScale={updatePosterStatsFontScale}
               onUpdatePosterUniformTeamFont={updatePosterUniformTeamFont}
               onUpdatePosterCustomBgUrl={updatePosterCustomBgUrl}
               onUpdatePosterStyle={updatePosterStyle}
@@ -12803,6 +12814,8 @@ export default function OverlayMotionStudioView({
                       onUpdatePosterDate={updatePosterDate}
                       onUpdatePosterTemplate={updatePosterTemplate}
                       onUpdatePosterFontScale={updatePosterFontScale}
+                      onUpdatePosterTeamFontScale={updatePosterTeamFontScale}
+                      onUpdatePosterStatsFontScale={updatePosterStatsFontScale}
                       onUpdatePosterUniformTeamFont={updatePosterUniformTeamFont}
                       onUpdatePosterCustomBgUrl={updatePosterCustomBgUrl}
                       onUpdatePosterStyle={updatePosterStyle}
