@@ -98,13 +98,16 @@ function inferTeamPrefixFromPlayers(players) {
   return best;
 }
 
-async function loadImageToCanvas(file) {
+async function loadImageToCanvas(file, maxHeight = 0) {
   const bmp = await createImageBitmap(file);
+  const scale = maxHeight > 0 && bmp.height > maxHeight ? maxHeight / bmp.height : 1;
   const canvas = document.createElement('canvas');
-  canvas.width = bmp.width;
-  canvas.height = bmp.height;
+  canvas.width = Math.max(1, Math.round(bmp.width * scale));
+  canvas.height = Math.max(1, Math.round(bmp.height * scale));
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  ctx.drawImage(bmp, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
   bmp.close?.();
   return { canvas, ctx, width: canvas.width, height: canvas.height };
 }
@@ -250,8 +253,12 @@ function detectActiveRowBands(ctx, sx, sy, sw, sh, maxRows = 4, useBlue = false)
 
   // Split oversized segments where vertical glow caused 2+ player rows to bleed together
   const approxRowH = rh / maxRows;
+  const bandPad = Math.max(3, Math.round(rh * 0.042));
+  const minSegH = Math.max(3, Math.round(rh * 0.042));
+  const filteredSegs = segments.filter((s) => s.bot - s.top >= minSegH);
+  const segList = filteredSegs.length > 0 ? filteredSegs : segments;
   const normalizedSegs = [];
-  for (const seg of segments) {
+  for (const seg of segList) {
     const shSeg = seg.bot - seg.top;
     if (shSeg > Math.max(18, approxRowH * 1.42)) {
       const splits = Math.min(maxRows - normalizedSegs.length, Math.max(2, Math.round(shSeg / approxRowH)));
@@ -269,8 +276,8 @@ function detectActiveRowBands(ctx, sx, sy, sw, sh, maxRows = 4, useBlue = false)
 
   if (normalizedSegs.length >= 1 && normalizedSegs.length <= maxRows) {
     return normalizedSegs.map((s) => ({
-      y: Math.max(0, ry + s.top - 3),
-      h: Math.max(8, s.bot - s.top + 6),
+      y: Math.max(0, ry + s.top - bandPad),
+      h: Math.max(8, s.bot - s.top + bandPad * 2),
     }));
   }
 
@@ -909,8 +916,9 @@ function detectResultTableGeometry(ctx, width, height) {
  * Uses blue channel subtraction so gold gradients disappear cleanly.
  */
 async function recognizeCardRankNumber(worker, canvas, { x, y, w, h }) {
+  const rankScale = Math.max(0.75, Math.min(2.4, 110 / Math.max(24, h)));
   const crop = prepareOcrCropCanvas(canvas, x + w * 0.01, y + h * 0.14, w * 0.17, h * 0.72, {
-    scale: 1.5,
+    scale: rankScale,
     mode: 'blue',
     threshold: 115,
     gain: 5.0,
@@ -1039,8 +1047,15 @@ async function readIsolatedDigitCandidate(worker, lineCanvas) {
 async function recognizeKillsInRow(worker, canvas, band, x, w, isGoldBg) {
   const kx = x + w * 0.72;
   const kw = w * 0.26;
-  const lineCropA = prepareOcrCropCanvas(canvas, kx, band.y - 1, kw, band.h + 2, {
-    scale: 4.0,
+  const padY = Math.max(1, Math.round(band.h * 0.085));
+  const cropH = Math.max(8, band.h + padY * 2);
+  // Keep upscaled digit height in Tesseract LSTM's optimal ~56-70px range at any screenshot resolution
+  const scaleA = Math.max(1.4, Math.min(5.0, 56 / cropH));
+  const scaleB = Math.max(1.7, Math.min(6.0, 67 / cropH));
+  const scaleC = Math.max(1.8, Math.min(6.2, 70 / cropH));
+
+  const lineCropA = prepareOcrCropCanvas(canvas, kx, band.y - padY, kw, cropH, {
+    scale: scaleA,
     mode: isGoldBg ? 'blue' : 'luma',
     adaptiveBg: true,
     autoStretch: isGoldBg,
@@ -1066,8 +1081,8 @@ async function recognizeKillsInRow(worker, canvas, band, x, w, isGoldBg) {
   }
 
   // Cross-check with higher-resolution gentle luma/blue contrast crop when Pass 1 and isolated digit disagree or miss
-  const lineCropB = prepareOcrCropCanvas(canvas, kx, band.y - 1, kw, band.h + 2, {
-    scale: 4.8,
+  const lineCropB = prepareOcrCropCanvas(canvas, kx, band.y - padY, kw, cropH, {
+    scale: scaleB,
     mode: isGoldBg ? 'blue' : 'luma',
     adaptiveBg: true,
     autoStretch: isGoldBg,
@@ -1088,8 +1103,8 @@ async function recognizeKillsInRow(worker, canvas, band, x, w, isGoldBg) {
   const d2 = await readIsolatedDigitCandidate(worker, lineCropB);
 
   // 3rd pass: luma pass on gold cards, or ultra-gentle shadow-preserving pass on dark cards (protects '5' vs '3')
-  const lineCropC = prepareOcrCropCanvas(canvas, kx, band.y - 1, kw, band.h + 2, {
-    scale: 5.0,
+  const lineCropC = prepareOcrCropCanvas(canvas, kx, band.y - padY, kw, cropH, {
+    scale: scaleC,
     mode: 'luma',
     adaptiveBg: true,
     autoStretch: true,
@@ -1147,8 +1162,10 @@ async function readRankBlockFromRegion(
 
   const players = [];
   for (const band of bands) {
+    const ignScale = Math.max(1.4, Math.min(4.0, 42 / Math.max(8, band.h)));
+    const retryIgnScale = Math.max(1.8, Math.min(5.0, 56 / Math.max(8, band.h)));
     const ignCrop = prepareOcrCropCanvas(canvas, x + w * 0.2, band.y, w * 0.5, band.h, {
-      scale: 3.2,
+      scale: ignScale,
       mode: isGoldBg ? 'blue' : 'luma',
       adaptiveBg: true,
       bgMargin: isGoldBg ? 25 : 18,
@@ -1163,7 +1180,7 @@ async function readRankBlockFromRegion(
     let ign = cleanOcrIgnLine(ignRes?.data?.text);
     if (ign.length < 3) {
       const retryIgnCrop = prepareOcrCropCanvas(canvas, x + w * 0.205, band.y, w * 0.495, band.h, {
-        scale: 4.2,
+        scale: retryIgnScale,
         mode: isGoldBg ? 'blue' : 'luma',
         adaptiveBg: true,
         autoStretch: true,
@@ -1253,7 +1270,7 @@ export async function extractMatchResultsFromFiles(files, attendanceRoster = [],
         label: `Memproses Result ${fIdx + 1}/${fileList.length}…`,
       });
 
-      const { canvas, ctx, width, height } = await loadImageToCanvas(fileList[fIdx]);
+      const { canvas, ctx, width, height } = await loadImageToCanvas(fileList[fIdx], 710);
       const geo = detectResultTableGeometry(ctx, width, height);
       const candidates = [];
 
