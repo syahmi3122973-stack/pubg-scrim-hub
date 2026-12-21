@@ -16,6 +16,7 @@ import {
   ChevronRight,
   ChevronsUpDown,
   Copy,
+  Crown,
   Database,
   Download,
   ExternalLink,
@@ -221,6 +222,8 @@ function patchMasterStandingsFlags(targetConfig, masterStandings) {
     Boolean(curSt.allowAdminStatusEdit) !== Boolean(masterStandings.allowAdminStatusEdit) ||
     Boolean(curSt.allowAdminWwcdEdit) !== Boolean(masterStandings.allowAdminWwcdEdit) ||
     (curSt.allowAdminPosterView !== false) !== (masterStandings.allowAdminPosterView !== false) ||
+    Boolean(curSt.allowAdminMvpEdit) !== Boolean(masterStandings.allowAdminMvpEdit) ||
+    Boolean(curSt.allowAdminDataManager) !== Boolean(masterStandings.allowAdminDataManager) ||
     String(curSt.adminLinkToken || '') !== String(masterStandings.adminLinkToken || '') ||
     Boolean(curSt.adminLinkRevoked) !== Boolean(masterStandings.adminLinkRevoked) ||
     String(curSt.ingameHudVariant || '') !== String(masterStandings.ingameHudVariant || '');
@@ -233,6 +236,8 @@ function patchMasterStandingsFlags(targetConfig, masterStandings) {
       allowAdminStatusEdit: Boolean(masterStandings.allowAdminStatusEdit),
       allowAdminWwcdEdit: Boolean(masterStandings.allowAdminWwcdEdit),
       allowAdminPosterView: masterStandings.allowAdminPosterView !== false,
+      allowAdminMvpEdit: Boolean(masterStandings.allowAdminMvpEdit),
+      allowAdminDataManager: Boolean(masterStandings.allowAdminDataManager),
       adminLinkToken: masterStandings.adminLinkToken ? String(masterStandings.adminLinkToken) : '',
       adminLinkRevoked: Boolean(masterStandings.adminLinkRevoked),
       ...(masterStandings.ingameHudVariant
@@ -1215,15 +1220,7 @@ export default function OverlayMotionStudioView({
   const [uploadError, setUploadError] = useState(null);
   const [videoUploading, setVideoUploading] = useState(false);
   const [standingsSearch, setStandingsSearch] = useState('');
-  const [standingsInputMode, setStandingsInputMode] = useState(() => {
-    try {
-      return window.localStorage.getItem('scrimhub_standings_input_mode_v1') === 'sheets'
-        ? 'sheets'
-        : 'cards';
-    } catch {
-      return 'cards';
-    }
-  });
+  const standingsInputMode = 'sheets';
   const [sheetsZoom, setSheetsZoom] = useState(() => {
     try {
       const saved = Number(window.localStorage.getItem('scrimhub_sheets_zoom_v1'));
@@ -1332,14 +1329,21 @@ export default function OverlayMotionStudioView({
     return 'standings';
   });
   useEffect(() => {
+    if (!isStandingsOnly) return;
     if (
-      isStandingsOnly &&
-      standingsSubView === 'poster' &&
-      config.standings?.allowAdminPosterView === false
+      (standingsSubView === 'poster' && config.standings?.allowAdminPosterView === false) ||
+      (standingsSubView === 'mvp' && !config.standings?.allowAdminMvpEdit) ||
+      (standingsSubView === 'data-manager' && !config.standings?.allowAdminDataManager)
     ) {
       setStandingsSubView('standings');
     }
-  }, [isStandingsOnly, standingsSubView, config.standings?.allowAdminPosterView]);
+  }, [
+    isStandingsOnly,
+    standingsSubView,
+    config.standings?.allowAdminPosterView,
+    config.standings?.allowAdminMvpEdit,
+    config.standings?.allowAdminDataManager,
+  ]);
   const [teamDirectory, setTeamDirectory] = useState(() =>
     loadLocalTeamDirectory(ownerUserId, ownerEmail)
   );
@@ -1789,13 +1793,13 @@ export default function OverlayMotionStudioView({
       if (!force && hashPayload === lastSavedJsonRef.current) {
         if (latestConfigRef.current === cfg) {
           hasPendingDbSaveRef.current = false;
+          saveRoomLocalBackup(roomId, cfg, { synced: true });
+          setDbSyncState({ status: 'synced', error: null });
         }
-        saveRoomLocalBackup(roomId, cfg, { synced: true });
-        setDbSyncState({ status: 'synced', error: null });
         return { ok: true };
       }
       if (isLocalOnlyMode && !presetsArg && !force && !isStandingsOnly) {
-        saveRoomLocalBackup(roomId, cfg, { synced: true });
+        saveRoomLocalBackup(roomId, cfg, { synced: false });
         if (latestConfigRef.current === cfg) {
           hasPendingDbSaveRef.current = false;
         }
@@ -1838,25 +1842,24 @@ export default function OverlayMotionStudioView({
       }
 
       const res = await saveOverlayRoomToDb(roomId, cfgToSave, presetsArg);
+      if (seq !== saveSeqRef.current) {
+        return { ok: Boolean(res.ok), stale: true };
+      }
       if (res.ok) {
         lastSavedJsonRef.current = hashPayload;
         saveRoomLocalBackup(roomId, cfgToSave, { synced: true });
-        if (seq === saveSeqRef.current) {
-          hasPendingDbSaveRef.current = false;
-          setDbSyncState({ status: 'synced', error: null });
-        }
+        hasPendingDbSaveRef.current = false;
+        setDbSyncState({ status: 'synced', error: null });
       } else {
         saveRoomLocalBackup(roomId, cfg, { synced: false });
-        if (seq === saveSeqRef.current) {
-          hasPendingDbSaveRef.current = true;
-          setDbSyncState({ status: 'error', error: res.error || 'Ralat DB' });
-          dbRetryTimerRef.current = setTimeout(() => {
-            dbRetryTimerRef.current = null;
-            if (hasPendingDbSaveRef.current && latestConfigRef.current) {
-              flushConfigToDbRef.current?.(latestConfigRef.current);
-            }
-          }, 3500);
-        }
+        hasPendingDbSaveRef.current = true;
+        setDbSyncState({ status: 'error', error: res.error || 'Ralat DB' });
+        dbRetryTimerRef.current = setTimeout(() => {
+          dbRetryTimerRef.current = null;
+          if (hasPendingDbSaveRef.current && latestConfigRef.current) {
+            flushConfigToDbRef.current?.(latestConfigRef.current);
+          }
+        }, 3500);
       }
       return res;
     },
@@ -2308,19 +2311,19 @@ export default function OverlayMotionStudioView({
     };
     window.addEventListener('storage', handleStorage);
 
-    // Smart fallback DB sync: when WebSocket is active, check DB only every 30s;
-    // when disconnected/stalled on mobile WebViews, fall back to 5s polling.
+    // Smart fallback DB sync: when WebSocket is active, check DB every 12s;
+    // when disconnected/stalled on mobile WebViews, fall back to 1.2s polling.
     const standingsPollTimer =
       isExternalRoomMode || route.isObs
         ? setInterval(() => {
             if (cancelled) return;
             if (!route.isObs && document.visibilityState === 'hidden') return;
             const wsActive = remoteChannelRef.current?.state === 'joined';
-            if (wsActive && Date.now() - lastHydrateAt < 30000) return;
+            if (wsActive && Date.now() - lastHydrateAt < 12000) return;
             if (!hasPendingDbSaveRef.current) {
               hydrateFromDb({ pushLocalIfEmpty: false, allowRetry: false });
             }
-          }, 5000)
+          }, 1200)
         : null;
 
     return () => {
@@ -2432,6 +2435,16 @@ export default function OverlayMotionStudioView({
         remoteTimerRef.current = null;
       }
 
+      const slimStandingsPayload = (st) => {
+        if (!st || typeof st !== 'object') return st;
+        const bgUrl = typeof st.posterCustomBgUrl === 'string' ? st.posterCustomBgUrl : '';
+        if (bgUrl.startsWith('data:') && bgUrl.length > 2000) {
+          const rest = { ...st };
+          delete rest.posterCustomBgUrl;
+          return rest;
+        }
+        return st;
+      };
       const isStandingsOnlyDelta = Boolean(
         prevCfg &&
           next?.standings &&
@@ -2444,7 +2457,7 @@ export default function OverlayMotionStudioView({
         ? {
             type: 'STANDINGS_SYNC_PATCH',
             roomId,
-            payload: next.standings,
+            payload: slimStandingsPayload(next.standings),
             timestamp: Date.now(),
           }
         : msg;
@@ -2455,7 +2468,7 @@ export default function OverlayMotionStudioView({
           return sendRemoteSyncMessage(remoteChannelRef.current, {
             type: 'STANDINGS_SYNC_PATCH',
             roomId,
-            payload: targetMsg.payload.standings,
+            payload: slimStandingsPayload(targetMsg.payload.standings),
             timestamp: Date.now(),
           });
         }
@@ -2470,7 +2483,7 @@ export default function OverlayMotionStudioView({
         }
         dbTimerRef.current = setTimeout(
           () => flushConfigToDb(latestConfigRef.current),
-          broadcastDelivered ? 2500 : 400
+          broadcastDelivered ? 500 : 150
         );
       };
 
@@ -2486,6 +2499,8 @@ export default function OverlayMotionStudioView({
               allowAdminStatusEdit: Boolean(next.standings.allowAdminStatusEdit),
               allowAdminWwcdEdit: Boolean(next.standings.allowAdminWwcdEdit),
               allowAdminPosterView: next.standings.allowAdminPosterView !== false,
+              allowAdminMvpEdit: Boolean(next.standings.allowAdminMvpEdit),
+              allowAdminDataManager: Boolean(next.standings.allowAdminDataManager),
               adminLinkToken: next.standings.adminLinkToken || '',
               adminLinkRevoked: Boolean(next.standings.adminLinkRevoked),
               ...(next.standings.ingameHudVariant
@@ -2512,7 +2527,7 @@ export default function OverlayMotionStudioView({
               ? {
                   type: 'STANDINGS_SYNC_PATCH',
                   roomId,
-                  payload: curCfg.standings,
+                  payload: slimStandingsPayload(curCfg.standings),
                   timestamp: Date.now(),
                 }
               : {
@@ -3368,132 +3383,165 @@ export default function OverlayMotionStudioView({
   };
 
   const selectStandingsMatch = (nextIdx) => {
-    const { matches, activeIdx: prevActiveIdx } = getStandingsMatchState(config.standings);
-    const idx = Math.max(0, Math.min(matches.length - 1, nextIdx));
-    const currentRows = config.standings?.rows || [];
-    const syncedMatches = syncRowsIntoMatches(matches, prevActiveIdx, currentRows);
-    const targetScores = syncedMatches[idx]?.scores || {};
-    const nextLabel = formatDynamicMatchLabel(
-      config.standings?.matchLabel,
-      idx,
-      syncedMatches.length
-    );
-
     setElimNotice(null);
-    updateConfig({
-      ...config,
-      standings: {
-        ...config.standings,
-        activeMatchIdx: idx,
-        matchLabel: nextLabel,
-        lastElimNotice: null,
-        matches: syncedMatches,
-        rows: currentRows.map((row) => ({
-          id: row.id,
-          slot: row.slot,
-          teamName: row.teamName,
-          ...(row.teamTag ? { teamTag: row.teamTag } : {}),
-          ...(row.players ? { players: row.players } : {}),
-          ...(row.hidden ? { hidden: true } : {}),
-          ...(row.locked ? { locked: true } : {}),
-          ...(Number(row.tagFontPx) >= 8 ? { tagFontPx: Number(row.tagFontPx) } : {}),
-          ...(row.logoUrl ? { logoUrl: row.logoUrl } : {}),
-          ...(targetScores[row.id] || { rank: '', kills: 0, bonusPts: 0, eliminated: false }),
-        })),
+    updateConfig(
+      (cur) => {
+        const base = cur || config;
+        const { matches, activeIdx: prevActiveIdx } = getStandingsMatchState(base.standings);
+        const idx = Math.max(0, Math.min(matches.length - 1, nextIdx));
+        const currentRows = base.standings?.rows || [];
+        const syncedMatches = syncRowsIntoMatches(matches, prevActiveIdx, currentRows);
+        const targetScores = syncedMatches[idx]?.scores || {};
+        const nextLabel = formatDynamicMatchLabel(
+          base.standings?.matchLabel,
+          idx,
+          syncedMatches.length
+        );
+        return {
+          ...base,
+          standings: {
+            ...base.standings,
+            activeMatchIdx: idx,
+            matchLabel: nextLabel,
+            lastElimNotice: null,
+            matches: syncedMatches,
+            rows: currentRows.map((row) => ({
+              id: row.id,
+              slot: row.slot,
+              teamName: row.teamName,
+              ...(row.teamTag ? { teamTag: row.teamTag } : {}),
+              ...(row.players ? { players: row.players } : {}),
+              ...(row.hidden ? { hidden: true } : {}),
+              ...(row.locked ? { locked: true } : {}),
+              ...(row.disqualified ? { disqualified: true } : {}),
+              ...(Number(row.tagFontPx) >= 8 ? { tagFontPx: Number(row.tagFontPx) } : {}),
+              ...(row.logoUrl ? { logoUrl: row.logoUrl } : {}),
+              ...(targetScores[row.id]
+                ? {
+                    rank: targetScores[row.id].rank ?? '',
+                    kills: Math.max(0, Number(targetScores[row.id].kills) || 0),
+                    bonusPts: Number(targetScores[row.id].bonusPts) || 0,
+                    eliminated: Boolean(targetScores[row.id].eliminated),
+                  }
+                : { rank: '', kills: 0, bonusPts: 0, eliminated: false }),
+            })),
+          },
+        };
       },
-    });
+      { immediateRemote: true, flushNow: true }
+    );
   };
 
   const addStandingsMatch = () => {
-    const { matches, activeIdx } = getStandingsMatchState(config.standings);
-    if (matches.length >= 12) return;
-    const currentRows = config.standings?.rows || [];
-    const syncedMatches = syncRowsIntoMatches(matches, activeIdx, currentRows);
-    const nextIdx = syncedMatches.length;
-    const nextMatches = [
-      ...syncedMatches,
-      {
-        matchNo: nextIdx + 1,
-        map:
-          OVERLAY_STANDINGS_DEFAULT_MAPS[nextIdx % OVERLAY_STANDINGS_DEFAULT_MAPS.length] ||
-          'Erangel',
-        scores: {},
-      },
-    ];
-    const nextLabel = formatDynamicMatchLabel(
-      config.standings?.matchLabel,
-      activeIdx,
-      nextMatches.length
-    );
-    updateConfig({
-      ...config,
-      standings: {
-        ...config.standings,
-        activeMatchIdx: activeIdx,
-        matchLabel: nextLabel,
-        matches: nextMatches,
-      },
+    updateConfig((cur) => {
+      const base = cur || config;
+      const { matches, activeIdx } = getStandingsMatchState(base.standings);
+      if (matches.length >= 12) return base;
+      const currentRows = base.standings?.rows || [];
+      const syncedMatches = syncRowsIntoMatches(matches, activeIdx, currentRows);
+      const nextIdx = syncedMatches.length;
+      const nextMatches = [
+        ...syncedMatches,
+        {
+          matchNo: nextIdx + 1,
+          map:
+            OVERLAY_STANDINGS_DEFAULT_MAPS[nextIdx % OVERLAY_STANDINGS_DEFAULT_MAPS.length] ||
+            'Erangel',
+          scores: {},
+        },
+      ];
+      const nextLabel = formatDynamicMatchLabel(
+        base.standings?.matchLabel,
+        activeIdx,
+        nextMatches.length
+      );
+      return {
+        ...base,
+        standings: {
+          ...base.standings,
+          activeMatchIdx: activeIdx,
+          matchLabel: nextLabel,
+          matches: nextMatches,
+        },
+      };
     });
   };
 
   const removeLastStandingsMatch = () => {
-    const { matches, activeIdx } = getStandingsMatchState(config.standings);
-    if (matches.length <= 1) return;
-    const currentRows = config.standings?.rows || [];
-    const syncedMatches = syncRowsIntoMatches(matches, activeIdx, currentRows);
-    const nextMatches = syncedMatches.slice(0, -1);
-    const nextActiveIdx = Math.min(activeIdx, nextMatches.length - 1);
-    const targetScores = nextMatches[nextActiveIdx]?.scores || {};
-    const nextLabel = formatDynamicMatchLabel(
-      config.standings?.matchLabel,
-      nextActiveIdx,
-      nextMatches.length
-    );
-    if (nextActiveIdx !== activeIdx) setElimNotice(null);
-    updateConfig({
-      ...config,
-      standings: {
-        ...config.standings,
-        activeMatchIdx: nextActiveIdx,
-        matchLabel: nextLabel,
-        ...(nextActiveIdx !== activeIdx ? { lastElimNotice: null } : {}),
-        matches: nextMatches,
-        rows:
-          nextActiveIdx !== activeIdx
-            ? currentRows.map((row) => ({
-                id: row.id,
-                slot: row.slot,
-                teamName: row.teamName,
-                ...(row.teamTag ? { teamTag: row.teamTag } : {}),
-                ...(row.players ? { players: row.players } : {}),
-                ...(row.hidden ? { hidden: true } : {}),
-                ...(row.locked ? { locked: true } : {}),
-                ...(Number(row.tagFontPx) >= 8 ? { tagFontPx: Number(row.tagFontPx) } : {}),
-                ...(row.logoUrl ? { logoUrl: row.logoUrl } : {}),
-                ...(targetScores[row.id] || { rank: '', kills: 0, bonusPts: 0, eliminated: false }),
-              }))
-            : currentRows,
+    setElimNotice(null);
+    updateConfig(
+      (cur) => {
+        const base = cur || config;
+        const { matches, activeIdx } = getStandingsMatchState(base.standings);
+        if (matches.length <= 1) return base;
+        const currentRows = base.standings?.rows || [];
+        const syncedMatches = syncRowsIntoMatches(matches, activeIdx, currentRows);
+        const nextMatches = syncedMatches.slice(0, -1);
+        const nextActiveIdx = Math.min(activeIdx, nextMatches.length - 1);
+        const targetScores = nextMatches[nextActiveIdx]?.scores || {};
+        const nextLabel = formatDynamicMatchLabel(
+          base.standings?.matchLabel,
+          nextActiveIdx,
+          nextMatches.length
+        );
+        return {
+          ...base,
+          standings: {
+            ...base.standings,
+            activeMatchIdx: nextActiveIdx,
+            matchLabel: nextLabel,
+            ...(nextActiveIdx !== activeIdx ? { lastElimNotice: null } : {}),
+            matches: nextMatches,
+            rows:
+              nextActiveIdx !== activeIdx
+                ? currentRows.map((row) => ({
+                    id: row.id,
+                    slot: row.slot,
+                    teamName: row.teamName,
+                    ...(row.teamTag ? { teamTag: row.teamTag } : {}),
+                    ...(row.players ? { players: row.players } : {}),
+                    ...(row.hidden ? { hidden: true } : {}),
+                    ...(row.locked ? { locked: true } : {}),
+                    ...(row.disqualified ? { disqualified: true } : {}),
+                    ...(Number(row.tagFontPx) >= 8 ? { tagFontPx: Number(row.tagFontPx) } : {}),
+                    ...(row.logoUrl ? { logoUrl: row.logoUrl } : {}),
+                    ...(targetScores[row.id]
+                      ? {
+                          rank: targetScores[row.id].rank ?? '',
+                          kills: Math.max(0, Number(targetScores[row.id].kills) || 0),
+                          bonusPts: Number(targetScores[row.id].bonusPts) || 0,
+                          eliminated: Boolean(targetScores[row.id].eliminated),
+                        }
+                      : { rank: '', kills: 0, bonusPts: 0, eliminated: false }),
+                  }))
+                : currentRows,
+          },
+        };
       },
-    });
+      { immediateRemote: true, flushNow: true }
+    );
   };
 
   const updateStandingsMatchMap = (nextMap) => {
-    const { matches, activeIdx } = getStandingsMatchState(config.standings);
-    const nextMatches = matches.map((m, i) => (i === activeIdx ? { ...m, map: nextMap } : m));
-    updateConfig({
-      ...config,
-      standings: {
-        ...config.standings,
-        activeMatchIdx: activeIdx,
-        matches: nextMatches,
-      },
+    updateConfig((cur) => {
+      const base = cur || config;
+      const { matches, activeIdx } = getStandingsMatchState(base.standings);
+      const nextMatches = matches.map((m, i) => (i === activeIdx ? { ...m, map: nextMap } : m));
+      return {
+        ...base,
+        standings: {
+          ...base.standings,
+          activeMatchIdx: activeIdx,
+          matches: nextMatches,
+        },
+      };
     });
   };
 
   const updateStandingsRow = (
     rowId,
     patch,
-    { immediateRemote = true, extraStandingsPatch = null, forceTakeRank = false } = {}
+    { immediateRemote = true, flushNow = false, extraStandingsPatch = null, forceTakeRank = false } = {}
   ) => {
     const nextRankVal =
       'rank' in patch && patch.rank !== '' && patch.rank !== null && patch.rank !== undefined
@@ -3616,7 +3664,7 @@ export default function OverlayMotionStudioView({
           },
         };
       },
-      { immediateRemote }
+      { immediateRemote, flushNow }
     );
     if (recalledDirRow) {
       const { list, changed } = mergeTeamDirectoryEntries(teamDirectoryRef.current, [recalledDirRow]);
@@ -3791,6 +3839,12 @@ export default function OverlayMotionStudioView({
       timestamp: Date.now(),
     };
     postSyncMessage(channelRef.current, msg);
+    if (
+      remoteChannelRef.current?.state === 'closed' ||
+      remoteChannelRef.current?.state === 'errored'
+    ) {
+      remoteChannelRef.current.subscribe?.();
+    }
     sendRemoteSyncMessage(remoteChannelRef.current, msg);
     return notice;
   };
@@ -3866,6 +3920,57 @@ export default function OverlayMotionStudioView({
         };
       },
       { immediateRemote: false }
+    );
+  };
+
+  const setMatchWwcdTeam = (matchIdx, targetRowId) => {
+    updateConfig(
+      (cur) => {
+        const base = cur || config;
+        const { matches, activeIdx } = getStandingsMatchState(base.standings);
+        const curRows = base.standings?.rows || [];
+        const cleanId = String(targetRowId || '').trim();
+        const nextMatches = matches.map((m, i) => {
+          if (i !== matchIdx) return m;
+          const nextScores = { ...(m.scores || {}) };
+          for (const [rid, sc] of Object.entries(nextScores)) {
+            if (Number(sc?.rank) === 1 && rid !== cleanId) {
+              nextScores[rid] = { ...sc, rank: '' };
+            }
+          }
+          if (cleanId) {
+            const prev = nextScores[cleanId] || { kills: 0, bonusPts: 0 };
+            nextScores[cleanId] = {
+              ...prev,
+              rank: 1,
+              eliminated: false,
+            };
+          }
+          return { ...m, scores: nextScores };
+        });
+        const nextRows =
+          matchIdx === activeIdx
+            ? curRows.map((row) => {
+                if (cleanId && row.id === cleanId) {
+                  return { ...row, rank: 1, eliminated: false };
+                }
+                if (Number(row.rank) === 1 && row.id !== cleanId) {
+                  return { ...row, rank: '' };
+                }
+                return row;
+              })
+            : curRows;
+        return {
+          ...base,
+          standings: {
+            ...base.standings,
+            activeMatchIdx: activeIdx,
+            matches: nextMatches,
+            rows: nextRows,
+          },
+        };
+      },
+      { immediateRemote: true }
     );
   };
 
@@ -4190,7 +4295,15 @@ export default function OverlayMotionStudioView({
       const nextRows = curRows.map((row) => {
         if (row.locked) return row;
         const sc = nextScores[row.id];
-        if (!sc) return row;
+        if (!sc) {
+          return {
+            ...row,
+            rank: '',
+            kills: 0,
+            bonusPts: 0,
+            eliminated: false,
+          };
+        }
         return {
           ...row,
           rank: sc.rank ?? '',
@@ -5512,9 +5625,13 @@ export default function OverlayMotionStudioView({
     const allowAdminStatusEdit = Boolean(config.standings?.allowAdminStatusEdit);
     const allowAdminWwcdEdit = Boolean(config.standings?.allowAdminWwcdEdit);
     const allowAdminPosterView = config.standings?.allowAdminPosterView !== false;
+    const allowAdminMvpEdit = Boolean(config.standings?.allowAdminMvpEdit);
+    const allowAdminDataManager = Boolean(config.standings?.allowAdminDataManager);
     const canEditTeamLogo = allowSceneSwitch ? isDerhakaMaster : allowAdminLogoEdit;
     const showStatusControl = allowSceneSwitch || allowAdminStatusEdit;
     const showWwcdControl = allowSceneSwitch || allowAdminWwcdEdit;
+    const showMvpTabControl = allowSceneSwitch || allowAdminMvpEdit;
+    const showAdminDataManagerControl = !allowSceneSwitch && isStandingsOnly && allowAdminDataManager;
     const canUseDerhakaPoster =
       isDerhakaMaster || config.standings?.ingameHudVariant === 'master1';
     const showPosterControlInStandings =
@@ -5751,7 +5868,7 @@ export default function OverlayMotionStudioView({
         }
         onClick={() => {
           if (isEliminated) {
-            updateStandingsRow(row.id, { eliminated: false });
+            updateStandingsRow(row.id, { eliminated: false }, { immediateRemote: true, flushNow: true });
             return;
           }
           const elimRank = rankNum > 0 ? rankNum : liveRank;
@@ -5759,7 +5876,7 @@ export default function OverlayMotionStudioView({
           updateStandingsRow(
             row.id,
             { eliminated: true },
-            { extraStandingsPatch: { lastElimNotice: notice } }
+            { immediateRemote: true, flushNow: true, extraStandingsPatch: { lastElimNotice: notice } }
           );
         }}
         className={`min-w-[44px] px-2 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider transition active:scale-95 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed border ${
@@ -5921,6 +6038,39 @@ export default function OverlayMotionStudioView({
           </div>
 
           <div className="flex items-center gap-1.5 flex-wrap">
+            <button
+              type="button"
+              onClick={() => setStandingsSubView('standings')}
+              aria-pressed={standingsSubView === 'standings'}
+              className={`h-8 px-2.5 rounded-lg text-xs font-semibold transition inline-flex items-center gap-1.5 cursor-pointer border ${
+                standingsSubView === 'standings'
+                  ? 'bg-white text-zinc-950 border-white font-bold shadow-xs'
+                  : 'bg-[#141418] hover:bg-[#1C1C22] text-zinc-200 border-white/[0.08]'
+              }`}
+            >
+              <Grid3X3 className="w-3.5 h-3.5" />
+              <span>Sheets</span>
+            </button>
+
+            {showMvpTabControl && (
+              <button
+                type="button"
+                onClick={() =>
+                  setStandingsSubView((prev) => (prev === 'mvp' ? 'standings' : 'mvp'))
+                }
+                aria-pressed={standingsSubView === 'mvp'}
+                title="Isi WWCD Team & Match MVP (IGN / Kills) bagi setiap match"
+                className={`h-8 px-2.5 rounded-lg text-xs font-semibold transition inline-flex items-center gap-1.5 cursor-pointer border ${
+                  standingsSubView === 'mvp'
+                    ? 'bg-[#D7FF00] text-zinc-950 border-[#D7FF00] font-bold shadow-xs'
+                    : 'bg-[#141418] hover:bg-[#1C1C22] text-zinc-200 border-white/[0.08]'
+                }`}
+              >
+                <Crown className="w-3.5 h-3.5 text-[#D7FF00]" />
+                <span>WWCD &amp; MVP</span>
+              </button>
+            )}
+
             {showPosterControlInStandings && (
               <button
                 type="button"
@@ -5943,7 +6093,7 @@ export default function OverlayMotionStudioView({
                 className={`h-8 px-2.5 rounded-lg text-xs font-semibold transition inline-flex items-center gap-1.5 cursor-pointer border ${
                   !allowSceneSwitch && standingsSubView === 'poster'
                     ? 'bg-[#D7FF00] text-zinc-950 border-[#D7FF00] font-bold'
-                    : 'bg-white text-zinc-950 border-white hover:bg-zinc-200 font-bold'
+                    : 'bg-[#141418] hover:bg-[#1C1C22] text-zinc-200 border-white/[0.08]'
                 }`}
               >
                 {!allowSceneSwitch && standingsSubView === 'poster' ? (
@@ -5961,57 +6111,27 @@ export default function OverlayMotionStudioView({
               </button>
             )}
 
-            <div
-              role="group"
-              aria-label="Mod paparan isi markah"
-              className="inline-flex items-center h-8 rounded-lg bg-[#141418] border border-white/[0.08] p-0.5 shrink-0"
-            >
-              {[
-                { id: 'cards', label: 'Quick Score' },
-                { id: 'sheets', label: 'Sheets' },
-              ].map(({ id, label }) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => {
-                    setStandingsInputMode(id);
-                    try {
-                      window.localStorage.setItem('scrimhub_standings_input_mode_v1', id);
-                    } catch {
-                      // Ignore storage failures
-                    }
-                  }}
-                  aria-pressed={standingsInputMode === id}
-                  className={`px-2.5 h-7 rounded-md text-[11px] font-semibold transition cursor-pointer ${
-                    standingsInputMode === id
-                      ? 'bg-white text-zinc-950 font-bold shadow-xs'
-                      : 'text-zinc-400 hover:text-white'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-
             {!allowSceneSwitch && isStandingsOnly && (
               <>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setStandingsSubView((prev) =>
-                      prev === 'data-manager' ? 'standings' : 'data-manager'
-                    )
-                  }
-                  aria-pressed={standingsSubView === 'data-manager'}
-                  className={`h-8 px-2.5 rounded-lg text-xs font-semibold transition inline-flex items-center gap-1.5 cursor-pointer border ${
-                    standingsSubView === 'data-manager'
-                      ? 'bg-cyan-400 text-zinc-950 border-cyan-400 font-bold'
-                      : 'bg-[#141418] hover:bg-[#1C1C22] text-zinc-200 border-white/[0.08]'
-                  }`}
-                >
-                  <Database className="w-3.5 h-3.5 text-cyan-400" />
-                  <span>Data Manager</span>
-                </button>
+                {showAdminDataManagerControl && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setStandingsSubView((prev) =>
+                        prev === 'data-manager' ? 'standings' : 'data-manager'
+                      )
+                    }
+                    aria-pressed={standingsSubView === 'data-manager'}
+                    className={`h-8 px-2.5 rounded-lg text-xs font-semibold transition inline-flex items-center gap-1.5 cursor-pointer border ${
+                      standingsSubView === 'data-manager'
+                        ? 'bg-cyan-400 text-zinc-950 border-cyan-400 font-bold'
+                        : 'bg-[#141418] hover:bg-[#1C1C22] text-zinc-200 border-white/[0.08]'
+                    }`}
+                  >
+                    <Database className="w-3.5 h-3.5 text-cyan-400" />
+                    <span>Data Manager</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() =>
@@ -6223,6 +6343,18 @@ export default function OverlayMotionStudioView({
                           enabled: allowAdminPosterView,
                           defaultVal: true,
                         },
+                        {
+                          key: 'allowAdminMvpEdit',
+                          label: 'WWCD & MVP',
+                          enabled: allowAdminMvpEdit,
+                          defaultVal: false,
+                        },
+                        {
+                          key: 'allowAdminDataManager',
+                          label: 'Data Manager',
+                          enabled: allowAdminDataManager,
+                          defaultVal: false,
+                        },
                       ].map(({ key, label, enabled, defaultVal }) => (
                         <button
                           key={key}
@@ -6355,7 +6487,23 @@ export default function OverlayMotionStudioView({
           </datalist>
         )}
 
-        {showPosterControlInStandings && canUseDerhakaPoster && standingsSubView === 'poster' ? (
+        {showMvpTabControl && standingsSubView === 'mvp' ? (
+          <React.Suspense
+            fallback={
+              <div className="h-32 rounded-2xl bg-[#0A0A0C] border border-white/[0.08] animate-pulse" />
+            }
+          >
+            <DerhakaOverallPoster
+              mvpOnly
+              standings={config.standings}
+              matches={standingsMatches}
+              roomId={roomId}
+              onUpdateMatchMvp={updateMatchMvp}
+              onSelectMatchWwcd={setMatchWwcdTeam}
+              onUpdatePosterDate={updatePosterDate}
+            />
+          </React.Suspense>
+        ) : showPosterControlInStandings && canUseDerhakaPoster && standingsSubView === 'poster' ? (
           <React.Suspense
             fallback={
               <div className="h-32 rounded-2xl bg-[#0A0A0C] border border-white/[0.08] animate-pulse" />
@@ -6378,7 +6526,7 @@ export default function OverlayMotionStudioView({
               onUpdatePosterCustomFont={updatePosterCustomFont}
             />
           </React.Suspense>
-        ) : standingsSubView === 'data-manager' ? (
+        ) : (allowSceneSwitch || allowAdminDataManager) && standingsSubView === 'data-manager' ? (
           <PanelErrorBoundary key={`sub-dm-${roomId}`} title="Data Manager">
             <TeamDataManagerPanel
               entries={teamDirectory}

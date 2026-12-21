@@ -555,7 +555,7 @@ function createWebSocketSyncChannel(
             // Ignore transient ping error
           }
         }
-      }, 35000);
+      }, 18000);
       onSubscribed?.(channel);
     };
 
@@ -601,7 +601,7 @@ function createWebSocketSyncChannel(
       if (!ws || ws.readyState !== WebSocket.OPEN) return false;
       const body = packet?.payload ?? packet;
       const serialized = JSON.stringify(body);
-      if (serialized.length > 250000) return false;
+      if (serialized.length > 512000) return false;
       ws.send(serialized);
       return true;
     },
@@ -637,6 +637,7 @@ function createHybridSyncChannel(roomId, onMessage, onSubscribed) {
   };
   const channel = {
     state: 'connecting',
+    isCloudflare: true,
     isHybrid: true,
     subscribe() {
       localCh?.subscribe();

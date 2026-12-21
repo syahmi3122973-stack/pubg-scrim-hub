@@ -587,7 +587,9 @@ export default function DerhakaOverallPoster({
   matches,
   roomId = 'shared',
   editorLayout = false,
+  mvpOnly = false,
   onUpdateMatchMvp,
+  onSelectMatchWwcd,
   onUpdatePosterDate,
   onUpdatePosterTemplate,
   onUpdatePosterFontScale,
@@ -1693,6 +1695,48 @@ export default function DerhakaOverallPoster({
     </section>
   );
 
+  const renderMatchWwcdControl = (m, idx, wwcdTeam) => {
+    const selectedId =
+      Object.entries(m?.scores || {}).find(([, sc]) => Number(sc?.rank) === 1)?.[0] || '';
+    if (onSelectMatchWwcd) {
+      return (
+        <select
+          aria-label={`Pilih WWCD Match ${idx + 1}`}
+          value={selectedId}
+          onChange={(e) => onSelectMatchWwcd(idx, e.target.value)}
+          className={`max-w-[155px] px-2 py-1 rounded-lg text-[10px] font-bold uppercase cursor-pointer border focus:outline-none focus:ring-1 focus:ring-[#D7FF00] ${
+            selectedId
+              ? 'bg-[#D7FF00]/15 text-[#D7FF00] border-[#D7FF00]/35'
+              : 'bg-[#19191E] text-zinc-400 border-white/[0.08]'
+          }`}
+        >
+          <option value="" className="bg-zinc-950 text-zinc-400">
+            Tiada WWCD
+          </option>
+          {rows
+            .filter((r) => Boolean(String(r?.teamName || r?.teamTag || '').trim()))
+            .map((r, rIdx) => (
+              <option key={r.id || rIdx} value={r.id} className="bg-zinc-950 text-white">
+                #{String(Number(r?.slot) || rIdx + 1).padStart(2, '0')} {String(r.teamName || r.teamTag).toUpperCase()}
+              </option>
+            ))}
+        </select>
+      );
+    }
+    return (
+      <span
+        className={`inline-flex items-center px-2 py-1 rounded-lg text-[10px] font-bold uppercase truncate max-w-[132px] ${
+          wwcdTeam
+            ? 'bg-[#D7FF00]/15 text-[#D7FF00] border border-[#D7FF00]/30'
+            : 'bg-[#19191E] text-zinc-500'
+        }`}
+        title={wwcdTeam ? `WWCD: ${wwcdTeam}` : 'Pilih WWCD di jadual atas'}
+      >
+        {wwcdTeam || 'Tiada WWCD'}
+      </span>
+    );
+  };
+
   const renderMvpEditorSection = () => (
       <section className="bg-[#111114] rounded-3xl p-4 sm:p-5 space-y-4 border border-white/[0.06]">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1780,15 +1824,7 @@ export default function DerhakaOverallPoster({
                         {m?.map || 'Erangel'}
                       </span>
                     </div>
-                    <span
-                      className={`inline-flex items-center px-2 py-0.5 rounded-lg text-[10px] font-bold uppercase truncate max-w-[160px] ${
-                        wwcdTeam
-                          ? 'bg-[#D7FF00]/15 text-[#D7FF00] border border-[#D7FF00]/30'
-                          : 'bg-[#19191E] text-zinc-500'
-                      }`}
-                    >
-                      {wwcdTeam || 'Tiada WWCD'}
-                    </span>
+                    {renderMatchWwcdControl(m, idx, wwcdTeam)}
                   </div>
 
                   <div className="grid grid-cols-[1fr_auto] gap-2 items-end">
@@ -1904,16 +1940,7 @@ export default function DerhakaOverallPoster({
                       </td>
 
                       <td className="py-2 px-2 font-sans">
-                        <span
-                          className={`inline-flex items-center px-2 py-1 rounded-lg text-[10px] font-bold uppercase truncate max-w-[122px] ${
-                            wwcdTeam
-                              ? 'bg-[#D7FF00]/15 text-[#D7FF00] border border-[#D7FF00]/30'
-                              : 'bg-[#19191E] text-zinc-500'
-                          }`}
-                          title={wwcdTeam ? `WWCD: ${wwcdTeam}` : 'Pilih WWCD di jadual atas'}
-                        >
-                          {wwcdTeam || 'Tiada WWCD'}
-                        </span>
+                        {renderMatchWwcdControl(m, idx, wwcdTeam)}
                       </td>
 
                       <td className="py-2 px-2 font-sans">
@@ -2582,6 +2609,10 @@ export default function DerhakaOverallPoster({
       </div>
     </div>
   );
+
+  if (mvpOnly) {
+    return <div className="pt-2">{renderMvpEditorSection()}</div>;
+  }
 
   if (editorLayout) {
     return (
