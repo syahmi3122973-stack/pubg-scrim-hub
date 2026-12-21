@@ -30,7 +30,7 @@ import {
   sendAdbScrollSwipe,
 } from './liveSpectatorCapture';
 
-const CROP_STORAGE_KEY = 'scrimhub_live_capture_crops_v2';
+const CROP_STORAGE_KEY = 'scrimhub_live_capture_crops_v3';
 
 function loadSavedCrops() {
   try {
@@ -38,16 +38,16 @@ function loadSavedCrops() {
     if (raw) {
       const parsed = JSON.parse(raw);
       return {
-        A: parsed?.A || { ...EMULATOR_CROP_PRESETS.gameloop_win },
-        B: parsed?.B || { ...EMULATOR_CROP_PRESETS.bluestacks_win },
+        A: parsed?.A || { ...EMULATOR_CROP_PRESETS.auto },
+        B: parsed?.B || { ...EMULATOR_CROP_PRESETS.auto },
       };
     }
   } catch {
     // ignore storage read errors
   }
   return {
-    A: { ...EMULATOR_CROP_PRESETS.gameloop_win },
-    B: { ...EMULATOR_CROP_PRESETS.bluestacks_win },
+    A: { ...EMULATOR_CROP_PRESETS.auto },
+    B: { ...EMULATOR_CROP_PRESETS.auto },
   };
 }
 
@@ -58,7 +58,10 @@ function drawCalibrationOverlay(overlayCanvas, crop, lastScan) {
   ctx.clearRect(0, 0, width, height);
   if (!width || !height) return;
 
-  const layout = computeSpectatorGridLayout(width, height, crop, lastScan?.layout?.colShiftX || 0);
+  const layout =
+    lastScan?.layout?.cards?.length === 9
+      ? lastScan.layout
+      : computeSpectatorGridLayout(width, height, crop, 0);
 
   // Subtle viewport frame
   ctx.strokeStyle = 'rgba(215, 255, 0, 0.35)';
@@ -146,6 +149,8 @@ export default function LiveCapturePanel({
       height: 0,
       occupiedCount: 0,
       detectedSlots: [],
+      unresolvedSlots: 0,
+      duplicateSlots: [],
       remainingTeams: null,
       lastScanReason: '',
       frozenSeconds: 0,
@@ -157,6 +162,8 @@ export default function LiveCapturePanel({
       height: 0,
       occupiedCount: 0,
       detectedSlots: [],
+      unresolvedSlots: 0,
+      duplicateSlots: [],
       remainingTeams: null,
       lastScanReason: '',
       frozenSeconds: 0,
@@ -172,6 +179,7 @@ export default function LiveCapturePanel({
   const workCanvasRefs = useRef({ A: null, B: null });
   const workerRef = useRef(null);
   const slotCacheRefs = useRef({ A: new Map(), B: new Map() });
+  const ignCacheRef = useRef(new Map());
   const sigRefs = useRef({ A: { sig: null, unchangedSince: 0 }, B: { sig: null, unchangedSince: 0 } });
   const lastScanRefs = useRef({ A: null, B: null });
   const stabilityRef = useRef({});
@@ -371,6 +379,8 @@ export default function LiveCapturePanel({
       slotCacheByCell: isScrollingSingle ? null : slotCacheRefs.current[slotKey],
       skipSlotOcrIfCached: hasCachedAll,
       sheetRows: rowsRef.current,
+      ignCacheBySlot: ignCacheRef.current,
+      extractIgns: !isRunningRef.current,
     });
     lastScanRefs.current[slotKey] = scan;
 
@@ -396,7 +406,15 @@ export default function LiveCapturePanel({
       sigState.unchangedSince = now;
     }
 
-    const detectedSlots = scan.cards.filter((c) => c.isOccupied && c.slot).map((c) => c.slot);
+    const occCards = scan.cards.filter((c) => c.isOccupied);
+    const detectedSlots = occCards.filter((c) => c.slot).map((c) => c.slot);
+    const unresolvedSlots = occCards.filter((c) => !c.slot).length;
+    const seen = new Set();
+    const duplicateSlots = [];
+    for (const s of detectedSlots) {
+      if (seen.has(s) && !duplicateSlots.includes(s)) duplicateSlots.push(s);
+      seen.add(s);
+    }
     setSourceMeta((prev) => ({
       ...prev,
       [slotKey]: {
@@ -405,6 +423,8 @@ export default function LiveCapturePanel({
         height: video.videoHeight,
         occupiedCount: scan.occupiedCount,
         detectedSlots,
+        unresolvedSlots,
+        duplicateSlots,
         remainingTeams: scan.remainingTeams,
         lastScanReason: scan.reason,
         frozenSeconds,
@@ -492,24 +512,30 @@ export default function LiveCapturePanel({
           let nextEliminated = prevSt.eliminated;
           let nextElimRank = prevSt.elimRank;
 
+          const neededElimFrames = isRunningRef.current && syncModeRef.current === 'live' ? 2 : 1;
           if (!prevSt.eliminated && card.isEliminated) {
             prevSt.pendingElimFrames += 1;
-            if (prevSt.pendingElimFrames >= 2) {
+            if (prevSt.pendingElimFrames >= neededElimFrames) {
               nextEliminated = true;
               elimCountRef.current += 1;
 
               // Calculate descending placement from Team YY HUD or remaining active count
               const usedRanks = new Set(
-                (rowsRef.current || [])
-                  .map((r) => Number(r?.rank))
-                  .filter((n) => Number.isFinite(n) && n >= 1)
+                [
+                  ...(rowsRef.current || []).map((r) => Number(r?.rank)),
+                  ...Object.values(nextTracked).map((t) => Number(t?.elimRank)),
+                ].filter((n) => Number.isFinite(n) && n >= 1)
               );
               let candidateRank =
                 scan.remainingTeams && scan.remainingTeams >= 1 && scan.remainingTeams < totalSquads
                   ? scan.remainingTeams + 1
                   : Math.max(2, totalSquads - elimCountRef.current + 1);
-              while (usedRanks.has(candidateRank) && candidateRank > 2) {
-                candidateRank -= 1;
+              while (usedRanks.has(candidateRank) && candidateRank >= 2) {
+                candidateRank += usedRanks.has(candidateRank + 1) ? -1 : 1;
+                if (candidateRank > totalSquads) {
+                  candidateRank = Math.max(2, totalSquads - elimCountRef.current);
+                  break;
+                }
               }
               nextElimRank = candidateRank;
               didUpdate = true;
@@ -540,7 +566,8 @@ export default function LiveCapturePanel({
           stabilityRef.current[slotNum] = updatedState;
           nextTracked[slotNum] = {
             slot: slotNum,
-            teamName: sheetRow?.teamName || `SLOT #${String(slotNum).padStart(2, '0')}`,
+            teamName: sheetRow?.teamName || card.players?.[0]?.ign || `SLOT #${String(slotNum).padStart(2, '0')}`,
+            players: card.players || [],
             source: slotKey,
             kills: nextKills,
             eliminated: nextEliminated,
@@ -689,6 +716,7 @@ export default function LiveCapturePanel({
     elimCountRef.current = 0;
     slotCacheRefs.current.A.clear();
     slotCacheRefs.current.B.clear();
+    ignCacheRef.current.clear();
     setTrackedSlots({});
     setSensorAlertBanner('');
     appendLog('warn', `Tracker Match ${activeMatchIdx + 1} direset.`);
@@ -721,7 +749,9 @@ export default function LiveCapturePanel({
                   }`}
                 >
                   {status.level === 'ok'
-                    ? `LOCKED • ${meta.occupiedCount} KAD`
+                    ? `LOCKED • ${meta.occupiedCount} KAD (${(meta.detectedSlots || []).map((s) => `#${String(s).padStart(2, '0')}`).join(',') || '-'})`
+                    : status.code === 'SLOT_PARTIAL'
+                    ? `SLOT PARTIAL • ${meta.detectedSlots?.length || 0}/${meta.occupiedCount}`
                     : status.code}
                 </span>
               )}
@@ -1265,9 +1295,23 @@ export default function LiveCapturePanel({
                         #{String(item.slot).padStart(2, '0')}
                       </td>
                       <td className="px-3 py-2 font-semibold text-white">
-                        {item.teamName}
-                        {!item.matchedSheet && (
-                          <span className="ml-1.5 text-[10px] text-amber-400 font-normal">(Tiada di Sheets)</span>
+                        <div>
+                          {item.teamName}
+                          {!item.matchedSheet && (
+                            <span className="ml-1.5 text-[10px] text-amber-400 font-normal">(Tiada di Sheets)</span>
+                          )}
+                        </div>
+                        {Array.isArray(item.players) && item.players.length > 0 && (
+                          <div className="flex flex-wrap gap-1 mt-1">
+                            {item.players.map((pl, pIdx) => (
+                              <span
+                                key={`${item.slot}-${pIdx}`}
+                                className="px-1.5 py-0.5 rounded bg-white/[0.04] border border-white/[0.07] text-[10px] font-mono text-zinc-300"
+                              >
+                                {pl.ign || `P${pIdx + 1}`} <span className="text-[#D7FF00] font-bold">{pl.kills}K</span>
+                              </span>
+                            ))}
+                          </div>
                         )}
                       </td>
                       <td className="px-3 py-2 font-mono text-zinc-400">Skrin {item.source}</td>

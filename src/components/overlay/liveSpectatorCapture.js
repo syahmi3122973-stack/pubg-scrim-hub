@@ -6,6 +6,15 @@ export async function createSpectatorWorker() {
 }
 
 export const EMULATOR_CROP_PRESETS = {
+  auto: {
+    id: 'auto',
+    label: 'Auto-Fit Kotak (Disyorkan)',
+    autoDetect: true,
+    topPct: 0,
+    bottomPct: 0,
+    leftPct: 0,
+    rightPct: 0,
+  },
   gameloop_win: {
     id: 'gameloop_win',
     label: 'GameLoop Tingkap',
@@ -52,51 +61,229 @@ const COL_FRACS = [0.051, 0.333, 0.616];
 const CARD_W_FRAC = 0.264;
 const ROW_FRACS = [0.138, 0.415, 0.692];
 const CARD_H_FRAC = 0.258;
-const TIGHT_HUD_SHIFT_X = -0.026;
-
-function cardWidthForShift(shiftX) {
-  return shiftX < 0 ? 0.277 : CARD_W_FRAC;
-}
 
 /**
- * Detects whether this frame uses a tight zero-margin HUD (`col0 ≈ 0.025`, e.g. 1682x944 GameLoop Normal Screen)
- * vs standard safe-area HUD (`col0 ≈ 0.051`), without shifting `img 1..3` frames unnecessarily.
+ * Dynamically locates the 3x3 Spectator squad card perimeter (`[x0, cW, gX]` & `[y0, rH, gY]`)
+ * directly from the captured frame's dark-box edges and HUD text bands, so resizing windows,
+ * opening GameLoop's right controller drawer, or Windows taskbars need zero manual tuning.
  */
-function detectSpectatorColShift(ctx, viewport) {
-  const { x: vx, y: vy, w: vw, h: vh } = viewport;
-  if (vw < 120 || vh < 80) return 0;
-  const data = ctx.getImageData(vx, vy, vw, vh).data;
+export function autoDetectSpectatorGrid(ctx, width, height, crop = EMULATOR_CROP_PRESETS.auto) {
+  const top = Math.max(0, Math.min(35, Number(crop?.topPct) || 0)) / 100;
+  const bottom = Math.max(0, Math.min(35, Number(crop?.bottomPct) || 0)) / 100;
+  const left = Math.max(0, Math.min(35, Number(crop?.leftPct) || 0)) / 100;
+  const right = Math.max(0, Math.min(35, Number(crop?.rightPct) || 0)) / 100;
 
-  const sampleSatInk = (xFrac0, xFrac1) => {
-    const x0 = Math.max(0, Math.round(vw * xFrac0));
-    const x1 = Math.min(vw, Math.round(vw * xFrac1));
-    let satHits = 0;
-    for (let r = 0; r < 3; r += 1) {
-      const y0 = Math.round(vh * (ROW_FRACS[r] + 0.015));
-      const y1 = Math.min(vh, Math.round(vh * (ROW_FRACS[r] + 0.075)));
-      for (let y = y0; y < y1; y += 2) {
-        for (let x = x0; x < x1; x += 2) {
-          const idx = (y * vw + x) * 4;
-          const rC = data[idx];
-          const gC = data[idx + 1];
-          const bC = data[idx + 2];
-          const sat = Math.max(rC, gC, bC) - Math.min(rC, gC, bC);
-          if (sat > 42 && !(rC < 90 && gC > 130 && bC > 85)) satHits += 1;
+  const vx = Math.round(width * left);
+  const vy = Math.round(height * top);
+  const vw = Math.max(64, Math.round(width * Math.max(0.25, 1 - left - right)));
+  const vh = Math.max(64, Math.round(height * Math.max(0.25, 1 - top - bottom)));
+
+  const d = ctx.getImageData(vx, vy, vw, vh).data;
+
+  // Step 1: Vertical scan (rows) across [6%..68%] of viewport width
+  const rowLuma = new Float32Array(vh);
+  const rowText = new Uint16Array(vh);
+  const xStart = Math.round(vw * 0.06);
+  const xEnd = Math.round(vw * 0.68);
+  for (let y = 0; y < vh; y += 2) {
+    let sum = 0;
+    let cnt = 0;
+    let txt = 0;
+    for (let x = xStart; x < xEnd; x += 3) {
+      const i = (y * vw + x) * 4;
+      const r = d[i];
+      const g = d[i + 1];
+      const b = d[i + 2];
+      const l = 0.3 * r + 0.59 * g + 0.11 * b;
+      sum += l;
+      cnt += 1;
+      if (l > 90 && Math.max(r, g, b) - Math.min(r, g, b) < 35) txt += 1;
+    }
+    const avg = sum / Math.max(1, cnt);
+    rowLuma[y] = avg;
+    rowText[y] = txt;
+    if (y + 1 < vh) {
+      rowLuma[y + 1] = avg;
+      rowText[y + 1] = txt;
+    }
+  }
+
+  const isQuietGap = (y) => y >= 2 && y < vh - 2 && rowText[y] <= 4 && rowText[y - 1] <= 5 && rowText[y + 1] <= 5;
+  let bestY = null;
+  let bestYScore = -Infinity;
+
+  for (let y0 = Math.round(vh * 0.1); y0 <= Math.round(vh * 0.24); y0 += 2) {
+    for (let rH = Math.round(vh * 0.18); rH <= Math.round(vh * 0.27); rH += 3) {
+      for (let gY = Math.max(3, Math.round(vh * 0.01)); gY <= Math.round(vh * 0.026); gY += 2) {
+        const r2End = y0 + 3 * rH + 2 * gY;
+        if (r2End > vh * 0.96) continue;
+        const yGapTop = Math.max(1, y0 - Math.max(2, Math.round(gY * 0.5)));
+        const yGap01 = y0 + rH + Math.round(gY * 0.5);
+        const yGap12 = y0 + 2 * rH + gY + Math.round(gY * 0.5);
+        const yGapBot = Math.min(vh - 2, r2End + Math.max(2, Math.round(gY * 0.5)));
+
+        if (rowText[yGap01] > 6 || rowText[yGap12] > 6) continue;
+        const gapQuietBonus =
+          (isQuietGap(yGapTop) ? 1 : 0) +
+          (isQuietGap(yGap01) ? 2 : 0) +
+          (isQuietGap(yGap12) ? 2 : 0) +
+          (isQuietGap(yGapBot) ? 1 : 0);
+
+        const lGapTop = rowLuma[yGapTop];
+        const lGap01 = rowLuma[yGap01];
+        const lGap12 = rowLuma[yGap12];
+        const lGapBot = rowLuma[yGapBot];
+
+        let rowBgs = [];
+        let rowHasText = 0;
+        let edgeSharpness = 0;
+        for (let r = 0; r < 3; r += 1) {
+          const rs = y0 + r * (rH + gY);
+          const qVals = [];
+          let txtPeakRows = 0;
+          for (let y = rs + 3; y < rs + rH - 3; y += 2) {
+            if (rowText[y] <= 2) qVals.push(rowLuma[y]);
+            if (rowText[y] >= 8) txtPeakRows += 1;
+          }
+          if (qVals.length >= 4) {
+            qVals.sort((a, b) => a - b);
+            const cBg = qVals[Math.floor(qVals.length * 0.45)];
+            rowBgs.push(cBg);
+            const aboveL = r === 0 ? lGapTop : r === 1 ? lGap01 : lGap12;
+            const belowL = r === 0 ? lGap01 : r === 1 ? lGap12 : lGapBot;
+            edgeSharpness += Math.min(25, Math.max(0, aboveL - cBg)) + Math.min(25, Math.max(0, belowL - cBg));
+          }
+          if (txtPeakRows >= 3) rowHasText += 1;
+        }
+        if (rowBgs.length < 3 || rowHasText < 2) continue;
+        // Guard against absorbing bottom window seekbars/taskbars into Row 2
+        if (Math.abs(rowBgs[2] - rowBgs[0]) > 14) continue;
+
+        let remBanner = 0;
+        for (let y = Math.max(0, y0 - Math.round(vh * 0.11)); y < Math.max(0, y0 - Math.round(vh * 0.02)); y += 2) {
+          if (rowText[y] >= 12) remBanner += 1;
+        }
+
+        const gapPen = (rowText[yGap01] + rowText[yGap12] + rowText[yGapTop] * 0.5) * 8;
+        const score =
+          edgeSharpness * 2.5 + gapQuietBonus * 14 + rowHasText * 20 + Math.min(40, remBanner * 6) - gapPen;
+        if (score > bestYScore) {
+          bestYScore = score;
+          bestY = { y0, rH, gY, r2End, score };
         }
       }
     }
-    return satHits;
+  }
+
+  if (!bestY || bestYScore < 40) return null;
+
+  // Step 2: Horizontal scan (columns) inside detected [y0..r2End]
+  const colBgLow = new Float32Array(vw);
+  const colText = new Uint16Array(vw);
+  const sy0 = bestY.y0 + 3;
+  const sy1 = bestY.r2End - 3;
+  for (let x = 0; x < vw; x += 2) {
+    const vals = [];
+    let txt = 0;
+    for (let y = sy0; y < sy1; y += 3) {
+      const i = (y * vw + x) * 4;
+      const r = d[i];
+      const g = d[i + 1];
+      const b = d[i + 2];
+      const l = 0.3 * r + 0.59 * g + 0.11 * b;
+      vals.push(l);
+      if (l > 95 && Math.max(r, g, b) - Math.min(r, g, b) < 35) txt += 1;
+    }
+    vals.sort((a, b) => a - b);
+    const low = vals[Math.floor(vals.length * 0.35)] ?? 40;
+    colBgLow[x] = low;
+    colText[x] = txt;
+    if (x + 1 < vw) {
+      colBgLow[x + 1] = low;
+      colText[x + 1] = txt;
+    }
+  }
+
+  let bestX = null;
+  let bestXScore = -Infinity;
+  for (let x0 = Math.round(vw * 0.014); x0 <= Math.round(vw * 0.085); x0 += 2) {
+    for (let cW = Math.round(vw * 0.19); cW <= Math.round(vw * 0.31); cW += 3) {
+      for (let gX = Math.max(4, Math.round(vw * 0.01)); gX <= Math.round(vw * 0.028); gX += 2) {
+        const c2End = x0 + 3 * cW + 2 * gX;
+        if (c2End > vw * 0.95) continue;
+        const gxL = Math.max(0, x0 - Math.max(2, Math.round(gX * 0.5)));
+        const gx01 = x0 + cW + Math.round(gX * 0.5);
+        const gx12 = x0 + 2 * cW + gX + Math.round(gX * 0.5);
+        const gxR = Math.min(vw - 1, c2End + Math.max(2, Math.round(gX * 0.5)));
+
+        if (colText[gx01] > 4 || colText[gx12] > 4) continue;
+        const edgeL = colBgLow[gxL];
+        const edge01 = colBgLow[gx01];
+        const edge12 = colBgLow[gx12];
+        const edgeR = colBgLow[gxR];
+
+        let stepSharp = 0;
+        let elimAligned = 0;
+        let slotInBox = 0;
+        for (let c = 0; c < 3; c += 1) {
+          const cs = x0 + c * (cW + gX);
+          let lowSum = 0;
+          let lowN = 0;
+          let elimTxt = 0;
+          let midGapTxt = 0;
+          for (let x = cs + 3; x < cs + cW - 3; x += 3) {
+            lowSum += colBgLow[x];
+            lowN += 1;
+            if (x >= cs + cW * 0.72 && x <= cs + cW * 0.96) elimTxt += colText[x];
+            if (x >= cs + cW * 0.52 && x <= cs + cW * 0.68) midGapTxt += colText[x];
+          }
+          const cBg = lowN ? lowSum / lowN : 40;
+          const leftE = c === 0 ? edgeL : c === 1 ? edge01 : edge12;
+          const rightE = c === 0 ? edge01 : c === 1 ? edge12 : edgeR;
+          stepSharp += Math.min(22, Math.max(0, leftE - cBg)) + Math.min(22, Math.max(0, rightE - cBg));
+          if (elimTxt >= 6) elimAligned += 1;
+          if (elimTxt > midGapTxt) slotInBox += 1;
+        }
+        const gapTextPen = (colText[gxL] + colText[gx01] + colText[gx12] + colText[gxR]) * 8;
+        const score = stepSharp * 2.5 + elimAligned * 30 + slotInBox * 10 - gapTextPen;
+        if (score > bestXScore) {
+          bestXScore = score;
+          bestX = { x0, cW, gX, c2End };
+        }
+      }
+    }
+  }
+
+  if (!bestX || bestXScore < 45) return null;
+
+  const teamCounterRect = {
+    x: Math.max(0, vx + bestX.x0 - Math.round(bestX.cW * 0.05)),
+    y: Math.max(0, vy + bestY.y0 - Math.round(bestY.rH * 0.36)),
+    w: Math.max(Math.round(vw * 0.28), Math.round(bestX.cW * 1.24)),
+    h: Math.max(16, Math.round(bestY.rH * 0.32)),
   };
 
-  // Standard HUD slots sit at [0.058..0.088] and [0.340..0.370]; tight HUD shifts left into [0.026..0.048] & [0.312..0.332]
-  const tightLeftHits = sampleSatInk(0.026, 0.048);
-  const tightMidGapHits = sampleSatInk(0.312, 0.330);
-  const stdLeftHits = sampleSatInk(0.058, 0.088);
-
-  if (tightLeftHits >= 12 && tightMidGapHits >= 10 && tightLeftHits >= stdLeftHits) {
-    return TIGHT_HUD_SHIFT_X;
+  const cards = [];
+  for (let row = 0; row < 3; row += 1) {
+    for (let col = 0; col < 3; col += 1) {
+      cards.push({
+        index: row * 3 + col,
+        row,
+        col,
+        x: vx + bestX.x0 + col * (bestX.cW + bestX.gX),
+        y: vy + bestY.y0 + row * (bestY.rH + bestY.gY),
+        w: bestX.cW,
+        h: bestY.rH,
+      });
+    }
   }
-  return 0;
+
+  return {
+    autoFitted: true,
+    viewport: { x: vx, y: vy, w: vw, h: vh },
+    teamCounterRect,
+    cards,
+  };
 }
 
 /**
@@ -106,7 +293,7 @@ function detectSpectatorColShift(ctx, viewport) {
 export function computeSpectatorGridLayout(
   width,
   height,
-  crop = EMULATOR_CROP_PRESETS.gameloop_win,
+  crop = EMULATOR_CROP_PRESETS.auto,
   colShiftX = 0
 ) {
   const top = Math.max(0, Math.min(35, Number(crop?.topPct) || 0)) / 100;
@@ -126,7 +313,6 @@ export function computeSpectatorGridLayout(
     h: Math.round(vh * 0.075),
   };
 
-  const cardWFrac = cardWidthForShift(colShiftX);
   const cards = [];
   for (let row = 0; row < 3; row += 1) {
     for (let col = 0; col < 3; col += 1) {
@@ -136,13 +322,13 @@ export function computeSpectatorGridLayout(
         col,
         x: Math.max(vx, vx + Math.round(vw * (COL_FRACS[col] + colShiftX))),
         y: vy + Math.round(vh * ROW_FRACS[row]),
-        w: Math.round(vw * cardWFrac),
+        w: Math.round(vw * CARD_W_FRAC),
         h: Math.round(vh * CARD_H_FRAC),
       });
     }
   }
 
-  return { viewport: { x: vx, y: vy, w: vw, h: vh }, teamCounterRect, cards, colShiftX };
+  return { autoFitted: false, viewport: { x: vx, y: vy, w: vw, h: vh }, teamCounterRect, cards };
 }
 
 /**
@@ -323,29 +509,38 @@ export function computeFrameDiagnostics(ctx, width, height) {
 
 async function readSpectatorTeamCounter(worker, canvas, rect) {
   // Crop strictly the numeric count after "Team" ("Remaining XX Team [YY]")
-  const tx = rect.x + rect.w * 0.69;
-  const tw = rect.w * 0.31;
-  const crop = prepareOcrCropCanvas(canvas, tx, rect.y + rect.h * 0.22, tw, rect.h * 0.8, {
-    scale: Math.max(2.0, Math.min(3.0, 90 / Math.max(18, rect.h))),
-    mode: 'luma',
-    adaptiveBg: true,
-    autoStretch: true,
-    bgMargin: 14,
-    pad: 16,
-  });
-  for (const psm of ['7', '8']) {
-    await worker.setParameters({
-      tessedit_char_whitelist: '0123456789',
-      tessedit_pageseg_mode: psm,
-    });
-    const res = await worker.recognize(crop);
-    const digits = String(res?.data?.text || '').replace(/\D/g, '');
-    if (digits) {
-      const val = clampInt(digits.slice(-2), 1, 25, 0);
-      if (val >= 1 && val <= 25) return { raw: digits, remainingTeams: val, remainingPlayers: null };
+  const scale = Math.max(2.4, Math.min(3.8, 96 / Math.max(18, rect.h)));
+  let singleCandidate = null;
+  for (const xStartFrac of [0.67, 0.62]) {
+    const tx = rect.x + rect.w * xStartFrac;
+    const tw = rect.w * (1.03 - xStartFrac);
+    for (const bgMargin of [22, 14]) {
+      const crop = prepareOcrCropCanvas(canvas, tx, rect.y + rect.h * 0.14, tw, rect.h * 0.86, {
+        scale,
+        mode: 'luma',
+        adaptiveBg: true,
+        autoStretch: true,
+        bgMargin,
+        pad: 16,
+      });
+      for (const psm of ['7', '8']) {
+        await worker.setParameters({
+          tessedit_char_whitelist: '0123456789',
+          tessedit_pageseg_mode: psm,
+        });
+        const res = await worker.recognize(crop);
+        const digits = String(res?.data?.text || '').replace(/\D/g, '');
+        if (digits.length >= 2) {
+          const val = Number.parseInt(digits.slice(-2), 10);
+          if (val >= 10 && val <= 25) return { raw: digits, remainingTeams: val, remainingPlayers: null };
+        } else if (digits.length === 1 && !singleCandidate) {
+          const val = clampInt(digits, 1, 9, 0);
+          if (val >= 1) singleCandidate = val;
+        }
+      }
     }
   }
-  return { raw: '', remainingTeams: null, remainingPlayers: null };
+  return { raw: String(singleCandidate || ''), remainingTeams: singleCandidate, remainingPlayers: null };
 }
 
 /**
@@ -501,30 +696,48 @@ async function readSpectatorCardSlot(worker, canvas, rect) {
   return singleDigitCandidate;
 }
 
-async function readCardFirstIgn(worker, canvas, rect) {
-  const ix = rect.x + rect.w * 0.145;
-  const iw = rect.w * 0.54;
-  const iy = rect.y + rect.h * 0.04;
-  const ih = (rect.h * 0.9) / 4;
-  const scale = Math.max(1.8, Math.min(4.0, 48 / Math.max(10, ih)));
-  const crop = prepareOcrCropCanvas(canvas, ix, iy, iw, ih, {
-    scale,
-    mode: 'max',
-    adaptiveBg: true,
-    autoStretch: true,
-    bgMargin: 10,
-    pad: 14,
-  });
-  await worker.setParameters({
-    tessedit_char_whitelist: '',
-    tessedit_pageseg_mode: '7',
-  });
-  const res = await worker.recognize(crop);
-  return String(res?.data?.text || '').replace(/\s+/g, ' ').trim();
+async function readSpectatorCardIgnsByBands(worker, canvas, ctx, rect, bands = [], isDimmedCard = false) {
+  const activeBands =
+    Array.isArray(bands) && bands.length > 0
+      ? bands
+      : detectActiveRowBands(
+          ctx,
+          rect.x + rect.w * 0.15,
+          rect.y + rect.h * 0.03,
+          rect.w * 0.54,
+          rect.h * 0.94,
+          4,
+          false,
+          isDimmedCard ? 52 : 76
+        );
+  const ix = rect.x + rect.w * 0.132;
+  const iw = rect.w * 0.565;
+  const igns = [];
+  for (const band of activeBands) {
+    const scale = Math.max(1.8, Math.min(4.2, 48 / Math.max(8, band.h)));
+    const crop = prepareOcrCropCanvas(canvas, ix, band.y - 1, iw, band.h + 2, {
+      scale,
+      mode: 'max',
+      adaptiveBg: true,
+      autoStretch: true,
+      bgMargin: isDimmedCard ? 6 : 11,
+      pad: 14,
+    });
+    await worker.setParameters({
+      tessedit_char_whitelist: '',
+      tessedit_pageseg_mode: '7',
+    });
+    const res = await worker.recognize(crop);
+    igns.push(String(res?.data?.text || '').replace(/\s+/g, ' ').trim());
+  }
+  return igns;
 }
 
-function matchSlotByRosterIgn(ignText, sheetRows = []) {
-  if (!ignText || ignText.length < 3 || !Array.isArray(sheetRows) || sheetRows.length === 0) return null;
+function matchSlotByRosterIgns(ignList, sheetRows = []) {
+  const candidates = (Array.isArray(ignList) ? ignList : [ignList])
+    .map((s) => String(s || '').trim())
+    .filter((s) => s.length >= 3);
+  if (candidates.length === 0 || !Array.isArray(sheetRows) || sheetRows.length === 0) return null;
   let bestSlot = null;
   let bestSim = 0;
   for (let i = 0; i < sheetRows.length; i += 1) {
@@ -535,11 +748,13 @@ function matchSlotByRosterIgn(ignText, sheetRows = []) {
       .split(',')
       .map((p) => p.trim())
       .filter(Boolean);
-    for (const p of players) {
-      const sim = ignSimilarity(ignText, p);
-      if (sim > bestSim) {
-        bestSim = sim;
-        bestSlot = slotNum;
+    for (const ign of candidates) {
+      for (const p of players) {
+        const sim = ignSimilarity(ign, p);
+        if (sim > bestSim) {
+          bestSim = sim;
+          bestSlot = slotNum;
+        }
       }
     }
   }
@@ -547,7 +762,7 @@ function matchSlotByRosterIgn(ignText, sheetRows = []) {
 }
 
 async function readSpectatorCardKills(worker, canvas, ctx, rect, isDimmedCard = false) {
-  // Always detect dimmed dead-teammate rows too (62 luma) so kills of dead teammates are never missed
+  // Always detect dimmed dead-teammate rows too (54 luma) so kills of dimmed/Elims teammates are never missed
   const bands = detectActiveRowBands(
     ctx,
     rect.x + rect.w * 0.715,
@@ -556,7 +771,7 @@ async function readSpectatorCardKills(worker, canvas, ctx, rect, isDimmedCard = 
     rect.h * 0.94,
     4,
     false,
-    62
+    isDimmedCard ? 54 : 62
   );
   let sumKills = 0;
   const playerKills = [];
@@ -570,7 +785,7 @@ async function readSpectatorCardKills(worker, canvas, ctx, rect, isDimmedCard = 
       mode: 'max',
       adaptiveBg: true,
       autoStretch: true,
-      bgMargin: isDimmedCard ? 7 : 12,
+      bgMargin: isDimmedCard ? 6 : 12,
       pad: 14,
     });
     eraseLeadingSlashFromCrop(crop);
@@ -584,7 +799,7 @@ async function readSpectatorCardKills(worker, canvas, ctx, rect, isDimmedCard = 
     sumKills += kills;
   }
 
-  return { totalKills: sumKills, playerKills };
+  return { totalKills: sumKills, playerKills, bands };
 }
 
 function repairGridAscendingSlots(pixelCards) {
@@ -599,7 +814,11 @@ function repairGridAscendingSlots(pixelCards) {
     for (let j = 0; j < occ.length; j += 1) {
       const sj = Number(occ[j].slot) || 0;
       const diff = j - i;
-      if (sj >= 1 && ((diff >= 0 && sj >= si + diff && sj <= si + diff + 3) || (diff < 0 && sj <= si + diff))) {
+      if (
+        sj >= 1 &&
+        ((diff >= 0 && sj >= si + diff && sj <= si + diff + 3) ||
+          (diff < 0 && sj <= si + diff && sj >= si + diff - 3))
+      ) {
         matches += 1;
       }
     }
@@ -609,6 +828,15 @@ function repairGridAscendingSlots(pixelCards) {
     }
   }
   if (bestIdx < 0) return;
+  const anchorSlot = Number(occ[bestIdx].slot);
+  // First clear any non-monotonic / duplicate slot outliers relative to dominant ascending chain
+  for (let i = 0; i < occ.length; i += 1) {
+    const cur = Number(occ[i].slot) || 0;
+    const diff = i - bestIdx;
+    if (cur >= 1 && ((diff > 0 && cur < anchorSlot + diff) || (diff < 0 && cur > anchorSlot + diff))) {
+      occ[i].slot = null;
+    }
+  }
   // Only fill a missing slot when strictly sandwiched between two valid anchors (e.g. 17, ?, 19 -> 18)
   for (let i = 1; i < occ.length - 1; i += 1) {
     const cur = Number(occ[i].slot) || 0;
@@ -626,11 +854,17 @@ function repairGridAscendingSlots(pixelCards) {
  */
 export async function scanSpectatorCanvas(
   canvas,
-  crop = EMULATOR_CROP_PRESETS.gameloop_win,
+  crop = EMULATOR_CROP_PRESETS.auto,
   worker = null,
   options = {}
 ) {
-  const { slotCacheByCell = null, skipSlotOcrIfCached = false, sheetRows = null } = options;
+  const {
+    slotCacheByCell = null,
+    skipSlotOcrIfCached = false,
+    sheetRows = null,
+    ignCacheBySlot = null,
+    extractIgns = false,
+  } = options;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   const { width, height } = canvas;
   const diag = computeFrameDiagnostics(ctx, width, height);
@@ -649,18 +883,36 @@ export async function scanSpectatorCanvas(
     };
   }
 
-  const colShiftX = detectSpectatorColShift(ctx, baseLayout.viewport);
-  const layout = computeSpectatorGridLayout(width, height, crop, colShiftX);
+  const autoLayout = crop?.autoDetect !== false ? autoDetectSpectatorGrid(ctx, width, height, crop) : null;
+  let layout = autoLayout || baseLayout;
 
-  const pixelCards = layout.cards.map((rect) => ({
+  let pixelCards = layout.cards.map((rect) => ({
     ...rect,
     ...inspectSpectatorCardState(ctx, rect),
     slot: null,
     totalKills: 0,
     playerKills: [0, 0, 0, 0],
+    players: [],
   }));
 
-  const occupiedCards = pixelCards.filter((c) => c.isOccupied);
+  let occupiedCards = pixelCards.filter((c) => c.isOccupied);
+  // Safety auto-heal: if a manual preset yields <3 cards on a resized window, run Auto-Fit before failing
+  if (occupiedCards.length < 3 && !autoLayout) {
+    const fallbackAuto = autoDetectSpectatorGrid(ctx, width, height, EMULATOR_CROP_PRESETS.auto);
+    if (fallbackAuto) {
+      layout = fallbackAuto;
+      pixelCards = layout.cards.map((rect) => ({
+        ...rect,
+        ...inspectSpectatorCardState(ctx, rect),
+        slot: null,
+        totalKills: 0,
+        playerKills: [0, 0, 0, 0],
+        players: [],
+      }));
+      occupiedCards = pixelCards.filter((c) => c.isOccupied);
+    }
+  }
+
   if (occupiedCards.length < 2) {
     return {
       ok: false,
@@ -676,30 +928,78 @@ export async function scanSpectatorCanvas(
 
   const ownWorker = worker || (await createWorker('eng'));
   let counter = { remainingTeams: null, remainingPlayers: null };
+  const bandsByCard = new Map();
   try {
     counter = await readSpectatorTeamCounter(ownWorker, canvas, layout.teamCounterRect);
     for (const card of pixelCards) {
       if (!card.isOccupied) continue;
-      const cachedSlot = slotCacheByCell ? slotCacheByCell.get(card.index) : null;
-      if (skipSlotOcrIfCached && cachedSlot >= 1 && cachedSlot <= 25) {
-        card.slot = cachedSlot;
-      } else {
-        let detected = await readSpectatorCardSlot(ownWorker, canvas, card);
-        if (sheetRows && sheetRows.length > 0 && (!detected || detected > 12)) {
-          const ign1 = await readCardFirstIgn(ownWorker, canvas, card);
-          const rosterSlot = matchSlotByRosterIgn(ign1, sheetRows);
-          if (rosterSlot) detected = rosterSlot;
-        }
-        card.slot = detected;
-        if (card.slot && slotCacheByCell) {
-          slotCacheByCell.set(card.index, card.slot);
-        }
-      }
       const killInfo = await readSpectatorCardKills(ownWorker, canvas, ctx, card, card.isDimmed);
+      bandsByCard.set(card.index, killInfo.bands);
       card.totalKills = killInfo.totalKills;
       card.playerKills = killInfo.playerKills;
+
+      const cachedSlot = slotCacheByCell ? slotCacheByCell.get(card.index) : null;
+      let detected = null;
+      if (skipSlotOcrIfCached && cachedSlot >= 1 && cachedSlot <= 25) {
+        detected = cachedSlot;
+      } else {
+        detected = await readSpectatorCardSlot(ownWorker, canvas, card);
+      }
+
+      const needIgnRead =
+        extractIgns ||
+        card.isEliminated ||
+        !detected ||
+        (ignCacheBySlot && detected && !ignCacheBySlot.has(detected));
+
+      let ignList = ignCacheBySlot && detected ? ignCacheBySlot.get(detected) || null : null;
+      if (needIgnRead) {
+        ignList = await readSpectatorCardIgnsByBands(ownWorker, canvas, ctx, card, killInfo.bands, card.isDimmed);
+        if (sheetRows && sheetRows.length > 0 && (!detected || detected > 12 || card.isEliminated)) {
+          const rosterSlot = matchSlotByRosterIgns(ignList, sheetRows);
+          if (rosterSlot) detected = rosterSlot;
+        }
+        if (detected && ignCacheBySlot && ignList.some(Boolean)) {
+          ignCacheBySlot.set(detected, ignList);
+        }
+      }
+
+      card.slot = detected;
+      if (card.slot && slotCacheByCell) {
+        slotCacheByCell.set(card.index, card.slot);
+      }
+      card.players = (ignList || []).map((ign, idx) => ({
+        ign,
+        kills: killInfo.playerKills[idx] ?? 0,
+      }));
+      if (card.players.length === 0 && killInfo.playerKills.length > 0) {
+        card.players = killInfo.playerKills.map((k) => ({ ign: '', kills: k }));
+      }
     }
     repairGridAscendingSlots(pixelCards);
+    // For any card whose slot became null (either failed OCR or invalidated out-of-order outlier), try Sheet IGN lookup!
+    if (sheetRows && sheetRows.length > 0) {
+      for (const card of pixelCards) {
+        if (!card.isOccupied || card.slot) continue;
+        let igns = (card.players || []).map((p) => p.ign).filter(Boolean);
+        if (igns.length === 0) {
+          igns = await readSpectatorCardIgnsByBands(
+            ownWorker,
+            canvas,
+            ctx,
+            card,
+            bandsByCard.get(card.index) || [],
+            card.isDimmed
+          );
+          card.players = igns.map((ign, idx) => ({ ign, kills: card.playerKills[idx] ?? 0 }));
+        }
+        const matched = matchSlotByRosterIgns(igns, sheetRows);
+        if (matched) {
+          card.slot = matched;
+          if (slotCacheByCell) slotCacheByCell.set(card.index, matched);
+        }
+      }
+    }
   } finally {
     if (!worker) {
       await ownWorker.terminate().catch(() => {});
@@ -768,10 +1068,24 @@ export function evaluateCaptureSensorHealth({
       };
     }
     if ((src.occupiedCount || 0) > 0) {
+      const slotList = (src.detectedSlots || [])
+        .map((s) => `#${String(s).padStart(2, '0')}`)
+        .join(', ');
+      const unresolved = Number(src.unresolvedSlots) || 0;
+      const dups = Array.isArray(src.duplicateSlots) ? src.duplicateSlots : [];
+      if (dups.length > 0 || unresolved >= Math.max(2, Math.ceil(src.occupiedCount * 0.4))) {
+        return {
+          level: 'warn',
+          code: 'SLOT_PARTIAL',
+          message: `${label}: ${src.occupiedCount} kad dikesan tetapi bacaan slot belum lengkap (${slotList || 'tiada'})${
+            dups.length ? ` • duplikat #${dups.join(', #')}` : ''
+          }${unresolved ? ` • ${unresolved} kad #?` : ''}. Pastikan Preset Crop = Auto-Fit Kotak.`,
+        };
+      }
       return {
         level: 'ok',
         code: 'OK',
-        message: `${label}: Terkunci pada ${src.occupiedCount} kad slot.`,
+        message: `${label}: Terkunci ${src.occupiedCount} kad • Slot: ${slotList || '-'}`,
       };
     }
     return {
