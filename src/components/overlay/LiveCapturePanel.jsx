@@ -30,7 +30,7 @@ import {
   sendAdbScrollSwipe,
 } from './liveSpectatorCapture';
 
-const CROP_STORAGE_KEY = 'scrimhub_live_capture_crops_v1';
+const CROP_STORAGE_KEY = 'scrimhub_live_capture_crops_v2';
 
 function loadSavedCrops() {
   try {
@@ -370,6 +370,7 @@ export default function LiveCapturePanel({
     const scan = await scanSpectatorCanvas(wCanvas, crop, worker, {
       slotCacheByCell: isScrollingSingle ? null : slotCacheRefs.current[slotKey],
       skipSlotOcrIfCached: hasCachedAll,
+      sheetRows: rowsRef.current,
     });
     lastScanRefs.current[slotKey] = scan;
 

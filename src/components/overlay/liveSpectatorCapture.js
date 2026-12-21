@@ -1,5 +1,5 @@
 import { createWorker } from 'tesseract.js';
-import { clampInt, detectActiveRowBands, prepareOcrCropCanvas } from './pubgOcrEngine';
+import { clampInt, detectActiveRowBands, ignSimilarity, prepareOcrCropCanvas } from './pubgOcrEngine';
 
 export async function createSpectatorWorker() {
   return createWorker('eng');
@@ -10,15 +10,15 @@ export const EMULATOR_CROP_PRESETS = {
     id: 'gameloop_win',
     label: 'GameLoop Tingkap',
     topPct: 3.4,
-    bottomPct: 4.5,
+    bottomPct: 0,
     leftPct: 0,
     rightPct: 0,
   },
-  gameloop_clean: {
-    id: 'gameloop_clean',
-    label: 'GameLoop Tanpa Taskbar',
+  gameloop_taskbar: {
+    id: 'gameloop_taskbar',
+    label: 'GameLoop + Taskbar',
     topPct: 3.4,
-    bottomPct: 0,
+    bottomPct: 4.5,
     leftPct: 0,
     rightPct: 0,
   },
@@ -48,10 +48,10 @@ export const EMULATOR_CROP_PRESETS = {
   },
 };
 
-const COL_FRACS = [0.051, 0.333, 0.616];
-const CARD_W_FRAC = 0.264;
+const COL_FRACS = [0.034, 0.320, 0.606];
+const CARD_W_FRAC = 0.276;
 const ROW_FRACS = [0.138, 0.415, 0.692];
-const CARD_H_FRAC = 0.256;
+const CARD_H_FRAC = 0.258;
 
 /**
  * Computes inner Spectator Team Details HUD bounding boxes (Team YY counter + 3x3 card grid)
@@ -361,11 +361,11 @@ function parseKillLineString(raw) {
 }
 
 async function readSpectatorCardSlot(worker, canvas, rect) {
-  const sx = rect.x + rect.w * 0.012;
+  const sx = rect.x + rect.w * 0.01;
   const sy = rect.y + rect.h * 0.03;
-  const sw = rect.w * 0.125;
-  const sh = rect.h * 0.255;
-  const scale = Math.max(2.4, Math.min(3.6, 74 / Math.max(12, sh)));
+  const sw = rect.w * 0.135;
+  const sh = rect.h * 0.265;
+  const scale = Math.max(2.2, Math.min(3.6, 74 / Math.max(12, sh)));
 
   const crop = prepareOcrCropCanvas(canvas, sx, sy, sw, sh, {
     scale,
@@ -382,12 +382,57 @@ async function readSpectatorCardSlot(worker, canvas, rect) {
     });
     const res = await worker.recognize(crop);
     const digits = String(res?.data?.text || '').replace(/\D/g, '');
-    if (digits.length >= 2) {
+    if (digits.length >= 1) {
       const parsed = Number.parseInt(digits.slice(0, 2), 10);
       if (parsed >= 1 && parsed <= 25) return parsed;
     }
   }
   return null;
+}
+
+async function readCardFirstIgn(worker, canvas, rect) {
+  const ix = rect.x + rect.w * 0.145;
+  const iw = rect.w * 0.54;
+  const iy = rect.y + rect.h * 0.04;
+  const ih = (rect.h * 0.9) / 4;
+  const scale = Math.max(1.8, Math.min(4.0, 48 / Math.max(10, ih)));
+  const crop = prepareOcrCropCanvas(canvas, ix, iy, iw, ih, {
+    scale,
+    mode: 'max',
+    adaptiveBg: true,
+    autoStretch: true,
+    bgMargin: 10,
+    pad: 14,
+  });
+  await worker.setParameters({
+    tessedit_char_whitelist: '',
+    tessedit_pageseg_mode: '7',
+  });
+  const res = await worker.recognize(crop);
+  return String(res?.data?.text || '').replace(/\s+/g, ' ').trim();
+}
+
+function matchSlotByRosterIgn(ignText, sheetRows = []) {
+  if (!ignText || ignText.length < 3 || !Array.isArray(sheetRows) || sheetRows.length === 0) return null;
+  let bestSlot = null;
+  let bestSim = 0;
+  for (let i = 0; i < sheetRows.length; i += 1) {
+    const r = sheetRows[i];
+    if (!r || r.hidden) continue;
+    const slotNum = Number(r.slot) || i + 1;
+    const players = String(r.players || '')
+      .split(',')
+      .map((p) => p.trim())
+      .filter(Boolean);
+    for (const p of players) {
+      const sim = ignSimilarity(ignText, p);
+      if (sim > bestSim) {
+        bestSim = sim;
+        bestSlot = slotNum;
+      }
+    }
+  }
+  return bestSim >= 0.72 ? bestSlot : null;
 }
 
 async function readSpectatorCardKills(worker, canvas, ctx, rect, isDimmedCard = false) {
@@ -474,7 +519,7 @@ export async function scanSpectatorCanvas(
   worker = null,
   options = {}
 ) {
-  const { slotCacheByCell = null, skipSlotOcrIfCached = false } = options;
+  const { slotCacheByCell = null, skipSlotOcrIfCached = false, sheetRows = null } = options;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   const { width, height } = canvas;
   const diag = computeFrameDiagnostics(ctx, width, height);
@@ -522,10 +567,16 @@ export async function scanSpectatorCanvas(
     for (const card of pixelCards) {
       if (!card.isOccupied) continue;
       const cachedSlot = slotCacheByCell ? slotCacheByCell.get(card.index) : null;
-      if (skipSlotOcrIfCached && cachedSlot >= 1 && cachedSlot <= 32) {
+      if (skipSlotOcrIfCached && cachedSlot >= 1 && cachedSlot <= 25) {
         card.slot = cachedSlot;
       } else {
-        card.slot = await readSpectatorCardSlot(ownWorker, canvas, card);
+        let detected = await readSpectatorCardSlot(ownWorker, canvas, card);
+        if (sheetRows && sheetRows.length > 0 && (!detected || detected > 12)) {
+          const ign1 = await readCardFirstIgn(ownWorker, canvas, card);
+          const rosterSlot = matchSlotByRosterIgn(ign1, sheetRows);
+          if (rosterSlot) detected = rosterSlot;
+        }
+        card.slot = detected;
         if (card.slot && slotCacheByCell) {
           slotCacheByCell.set(card.index, card.slot);
         }

@@ -48,7 +48,7 @@ function normalizeIgnOcrFuzzy(raw) {
     .replace(/[BGQ8]/g, '8');
 }
 
-function ignSimilarity(rawA, rawB) {
+export function ignSimilarity(rawA, rawB) {
   const a = normalizeIgnCore(rawA);
   const b = normalizeIgnCore(rawB);
   if (!a || !b) return 0;

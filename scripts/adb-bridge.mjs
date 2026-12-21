@@ -10,11 +10,11 @@ const HOST = '127.0.0.1';
 
 const CANDIDATE_ADB_PATHS = [
   process.env.SCRIMHUB_ADB_PATH,
-  'C:\\Program Files\\BlueStacks_nxt\\HD-Adb.exe',
+  process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Android', 'Sdk', 'platform-tools', 'adb.exe') : '',
   'D:\\TxGameAssistant\\ui\\adb.exe',
   'C:\\Program Files\\TxGameAssistant\\ui\\adb.exe',
   'C:\\Program Files (x86)\\TxGameAssistant\\ui\\adb.exe',
-  process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Android', 'Sdk', 'platform-tools', 'adb.exe') : '',
+  'C:\\Program Files\\BlueStacks_nxt\\HD-Adb.exe',
   'adb',
 ].filter(Boolean);
 
@@ -190,10 +190,21 @@ const server = http.createServer(async (req, res) => {
     const y1 = direction === 'down' ? lowY : highY;
     const y2 = direction === 'down' ? highY : lowY;
 
-    const swipeRes = await runAdb(
+    let swipeRes = await runAdb(
       ['-s', serial, 'shell', 'input', 'swipe', String(x), String(y1), String(x), String(y2), String(durationMs)],
       5000
     );
+    if (!swipeRes.ok && /closed|offline|not found|device/i.test(swipeRes.stderr)) {
+      if (serial.includes(':')) {
+        await runAdb(['connect', serial], 3000);
+      } else {
+        await runAdb(['reconnect', 'offline'], 2500);
+      }
+      swipeRes = await runAdb(
+        ['-s', serial, 'shell', 'input', 'swipe', String(x), String(y1), String(x), String(y2), String(durationMs)],
+        5000
+      );
+    }
     if (!swipeRes.ok) {
       adbSizeCache.delete(serial);
     }
