@@ -457,7 +457,8 @@ export default function LiveCapturePanel({
           }
 
           let nextKills = prevSt.kills;
-          // Monotonic anti-glitch consensus: require 2 consistent non-decreasing scans before updating kills
+          // Require 2-frame consensus only during live Auto-Sync; show immediate read in single-shot Test/Preview
+          const neededKillFrames = isRunningRef.current && syncModeRef.current === 'live' ? 2 : 1;
           if (card.totalKills > prevSt.kills && card.totalKills <= 45) {
             if (prevSt.pendingKills === card.totalKills) {
               prevSt.pendingKillsCount += 1;
@@ -465,7 +466,7 @@ export default function LiveCapturePanel({
               prevSt.pendingKills = card.totalKills;
               prevSt.pendingKillsCount = 1;
             }
-            if (prevSt.pendingKillsCount >= 2) {
+            if (prevSt.pendingKillsCount >= neededKillFrames) {
               nextKills = card.totalKills;
               prevSt.pendingKills = null;
               prevSt.pendingKillsCount = 0;

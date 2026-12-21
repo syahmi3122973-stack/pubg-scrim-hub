@@ -38,6 +38,14 @@ export const EMULATOR_CROP_PRESETS = {
     leftPct: 0,
     rightPct: 0,
   },
+  mediaplayer_win: {
+    id: 'mediaplayer_win',
+    label: 'Media Player (Video Test)',
+    topPct: 4.0,
+    bottomPct: 9.2,
+    leftPct: 2.4,
+    rightPct: 2.4,
+  },
 };
 
 const COL_FRACS = [0.051, 0.333, 0.616];
@@ -177,17 +185,42 @@ export function inspectSpectatorCardState(ctx, rect) {
   }
   const slotDensity = slotSamples ? slotBright / slotSamples : 0;
 
+  // Check whether card interior actually has horizontal HUD player text lines (eliminates empty background cell 8 false positives)
+  let activeTextRows = 0;
+  let inTextRow = false;
+  let textRowHeight = 0;
+  for (let y = Math.round(h * 0.06); y < Math.round(h * 0.92); y += 1) {
+    let brightInRow = 0;
+    for (let x = Math.round(w * 0.14); x < Math.round(w * 0.95); x += 3) {
+      const idx = (y * w + x) * 4;
+      const maxC = Math.max(data[idx], data[idx + 1], data[idx + 2]);
+      if (maxC - bgMedian > 45) brightInRow += 1;
+    }
+    const hasInk = brightInRow >= 3;
+    if (hasInk && !inTextRow) {
+      inTextRow = true;
+      textRowHeight = 1;
+    } else if (hasInk && inTextRow) {
+      textRowHeight += 1;
+    } else if (!hasInk && inTextRow) {
+      if (textRowHeight >= 2) activeTextRows += 1;
+      inTextRow = false;
+    }
+  }
+  if (inTextRow && textRowHeight >= 2) activeTextRows += 1;
+
   // Eliminated squads show circular "Elims" stamp at bottom-left AND dimmed IGN column (< ~195 vs ~220-255 alive)
   const isDimmed = maxIgnLuma < 192;
   const hasElimsBadge = badgeDensity >= 0.06 && badgePeak - bgMedian >= 40;
-  const isEliminated = Boolean(hasElimsBadge && isDimmed);
+  const isEliminated = Boolean(hasElimsBadge && isDimmed && activeTextRows >= 2);
 
   const isOccupied =
     isEliminated ||
-    (darkCoverage > 0.42 &&
+    (darkCoverage > 0.36 &&
+      activeTextRows >= 2 &&
       elimColDensity > 0.018 &&
-      slotDensity > 0.02 &&
-      elimColPeak - bgMedian > 34);
+      elimColPeak - bgMedian > 34 &&
+      (slotDensity > 0.015 || activeTextRows >= 3));
 
   return {
     isOccupied,
@@ -264,8 +297,9 @@ async function readSpectatorTeamCounter(worker, canvas, rect) {
 }
 
 /**
- * Removes the leftmost '/' slash run inside a scaled "/X Eliminations" crop so Tesseract
- * never misreads '/7' as '17', '/3' as '13', or '/0' as '10'.
+ * Removes the leftmost '/' slash run inside a scaled "/X Eliminations" crop ONLY when a
+ * second ink component (the digit itself) immediately follows before "Eliminations",
+ * so a bare "1" is never erased as a slash.
  */
 function eraseLeadingSlashFromCrop(cropCanvas) {
   const ctx = cropCanvas.getContext('2d', { willReadFrequently: true });
@@ -279,27 +313,32 @@ function eraseLeadingSlashFromCrop(cropCanvas) {
     }
     colInk[x] = dark;
   }
-  // Find first thin ink component (the '/') in the left 42% of the crop and white it out up to the gap before the digit
-  let inSlash = false;
-  let slashStart = 0;
-  let gapCount = 0;
-  const scanLimit = Math.round(width * 0.44);
+  // Collect connected horizontal ink runs in left 58% of crop
+  const runs = [];
+  let inRun = false;
+  let rStart = 0;
+  const scanLimit = Math.round(width * 0.58);
   for (let x = 0; x < scanLimit; x += 1) {
     if (colInk[x] >= 2) {
-      if (!inSlash) {
-        inSlash = true;
-        slashStart = x;
+      if (!inRun) {
+        inRun = true;
+        rStart = x;
       }
-      gapCount = 0;
-    } else if (inSlash) {
-      gapCount += 1;
-      const slashWidth = x - gapCount - slashStart;
-      if (gapCount >= 2 && slashWidth <= Math.round(height * 0.42)) {
-        ctx.fillStyle = '#FFFFFF';
-        ctx.fillRect(0, 0, x, height);
-        break;
-      }
-      if (slashWidth > Math.round(height * 0.42)) break;
+    } else if (inRun) {
+      runs.push({ start: rStart, end: x - 1, w: x - rStart });
+      inRun = false;
+    }
+  }
+  if (inRun) runs.push({ start: rStart, end: scanLimit - 1, w: scanLimit - rStart });
+
+  // Slash '/' followed by digit ('0'..'9') creates >= 2 compact runs in the numeric prefix before the word gap to "Eliminations"
+  if (runs.length >= 2) {
+    const first = runs[0];
+    const second = runs[1];
+    const gap12 = second.start - first.end;
+    if (first.w <= Math.round(height * 0.44) && gap12 <= Math.round(height * 0.35)) {
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, second.start, height);
     }
   }
   return cropCanvas;
@@ -414,16 +453,12 @@ function repairGridAscendingSlots(pixelCards) {
     }
   }
   if (bestIdx < 0) return;
-  // Fill missed/corrupted slots from ascending neighbors (between anchors, or stepping down/up at edges)
-  for (let i = 0; i < occ.length; i += 1) {
+  // Only fill a missing slot when strictly sandwiched between two valid anchors (e.g. 17, ?, 19 -> 18)
+  for (let i = 1; i < occ.length - 1; i += 1) {
     const cur = Number(occ[i].slot) || 0;
-    const prev = i > 0 ? Number(occ[i - 1].slot) || 0 : 0;
-    const next = i < occ.length - 1 ? Number(occ[i + 1].slot) || 0 : 0;
-    if (prev >= 1 && next >= prev + 2 && (cur <= prev || cur >= next) && next - prev === 2) {
-      occ[i].slot = prev + 1;
-    } else if ((!cur || cur > 25 || (prev >= 1 && cur <= prev)) && next >= 4 && (!prev || next - prev === 2)) {
-      if (!prev && next - 1 >= 1) occ[i].slot = next - 1;
-    } else if ((!cur || cur > 25) && !next && prev >= 1 && prev < 25) {
+    const prev = Number(occ[i - 1].slot) || 0;
+    const next = Number(occ[i + 1].slot) || 0;
+    if (prev >= 1 && next >= prev + 2 && next - prev === 2 && (cur <= prev || cur >= next)) {
       occ[i].slot = prev + 1;
     }
   }
