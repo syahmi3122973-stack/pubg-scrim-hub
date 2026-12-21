@@ -3929,15 +3929,6 @@ function renderPmgcCrimsonElimNotification(ctx, notice, elapsedMs, durationMs = 
   const midFlightPop = 1 + 0.1 * Math.sin(mt * Math.PI);
   drawPmgcTeamCrest(ctx, logoUrl, teamLabel, logoX, logoY, 76 * midFlightPop, src, fontStack);
 
-  // Crisp horizontal white slit flash on final collapse
-  if (showSlamFlash && elapsedMs > exitStart) {
-    const et = clamp((elapsedMs - exitStart) / Math.max(120, dur - exitStart));
-    if (et > 0.35) {
-      ctx.fillStyle = `rgba(255, 255, 255, ${clamp((et - 0.35) * 1.1)})`;
-      ctx.fillRect(bodyX - 20, bodyY, mainW + 60, mainH + barH);
-    }
-  }
-
   ctx.restore();
   ctx.restore();
 }
