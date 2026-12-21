@@ -119,7 +119,16 @@ function prepareOcrCropCanvas(
   sy,
   sw,
   sh,
-  { scale = 2.8, mode = 'luma', threshold = 85, gain = 2.8, adaptiveBg = false, bgMargin = 18, pad = 14 } = {}
+  {
+    scale = 2.8,
+    mode = 'luma',
+    threshold = 85,
+    gain = 2.8,
+    adaptiveBg = false,
+    autoStretch = false,
+    bgMargin = 18,
+    pad = 14,
+  } = {}
 ) {
   const rx = Math.max(0, Math.round(sx));
   const ry = Math.max(0, Math.round(sy));
@@ -147,20 +156,26 @@ function prepareOcrCropCanvas(
   };
 
   let bgBaseline = threshold;
-  if (adaptiveBg) {
+  let effectiveGain = gain;
+  if (adaptiveBg || autoStretch) {
     const samples = [];
     for (let i = 0; i < data.length; i += 16) {
       samples.push(getMetric(data[i], data[i + 1], data[i + 2]));
     }
     samples.sort((a, b) => a - b);
-    const p35 = samples[Math.floor(samples.length * 0.35)] ?? threshold;
-    bgBaseline = p35 + bgMargin;
+    const p32 = samples[Math.floor(samples.length * 0.32)] ?? threshold;
+    bgBaseline = p32 + bgMargin;
+    if (autoStretch) {
+      const p97 = samples[Math.floor(samples.length * 0.97)] ?? 200;
+      const span = Math.max(38, p97 - bgBaseline);
+      effectiveGain = Math.min(4.8, Math.max(1.5, 245 / span));
+    }
   }
 
   for (let i = 0; i < data.length; i += 4) {
     const metric = getMetric(data[i], data[i + 1], data[i + 2]);
     const v =
-      metric <= bgBaseline ? 255 : Math.max(0, 255 - Math.round((metric - bgBaseline) * gain));
+      metric <= bgBaseline ? 255 : Math.max(0, 255 - Math.round((metric - bgBaseline) * effectiveGain));
     data[i] = v;
     data[i + 1] = v;
     data[i + 2] = v;
@@ -191,6 +206,18 @@ function detectActiveRowBands(ctx, sx, sy, sw, sh, maxRows = 4, useBlue = false)
   const rh = Math.max(6, Math.min(ctx.canvas.height - ry, Math.round(sh)));
   const data = ctx.getImageData(rx, ry, rw, rh).data;
 
+  // Estimate card background floor dynamically so dim rows (e.g. 0 kills / compressed JPEG) stay visible
+  const bgSamples = [];
+  for (let y = 0; y < rh; y += 2) {
+    const base = y * rw * 4;
+    for (let x = 0; x < rw; x += 6) {
+      const idx = base + x * 4;
+      bgSamples.push(useBlue ? data[idx + 2] : (data[idx] + data[idx + 1] + data[idx + 2]) / 3);
+    }
+  }
+  bgSamples.sort((a, b) => a - b);
+  const lineThresh = useBlue ? 92 : 115;
+
   const rowBright = new Float32Array(rh);
   for (let y = 0; y < rh; y += 1) {
     let cnt = 0;
@@ -198,7 +225,7 @@ function detectActiveRowBands(ctx, sx, sy, sw, sh, maxRows = 4, useBlue = false)
     for (let x = 0; x < rw; x += 2) {
       const idx = base + x * 4;
       const metric = useBlue ? data[idx + 2] : (data[idx] + data[idx + 1] + data[idx + 2]) / 3;
-      if (metric > (useBlue ? 92 : 115)) cnt += 1;
+      if (metric > lineThresh) cnt += 1;
     }
     rowBright[y] = cnt;
   }
@@ -221,8 +248,27 @@ function detectActiveRowBands(ctx, sx, sy, sw, sh, maxRows = 4, useBlue = false)
     }
   }
 
-  if (segments.length >= 1 && segments.length <= maxRows) {
-    return segments.map((s) => ({
+  // Split oversized segments where vertical glow caused 2+ player rows to bleed together
+  const approxRowH = rh / maxRows;
+  const normalizedSegs = [];
+  for (const seg of segments) {
+    const shSeg = seg.bot - seg.top;
+    if (shSeg > Math.max(18, approxRowH * 1.42)) {
+      const splits = Math.min(maxRows - normalizedSegs.length, Math.max(2, Math.round(shSeg / approxRowH)));
+      const subH = shSeg / splits;
+      for (let k = 0; k < splits; k += 1) {
+        normalizedSegs.push({
+          top: Math.round(seg.top + k * subH),
+          bot: Math.round(seg.top + (k + 1) * subH),
+        });
+      }
+    } else {
+      normalizedSegs.push(seg);
+    }
+  }
+
+  if (normalizedSegs.length >= 1 && normalizedSegs.length <= maxRows) {
+    return normalizedSegs.map((s) => ({
       y: Math.max(0, ry + s.top - 3),
       h: Math.max(8, s.bot - s.top + 6),
     }));
@@ -236,8 +282,8 @@ function detectActiveRowBands(ctx, sx, sy, sw, sh, maxRows = 4, useBlue = false)
     const localEnd = Math.round((r + 1) * step);
     let brightSum = 0;
     for (let y = localStart; y < localEnd; y += 1) brightSum += rowBright[y];
-    if (brightSum >= 4) {
-      bands.push({ y: ry + localStart, h: Math.max(6, localEnd - localStart) });
+    if (brightSum >= 3) {
+      bands.push({ y: ry + localStart, h: Math.max(8, localEnd - localStart) });
     }
   }
   return bands;
@@ -255,25 +301,44 @@ function cleanOcrIgnLine(rawText) {
     .slice(0, 32);
 }
 
-function parseKillsFromText(rawText) {
+function parseKillsLineMeta(rawText) {
   const raw = String(rawText || '').trim();
-  if (!raw) return null;
+  if (!raw) return { kills: null, isSingular: false, isPlural: false };
+  const lower = raw.toLowerCase();
+  const isSingular =
+    (/\belimination\b/i.test(lower) || /\b[deil]{1,2}minat[a-z]{1,2}n\b/i.test(lower)) &&
+    !/\beliminations\b/i.test(lower) &&
+    !/tons\b|tions\b|ons\b/i.test(lower);
+  const isPlural = /\beliminations\b|\belims\b|[a-z]{4,}ons\b/i.test(lower);
   const fixed = raw
-    .replace(/O(?=\s*(?:elim|e|d))/gi, '0')
-    .replace(/[Il|](?=\s*(?:elim|e|d|1))/g, '1')
+    .replace(/(?:^|\s)[OQDU[\]()@©]+(?=\s+(?:elim|e\b|s[a-z]{2,}|dmn|denn|emn|ebm|skm|shn|sb))/g, ' 0 ')
+    .replace(/O(?=\s*(?:elim|e\b))/gi, '0')
+    .replace(/(?:^|\s)[Il|!]+(?=\s+(?:elim|e\b|d[a-z]{2,}|m[a-z]{2,}|s[a-z]{2,}|[a-z]{4,}))/g, ' 1 ')
     .replace(/^B(?=\s*(?:elim|e|d))/g, '6');
-  const m = fixed.match(/(\d{1,2})\s*(?:e|elim|elims|elimination|eliminations|d[a-z]*on)?/i);
-  if (m?.[1]) {
-    return clampInt(m[1], 0, 40, 0);
+
+  // Prefer number cleanly followed by whitespace + elim-word, avoiding '31' merged with 'e'/'l'
+  const mWord = fixed.match(/(?:^|\s)(\d{1,2})\s+(?:e|elim|elims|elimination|eliminations|d[a-z]*on|[a-z]{4,})/i);
+  if (mWord?.[1]) {
+    let val = clampInt(mWord[1], 0, 40, 0);
+    // Reject single-player >24 hallucination from digit+'1' (e.g. "3 eliminations" -> "31")
+    if (val >= 25 && val % 10 === 1) val = Math.trunc(val / 10);
+    return { kills: val, isSingular, isPlural };
   }
-  // Singular "elimination" (no trailing s) in PUBG Mobile only ever occurs with 1 elimination
-  if (/\belimination\b/i.test(raw) && !/\beliminations\b/i.test(raw)) {
-    return 1;
+
+  const mGlued = fixed.match(/(?:^|\s)(\d{1,2})\s*(?:e|elim|elims|elimination|eliminations|d[a-z]*on)/i);
+  if (mGlued?.[1]) {
+    let val = clampInt(mGlued[1], 0, 40, 0);
+    if (val >= 25 && val % 10 === 1) val = Math.trunc(val / 10);
+    return { kills: val, isSingular, isPlural };
+  }
+
+  if (isSingular) {
+    return { kills: 1, isSingular: true, isPlural: false };
   }
   if (/^[Il|!]\b/.test(raw)) {
-    return 1;
+    return { kills: 1, isSingular, isPlural };
   }
-  return null;
+  return { kills: null, isSingular, isPlural };
 }
 
 function matchBlockToAttendance(blockPlayers, attendanceRoster, blockedSlots = null) {
@@ -292,10 +357,14 @@ function matchBlockToAttendance(blockPlayers, attendanceRoster, blockedSlots = n
     let totalSim = 0;
     let hits = 0;
     const pairs = [];
-    for (const bp of blockPlayers) {
+    const usedRosterIgns = new Set();
+    // Match highest-confidence IGNs first so short prefixes like "DACS" don't steal longer IGNs like "DACSMonalisa"
+    const sortedPlayers = [...blockPlayers].sort((a, b) => (b.ign || '').length - (a.ign || '').length);
+    for (const bp of sortedPlayers) {
       let rowBestSim = 0;
       let rowBestIgn = '';
       for (const rIgn of rosterIgns) {
+        if (usedRosterIgns.has(rIgn)) continue;
         const sim = ignSimilarity(bp.ign, rIgn);
         if (sim > rowBestSim) {
           rowBestSim = sim;
@@ -305,6 +374,7 @@ function matchBlockToAttendance(blockPlayers, attendanceRoster, blockedSlots = n
       if (rowBestSim >= 0.46) {
         hits += 1;
         totalSim += rowBestSim;
+        usedRosterIgns.add(rowBestIgn);
         pairs.push({ rawIgn: bp.ign, canonicalIgn: rowBestIgn, kills: bp.kills, sim: rowBestSim });
       }
     }
@@ -864,19 +934,26 @@ function isolateLeadingDigitCanvas(lineCanvas) {
   const { width, height } = lineCanvas;
   const data = ctx.getImageData(0, 0, width, height).data;
   const colInk = new Uint16Array(width);
+  let yMin = height;
+  let yMax = 0;
   for (let x = 0; x < width; x += 1) {
     let dark = 0;
     for (let y = 0; y < height; y += 1) {
-      if (data[(y * width + x) * 4] < 195) dark += 1;
+      if (data[(y * width + x) * 4] < 175) {
+        dark += 1;
+        if (y < yMin) yMin = y;
+        if (y > yMax) yMax = y;
+      }
     }
     colInk[x] = dark;
   }
+  const inkHeight = Math.max(12, yMax - yMin + 1);
   let inDigit = false;
   let dStart = 0;
   let dEnd = width - 1;
   let gapCnt = 0;
   for (let x = 0; x < width; x += 1) {
-    if (colInk[x] >= 2) {
+    if (colInk[x] >= 3) {
       if (!inDigit) {
         inDigit = true;
         dStart = x;
@@ -884,90 +961,176 @@ function isolateLeadingDigitCanvas(lineCanvas) {
       gapCnt = 0;
     } else if (inDigit) {
       gapCnt += 1;
-      // Allow narrow intra-number gap inside "10" while stopping at word space before "eliminations"
-      if (gapCnt >= 7) {
+      // Cut cleanly at the word space before "eliminations" or max 2-digit width
+      if (gapCnt >= 5 || x - dStart >= Math.round(inkHeight * 1.25)) {
         dEnd = x - gapCnt;
         break;
       }
     }
   }
   if (!inDigit || dEnd <= dStart) return null;
-  const sliceW = dEnd - dStart + 1;
+  const sliceW = Math.min(Math.round(inkHeight * 1.28), dEnd - dStart + 1);
+  const singleDigitLikely = sliceW <= Math.round(inkHeight * 0.82);
+
+  // Measure upper-left vs upper-right stroke density for disambiguating 5 vs 3 on low-res crops
+  const yTopA = Math.max(0, Math.round(yMin + inkHeight * 0.14));
+  const yTopB = Math.min(height, Math.round(yMin + inkHeight * 0.45));
+  const xLeftEnd = dStart + Math.max(1, Math.round(sliceW * 0.36));
+  const xRightStart = dStart + Math.round(sliceW * 0.64);
+  const xRightEnd = Math.min(width, dStart + sliceW);
+  let tlDark = 0;
+  let tlTot = 0;
+  let trDark = 0;
+  let trTot = 0;
+  for (let y = yTopA; y < yTopB; y += 1) {
+    for (let x = dStart; x < xLeftEnd; x += 1) {
+      tlTot += 1;
+      if (data[(y * width + x) * 4] < 175) tlDark += 1;
+    }
+    for (let x = xRightStart; x < xRightEnd; x += 1) {
+      trTot += 1;
+      if (data[(y * width + x) * 4] < 175) trDark += 1;
+    }
+  }
+  const topLeftRatio = tlTot ? tlDark / tlTot : 0;
+  const topRightRatio = trTot ? trDark / trTot : 0;
+
   const out = document.createElement('canvas');
-  out.width = Math.max(18, sliceW + 28);
+  out.width = Math.max(24, sliceW + 32);
   out.height = height;
   const octx = out.getContext('2d');
   octx.fillStyle = '#FFFFFF';
   octx.fillRect(0, 0, out.width, out.height);
-  octx.drawImage(lineCanvas, dStart, 0, sliceW, height, 14, 0, sliceW, height);
-  return out;
+  octx.drawImage(lineCanvas, dStart, 0, sliceW, height, 16, 0, sliceW, height);
+  return { canvas: out, singleDigitLikely, topLeftRatio, topRightRatio };
+}
+
+async function readIsolatedDigitCandidate(worker, lineCanvas) {
+  const iso = isolateLeadingDigitCanvas(lineCanvas);
+  if (!iso) return null;
+  const psmList = iso.singleDigitLikely ? ['10', '8', '7'] : ['7', '8'];
+  for (const psm of psmList) {
+    await worker.setParameters({
+      tessedit_char_whitelist: '0123456789',
+      tessedit_pageseg_mode: psm,
+    });
+    const dRes = await worker.recognize(iso.canvas);
+    const dStr = String(dRes?.data?.text || '').replace(/\D/g, '');
+    if (!dStr) continue;
+    let val = clampInt(iso.singleDigitLikely ? dStr[0] : dStr.slice(0, 2), 0, 40, 0);
+    if (val >= 25 && val % 10 === 1) val = Math.trunc(val / 10);
+    if (
+      iso.singleDigitLikely &&
+      val === 3 &&
+      iso.topLeftRatio > 0.34 &&
+      iso.topLeftRatio - iso.topRightRatio > 0.14
+    ) {
+      val = 5;
+    }
+    return val;
+  }
+  return null;
 }
 
 /**
- * Reads "X elimination(s)" using full-line PSM 7 first so multi-digit "10", "7",
- * and singular "1 elimination" keep context, then falls back cleanly if unreadable.
+ * Reads "X elimination(s)" using auto-stretched multi-pass crops, isolated digit verification,
+ * and PUBG Mobile singular/plural grammar checks ("1 elimination" vs "X eliminations").
  */
 async function recognizeKillsInRow(worker, canvas, band, x, w, isGoldBg) {
   const kx = x + w * 0.72;
   const kw = w * 0.26;
-  const primaryCanvas = prepareOcrCropCanvas(canvas, kx, band.y - 1, kw, band.h + 2, {
-    scale: 3.2,
+  const lineCropA = prepareOcrCropCanvas(canvas, kx, band.y - 1, kw, band.h + 2, {
+    scale: 4.0,
     mode: isGoldBg ? 'blue' : 'luma',
     adaptiveBg: true,
-    bgMargin: isGoldBg ? 12 : 10,
-    gain: 3.4,
-    pad: 14,
+    autoStretch: isGoldBg,
+    bgMargin: isGoldBg ? 12 : 8,
+    gain: isGoldBg ? 2.4 : 2.6,
+    pad: 16,
   });
 
   await worker.setParameters({
     tessedit_char_whitelist: '',
     tessedit_pageseg_mode: '7',
   });
-  const res1 = await worker.recognize(primaryCanvas);
-  const parsed1 = parseKillsFromText(res1?.data?.text);
-  if (parsed1 !== null) return parsed1;
-
-  // Fallback 1: higher-scale moderate-gain pass (prevents '6' bloating into 'B')
-  const medCanvas = prepareOcrCropCanvas(canvas, kx, band.y, kw, band.h, {
-    scale: 3.8,
-    mode: isGoldBg ? 'blue' : 'luma',
-    adaptiveBg: true,
-    bgMargin: isGoldBg ? 18 : 16,
-    gain: 2.6,
-    pad: 14,
-  });
-  const res2 = await worker.recognize(medCanvas);
-  const parsed2 = parseKillsFromText(res2?.data?.text);
-  if (parsed2 !== null) return parsed2;
-
-  // Fallback 2: sharper-gain full-line pass (catches faint dark-bg singular "1 elimination")
-  const hiCanvas = prepareOcrCropCanvas(canvas, kx, band.y, kw, band.h, {
-    scale: 4.0,
-    mode: isGoldBg ? 'blue' : 'luma',
-    adaptiveBg: true,
-    bgMargin: 14,
-    gain: 3.8,
-    pad: 14,
-  });
-  const res3 = await worker.recognize(hiCanvas);
-  const parsed3 = parseKillsFromText(res3?.data?.text);
-  if (parsed3 !== null) return parsed3;
-
-  // Fallback 3: isolated leading number chunk
-  const digitOnly = isolateLeadingDigitCanvas(medCanvas);
-  if (digitOnly) {
-    for (const psm of ['7', '8']) {
-      await worker.setParameters({
-        tessedit_char_whitelist: '0123456789',
-        tessedit_pageseg_mode: psm,
-      });
-      const dRes = await worker.recognize(digitOnly);
-      const dStr = String(dRes?.data?.text || '').replace(/\D/g, '');
-      if (dStr) return clampInt(dStr.slice(0, 2), 0, 40, 0);
-    }
+  const res1 = await worker.recognize(lineCropA);
+  const meta1 = parseKillsLineMeta(res1?.data?.text);
+  if (meta1.isSingular && (meta1.kills === null || meta1.kills <= 1)) {
+    return 1;
   }
 
-  return 0;
+  // Verify leading digit on dedicated isolated numeric crop so '5'->'3', '2'->'7', '3'->'31' get caught
+  const d1 = await readIsolatedDigitCandidate(worker, lineCropA);
+  if (meta1.kills !== null && d1 !== null && meta1.kills === d1 && !(meta1.isPlural && d1 === 1)) {
+    return meta1.kills;
+  }
+
+  // Cross-check with higher-resolution gentle luma/blue contrast crop when Pass 1 and isolated digit disagree or miss
+  const lineCropB = prepareOcrCropCanvas(canvas, kx, band.y - 1, kw, band.h + 2, {
+    scale: 4.8,
+    mode: isGoldBg ? 'blue' : 'luma',
+    adaptiveBg: true,
+    autoStretch: isGoldBg,
+    bgMargin: isGoldBg ? 15 : 11,
+    gain: isGoldBg ? 2.5 : 2.9,
+    pad: 16,
+  });
+  await worker.setParameters({
+    tessedit_char_whitelist: '',
+    tessedit_pageseg_mode: '7',
+  });
+  const res2 = await worker.recognize(lineCropB);
+  const meta2 = parseKillsLineMeta(res2?.data?.text);
+  if (meta2.isSingular && (meta2.kills === null || meta2.kills <= 1)) {
+    return 1;
+  }
+
+  const d2 = await readIsolatedDigitCandidate(worker, lineCropB);
+
+  // 3rd pass: luma pass on gold cards, or ultra-gentle shadow-preserving pass on dark cards (protects '5' vs '3')
+  const lineCropC = prepareOcrCropCanvas(canvas, kx, band.y - 1, kw, band.h + 2, {
+    scale: 5.0,
+    mode: 'luma',
+    adaptiveBg: true,
+    autoStretch: true,
+    bgMargin: isGoldBg ? 18 : 6,
+    pad: 16,
+  });
+  await worker.setParameters({
+    tessedit_char_whitelist: '',
+    tessedit_pageseg_mode: '7',
+  });
+  const res3 = await worker.recognize(lineCropC);
+  const meta3 = parseKillsLineMeta(res3?.data?.text);
+  if (meta3.isSingular && (meta3.kills === null || meta3.kills <= 1)) {
+    return 1;
+  }
+  const d3 = await readIsolatedDigitCandidate(worker, lineCropC);
+
+  const pluralSeen = meta1.isPlural || meta2.isPlural || meta3.isPlural;
+  const votes = new Map();
+  const addVote = (val, weight) => {
+    if (val === null || val === undefined || !Number.isFinite(val)) return;
+    // If line clearly says plural "eliminations", 1 is grammatically impossible in PUBG Mobile
+    const wgt = pluralSeen && val === 1 ? weight * 0.2 : weight;
+    votes.set(val, (votes.get(val) || 0) + wgt);
+  };
+  addVote(d2, 2.0);
+  addVote(d1, 2.0);
+  addVote(d3, 1.9);
+  addVote(meta2.kills, 1.9);
+  addVote(meta3.kills, 1.8);
+  addVote(meta1.kills, 1.6);
+
+  let bestVal = null;
+  let bestWeight = 0;
+  for (const [val, wgt] of votes.entries()) {
+    if (wgt > bestWeight) {
+      bestWeight = wgt;
+      bestVal = val;
+    }
+  }
+  return bestVal ?? 0;
 }
 
 async function readRankBlockFromRegion(
@@ -984,7 +1147,7 @@ async function readRankBlockFromRegion(
 
   const players = [];
   for (const band of bands) {
-    const ignCrop = prepareOcrCropCanvas(canvas, x + w * 0.195, band.y, w * 0.5, band.h, {
+    const ignCrop = prepareOcrCropCanvas(canvas, x + w * 0.2, band.y, w * 0.5, band.h, {
       scale: 3.2,
       mode: isGoldBg ? 'blue' : 'luma',
       adaptiveBg: true,
@@ -997,7 +1160,20 @@ async function readRankBlockFromRegion(
       tessedit_pageseg_mode: '7',
     });
     const ignRes = await worker.recognize(ignCrop);
-    const ign = cleanOcrIgnLine(ignRes?.data?.text);
+    let ign = cleanOcrIgnLine(ignRes?.data?.text);
+    if (ign.length < 3) {
+      const retryIgnCrop = prepareOcrCropCanvas(canvas, x + w * 0.205, band.y, w * 0.495, band.h, {
+        scale: 4.2,
+        mode: isGoldBg ? 'blue' : 'luma',
+        adaptiveBg: true,
+        autoStretch: true,
+        bgMargin: isGoldBg ? 16 : 10,
+        pad: 14,
+      });
+      const retryRes = await worker.recognize(retryIgnCrop);
+      const retryIgn = cleanOcrIgnLine(retryRes?.data?.text);
+      if (retryIgn.length > ign.length) ign = retryIgn;
+    }
     const kills = await recognizeKillsInRow(worker, canvas, band, x, w, isGoldBg);
 
     if (ign.length >= 2 || kills > 0) {
@@ -1175,22 +1351,33 @@ export async function extractMatchResultsFromFiles(files, attendanceRoster = [],
       confidence: 0,
       matchedPlayers: [],
     };
-    const resolvedPlayers = blk.players.map((bp) => {
+    const rosterTeam = match.slot ? activeRoster.find((t) => t.slot === match.slot) : null;
+    const claimedIgns = new Set(match.matchedPlayers.map((mp) => mp.canonicalIgn));
+    const remainingRosterIgns = rosterTeam
+      ? (rosterTeam.players || []).filter((ign) => !claimedIgns.has(ign))
+      : [];
+    const unresolvedIdx = [];
+    const preResolved = blk.players.map((bp, idx) => {
       const pair = match.matchedPlayers.find((mp) => mp.rawIgn === bp.ign);
-      const displayIgn = pair?.canonicalIgn || bp.ign;
-      if (bp.kills > topMvp.kills) {
+      if (pair?.canonicalIgn) {
+        return { ign: pair.canonicalIgn, rawIgn: bp.ign, kills: bp.kills };
+      }
+      unresolvedIdx.push(idx);
+      return { ign: bp.ign, rawIgn: bp.ign, kills: bp.kills };
+    });
+    if (unresolvedIdx.length === 1 && remainingRosterIgns.length === 1) {
+      preResolved[unresolvedIdx[0]].ign = remainingRosterIgns[0];
+    }
+    const resolvedPlayers = preResolved.map((rp) => {
+      if (rp.kills > topMvp.kills) {
         topMvp = {
-          ign: displayIgn,
-          kills: bp.kills,
+          ign: rp.ign,
+          kills: rp.kills,
           teamName: match.teamName || `RANK #${blk.rank}`,
           slot: match.slot,
         };
       }
-      return {
-        ign: displayIgn,
-        rawIgn: bp.ign,
-        kills: bp.kills,
-      };
+      return rp;
     });
 
     return {
