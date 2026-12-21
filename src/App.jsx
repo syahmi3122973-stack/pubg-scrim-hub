@@ -1819,8 +1819,9 @@ export default function App() {
   const [performanceModalCategory, setPerformanceModalCategory] = useState('ALL');
   const [isGeneratingStory, setIsGeneratingStory] = useState(false);
   const [canInstallPwa, setCanInstallPwa] = useState(() => Boolean(typeof window !== 'undefined' && window.__pwaInstallPrompt));
-  const [isAppUpdateAvailable, setIsAppUpdateAvailable] = useState(false);
-  const [isAppUpdateDismissed, setIsAppUpdateDismissed] = useState(false);
+  const [availableBuildId, setAvailableBuildId] = useState('');
+  const [dismissedBuildId, setDismissedBuildId] = useState('');
+  const isAppUpdateAvailable = Boolean(availableBuildId) && availableBuildId !== dismissedBuildId;
   const [isAppUpdateConfirmOpen, setIsAppUpdateConfirmOpen] = useState(false);
   const [isRefreshingApp, setIsRefreshingApp] = useState(false);
 
@@ -1849,14 +1850,14 @@ export default function App() {
         if (!res.ok) return;
         const data = await res.json();
         if (data?.buildId && localBuildId && data.buildId !== localBuildId) {
-          setIsAppUpdateAvailable(true);
+          setAvailableBuildId(data.buildId);
         }
       } catch {
         // Ignore offline/transient network check errors
       }
     };
 
-    const onSwUpdate = () => setIsAppUpdateAvailable(true);
+    const onSwUpdate = () => setAvailableBuildId((prev) => prev || 'sw');
     const onFocusOrVisible = () => {
       if (document.visibilityState === 'visible') {
         checkLatestVersion();
@@ -1902,6 +1903,7 @@ export default function App() {
         reg.waiting.postMessage({ type: 'SKIP_WAITING' });
       }
       await reg?.update?.();
+      await fetch(window.location.href, { cache: 'reload' });
     } catch {
       // Proceed straight to hard reload even if cache API is unavailable
     }
@@ -8235,12 +8237,14 @@ export default function App() {
                 </div>
   );
 
-  const appUpdatePromptNode = isAppUpdateAvailable && !isAppUpdateDismissed ? (
+  const appUpdatePromptNode = isAppUpdateAvailable ? (
     <div
       role="region"
       aria-live="polite"
       aria-label="Refresh to Update"
-      className="fixed top-[max(3.25rem,calc(env(safe-area-inset-top,0px)+2.75rem))] md:top-4 left-1/2 md:left-[calc(50%+7.5rem)] lg:left-[calc(50%+8rem)] -translate-x-1/2 z-[85] max-w-[calc(100vw-1.5rem)] animate-feedback-pop"
+      className={`fixed top-[max(3.25rem,calc(env(safe-area-inset-top,0px)+2.75rem))] md:top-4 left-1/2 ${
+        activeTab === 'overlay-studio' ? '' : 'md:left-[calc(50%+7.5rem)] lg:left-[calc(50%+8rem)] '
+      }-translate-x-1/2 z-[85] max-w-[calc(100vw-1.5rem)] animate-feedback-pop`}
     >
       {!isAppUpdateConfirmOpen ? (
         <div className="rounded-full bg-[#141418]/95 backdrop-blur-md border border-[#D7FF00]/30 shadow-[0_12px_32px_rgba(0,0,0,0.75)] pl-3 pr-1 py-1 flex items-center gap-2">
@@ -8262,7 +8266,7 @@ export default function App() {
               aria-label="Tutup notifikasi kemas kini"
               onClick={() => {
                 setIsAppUpdateConfirmOpen(false);
-                setIsAppUpdateDismissed(true);
+                setDismissedBuildId(availableBuildId);
               }}
               className="w-7 h-7 rounded-full text-zinc-400 hover:text-white hover:bg-white/[0.08] flex items-center justify-center transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
             >
