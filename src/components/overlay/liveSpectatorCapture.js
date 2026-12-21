@@ -528,6 +528,7 @@ export function evaluateCaptureSensorHealth({
   rows = [],
   bridgeConnected = false,
   mode = 'dual',
+  adbAutoScroll = null,
 }) {
   const issues = [];
   const checkSource = (src, label) => {
@@ -620,6 +621,28 @@ export function evaluateCaptureSensorHealth({
     });
   }
 
+  if (mode === 'single' && adbAutoScroll?.enabled) {
+    if (!adbAutoScroll.bridgeOnline) {
+      issues.push({
+        level: 'error',
+        code: 'ADB_BRIDGE_OFFLINE',
+        message: 'ADB Bridge tidak aktif (Port 4178) — klik scripts\\Start-ADB-Bridge.bat atau jalankan "npm run adb-bridge" dahulu.',
+      });
+    } else if (!adbAutoScroll.serial) {
+      issues.push({
+        level: 'error',
+        code: 'ADB_NO_DEVICE',
+        message: 'Tiada emulator ADB ditemui — hidupkan ADB Debugging di BlueStacks/GameLoop atau klik Auto-Connect 5555.',
+      });
+    } else if (adbAutoScroll.lastError) {
+      issues.push({
+        level: 'error',
+        code: 'ADB_SWIPE_FAILED',
+        message: `ADB Auto-Scroll gagal (${adbAutoScroll.lastError}) — semak sama ada emulator masih dibuka.`,
+      });
+    }
+  }
+
   const hasError = issues.some((x) => x.level === 'error');
   const hasWarn = issues.some((x) => x.level === 'warn');
 
@@ -627,8 +650,9 @@ export function evaluateCaptureSensorHealth({
   if (hasError) overall = 'blocked';
   else if (hasWarn) overall = 'warn';
 
-  // In single-emulator fallback while B isn't connected yet, allow running with warning if A is OK
-  const canRun = aStatus.level === 'ok' && (mode !== 'dual' || bStatus?.level !== 'error' || !sourceB?.streamActive);
+  const adbOk = mode !== 'single' || !adbAutoScroll?.enabled || (adbAutoScroll.bridgeOnline && Boolean(adbAutoScroll.serial) && !adbAutoScroll.lastError);
+  // In single-emulator fallback while B isn't connected yet, allow running with warning if A is OK and ADB (if enabled) is ready
+  const canRun = aStatus.level === 'ok' && adbOk && (mode !== 'dual' || bStatus?.level !== 'error' || !sourceB?.streamActive);
 
   return {
     overall,
@@ -639,6 +663,83 @@ export function evaluateCaptureSensorHealth({
     activeSheetTeams,
     issues,
   };
+}
+
+const ADB_BRIDGE_ENDPOINTS = ['http://127.0.0.1:4178', 'http://127.0.0.1:4177'];
+
+async function fetchAdbEndpoint(path, init = undefined, timeoutMs = 2500) {
+  for (const base of ADB_BRIDGE_ENDPOINTS) {
+    const ctrl = new AbortController();
+    const timer = window.setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const res = await fetch(`${base}${path}`, { ...init, signal: ctrl.signal, cache: 'no-store' });
+      if (res.ok || res.status === 400 || res.status === 500) {
+        const data = await res.json().catch(() => null);
+        if (data && ('service' in data || 'devices' in data || 'coords' in data || 'error' in data)) {
+          return { base, status: res.status, data };
+        }
+      }
+    } catch {
+      // Try next candidate bridge port
+    } finally {
+      window.clearTimeout(timer);
+    }
+  }
+  return null;
+}
+
+export async function probeAdbBridge() {
+  const out = await fetchAdbEndpoint('/adb/status', undefined, 2500);
+  if (!out?.data) {
+    return { bridgeOnline: false, devices: [], preferredSerial: '', adbPath: '', error: 'Bridge tidak dikesan' };
+  }
+  return {
+    bridgeOnline: true,
+    baseUrl: out.base,
+    devices: Array.isArray(out.data.devices) ? out.data.devices : [],
+    preferredSerial: String(out.data.preferredSerial || ''),
+    adbPath: String(out.data.adbPath || ''),
+    error: String(out.data.error || ''),
+  };
+}
+
+export async function connectAdbTarget(target = '127.0.0.1:5555') {
+  const out = await fetchAdbEndpoint(
+    '/adb/connect',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ target }),
+    },
+    4500
+  );
+  if (!out?.data) {
+    return { ok: false, devices: [], preferredSerial: '', message: 'ADB Bridge tidak aktif' };
+  }
+  return out.data;
+}
+
+export async function sendAdbScrollSwipe({
+  serial = '',
+  direction = 'down',
+  durationMs = 520,
+  xPct = 50,
+  lowPct = 74,
+  highPct = 26,
+}) {
+  const out = await fetchAdbEndpoint(
+    '/adb/swipe',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ serial, direction, durationMs, xPct, lowPct, highPct }),
+    },
+    5000
+  );
+  if (!out?.data) {
+    return { ok: false, error: 'ADB Bridge terputus' };
+  }
+  return out.data;
 }
 
 let sharedAudioCtx = null;

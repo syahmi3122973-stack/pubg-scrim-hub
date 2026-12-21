@@ -21,10 +21,13 @@ import {
 import {
   EMULATOR_CROP_PRESETS,
   computeSpectatorGridLayout,
+  connectAdbTarget,
   createSpectatorWorker,
   evaluateCaptureSensorHealth,
   playSensorTone,
+  probeAdbBridge,
   scanSpectatorCanvas,
+  sendAdbScrollSwipe,
 } from './liveSpectatorCapture';
 
 const CROP_STORAGE_KEY = 'scrimhub_live_capture_crops_v1';
@@ -120,6 +123,22 @@ export default function LiveCapturePanel({
   const [sensorAlertBanner, setSensorAlertBanner] = useState('');
   const [eventLog, setEventLog] = useState([]);
 
+  // ADB Auto-Scroll states (for 1 Emulator mode so 1 screen sweeps #03–#22)
+  const [adbConfig, setAdbConfig] = useState({
+    enabled: true,
+    bridgeOnline: false,
+    adbPath: '',
+    devices: [],
+    serial: '',
+    pageHoldMs: 3200,
+    swipeDurationMs: 520,
+    pagesMode: 2, // 2 = Top <-> Bottom | 3 = Top -> Mid -> Bottom
+    lastError: '',
+  });
+  const adbPageStepRef = useRef(0);
+  const adbLastScrollAtRef = useRef(0);
+  const adbSettlingUntilRef = useRef(0);
+
   const [sourceMeta, setSourceMeta] = useState({
     A: {
       streamActive: false,
@@ -164,13 +183,17 @@ export default function LiveCapturePanel({
   const rowsRef = useRef(rows);
   const syncModeRef = useRef(syncMode);
   const isRunningRef = useRef(isRunning);
+  const adbConfigRef = useRef(adbConfig);
+  const captureModeRef = useRef(captureMode);
 
   useEffect(() => {
     cropsRef.current = crops;
     rowsRef.current = rows;
     syncModeRef.current = syncMode;
     isRunningRef.current = isRunning;
-  }, [crops, rows, syncMode, isRunning]);
+    adbConfigRef.current = adbConfig;
+    captureModeRef.current = captureMode;
+  }, [crops, rows, syncMode, isRunning, adbConfig, captureMode]);
 
   useEffect(() => {
     try {
@@ -200,9 +223,38 @@ export default function LiveCapturePanel({
         rows,
         bridgeConnected,
         mode: captureMode,
+        adbAutoScroll: adbConfig,
       }),
-    [sourceMeta, rows, bridgeConnected, captureMode]
+    [sourceMeta, rows, bridgeConnected, captureMode, adbConfig]
   );
+
+  const refreshAdbStatus = useCallback(async (autoConnectIfEmpty = false) => {
+    let status = await probeAdbBridge();
+    if (status.bridgeOnline && !status.preferredSerial && autoConnectIfEmpty) {
+      await connectAdbTarget('127.0.0.1:5555');
+      status = await probeAdbBridge();
+    }
+    setAdbConfig((prev) => {
+      const stillValid = status.devices.some((d) => d.serial === prev.serial && d.state === 'device');
+      return {
+        ...prev,
+        bridgeOnline: status.bridgeOnline,
+        adbPath: status.adbPath,
+        devices: status.devices,
+        serial: stillValid ? prev.serial : status.preferredSerial || prev.serial,
+        lastError: status.bridgeOnline && !status.error ? '' : prev.lastError,
+      };
+    });
+    return status;
+  }, []);
+
+  useEffect(() => {
+    if (captureMode !== 'single') return undefined;
+    const t = window.setTimeout(() => {
+      refreshAdbStatus(false);
+    }, 50);
+    return () => window.clearTimeout(t);
+  }, [captureMode, refreshAdbStatus]);
 
   useEffect(() => {
     onSensorSummaryChange?.({
@@ -313,9 +365,10 @@ export default function LiveCapturePanel({
 
     const worker = await ensureWorker();
     const crop = cropsRef.current[slotKey];
-    const hasCachedAll = slotCacheRefs.current[slotKey].size >= 6;
+    const isScrollingSingle = captureModeRef.current === 'single' && adbConfigRef.current.enabled;
+    const hasCachedAll = !isScrollingSingle && slotCacheRefs.current[slotKey].size >= 6;
     const scan = await scanSpectatorCanvas(wCanvas, crop, worker, {
-      slotCacheByCell: slotCacheRefs.current[slotKey],
+      slotCacheByCell: isScrollingSingle ? null : slotCacheRefs.current[slotKey],
       skipSlotOcrIfCached: hasCachedAll,
     });
     lastScanRefs.current[slotKey] = scan;
@@ -505,6 +558,7 @@ export default function LiveCapturePanel({
 
   const runSingleCaptureCycle = useCallback(async () => {
     if (scanningLockRef.current) return;
+    if (Date.now() < adbSettlingUntilRef.current) return;
     scanningLockRef.current = true;
     try {
       const tasks = [];
@@ -513,6 +567,37 @@ export default function LiveCapturePanel({
       if (tasks.length === 0) return;
       const results = await Promise.all(tasks);
       applyStabilityAndSync(results);
+
+      // Step ADB Auto-Scroll after scanning current viewport so next page can settle before OCR
+      const adb = adbConfigRef.current;
+      if (isRunningRef.current && captureMode === 'single' && adb.enabled && adb.bridgeOnline && adb.serial) {
+        const now = Date.now();
+        if (!adbLastScrollAtRef.current) {
+          adbLastScrollAtRef.current = now;
+        } else if (now - adbLastScrollAtRef.current >= Math.max(2000, adb.pageHoldMs)) {
+          adbLastScrollAtRef.current = now;
+          const totalDirs = adb.pagesMode === 3 ? 4 : 2; // 2-page: [down, up] | 3-page: [down, down, up, up]
+          const step = adbPageStepRef.current % totalDirs;
+          const dir = adb.pagesMode === 3 ? (step < 2 ? 'down' : 'up') : step === 0 ? 'down' : 'up';
+          adbPageStepRef.current += 1;
+          const swipeRes = await sendAdbScrollSwipe({
+            serial: adb.serial,
+            direction: dir,
+            durationMs: adb.swipeDurationMs,
+          });
+          if (!swipeRes.ok) {
+            const errMsg = swipeRes.error || 'ADB Swipe gagal';
+            setAdbConfig((p) => ({ ...p, lastError: errMsg }));
+            setSensorAlertBanner(`ADB Auto-Scroll gagal mid-game: ${errMsg}`);
+            appendLog('error', `ADB SWIPE GAGAL: ${errMsg}`);
+            if (audioAlerts) playSensorTone('error');
+            if (autoPauseOnError) setIsRunning(false);
+          } else {
+            adbSettlingUntilRef.current = Date.now() + 950;
+            appendLog('info', `ADB Auto-Scroll → ${dir === 'down' ? 'Bawah' : 'Atas'} (tunggu 950ms stabil)`);
+          }
+        }
+      }
     } catch (err) {
       const msg = `Ralat kitaran imbasan: ${err?.message || 'Ralat tidak diketahui'}`;
       setSensorAlertBanner(msg);
@@ -520,7 +605,7 @@ export default function LiveCapturePanel({
     } finally {
       scanningLockRef.current = false;
     }
-  }, [captureMode, processOneSource, applyStabilityAndSync, appendLog]);
+  }, [captureMode, processOneSource, applyStabilityAndSync, appendLog, audioAlerts, autoPauseOnError]);
 
   useEffect(() => {
     if (!isRunning) return undefined;
@@ -928,6 +1013,139 @@ export default function LiveCapturePanel({
           </ul>
         )}
       </div>
+
+      {/* 1-Emulator ADB Auto-Scroll Controls */}
+      {captureMode === 'single' && (
+        <div className="bg-[#0F0F13] border border-white/[0.08] rounded-xl p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-black text-white uppercase tracking-wider">
+                  ADB Auto-Scroll (1 Emulator • Sapu Slot #03 – #22)
+                </span>
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                    !adbConfig.enabled
+                      ? 'bg-zinc-800 border-white/10 text-zinc-400'
+                      : adbConfig.bridgeOnline && adbConfig.serial
+                      ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                      : 'bg-rose-500/15 border-rose-500/40 text-rose-300'
+                  }`}
+                >
+                  {!adbConfig.enabled
+                    ? 'DIMATIKAN'
+                    : adbConfig.bridgeOnline && adbConfig.serial
+                    ? `ADB SIAP • ${adbConfig.serial}`
+                    : adbConfig.bridgeOnline
+                    ? 'TIADA PERANTI ADB'
+                    : 'BRIDGE OFFLINE (4178)'}
+                </span>
+              </div>
+              <p className="text-[11px] text-zinc-400 mt-0.5">
+                {adbConfig.adbPath
+                  ? `Enjin ADB ditemui: ${adbConfig.adbPath}`
+                  : 'Jalankan scripts\\Start-ADB-Bridge.bat pada PC anda supaya Chrome/Desktop boleh skrol emulator automatik.'}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setAdbConfig((p) => ({ ...p, enabled: !p.enabled, lastError: '' }))}
+                className={`h-8 px-3 rounded-lg border text-xs font-bold transition cursor-pointer ${
+                  adbConfig.enabled
+                    ? 'bg-[#D7FF00] border-[#D7FF00] text-zinc-950'
+                    : 'bg-white/[0.04] border-white/10 text-zinc-300'
+                }`}
+              >
+                Auto-Scroll: {adbConfig.enabled ? 'ON' : 'OFF'}
+              </button>
+              <button
+                type="button"
+                onClick={() => refreshAdbStatus(true)}
+                className="h-8 px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-semibold text-white transition cursor-pointer"
+              >
+                Semak &amp; Connect 5555
+              </button>
+            </div>
+          </div>
+
+          {adbConfig.enabled && (
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 pt-2 border-t border-white/[0.07] items-end">
+              <div className="space-y-1">
+                <label className="block text-[10px] font-mono text-zinc-400">Peranti ADB</label>
+                <select
+                  value={adbConfig.serial}
+                  onChange={(e) => setAdbConfig((p) => ({ ...p, serial: e.target.value, lastError: '' }))}
+                  className="w-full bg-[#141418] border border-white/10 rounded-lg px-2 py-1.5 text-xs text-white"
+                >
+                  {adbConfig.devices.length === 0 ? (
+                    <option value="">-- Tiada peranti --</option>
+                  ) : (
+                    adbConfig.devices.map((d) => (
+                      <option key={d.serial} value={d.serial}>
+                        {d.serial} ({d.state})
+                      </option>
+                    ))
+                  )}
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label className="block text-[10px] font-mono text-zinc-400">Kitaran Halaman</label>
+                <select
+                  value={adbConfig.pagesMode}
+                  onChange={(e) => setAdbConfig((p) => ({ ...p, pagesMode: Number(e.target.value) || 2 }))}
+                  className="w-full bg-[#141418] border border-white/10 rounded-lg px-2 py-1.5 text-xs text-white"
+                >
+                  <option value={2}>2 Halaman (Atas ↔ Bawah)</option>
+                  <option value={3}>3 Halaman (Atas → Tengah → Bawah)</option>
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label className="block text-[10px] font-mono text-zinc-400">Tunggu Per Halaman</label>
+                <select
+                  value={adbConfig.pageHoldMs}
+                  onChange={(e) => setAdbConfig((p) => ({ ...p, pageHoldMs: Number(e.target.value) || 3200 }))}
+                  className="w-full bg-[#141418] border border-white/10 rounded-lg px-2 py-1.5 text-xs text-white"
+                >
+                  <option value={2500}>2.5s (Pantas)</option>
+                  <option value={3200}>3.2s (Disyorkan)</option>
+                  <option value={4500}>4.5s (Santai)</option>
+                </select>
+              </div>
+              <button
+                type="button"
+                disabled={!adbConfig.bridgeOnline || !adbConfig.serial}
+                onClick={async () => {
+                  const res = await sendAdbScrollSwipe({
+                    serial: adbConfig.serial,
+                    direction: 'down',
+                    durationMs: adbConfig.swipeDurationMs,
+                  });
+                  appendLog(res.ok ? 'info' : 'error', res.ok ? 'Test ADB Scroll Bawah berjaya!' : `Gagal scroll: ${res.error}`);
+                }}
+                className="h-8 px-2.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 disabled:opacity-40 border border-sky-500/40 text-xs font-bold text-sky-200 cursor-pointer"
+              >
+                Test Scroll Bawah
+              </button>
+              <button
+                type="button"
+                disabled={!adbConfig.bridgeOnline || !adbConfig.serial}
+                onClick={async () => {
+                  const res = await sendAdbScrollSwipe({
+                    serial: adbConfig.serial,
+                    direction: 'up',
+                    durationMs: adbConfig.swipeDurationMs,
+                  });
+                  appendLog(res.ok ? 'info' : 'error', res.ok ? 'Test ADB Scroll Atas berjaya!' : `Gagal scroll: ${res.error}`);
+                }}
+                className="h-8 px-2.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 disabled:opacity-40 border border-sky-500/40 text-xs font-bold text-sky-200 cursor-pointer"
+              >
+                Test Scroll Atas
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Dual Video Viewports */}
       <div className={`grid gap-4 ${captureMode === 'dual' ? 'grid-cols-1 lg:grid-cols-2' : 'grid-cols-1'}`}>
