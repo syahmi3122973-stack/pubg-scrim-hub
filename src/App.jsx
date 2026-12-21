@@ -1907,7 +1907,13 @@ export default function App() {
     } catch {
       // Proceed straight to hard reload even if cache API is unavailable
     }
-    window.location.reload();
+    try {
+      const nextUrl = new URL(window.location.href);
+      nextUrl.searchParams.set('_v', Date.now().toString(36));
+      window.location.replace(nextUrl.toString());
+    } catch {
+      window.location.reload();
+    }
   };
 
   const handleInstallPwa = async () => {
@@ -1926,11 +1932,16 @@ export default function App() {
     }
   };
 
-  // Clear any legacy hardcoded organization entries from localStorage
+  // Clear any legacy hardcoded organization entries from localStorage & transient _v cache-bust param
   useEffect(() => {
     try {
       localStorage.removeItem('scrim_hub_user_orgs');
       localStorage.removeItem('scrim_hub_active_org');
+      const curUrl = new URL(window.location.href);
+      if (curUrl.searchParams.has('_v')) {
+        curUrl.searchParams.delete('_v');
+        window.history.replaceState(window.history.state, '', curUrl.pathname + curUrl.search + curUrl.hash);
+      }
     } catch {
       // ignore
     }
@@ -8356,6 +8367,9 @@ export default function App() {
           <OverlayMotionStudioView
             ownerEmail={currentUser?.email || null}
             ownerUserId={currentUser?.id || null}
+            hasAppUpdate={Boolean(availableBuildId)}
+            isRefreshingApp={isRefreshingApp}
+            onRefreshApp={handleApplyAppUpdate}
             onOpenAuth={() => {
               try {
                 window.localStorage.setItem(

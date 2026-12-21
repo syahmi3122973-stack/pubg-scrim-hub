@@ -46,6 +46,7 @@ import {
   Play,
   Plus,
   Radio,
+  RefreshCw,
   RotateCcw,
   Save,
   ScanText,
@@ -877,6 +878,9 @@ export default function OverlayMotionStudioView({
   ownerUserId = null,
   mode = 'studio',
   onOpenAuth = null,
+  hasAppUpdate = false,
+  isRefreshingApp = false,
+  onRefreshApp = null,
 }) {
   const route = useMemo(() => parseObsRouteParams(), []);
   const isStandingsOnly = !route.isObs && mode === 'standings';
@@ -9203,6 +9207,27 @@ export default function OverlayMotionStudioView({
               <span className="font-mono text-[10px] text-zinc-400 tabular-nums">{undoCount}</span>
             )}
           </button>
+          {onRefreshApp && (
+            <button
+              type="button"
+              disabled={isRefreshingApp}
+              onClick={onRefreshApp}
+              title={
+                hasAppUpdate
+                  ? 'Versi baharu sudah tersedia — klik untuk muat semula'
+                  : 'Muat semula app untuk semak & tarik kemas kini terkini'
+              }
+              aria-label="Muat semula Studio"
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-xs font-semibold transition cursor-pointer disabled:opacity-60 ${
+                hasAppUpdate
+                  ? 'bg-[#D7FF00] hover:bg-[#e5ff47] border-[#D7FF00] text-zinc-950 font-black'
+                  : 'border-white/[0.10] hover:border-white/[0.24] bg-white/[0.02] hover:bg-white/[0.06] text-zinc-300 hover:text-white'
+              }`}
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingApp ? 'animate-spin' : ''}`} />
+              {hasAppUpdate && <span className="hidden sm:inline">Update</span>}
+            </button>
+          )}
           <button
             type="button"
             onClick={handleCopyTopObsUrl}
