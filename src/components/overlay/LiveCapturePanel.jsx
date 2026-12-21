@@ -58,7 +58,7 @@ function drawCalibrationOverlay(overlayCanvas, crop, lastScan) {
   ctx.clearRect(0, 0, width, height);
   if (!width || !height) return;
 
-  const layout = computeSpectatorGridLayout(width, height, crop);
+  const layout = computeSpectatorGridLayout(width, height, crop, lastScan?.layout?.colShiftX || 0);
 
   // Subtle viewport frame
   ctx.strokeStyle = 'rgba(215, 255, 0, 0.35)';

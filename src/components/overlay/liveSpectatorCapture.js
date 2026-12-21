@@ -48,16 +48,67 @@ export const EMULATOR_CROP_PRESETS = {
   },
 };
 
-const COL_FRACS = [0.034, 0.320, 0.606];
-const CARD_W_FRAC = 0.276;
+const COL_FRACS = [0.051, 0.333, 0.616];
+const CARD_W_FRAC = 0.264;
 const ROW_FRACS = [0.138, 0.415, 0.692];
 const CARD_H_FRAC = 0.258;
+const TIGHT_HUD_SHIFT_X = -0.026;
+
+function cardWidthForShift(shiftX) {
+  return shiftX < 0 ? 0.277 : CARD_W_FRAC;
+}
+
+/**
+ * Detects whether this frame uses a tight zero-margin HUD (`col0 ≈ 0.025`, e.g. 1682x944 GameLoop Normal Screen)
+ * vs standard safe-area HUD (`col0 ≈ 0.051`), without shifting `img 1..3` frames unnecessarily.
+ */
+function detectSpectatorColShift(ctx, viewport) {
+  const { x: vx, y: vy, w: vw, h: vh } = viewport;
+  if (vw < 120 || vh < 80) return 0;
+  const data = ctx.getImageData(vx, vy, vw, vh).data;
+
+  const sampleSatInk = (xFrac0, xFrac1) => {
+    const x0 = Math.max(0, Math.round(vw * xFrac0));
+    const x1 = Math.min(vw, Math.round(vw * xFrac1));
+    let satHits = 0;
+    for (let r = 0; r < 3; r += 1) {
+      const y0 = Math.round(vh * (ROW_FRACS[r] + 0.015));
+      const y1 = Math.min(vh, Math.round(vh * (ROW_FRACS[r] + 0.075)));
+      for (let y = y0; y < y1; y += 2) {
+        for (let x = x0; x < x1; x += 2) {
+          const idx = (y * vw + x) * 4;
+          const rC = data[idx];
+          const gC = data[idx + 1];
+          const bC = data[idx + 2];
+          const sat = Math.max(rC, gC, bC) - Math.min(rC, gC, bC);
+          if (sat > 42 && !(rC < 90 && gC > 130 && bC > 85)) satHits += 1;
+        }
+      }
+    }
+    return satHits;
+  };
+
+  // Standard HUD slots sit at [0.058..0.088] and [0.340..0.370]; tight HUD shifts left into [0.026..0.048] & [0.312..0.332]
+  const tightLeftHits = sampleSatInk(0.026, 0.048);
+  const tightMidGapHits = sampleSatInk(0.312, 0.330);
+  const stdLeftHits = sampleSatInk(0.058, 0.088);
+
+  if (tightLeftHits >= 12 && tightMidGapHits >= 10 && tightLeftHits >= stdLeftHits) {
+    return TIGHT_HUD_SHIFT_X;
+  }
+  return 0;
+}
 
 /**
  * Computes inner Spectator Team Details HUD bounding boxes (Team YY counter + 3x3 card grid)
  * inside any captured emulator video frame using the active crop preset percentages.
  */
-export function computeSpectatorGridLayout(width, height, crop = EMULATOR_CROP_PRESETS.gameloop_win) {
+export function computeSpectatorGridLayout(
+  width,
+  height,
+  crop = EMULATOR_CROP_PRESETS.gameloop_win,
+  colShiftX = 0
+) {
   const top = Math.max(0, Math.min(35, Number(crop?.topPct) || 0)) / 100;
   const bottom = Math.max(0, Math.min(35, Number(crop?.bottomPct) || 0)) / 100;
   const left = Math.max(0, Math.min(35, Number(crop?.leftPct) || 0)) / 100;
@@ -69,12 +120,13 @@ export function computeSpectatorGridLayout(width, height, crop = EMULATOR_CROP_P
   const vh = Math.max(64, Math.round(height * Math.max(0.25, 1 - top - bottom)));
 
   const teamCounterRect = {
-    x: vx + Math.round(vw * 0.028),
+    x: vx + Math.round(vw * (0.028 + colShiftX)),
     y: vy + Math.round(vh * 0.01),
     w: Math.round(vw * 0.295),
     h: Math.round(vh * 0.075),
   };
 
+  const cardWFrac = cardWidthForShift(colShiftX);
   const cards = [];
   for (let row = 0; row < 3; row += 1) {
     for (let col = 0; col < 3; col += 1) {
@@ -82,15 +134,15 @@ export function computeSpectatorGridLayout(width, height, crop = EMULATOR_CROP_P
         index: row * 3 + col,
         row,
         col,
-        x: vx + Math.round(vw * COL_FRACS[col]),
+        x: Math.max(vx, vx + Math.round(vw * (COL_FRACS[col] + colShiftX))),
         y: vy + Math.round(vh * ROW_FRACS[row]),
-        w: Math.round(vw * CARD_W_FRAC),
+        w: Math.round(vw * cardWFrac),
         h: Math.round(vh * CARD_H_FRAC),
       });
     }
   }
 
-  return { viewport: { x: vx, y: vy, w: vw, h: vh }, teamCounterRect, cards };
+  return { viewport: { x: vx, y: vy, w: vw, h: vh }, teamCounterRect, cards, colShiftX };
 }
 
 /**
@@ -360,34 +412,93 @@ function parseKillLineString(raw) {
   return 0;
 }
 
-async function readSpectatorCardSlot(worker, canvas, rect) {
-  const sx = rect.x + rect.w * 0.01;
-  const sy = rect.y + rect.h * 0.03;
-  const sw = rect.w * 0.135;
-  const sh = rect.h * 0.265;
-  const scale = Math.max(2.2, Math.min(3.6, 74 / Math.max(12, sh)));
+function findSlotDigitVerticalBand(canvas, sx, sw, yTop, yBot, fallbackSy, fallbackSh) {
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  const rx = Math.max(0, Math.round(sx));
+  const ry = Math.max(0, Math.round(yTop));
+  const rw = Math.max(4, Math.min(canvas.width - rx, Math.round(sw)));
+  const rh = Math.max(8, Math.min(canvas.height - ry, Math.round(yBot - yTop)));
+  const data = ctx.getImageData(rx, ry, rw, rh).data;
 
-  const crop = prepareOcrCropCanvas(canvas, sx, sy, sw, sh, {
-    scale,
-    mode: 'max',
-    adaptiveBg: true,
-    autoStretch: true,
-    bgMargin: 6,
-    pad: 18,
-  });
-  for (const psm of ['7', '8']) {
-    await worker.setParameters({
-      tessedit_char_whitelist: '0123456789',
-      tessedit_pageseg_mode: psm,
-    });
-    const res = await worker.recognize(crop);
-    const digits = String(res?.data?.text || '').replace(/\D/g, '');
-    if (digits.length >= 1) {
-      const parsed = Number.parseInt(digits.slice(0, 2), 10);
-      if (parsed >= 1 && parsed <= 25) return parsed;
+  const samples = [];
+  for (let y = 0; y < rh; y += 2) {
+    for (let x = 0; x < rw; x += 3) {
+      const idx = (y * rw + x) * 4;
+      samples.push(Math.max(data[idx], data[idx + 1], data[idx + 2]));
     }
   }
-  return null;
+  samples.sort((a, b) => a - b);
+  const bgFloor = samples[Math.floor(samples.length * 0.3)] ?? 28;
+  const thresh = bgFloor + 34;
+
+  const segs = [];
+  let inSeg = false;
+  let segStart = 0;
+  for (let y = 0; y < rh; y += 1) {
+    let ink = 0;
+    for (let x = 0; x < rw; x += 1) {
+      const idx = (y * rw + x) * 4;
+      if (Math.max(data[idx], data[idx + 1], data[idx + 2]) >= thresh) ink += 1;
+    }
+    if (ink >= 2 && !inSeg) {
+      inSeg = true;
+      segStart = y;
+    } else if ((ink < 2 || y === rh - 1) && inSeg) {
+      const end = ink >= 2 ? y + 1 : y;
+      if (end - segStart >= 6) segs.push({ top: segStart, bot: end, h: end - segStart });
+      inSeg = false;
+    }
+  }
+
+  if (segs.length === 0) return { sy: fallbackSy, sh: fallbackSh };
+  const best = segs[0];
+  const padY = Math.max(4, Math.round(best.h * 0.25));
+  const sy = Math.max(0, ry + best.top - padY);
+  const sh = Math.min(canvas.height - sy, best.h + padY * 2);
+  return { sy, sh };
+}
+
+async function readSpectatorCardSlot(worker, canvas, rect) {
+  const sx = rect.x + rect.w * 0.011;
+  const sw = rect.w * 0.136;
+  const { sy, sh } = findSlotDigitVerticalBand(
+    canvas,
+    sx,
+    sw,
+    rect.y - rect.h * 0.04,
+    rect.y + rect.h * 0.56,
+    rect.y + rect.h * 0.02,
+    rect.h * 0.28
+  );
+  const scale = Math.max(2.4, Math.min(4.2, 74 / Math.max(10, sh)));
+
+  let singleDigitCandidate = null;
+  for (const mode of ['max', 'luma']) {
+    const crop = prepareOcrCropCanvas(canvas, sx, sy, sw, sh, {
+      scale,
+      mode,
+      adaptiveBg: true,
+      autoStretch: true,
+      bgMargin: mode === 'max' ? 6 : 8,
+      pad: 18,
+    });
+    for (const psm of ['7', '8']) {
+      await worker.setParameters({
+        tessedit_char_whitelist: '0123456789',
+        tessedit_pageseg_mode: psm,
+      });
+      const res = await worker.recognize(crop);
+      const digits = String(res?.data?.text || '').replace(/\D/g, '');
+      if (digits.length >= 2) {
+        const parsed = Number.parseInt(digits.slice(0, 2), 10);
+        if (parsed >= 1 && parsed <= 25) return parsed;
+      } else if (digits.length === 1 && !singleDigitCandidate) {
+        const parsed = Number.parseInt(digits, 10);
+        if (parsed >= 1 && parsed <= 9) singleDigitCandidate = parsed;
+      }
+    }
+  }
+  return singleDigitCandidate;
 }
 
 async function readCardFirstIgn(worker, canvas, rect) {
@@ -523,13 +634,13 @@ export async function scanSpectatorCanvas(
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   const { width, height } = canvas;
   const diag = computeFrameDiagnostics(ctx, width, height);
-  const layout = computeSpectatorGridLayout(width, height, crop);
+  const baseLayout = computeSpectatorGridLayout(width, height, crop, 0);
 
   if (diag.meanLuma < 8 || diag.lumaStd < 4) {
     return {
       ok: false,
       diag,
-      layout,
+      layout: baseLayout,
       remainingTeams: null,
       remainingPlayers: null,
       cards: [],
@@ -537,6 +648,9 @@ export async function scanSpectatorCanvas(
       reason: 'BLACK_OR_MINIMIZED',
     };
   }
+
+  const colShiftX = detectSpectatorColShift(ctx, baseLayout.viewport);
+  const layout = computeSpectatorGridLayout(width, height, crop, colShiftX);
 
   const pixelCards = layout.cards.map((rect) => ({
     ...rect,
