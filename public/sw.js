@@ -1,4 +1,4 @@
-const CACHE_NAME = 'scrimhub-shell-v3';
+const CACHE_NAME = 'scrimhub-shell-v4';
 const APP_SHELL_URLS = [
   '/',
   '/manifest.webmanifest',
