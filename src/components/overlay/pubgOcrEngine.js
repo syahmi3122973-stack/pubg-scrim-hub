@@ -1,7 +1,7 @@
 import { createWorker } from 'tesseract.js';
 import { lookupTeamDirectoryEntry, normalizeTeamDirName } from './sync';
 
-function clampInt(val, min, max, fallback = 0) {
+export function clampInt(val, min, max, fallback = 0) {
   const n = Math.trunc(Number(val));
   if (!Number.isFinite(n)) return fallback;
   return Math.max(min, Math.min(max, n));
@@ -116,7 +116,7 @@ async function loadImageToCanvas(file, maxHeight = 0) {
  * Crops a rectangle, upscales cleanly, and converts bright/colored text on dark or gold HUD
  * into crisp black text on pure white background with local background subtraction.
  */
-function prepareOcrCropCanvas(
+export function prepareOcrCropCanvas(
   sourceCanvas,
   sx,
   sy,
@@ -202,7 +202,7 @@ function prepareOcrCropCanvas(
  * Splits a bright-text card vertically into individual active player row bands
  * by detecting actual horizontal dark gaps between the 1..4 player lines.
  */
-function detectActiveRowBands(ctx, sx, sy, sw, sh, maxRows = 4, useBlue = false) {
+export function detectActiveRowBands(ctx, sx, sy, sw, sh, maxRows = 4, useBlue = false, customThresh = 0) {
   const rx = Math.max(0, Math.round(sx));
   const ry = Math.max(0, Math.round(sy));
   const rw = Math.max(2, Math.min(ctx.canvas.width - rx, Math.round(sw)));
@@ -219,7 +219,7 @@ function detectActiveRowBands(ctx, sx, sy, sw, sh, maxRows = 4, useBlue = false)
     }
   }
   bgSamples.sort((a, b) => a - b);
-  const lineThresh = useBlue ? 92 : 115;
+  const lineThresh = customThresh > 0 ? customThresh : useBlue ? 92 : 115;
 
   const rowBright = new Float32Array(rh);
   for (let y = 0; y < rh; y += 1) {

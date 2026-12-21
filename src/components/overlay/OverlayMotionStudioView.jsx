@@ -65,6 +65,7 @@ import {
   Unlock,
   Upload,
   Users,
+  Video,
   X,
   Zap,
 } from 'lucide-react';
@@ -152,6 +153,7 @@ import { ScrimOcrAutoPanel, TeamDataManagerPanel } from './StudioExtrasPanel';
 const DerhakaOverallPoster = React.lazy(() => import('./DerhakaOverallPoster'));
 const ElimAnimationStudioPanel = React.lazy(() => import('./ElimAnimationStudioPanel'));
 const TeamLogoCropper = React.lazy(() => import('../TeamLogoCropper'));
+const LiveCapturePanel = React.lazy(() => import('./LiveCapturePanel'));
 
 class PanelErrorBoundary extends React.Component {
   constructor(props) {
@@ -279,6 +281,7 @@ const TABS = [
   { id: 'analytics', label: 'Analytics & Rekod', Icon: BarChart3 },
   { id: 'data-manager', label: 'Data Manager · Storage', Icon: Database },
   { id: 'ocr-scanner', label: 'OCR Scanner (SS1–SS7)', Icon: ScanText },
+  { id: 'live-capture', label: 'Live Capture (Dual Emulator)', Icon: Video },
   { id: 'sponsors', label: 'Sponsor & Loop', Icon: Sparkles },
   { id: 'logs', label: 'Logs & Deployments', Icon: Activity },
   { id: 'obs', label: 'Settings & OBS Export', Icon: Settings },
@@ -1363,6 +1366,16 @@ export default function OverlayMotionStudioView({
   const [importWaText, setImportWaText] = useState('');
   const [importWaError, setImportWaError] = useState('');
   const [elimNotice, setElimNotice] = useState([]);
+  const [liveCaptureMounted, setLiveCaptureMounted] = useState(false);
+  const [liveCaptureSensor, setLiveCaptureSensor] = useState({
+    isRunning: false,
+    overall: 'ready',
+    canRun: false,
+    activeStreams: 0,
+  });
+  useEffect(() => {
+    if (activeTab === 'live-capture') setLiveCaptureMounted(true);
+  }, [activeTab]);
   const lastElimTriggeredAtRef = useRef(0);
   const enqueueElimNotice = useCallback((notice) => {
     if (!notice || !notice.triggeredAt) {
@@ -4370,6 +4383,79 @@ export default function OverlayMotionStudioView({
         },
       };
     });
+  };
+
+  const handleApplyLiveCaptureUpdate = (updates) => {
+    if (!Array.isArray(updates) || updates.length === 0) return;
+    const curRows = latestConfigRef.current?.standings?.rows || config.standings?.rows || [];
+    const rowBySlot = new Map(
+      curRows.map((r, idx) => [Number(r?.slot) || idx + 1, r])
+    );
+
+    const elimNotices = [];
+    for (const upd of updates) {
+      const targetRow = rowBySlot.get(Number(upd.slot));
+      if (!targetRow || targetRow.locked) continue;
+      if (upd.newlyEliminated && upd.elimRank) {
+        elimNotices.push(
+          triggerEliminatedNotice({ ...targetRow, kills: upd.kills }, upd.elimRank)
+        );
+      }
+    }
+
+    updateConfig(
+      (cur) => {
+        const base = cur || config;
+        const { matches, activeIdx } = getStandingsMatchState(base.standings);
+        const bySlot = new Map(
+          (base.standings?.rows || []).map((r, idx) => [Number(r?.slot) || idx + 1, r.id])
+        );
+        const patchByRowId = new Map();
+        for (const upd of updates) {
+          const rid = upd.rowId || bySlot.get(Number(upd.slot));
+          if (rid) patchByRowId.set(rid, upd);
+        }
+        const nextRows = (base.standings?.rows || []).map((row) => {
+          if (row.locked) return row;
+          const patch = patchByRowId.get(row.id);
+          if (!patch) return row;
+          return {
+            ...row,
+            kills: Math.max(0, Number(patch.kills) || 0),
+            ...(patch.newlyEliminated
+              ? {
+                  eliminated: true,
+                  rank: Number(patch.elimRank) || row.rank || '',
+                }
+              : {}),
+          };
+        });
+        const nextMatches = matches.map((m, i) => {
+          if (i !== activeIdx) return m;
+          const nextScores = { ...(m.scores || {}) };
+          for (const row of nextRows) {
+            if (!patchByRowId.has(row.id)) continue;
+            nextScores[row.id] = {
+              rank: row.rank ?? '',
+              kills: Math.max(0, Number(row.kills) || 0),
+              bonusPts: Number(row.bonusPts) || 0,
+              eliminated: Boolean(row.eliminated),
+            };
+          }
+          return { ...m, scores: nextScores };
+        });
+        return {
+          ...base,
+          standings: {
+            ...base.standings,
+            matches: nextMatches,
+            rows: nextRows,
+            ...(elimNotices.length > 0 ? { lastElimNotice: elimNotices[elimNotices.length - 1] } : {}),
+          },
+        };
+      },
+      { immediateRemote: true }
+    );
   };
 
   const handleCopySceneObsUrl = async (sceneId) => {
@@ -9144,6 +9230,37 @@ export default function OverlayMotionStudioView({
               </button>
             </div>
           )}
+          {(liveCaptureSensor.isRunning || liveCaptureSensor.activeStreams > 0) && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('live-capture')}
+              title="Status Sensor Live Dual Capture — klik untuk buka Live Capture"
+              className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[10px] font-black uppercase tracking-wider cursor-pointer transition ${
+                liveCaptureSensor.overall === 'blocked'
+                  ? 'bg-rose-500/20 border-rose-500/50 text-rose-300 animate-pulse'
+                  : liveCaptureSensor.isRunning
+                  ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                  : 'bg-sky-500/15 border-sky-500/35 text-sky-300'
+              }`}
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  liveCaptureSensor.overall === 'blocked'
+                    ? 'bg-rose-400'
+                    : liveCaptureSensor.isRunning
+                    ? 'bg-emerald-400'
+                    : 'bg-sky-400'
+                }`}
+              />
+              <span>
+                {liveCaptureSensor.overall === 'blocked'
+                  ? 'SENSOR RALAT'
+                  : liveCaptureSensor.isRunning
+                  ? 'CAPTURE LIVE'
+                  : 'CAPTURE STANDBY'}
+              </span>
+            </button>
+          )}
         </div>
 
         {/* Right Quick Controls */}
@@ -12707,6 +12824,36 @@ export default function OverlayMotionStudioView({
                     onApplyAttendanceToSheets={handleApplyOcrAttendance}
                     onApplyMatchResultsToSheets={handleApplyOcrMatchResults}
                   />
+                </PanelErrorBoundary>
+              </div>
+            </div>
+          )}
+
+          {/* FEATURE 5B: LIVE DUAL EMULATOR CAPTURE (Kept mounted once opened so streams run across tabs) */}
+          {liveCaptureMounted && (
+            <div
+              role="tabpanel"
+              aria-labelledby="scrim-overlay-tab-live-capture"
+              hidden={activeTab !== 'live-capture'}
+              className="p-3 sm:p-6 overflow-y-auto flex-1"
+            >
+              <div className="max-w-7xl mx-auto w-full">
+                <PanelErrorBoundary key={`tab-livecap-${roomId}`} title="Live Capture">
+                  <React.Suspense
+                    fallback={
+                      <div className="p-6 text-xs font-mono text-zinc-400">
+                        Memuatkan modul Live Dual Capture…
+                      </div>
+                    }
+                  >
+                    <LiveCapturePanel
+                      rows={config.standings?.rows || []}
+                      activeMatchIdx={Number(config.standings?.activeMatchIdx) || 0}
+                      bridgeConnected={Boolean(roomId && (isLocalOnlyMode || dbSyncState.status !== 'error'))}
+                      onApplyLiveCaptureUpdate={handleApplyLiveCaptureUpdate}
+                      onSensorSummaryChange={setLiveCaptureSensor}
+                    />
+                  </React.Suspense>
                 </PanelErrorBoundary>
               </div>
             </div>
