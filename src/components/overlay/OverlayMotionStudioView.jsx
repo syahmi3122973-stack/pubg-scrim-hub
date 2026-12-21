@@ -1981,11 +1981,22 @@ export default function OverlayMotionStudioView({
           (!hasPendingDbSaveRef.current && Date.now() - lastLocalEditAtRef.current > 2000)
         ) {
           lastRemoteBroadcastAtRef.current = Date.now();
+          const prevById = new Map(
+            (latestConfigRef.current.standings?.rows || []).map((r) => [r?.id, r])
+          );
+          const mergedRows = Array.isArray(msg.payload.rows)
+            ? msg.payload.rows.map((r) => {
+                if (!r || 'logoUrl' in r) return r;
+                const prevLogo = prevById.get(r.id)?.logoUrl;
+                return prevLogo ? { ...r, logoUrl: prevLogo } : r;
+              })
+            : latestConfigRef.current.standings?.rows;
           const mergedStandingsCfg = normalizeOverlayConfig({
             ...latestConfigRef.current,
             standings: {
               ...latestConfigRef.current.standings,
               ...msg.payload,
+              rows: mergedRows,
             },
           });
           const finalCfg = isStandingsOnly
@@ -2437,13 +2448,26 @@ export default function OverlayMotionStudioView({
 
       const slimStandingsPayload = (st) => {
         if (!st || typeof st !== 'object') return st;
-        const bgUrl = typeof st.posterCustomBgUrl === 'string' ? st.posterCustomBgUrl : '';
+        let out = st;
+        const bgUrl = typeof out.posterCustomBgUrl === 'string' ? out.posterCustomBgUrl : '';
         if (bgUrl.startsWith('data:') && bgUrl.length > 2000) {
-          const rest = { ...st };
-          delete rest.posterCustomBgUrl;
-          return rest;
+          out = { ...out };
+          delete out.posterCustomBgUrl;
         }
-        return st;
+        // Keep Cloudflare Worker WS messages under its 256 KiB ceiling so live IN/OUT updates never drop silently
+        if (Array.isArray(out.rows) && JSON.stringify(out).length > 240000) {
+          out = {
+            ...out,
+            rows: out.rows.map((r) => {
+              if (typeof r?.logoUrl === 'string' && r.logoUrl.startsWith('data:') && r.logoUrl.length > 2000) {
+                const { logoUrl: _omitLogo, ...restRow } = r;
+                return restRow;
+              }
+              return r;
+            }),
+          };
+        }
+        return out;
       };
       const isStandingsOnlyDelta = Boolean(
         prevCfg &&

@@ -599,7 +599,8 @@ function createWebSocketSyncChannel(
     },
     send(packet) {
       if (!ws || ws.readyState !== WebSocket.OPEN) return false;
-      const body = packet?.payload ?? packet;
+      const body =
+        packet?.event === 'overlay-sync' && packet?.payload ? packet.payload : packet;
       const serialized = JSON.stringify(body);
       if (serialized.length > 512000) return false;
       ws.send(serialized);
@@ -776,7 +777,7 @@ export function sendRemoteSyncMessage(remoteChannel, msg) {
     return false;
   }
   try {
-    if (remoteChannel.isCloudflare) {
+    if (remoteChannel.isCloudflare || remoteChannel.isLocal) {
       return remoteChannel.send(msg);
     }
     if (msg.type === 'CONFIG_UPDATE' && msg.payload) {
