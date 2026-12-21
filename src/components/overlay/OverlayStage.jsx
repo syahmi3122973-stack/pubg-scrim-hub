@@ -100,6 +100,8 @@ export default function OverlayStage({
   const wasStingerActiveRef = useRef(false);
   const lastSponsorIdxRef = useRef(-1);
   const activeElimRef = useRef({ key: 0, startPerf: 0, notice: null });
+  const elimQueueRef = useRef([]);
+  const seenElimKeysRef = useRef(new Set());
 
   useEffect(() => {
     getCachedImage(diyEliminatedBanner);
@@ -221,18 +223,6 @@ export default function OverlayStage({
         }
       }
 
-      const incomingNotice = elimNoticeRef.current || cfg?.standings?.lastElimNotice;
-      if (
-        incomingNotice?.triggeredAt &&
-        incomingNotice.triggeredAt !== activeElimRef.current.key &&
-        Date.now() - incomingNotice.triggeredAt < 15000
-      ) {
-        activeElimRef.current = {
-          key: incomingNotice.triggeredAt,
-          startPerf: now,
-          notice: incomingNotice,
-        };
-      }
       const elimSrc = Array.isArray(activeScene?.sources)
         ? activeScene.sources.find((s) => s?.type === 'elim-notification')
         : null;
@@ -246,9 +236,56 @@ export default function OverlayStage({
 
       const elimDuration = Math.max(2000, Number(elimSrc?.durationMs) || 6000);
       const elimOverride = !isObs ? elimPreviewOverrideRef.current : null;
+
+      // Enqueue unseen elimination notices strictly in chronological press order without interrupting active playback
+      const rawEvt = elimNoticeRef.current;
+      const evtList = Array.isArray(rawEvt) ? rawEvt : rawEvt ? [rawEvt] : [];
+      const candidates = cfg?.standings?.lastElimNotice
+        ? [...evtList, cfg.standings.lastElimNotice]
+        : evtList;
+      if (candidates.length > 1) {
+        candidates.sort((a, b) => (Number(a?.triggeredAt) || 0) - (Number(b?.triggeredAt) || 0));
+      }
+      const nowWall = Date.now();
+      let queuedAdded = false;
+      for (const cand of candidates) {
+        const ts = Number(cand?.triggeredAt) || 0;
+        if (!ts) continue;
+        const evKey = `${cand.teamId || cand.id || cand.teamName || 'team'}:${ts}`;
+        if (seenElimKeysRef.current.has(evKey) || nowWall - ts >= 25000) continue;
+        seenElimKeysRef.current.add(evKey);
+        if (seenElimKeysRef.current.size > 80) {
+          const oldest = seenElimKeysRef.current.values().next().value;
+          seenElimKeysRef.current.delete(oldest);
+        }
+        elimQueueRef.current.push(cand);
+        queuedAdded = true;
+      }
+      if (queuedAdded && elimQueueRef.current.length > 1) {
+        elimQueueRef.current.sort((a, b) => (Number(a?.triggeredAt) || 0) - (Number(b?.triggeredAt) || 0));
+      }
+      if (elimQueueRef.current.length > 10) {
+        elimQueueRef.current = elimQueueRef.current.slice(-10);
+      }
+
+      if (activeElimRef.current.notice && now - activeElimRef.current.startPerf >= elimDuration) {
+        activeElimRef.current = { key: 0, startPerf: 0, notice: null };
+      }
+      const layerAllowsElim = activeLayer === 'all' || activeLayer === 'scene' || activeLayer === 'loop';
+      if (!activeElimRef.current.notice && canShowElim && layerAllowsElim && elimQueueRef.current.length > 0) {
+        const nextNotice = elimQueueRef.current.shift();
+        if (nextNotice) {
+          activeElimRef.current = {
+            key: nextNotice.triggeredAt,
+            startPerf: now,
+            notice: nextNotice,
+          };
+        }
+      }
+
       if (
         (canShowElim || elimOverride) &&
-        (activeLayer === 'all' || activeLayer === 'scene' || activeLayer === 'loop')
+        layerAllowsElim
       ) {
         if (elimOverride?.notice) {
           const overrideNotice = elimOverride.notice;

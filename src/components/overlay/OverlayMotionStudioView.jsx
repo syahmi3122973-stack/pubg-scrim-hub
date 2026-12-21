@@ -1358,7 +1358,22 @@ export default function OverlayMotionStudioView({
   const [isImportWaModalOpen, setIsImportWaModalOpen] = useState(false);
   const [importWaText, setImportWaText] = useState('');
   const [importWaError, setImportWaError] = useState('');
-  const [elimNotice, setElimNotice] = useState(null);
+  const [elimNotice, setElimNotice] = useState([]);
+  const lastElimTriggeredAtRef = useRef(0);
+  const enqueueElimNotice = useCallback((notice) => {
+    if (!notice || !notice.triggeredAt) {
+      setElimNotice([]);
+      return;
+    }
+    const evKey = `${notice.teamId || notice.id || notice.teamName || 't'}:${notice.triggeredAt}`;
+    setElimNotice((prev) => {
+      const list = Array.isArray(prev) ? prev : prev ? [prev] : [];
+      if (list.some((x) => `${x?.teamId || x?.id || x?.teamName || 't'}:${x?.triggeredAt}` === evKey)) {
+        return list;
+      }
+      return [...list.slice(-11), notice];
+    });
+  }, []);
   const [rankConflictNotice, setRankConflictNotice] = useState(null);
   const rankConflictTimerRef = useRef(null);
   const [undoCount, setUndoCount] = useState(0);
@@ -2023,7 +2038,7 @@ export default function OverlayMotionStudioView({
       } else if (msg.type === 'TRIGGER_STINGER') {
         setStingerRunKey((k) => k + 1);
       } else if (msg.type === 'ELIM_NOTIFY' && msg.payload) {
-        setElimNotice(msg.payload);
+        enqueueElimNotice(msg.payload);
       } else if (
         msg.type === 'TOGGLE_LOOP' &&
         msg.payload &&
@@ -2375,6 +2390,7 @@ export default function OverlayMotionStudioView({
     accountProfilesRoomId,
     flushConfigToDb,
     ensureMaster1IngameConfig,
+    enqueueElimNotice,
     syncMode,
     isLocalOnlyMode,
   ]);
@@ -3407,7 +3423,7 @@ export default function OverlayMotionStudioView({
   };
 
   const selectStandingsMatch = (nextIdx) => {
-    setElimNotice(null);
+    setElimNotice([]);
     updateConfig(
       (cur) => {
         const base = cur || config;
@@ -3492,7 +3508,7 @@ export default function OverlayMotionStudioView({
   };
 
   const removeLastStandingsMatch = () => {
-    setElimNotice(null);
+    setElimNotice([]);
     updateConfig(
       (cur) => {
         const base = cur || config;
@@ -3846,6 +3862,9 @@ export default function OverlayMotionStudioView({
   };
 
   const triggerEliminatedNotice = (row, elimRank) => {
+    const nowTs = Date.now();
+    const triggeredAt = Math.max(nowTs, lastElimTriggeredAtRef.current + 1);
+    lastElimTriggeredAtRef.current = triggeredAt;
     const notice = {
       id: row.id,
       teamId: row.id,
@@ -3853,9 +3872,9 @@ export default function OverlayMotionStudioView({
       logoUrl: row?.logoUrl ? String(row.logoUrl) : '',
       rank: elimRank,
       kills: Math.max(0, Number(row?.kills) || 0),
-      triggeredAt: Date.now(),
+      triggeredAt,
     };
-    setElimNotice(notice);
+    enqueueElimNotice(notice);
     const msg = {
       type: 'ELIM_NOTIFY',
       roomId,
@@ -4150,7 +4169,7 @@ export default function OverlayMotionStudioView({
   };
 
   const resetStandingsScores = () => {
-    setElimNotice(null);
+    setElimNotice([]);
     const { matches, activeIdx } = getStandingsMatchState(config.standings);
     updateConfig({
       ...config,
@@ -4187,7 +4206,7 @@ export default function OverlayMotionStudioView({
     if (changed) {
       persistTeamDirectory(list, { immediate: true });
     }
-    setElimNotice(null);
+    setElimNotice([]);
     const { matches, activeIdx } = getStandingsMatchState(config.standings);
     updateConfig({
       ...config,
