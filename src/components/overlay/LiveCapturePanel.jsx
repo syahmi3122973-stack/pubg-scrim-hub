@@ -703,25 +703,41 @@ export default function LiveCapturePanel({
               nextEliminated = true;
               nextElimTotal += 1;
 
-              // Calculate descending placement from Team YY HUD or remaining active count
+              // Calculate descending placement from Team YY HUD; an eliminated (OUT) team MUST be >= #2 (never #1 WWCD)
               const usedRanks = new Set(
                 [
-                  ...(rowsRef.current || []).map((r) => Number(r?.rank)),
+                  ...(hasConfiguredRoster ? activeRows : rowsRef.current || []).map((r) => Number(r?.rank)),
                   ...Object.values(nextTracked).map((t) => Number(t?.elimRank)),
-                ].filter((n) => Number.isFinite(n) && n >= 1)
+                ].filter((n) => Number.isFinite(n) && n >= 2 && n <= totalSquads)
               );
-              let candidateRank =
+              const visibleAliveCount = scan.cards.filter((c) => c.isOccupied && !c.isEliminated).length;
+              const saneFloor =
+                usedRanks.size < totalSquads - 5
+                  ? Math.max(2, totalSquads - usedRanks.size - 4, visibleAliveCount + 1)
+                  : Math.max(2, visibleAliveCount + 1);
+              const rawCandidate =
                 scan.remainingTeams && scan.remainingTeams >= 1 && scan.remainingTeams < totalSquads
                   ? scan.remainingTeams + 1
                   : Math.max(2, totalSquads - nextElimTotal + 1);
-              while (usedRanks.has(candidateRank) && candidateRank >= 2) {
-                candidateRank += usedRanks.has(candidateRank + 1) ? -1 : 1;
-                if (candidateRank > totalSquads) {
-                  candidateRank = Math.max(2, totalSquads - nextElimTotal);
-                  break;
+              const targetRank =
+                rawCandidate < saneFloor
+                  ? Math.max(2, totalSquads - usedRanks.size)
+                  : Math.max(2, Math.min(totalSquads, rawCandidate));
+
+              let candidateRank = targetRank;
+              if (usedRanks.has(candidateRank)) {
+                for (let offset = 1; offset <= totalSquads; offset += 1) {
+                  if (targetRank - offset >= 2 && !usedRanks.has(targetRank - offset)) {
+                    candidateRank = targetRank - offset;
+                    break;
+                  }
+                  if (targetRank + offset <= totalSquads && !usedRanks.has(targetRank + offset)) {
+                    candidateRank = targetRank + offset;
+                    break;
+                  }
                 }
               }
-              nextElimRank = candidateRank;
+              nextElimRank = Math.max(2, Math.min(totalSquads, candidateRank));
               newlyElimCommit = true;
               appendLog(
                 'elim',
@@ -1068,7 +1084,11 @@ export default function LiveCapturePanel({
             kills: Math.max(sheetKills, itemKills),
             newlyEliminated: Boolean(item.eliminated && !sheetRow.eliminated),
             eliminated: Boolean(item.eliminated),
-            elimRank: item.elimRank || Number(sheetRow.rank) || null,
+            elimRank: item.elimRank
+              ? item.eliminated
+                ? Math.max(2, Number(item.elimRank))
+                : Number(item.elimRank)
+              : Number(sheetRow.rank) || null,
           });
         }
       }

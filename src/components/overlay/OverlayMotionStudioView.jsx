@@ -4408,7 +4408,7 @@ export default function OverlayMotionStudioView({
     for (const upd of updates) {
       const targetRow = rowBySlot.get(Number(upd.slot));
       if (!targetRow || targetRow.locked) continue;
-      if (upd.newlyEliminated && upd.elimRank) {
+      if (upd.newlyEliminated && Number(upd.elimRank) >= 2) {
         elimNotices.push(
           triggerEliminatedNotice({ ...targetRow, kills: upd.kills }, upd.elimRank)
         );
@@ -4436,9 +4436,12 @@ export default function OverlayMotionStudioView({
           const patch = patchByRowId.get(row.id);
           if (!patch) return row;
           const patchElim = Boolean(patch.newlyEliminated || patch.eliminated);
+          // Eliminated teams in live capture must never receive Rank #1 (WWCD is reserved for the final match winner)
           const nextRank =
-            patchElim && Number(patch.elimRank) >= 1
+            patchElim && Number(patch.elimRank) >= 2
               ? Number(patch.elimRank)
+              : patchElim && Number(row.rank) === 1
+              ? 2
               : row.rank || '';
           return {
             ...row,
