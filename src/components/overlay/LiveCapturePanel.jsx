@@ -609,6 +609,8 @@ export default function LiveCapturePanel({
               kills: Number(sheetRow?.kills) || 0,
               pendingKills: null,
               pendingKillsCount: 0,
+              pendingLowerKills: null,
+              pendingLowerKillsCount: 0,
               eliminated: Boolean(sheetRow?.eliminated),
               elimRank: Number(sheetRow?.rank) || null,
               pendingElimFrames: 0,
@@ -629,6 +631,8 @@ export default function LiveCapturePanel({
           // Require 2-frame consensus during live Auto-Sync so 1-frame plane/HUD glare never locks a false +1 kill
           const neededKillFrames = isRunningRef.current && syncModeRef.current === 'live' ? 2 : 1;
           if (card.totalKills > nextKills && card.totalKills <= 45) {
+            prevSt.pendingLowerKills = null;
+            prevSt.pendingLowerKillsCount = 0;
             if (prevSt.pendingKills === card.totalKills) {
               prevSt.pendingKillsCount += 1;
             } else {
@@ -646,9 +650,32 @@ export default function LiveCapturePanel({
                 `Slot #${String(slotNum).padStart(2, '0')} (${sheetRow?.teamName || 'Team'}): ${prevCommitted} → ${nextKills} Kills`
               );
             }
+          } else if (card.totalKills < nextKills && card.totalKills >= 0) {
+            prevSt.pendingKills = null;
+            prevSt.pendingKillsCount = 0;
+            if (prevSt.pendingLowerKills === card.totalKills) {
+              prevSt.pendingLowerKillsCount += 1;
+            } else {
+              prevSt.pendingLowerKills = card.totalKills;
+              prevSt.pendingLowerKillsCount = 1;
+            }
+            // If 3 consecutive settled scans consistently show lower kills (e.g. false 12 -> real 3), self-correct cleanly
+            if (prevSt.pendingLowerKillsCount >= 3) {
+              const prevCommitted = nextKills;
+              nextKills = card.totalKills;
+              prevSt.pendingLowerKills = null;
+              prevSt.pendingLowerKillsCount = 0;
+              killChanged = true;
+              appendLog(
+                'warn',
+                `Pembetulan automatik Slot #${String(slotNum).padStart(2, '0')} (${sheetRow?.teamName || 'Team'}): ${prevCommitted} → ${nextKills} Kills`
+              );
+            }
           } else {
             prevSt.pendingKills = null;
             prevSt.pendingKillsCount = 0;
+            prevSt.pendingLowerKills = null;
+            prevSt.pendingLowerKillsCount = 0;
           }
 
           let nextEliminated = prevSt.eliminated;
@@ -719,10 +746,16 @@ export default function LiveCapturePanel({
             source: slotKey,
           };
           nextStability[slotNum] = updatedState;
+          const cardPlayerSum = (card.players || []).reduce((acc, p) => acc + (Number(p?.kills) || 0), 0);
+          const prevPlayers = nextTracked[slotNum]?.players;
+          const resolvedPlayers =
+            cardPlayerSum === nextKills || !Array.isArray(prevPlayers) || prevPlayers.length === 0
+              ? card.players || []
+              : prevPlayers;
           nextTracked[slotNum] = {
             slot: slotNum,
             teamName: sheetRow?.teamName || card.players?.[0]?.ign || `SLOT #${String(slotNum).padStart(2, '0')}`,
-            players: card.players || [],
+            players: resolvedPlayers,
             source: slotKey,
             kills: nextKills,
             eliminated: nextEliminated,

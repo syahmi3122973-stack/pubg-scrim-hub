@@ -562,17 +562,18 @@ function eraseLeadingSlashFromCrop(cropCanvas) {
   for (let x = 0; x < width; x += 1) {
     let dark = 0;
     for (let y = 0; y < height; y += 1) {
-      if (data[(y * width + x) * 4] < 175) dark += 1;
+      if (data[(y * width + x) * 4] < 152) dark += 1;
     }
     colInk[x] = dark;
   }
+  const minRunPx = Math.max(2, Math.round(height * 0.1));
   // Collect connected horizontal ink runs in left 58% of crop
   const runs = [];
   let inRun = false;
   let rStart = 0;
   const scanLimit = Math.round(width * 0.58);
   for (let x = 0; x < scanLimit; x += 1) {
-    if (colInk[x] >= 2) {
+    if (colInk[x] >= minRunPx) {
       if (!inRun) {
         inRun = true;
         rStart = x;
@@ -871,7 +872,12 @@ export async function readSpectatorCardKills(worker, canvas, ctx, rect, isDimmed
       });
       const numRes = await worker.recognize(numCanvas);
       digitRaw = String(numRes?.data?.text || '').trim();
-      const dMatch = digitRaw.replace(/\D/g, '').slice(0, 2);
+      let dMatch = digitRaw.replace(/\D/g, '').slice(0, 2);
+      const rawLeadToken = rawLine.replace(/^[/?\\+\s]+/, '').split(/\s+/)[0] || '';
+      // If full-line token was 1 char (e.g. 'B' / 'Z' / '?'), a 2-digit '1X'/'7X' hit is residual '/' + digit
+      if (dMatch.length === 2 && rawLeadToken.length <= 1 && (dMatch[0] === '1' || dMatch[0] === '7')) {
+        dMatch = dMatch.slice(1);
+      }
       if (dMatch) {
         kills = clampInt(dMatch, 0, 25, 0);
       } else if (/^[BbGg]/.test(rawLine.replace(/^[/?]+/, ''))) {
