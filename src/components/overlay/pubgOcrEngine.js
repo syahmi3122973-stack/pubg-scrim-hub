@@ -360,33 +360,61 @@ function matchBlockToAttendance(blockPlayers, attendanceRoster, blockedSlots = n
   for (const team of attendanceRoster) {
     if (blockedSlots && blockedSlots.has(team.slot)) continue;
     const rosterIgns = Array.isArray(team.players) ? team.players : [];
-    if (rosterIgns.length === 0) continue;
     let totalSim = 0;
     let hits = 0;
     const pairs = [];
     const usedRosterIgns = new Set();
-    // Match highest-confidence IGNs first so short prefixes like "DACS" don't steal longer IGNs like "DACSMonalisa"
-    const sortedPlayers = [...blockPlayers].sort((a, b) => (b.ign || '').length - (a.ign || '').length);
-    for (const bp of sortedPlayers) {
-      let rowBestSim = 0;
-      let rowBestIgn = '';
-      for (const rIgn of rosterIgns) {
-        if (usedRosterIgns.has(rIgn)) continue;
-        const sim = ignSimilarity(bp.ign, rIgn);
-        if (sim > rowBestSim) {
-          rowBestSim = sim;
-          rowBestIgn = rIgn;
+
+    if (rosterIgns.length > 0) {
+      // Match highest-confidence IGNs first so short prefixes like "DACS" don't steal longer IGNs like "DACSMonalisa"
+      const sortedPlayers = [...blockPlayers].sort((a, b) => (b.ign || '').length - (a.ign || '').length);
+      for (const bp of sortedPlayers) {
+        let rowBestSim = 0;
+        let rowBestIgn = '';
+        for (const rIgn of rosterIgns) {
+          if (usedRosterIgns.has(rIgn)) continue;
+          const sim = ignSimilarity(bp.ign, rIgn);
+          if (sim > rowBestSim) {
+            rowBestSim = sim;
+            rowBestIgn = rIgn;
+          }
+        }
+        if (rowBestSim >= 0.46) {
+          hits += 1;
+          totalSim += rowBestSim;
+          usedRosterIgns.add(rowBestIgn);
+          pairs.push({ rawIgn: bp.ign, canonicalIgn: rowBestIgn, kills: bp.kills, sim: rowBestSim });
         }
       }
-      if (rowBestSim >= 0.46) {
-        hits += 1;
-        totalSim += rowBestSim;
-        usedRosterIgns.add(rowBestIgn);
-        pairs.push({ rawIgn: bp.ign, canonicalIgn: rowBestIgn, kills: bp.kills, sim: rowBestSim });
+    }
+
+    // Fallback prefix/tag matching when a Sheets row only has teamTag / teamName without player IGNs yet
+    let tagScore = 0;
+    if (hits === 0 && (team.teamTag || team.teamName)) {
+      const tokens = [
+        normalizeIgnCore(team.teamTag),
+        ...String(team.teamName || '')
+          .split(/[\s|._-]+/)
+          .filter((w) => !/^(TEAM|SQUAD|SLOT|ESPORT|ESPORTS|GAMING|PROJECT|PA|RF)$/i.test(w))
+          .map(normalizeIgnCore),
+      ].filter((t) => t.length >= 2);
+      if (tokens.length > 0) {
+        let tokenHits = 0;
+        for (const bp of blockPlayers) {
+          const core = normalizeIgnCore(bp.ign);
+          if (!core) continue;
+          if (tokens.some((tok) => core.startsWith(tok) || (tok.length >= 3 && core.includes(tok)))) {
+            tokenHits += 1;
+          }
+        }
+        if (tokenHits > 0) {
+          tagScore = tokenHits * 0.55;
+        }
       }
     }
-    const combinedScore = hits * 1.5 + totalSim;
-    if (hits > 0 && combinedScore > bestScore) {
+
+    const combinedScore = hits > 0 ? hits * 1.5 + totalSim : tagScore;
+    if ((hits > 0 || tagScore > 0) && combinedScore > bestScore) {
       bestScore = combinedScore;
       bestSlot = team;
       bestMatchedPairs = pairs;
@@ -1337,9 +1365,12 @@ export async function extractMatchResultsFromFiles(files, attendanceRoster = [],
   }
 
   const sortedBlocks = Array.from(blocksByRank.values()).sort((a, b) => a.rank - b.rank);
-  const activeRoster = (Array.isArray(attendanceRoster) ? attendanceRoster : []).filter(
-    (t) => Array.isArray(t?.players) && t.players.length > 0
-  );
+  const activeRoster = (Array.isArray(attendanceRoster) ? attendanceRoster : []).filter((t) => {
+    if (!t) return false;
+    if (Array.isArray(t.players) && t.players.length > 0) return true;
+    const name = String(t.teamName || '').trim();
+    return Boolean(t.teamTag || (name && !/^(TEAM|SQUAD|SLOT)\s*\d*$/i.test(name)));
+  });
 
   // Assign each Rank block to a unique Attendance team (greedy best score prevents duplicates)
   const assignments = new Map();

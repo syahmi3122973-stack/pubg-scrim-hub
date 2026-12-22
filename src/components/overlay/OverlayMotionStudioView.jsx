@@ -78,6 +78,7 @@ import {
   buildSideRankingGuideDataUrl,
   computeStandingsSorted,
   fileToOptimizedDataUrl,
+  getActiveSheetRows,
   getMaster1HudStyle,
 } from './overlayEngine';
 import {
@@ -4317,72 +4318,79 @@ export default function OverlayMotionStudioView({
     if (!scanOut?.results?.length) return;
     updateConfig((cur) => {
       const base = cur || config;
-      const { matches } = getStandingsMatchState(base.standings);
-      const safeTargetIdx = Math.max(0, Math.min(matches.length - 1, Number(targetMatchIdx) || 0));
-      const curRows = base.standings?.rows || [];
-      const rowBySlot = new Map(
-        curRows.map((r, idx) => [Number(r?.slot) || idx + 1, r])
-      );
+        const { matches } = getStandingsMatchState(base.standings);
+        const safeTargetIdx = Math.max(0, Math.min(matches.length - 1, Number(targetMatchIdx) || 0));
+        const curRows = base.standings?.rows || [];
+        const { rows: activeRows, hasConfiguredRoster } = getActiveSheetRows(curRows);
+        const activeIdSet = new Set(activeRows.map((r) => r.id));
+        const rowBySlot = new Map(
+          activeRows.map((r, idx) => [Number(r?.slot) || idx + 1, r])
+        );
 
-      const nextScores = { ...(matches[safeTargetIdx]?.scores || {}) };
-      for (const resRow of scanOut.results) {
-        if (!resRow?.slot) continue;
-        const targetRow = rowBySlot.get(Number(resRow.slot));
-        if (!targetRow) continue;
-        const existingScore = nextScores[targetRow.id] || {};
-        nextScores[targetRow.id] = {
-          rank: Number(resRow.rank) || '',
-          kills: Math.max(0, Number(resRow.totalKills) || 0),
-          bonusPts: Number(existingScore.bonusPts) || 0,
-          eliminated: Number(resRow.rank) > 1,
-        };
-      }
-
-      const nextMatches = matches.map((m, i) =>
-        i !== safeTargetIdx
-          ? m
-          : {
-              ...m,
-              scores: nextScores,
-              mvpIgn: scanOut.mvp?.ign ? String(scanOut.mvp.ign).slice(0, 32) : m.mvpIgn || '',
-              mvpKills:
-                scanOut.mvp && scanOut.mvp.kills !== undefined
-                  ? Math.max(0, Number(scanOut.mvp.kills) || 0)
-                  : m.mvpKills ?? '',
-            }
-      );
-
-      const nextRows = curRows.map((row) => {
-        if (row.locked) return row;
-        const sc = nextScores[row.id];
-        if (!sc) {
-          return {
-            ...row,
-            rank: '',
-            kills: 0,
-            bonusPts: 0,
-            eliminated: false,
+        const nextScores = { ...(matches[safeTargetIdx]?.scores || {}) };
+        for (const resRow of scanOut.results) {
+          if (!resRow?.slot) continue;
+          const targetRow = rowBySlot.get(Number(resRow.slot));
+          if (!targetRow) continue;
+          const existingScore = nextScores[targetRow.id] || {};
+          nextScores[targetRow.id] = {
+            rank: Number(resRow.rank) || '',
+            kills: Math.max(0, Number(resRow.totalKills) || 0),
+            bonusPts: Number(existingScore.bonusPts) || 0,
+            eliminated: Number(resRow.rank) > 1,
           };
         }
-        return {
-          ...row,
-          rank: sc.rank ?? '',
-          kills: Math.max(0, Number(sc.kills) || 0),
-          bonusPts: Number(sc.bonusPts) || 0,
-          eliminated: Boolean(sc.eliminated),
-        };
-      });
 
-      return {
-        ...base,
-        standings: {
-          ...base.standings,
-          activeMatchIdx: safeTargetIdx,
-          matches: nextMatches,
-          rows: nextRows,
-        },
-      };
-    });
+        const nextMatches = matches.map((m, i) =>
+          i !== safeTargetIdx
+            ? m
+            : {
+                ...m,
+                scores: nextScores,
+                mvpIgn: scanOut.mvp?.ign ? String(scanOut.mvp.ign).slice(0, 32) : m.mvpIgn || '',
+                mvpKills:
+                  scanOut.mvp && scanOut.mvp.kills !== undefined
+                    ? Math.max(0, Number(scanOut.mvp.kills) || 0)
+                    : m.mvpKills ?? '',
+              }
+        );
+
+        const nextRows = curRows.map((row) => {
+          if (row.locked) return row;
+          if (hasConfiguredRoster && !activeIdSet.has(row.id)) {
+            return { ...row, rank: '', kills: 0, bonusPts: 0, eliminated: false };
+          }
+          const sc = nextScores[row.id];
+          if (!sc) {
+            return {
+              ...row,
+              rank: '',
+              kills: 0,
+              bonusPts: 0,
+              eliminated: false,
+            };
+          }
+          return {
+            ...row,
+            rank: sc.rank ?? '',
+            kills: Math.max(0, Number(sc.kills) || 0),
+            bonusPts: Number(sc.bonusPts) || 0,
+            eliminated: Boolean(sc.eliminated),
+          };
+        });
+
+        return {
+          ...base,
+          standings: {
+            ...base.standings,
+            activeMatchIdx: safeTargetIdx,
+            matches: nextMatches,
+            rows: nextRows,
+          },
+        };
+      },
+      { immediateRemote: true, flushNow: true }
+    );
   };
 
   const handleApplyLiveCaptureUpdate = (updates, expectedMatchIdx = undefined) => {
@@ -4391,8 +4399,9 @@ export default function OverlayMotionStudioView({
     const { activeIdx: curActiveIdx } = getStandingsMatchState(latestStandings);
     if (expectedMatchIdx !== undefined && expectedMatchIdx !== curActiveIdx) return;
     const curRows = latestStandings?.rows || [];
+    const { rows: activeCurRows } = getActiveSheetRows(curRows);
     const rowBySlot = new Map(
-      curRows.map((r, idx) => [Number(r?.slot) || idx + 1, r])
+      activeCurRows.map((r, idx) => [Number(r?.slot) || idx + 1, r])
     );
 
     const elimNotices = [];
@@ -4413,12 +4422,13 @@ export default function OverlayMotionStudioView({
         if (expectedMatchIdx !== undefined && expectedMatchIdx !== activeIdx) {
           return base;
         }
+        const { rows: activeBaseRows, hasConfiguredRoster } = getActiveSheetRows(base.standings?.rows || []);
         const bySlot = new Map(
-          (base.standings?.rows || []).map((r, idx) => [Number(r?.slot) || idx + 1, r.id])
+          activeBaseRows.map((r, idx) => [Number(r?.slot) || idx + 1, r.id])
         );
         const patchByRowId = new Map();
         for (const upd of updates) {
-          const rid = upd.rowId || bySlot.get(Number(upd.slot));
+          const rid = bySlot.get(Number(upd.slot)) || (!hasConfiguredRoster ? upd.rowId : null);
           if (rid) patchByRowId.set(rid, upd);
         }
         const nextRows = (base.standings?.rows || []).map((row) => {
@@ -12866,6 +12876,7 @@ export default function OverlayMotionStudioView({
                       rows={config.standings?.rows || []}
                       bridgeConnected={Boolean(roomId && (isLocalOnlyMode || dbSyncState.status !== 'error'))}
                       onApplyLiveCaptureUpdate={handleApplyLiveCaptureUpdate}
+                      onApplyMatchResultsToSheets={handleApplyOcrMatchResults}
                       onSensorSummaryChange={setLiveCaptureSensor}
                     />
                   </React.Suspense>

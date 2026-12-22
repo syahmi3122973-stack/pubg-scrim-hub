@@ -13,9 +13,11 @@ import {
   Pause,
   Play,
   Radio,
+  RefreshCw,
   RotateCcw,
   ShieldAlert,
   Sliders,
+  Upload,
   Video,
   Volume2,
   VolumeX,
@@ -33,7 +35,8 @@ import {
   scanSpectatorCanvas,
   sendAdbScrollSwipe,
 } from './liveSpectatorCapture';
-import { computeStandingsSorted } from './overlayEngine';
+import { computeStandingsSorted, getActiveSheetRows } from './overlayEngine';
+import { extractMatchResultsFromFiles } from './pubgOcrEngine';
 
 const CROP_STORAGE_KEY = 'scrimhub_live_capture_crops_v3';
 const DEBUG_HISTORY_KEY = 'scrimhub_live_debug_history_v1';
@@ -158,6 +161,7 @@ export default function LiveCapturePanel({
   rows = [],
   bridgeConnected = false,
   onApplyLiveCaptureUpdate,
+  onApplyMatchResultsToSheets,
   onSensorSummaryChange,
 }) {
   const [crops, setCrops] = useState(loadSavedCrops);
@@ -173,6 +177,8 @@ export default function LiveCapturePanel({
   const [showAdbGuide, setShowAdbGuide] = useState(false);
   const [debugCopied, setDebugCopied] = useState(false);
   const [matchSlotCounts, setMatchSlotCounts] = useState({});
+  const [finalizingResultMsg, setFinalizingResultMsg] = useState('');
+  const finalResultInputRef = useRef(null);
 
   // ADB Auto-Scroll states (for 1 Emulator mode so 1 screen sweeps #03–#22)
   const [adbConfig, setAdbConfig] = useState({
@@ -581,20 +587,27 @@ export default function LiveCapturePanel({
       const validResults = scanResults.filter((r) => r && r.scan?.ok);
       if (validResults.length === 0) return;
 
+      const { rows: activeRows, hasConfiguredRoster } = getActiveSheetRows(rowsRef.current || []);
       const rowBySlot = new Map(
-        (rowsRef.current || [])
-          .filter((r) => !r?.hidden)
-          .map((r, idx) => [Number(r?.slot) || idx + 1, r])
+        activeRows.map((r, idx) => [Number(r?.slot) || idx + 1, r])
       );
 
-      // Estimate total squads participating in match from Sheets or visible slots
-      const totalSquads = Math.max(
-        rowBySlot.size || 20,
-        Object.keys(stabilityRef.current).length
-      );
+      // Ignore empty/placeholder slots when a roster is configured in Sheets so they never inflate totalSquads or absorb noise hits
+      const observedActiveSlots = Object.keys(stabilityRef.current).filter(
+        (s) => !hasConfiguredRoster || rowBySlot.has(Number(s))
+      ).length;
+      const totalSquads = hasConfiguredRoster
+        ? Math.max(activeRows.length, observedActiveSlots)
+        : Math.max(rowBySlot.size || 20, Object.keys(stabilityRef.current).length);
 
-      const nextTracked = { ...trackedSlotsRef.current };
-      const nextStability = { ...stabilityRef.current };
+      const nextTracked = {};
+      for (const [k, v] of Object.entries(trackedSlotsRef.current || {})) {
+        if (!hasConfiguredRoster || rowBySlot.has(Number(k))) nextTracked[k] = v;
+      }
+      const nextStability = {};
+      for (const [k, v] of Object.entries(stabilityRef.current || {})) {
+        if (!hasConfiguredRoster || rowBySlot.has(Number(k))) nextStability[k] = v;
+      }
       let nextElimTotal = elimCountRef.current;
       const batchUpdates = [];
       let didUpdate = false;
@@ -603,6 +616,7 @@ export default function LiveCapturePanel({
         for (const card of scan.cards) {
           if (!card.isOccupied || !card.slot) continue;
           const slotNum = Number(card.slot);
+          if (hasConfiguredRoster && !rowBySlot.has(slotNum)) continue;
           const sheetRow = rowBySlot.get(slotNum);
           const prevSt = {
             ...(nextStability[slotNum] || {
@@ -1017,10 +1031,13 @@ export default function LiveCapturePanel({
     setSensorAlertBanner('');
   };
 
-  const sortedTracked = useMemo(
-    () => Object.values(trackedSlots).sort((a, b) => a.slot - b.slot),
-    [trackedSlots]
-  );
+  const sortedTracked = useMemo(() => {
+    const { rows: activeRows, hasConfiguredRoster } = getActiveSheetRows(rows);
+    const activeSet = new Set(activeRows.map((r, idx) => Number(r?.slot) || idx + 1));
+    return Object.values(trackedSlots)
+      .filter((item) => !hasConfiguredRoster || activeSet.has(Number(item.slot)))
+      .sort((a, b) => a.slot - b.slot);
+  }, [trackedSlots, rows]);
 
   const stageStandings = useMemo(
     () => (standings ? computeStandingsSorted(standings) : []),
@@ -1031,13 +1048,13 @@ export default function LiveCapturePanel({
     (forceAll = false) => {
       const tracked = Object.values(trackedSlotsRef.current || {});
       if (tracked.length === 0) return;
+      const { rows: activeRows, hasConfiguredRoster } = getActiveSheetRows(rowsRef.current || []);
       const rowBySlot = new Map(
-        (rowsRef.current || [])
-          .filter((r) => !r?.hidden)
-          .map((r, idx) => [Number(r?.slot) || idx + 1, r])
+        activeRows.map((r, idx) => [Number(r?.slot) || idx + 1, r])
       );
       const batch = [];
       for (const item of tracked) {
+        if (hasConfiguredRoster && !rowBySlot.has(Number(item.slot))) continue;
         const sheetRow = rowBySlot.get(Number(item.slot));
         if (!sheetRow || sheetRow.locked) continue;
         const sheetKills = Number(sheetRow.kills) || 0;
@@ -1062,6 +1079,92 @@ export default function LiveCapturePanel({
     },
     [onApplyLiveCaptureUpdate, appendLog]
   );
+
+  const handleUploadFinalResultScreenshots = async (e) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (files.length === 0) return;
+    const matchTargetIdx = activeMatchIdxRef.current;
+    setSensorAlertBanner('');
+    setFinalizingResultMsg(`Mengimbas Result Akhir Match ${matchTargetIdx + 1} (${files.length} gambar)…`);
+    try {
+      const { rows: activeRows } = getActiveSheetRows(rowsRef.current || []);
+      const liveTracked = trackedSlotsRef.current || {};
+      const effectiveRoster = activeRows.map((r, idx) => {
+        const slotNum = Number(r?.slot) || idx + 1;
+        const sheetPlayers = String(r?.players || '')
+          .split(',')
+          .map((p) => p.trim())
+          .filter(Boolean);
+        const livePlayers = (liveTracked[slotNum]?.players || [])
+          .map((p) => String(p?.ign || '').trim())
+          .filter(Boolean);
+        return {
+          slot: slotNum,
+          teamName: String(r?.teamName || liveTracked[slotNum]?.teamName || '').toUpperCase(),
+          teamTag: String(r?.teamTag || '').toUpperCase(),
+          logoUrl: String(r?.logoUrl || ''),
+          players: sheetPlayers.length > 0 ? sheetPlayers : livePlayers,
+        };
+      });
+
+      const scanOut = await extractMatchResultsFromFiles(files, effectiveRoster, (p) => {
+        if (p?.label) setFinalizingResultMsg(p.label);
+      });
+
+      const nextTracked = { ...liveTracked };
+      const nextStability = { ...stabilityRef.current };
+      let matchedCount = 0;
+      for (const res of scanOut.results || []) {
+        if (!res.slot) continue;
+        matchedCount += 1;
+        const slotNum = Number(res.slot);
+        nextTracked[slotNum] = {
+          ...(nextTracked[slotNum] || {}),
+          slot: slotNum,
+          teamName: res.teamName || nextTracked[slotNum]?.teamName || `SLOT #${String(slotNum).padStart(2, '0')}`,
+          players: res.players || nextTracked[slotNum]?.players || [],
+          source: nextTracked[slotNum]?.source || 'OCR',
+          kills: res.totalKills,
+          eliminated: res.rank > 1,
+          elimRank: res.rank,
+          matchedSheet: true,
+        };
+        nextStability[slotNum] = {
+          ...(nextStability[slotNum] || {}),
+          kills: res.totalKills,
+          eliminated: res.rank > 1,
+          elimRank: res.rank,
+          pendingKills: null,
+          pendingKillsCount: 0,
+          pendingLowerKills: null,
+          pendingLowerKillsCount: 0,
+          pendingElimFrames: 0,
+        };
+      }
+      stabilityRef.current = nextStability;
+      trackedSlotsRef.current = nextTracked;
+      setTrackedSlots(nextTracked);
+      onApplyMatchResultsToSheets?.(matchTargetIdx, scanOut);
+
+      const mvpLabel = scanOut.mvp ? ` • MVP: ${scanOut.mvp.ign} (${scanOut.mvp.kills}K)` : '';
+      appendLog(
+        'info',
+        `FINAL RESULT MATCH ${matchTargetIdx + 1}: ${matchedCount}/${(scanOut.results || []).length} Rank disahkan & disync ke Sheets${mvpLabel}`
+      );
+      if (matchedCount < (scanOut.results || []).length) {
+        setSensorAlertBanner(
+          `${matchedCount}/${scanOut.results.length} pasukan dipadankan dari Result Akhir. Semak IGN di Sheets/OCR Scanner untuk baki slot yang belum penuh.`
+        );
+      }
+    } catch (err) {
+      const msg = `Gagal imbas Result Akhir: ${err?.message || 'Ralat tidak diketahui'}`;
+      setSensorAlertBanner(msg);
+      appendLog('error', msg);
+    } finally {
+      setFinalizingResultMsg('');
+    }
+  };
 
   const renderSourceCard = (slotKey, title, subtitle) => {
     const meta = sourceMeta[slotKey];
@@ -1627,7 +1730,25 @@ export default function LiveCapturePanel({
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            ref={finalResultInputRef}
+            type="file"
+            accept="image/*"
+            multiple
+            onChange={handleUploadFinalResultScreenshots}
+            className="hidden"
+          />
+          <button
+            type="button"
+            disabled={Boolean(finalizingResultMsg)}
+            onClick={() => finalResultInputRef.current?.click()}
+            className="h-9 px-3 rounded-lg bg-amber-400/15 hover:bg-amber-400/25 disabled:opacity-50 border border-amber-400/40 text-xs font-extrabold text-amber-200 inline-flex items-center gap-1.5 transition cursor-pointer"
+            title="Muat naik 5–7 screenshot Result akhir (Continue) untuk sahkan #1 (WWCD), #2, Kill tepat & Rank penuh Match ini"
+          >
+            {finalizingResultMsg ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+            <span>{finalizingResultMsg || 'Upload Result Akhir'}</span>
+          </button>
           <button
             type="button"
             onClick={handleResetTracker}

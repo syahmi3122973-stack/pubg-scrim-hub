@@ -1,5 +1,31 @@
 import { diyEliminatedBanner, diyIngameStandingsFrame, getPlacementPoints } from './presets';
 
+/**
+ * Returns true if a Sheets row holds a customized team (not an empty placeholder like "TEAM 1" / "SQUAD 22").
+ */
+export function isSheetRowActiveTeam(row) {
+  if (!row || row.hidden || row.disqualified) return false;
+  const name = String(row.teamName || '').trim();
+  const tag = String(row.teamTag || '').trim();
+  const players = String(row.players || '').trim();
+  const logo = String(row.logoUrl || '').trim();
+  const genericName = /^(TEAM|SQUAD|SLOT)\s*\d*$/i.test(name);
+  return Boolean((name && !genericName) || tag || players || logo);
+}
+
+/**
+ * Resolves active participating rows in Sheets, ignoring empty placeholder slots when at least 2 real teams are configured.
+ */
+export function getActiveSheetRows(rows = []) {
+  const visible = (Array.isArray(rows) ? rows : []).filter((r) => r && !r.hidden);
+  const configured = visible.filter(isSheetRowActiveTeam);
+  return {
+    rows: configured.length >= 2 ? configured : visible,
+    hasConfiguredRoster: configured.length >= 2,
+    visible,
+  };
+}
+
 export const STAGE_WIDTH = 1920;
 export const STAGE_HEIGHT = 1080;
 
