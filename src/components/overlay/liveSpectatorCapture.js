@@ -607,7 +607,7 @@ function parseKillLineString(raw) {
   // Match "[prefixToken] <Eliminations-like word (4+ letters)>" cleanly even when OCR garbles "Eliminations" -> "Himinstion"
   const mPair = cleaned.match(/^([^\s]+)\s+[A-Za-z]{4,}/);
   const rawPrefix = (mPair ? mPair[1] : cleaned).replace(/\(\)|\[\]|\{\}/g, '0');
-  if (mPair && /^[([{]$/.test(rawPrefix)) {
+  if (mPair && /^[{[]$/.test(rawPrefix)) {
     return 1;
   }
   const noBrackets = rawPrefix.replace(/[()[\]{}?]+/g, '');

@@ -248,6 +248,7 @@ export default function LiveCapturePanel({
   const isRunningRef = useRef(isRunning);
   const adbConfigRef = useRef(adbConfig);
   const captureModeRef = useRef(captureMode);
+  const intervalMsRef = useRef(intervalMs);
 
   useEffect(() => {
     roomIdRef.current = roomId;
@@ -259,7 +260,8 @@ export default function LiveCapturePanel({
     isRunningRef.current = isRunning;
     adbConfigRef.current = adbConfig;
     captureModeRef.current = captureMode;
-  }, [roomId, eventLog, crops, rows, activeMatchIdx, syncMode, isRunning, adbConfig, captureMode]);
+    intervalMsRef.current = intervalMs;
+  }, [roomId, eventLog, crops, rows, activeMatchIdx, syncMode, isRunning, adbConfig, captureMode, intervalMs]);
 
   // Hydrate and isolate detection state per Match (M1, M2, M3...) without leaking between matches
   useEffect(() => {
@@ -594,7 +596,6 @@ export default function LiveCapturePanel({
       let nextElimTotal = elimCountRef.current;
       const batchUpdates = [];
       let didUpdate = false;
-      const isSingleScrolling = captureModeRef.current === 'single' && adbConfigRef.current.enabled;
 
       for (const { slotKey, scan } of validResults) {
         for (const card of scan.cards) {
@@ -619,10 +620,12 @@ export default function LiveCapturePanel({
             continue;
           }
 
-          let nextKills = prevSt.kills;
-          // In scrolling 1-Emulator mode commit immediately per settled page scan; otherwise require 2-frame consensus
-          const neededKillFrames = isRunningRef.current && syncModeRef.current === 'live' && !isSingleScrolling ? 2 : 1;
-          if (card.totalKills > prevSt.kills && card.totalKills <= 45) {
+          const sheetKills = Number(sheetRow?.kills) || 0;
+          // If admin manually corrected Sheets kills down and live screen also confirms lower kills, resync down cleanly
+          let nextKills = sheetRow && sheetKills < prevSt.kills && card.totalKills <= sheetKills ? sheetKills : prevSt.kills;
+          // Require 2-frame consensus during live Auto-Sync so 1-frame plane/HUD glare never locks a false +1 kill
+          const neededKillFrames = isRunningRef.current && syncModeRef.current === 'live' ? 2 : 1;
+          if (card.totalKills > nextKills && card.totalKills <= 45) {
             if (prevSt.pendingKills === card.totalKills) {
               prevSt.pendingKillsCount += 1;
             } else {
@@ -630,6 +633,7 @@ export default function LiveCapturePanel({
               prevSt.pendingKillsCount = 1;
             }
             if (prevSt.pendingKillsCount >= neededKillFrames) {
+              const prevCommitted = nextKills;
               nextKills = card.totalKills;
               prevSt.pendingKills = null;
               prevSt.pendingKillsCount = 0;
@@ -643,7 +647,7 @@ export default function LiveCapturePanel({
               });
               appendLog(
                 'info',
-                `Slot #${String(slotNum).padStart(2, '0')} (${sheetRow?.teamName || 'Team'}): ${prevSt.kills} → ${nextKills} Kills`
+                `Slot #${String(slotNum).padStart(2, '0')} (${sheetRow?.teamName || 'Team'}): ${prevCommitted} → ${nextKills} Kills`
               );
             }
           } else {
@@ -654,7 +658,7 @@ export default function LiveCapturePanel({
           let nextEliminated = prevSt.eliminated;
           let nextElimRank = prevSt.elimRank;
 
-          const neededElimFrames = isRunningRef.current && syncModeRef.current === 'live' && !isSingleScrolling ? 2 : 1;
+          const neededElimFrames = isRunningRef.current && syncModeRef.current === 'live' ? 2 : 1;
           if (!prevSt.eliminated && card.isEliminated) {
             prevSt.pendingElimFrames += 1;
             if (prevSt.pendingElimFrames >= neededElimFrames) {
@@ -813,13 +817,14 @@ export default function LiveCapturePanel({
       const results = await Promise.all(tasks);
       applyStabilityAndSync(results, cycleMatchIdx);
 
-      // Step ADB Auto-Scroll after scanning current viewport so next page settles cleanly before OCR
+      // Step ADB Auto-Scroll only after holding long enough for >= 2 settled scans so 2-frame consensus commits Page 2 & Page 3 cleanly
       const adb = adbConfigRef.current;
       if (isRunningRef.current && captureMode === 'single' && adb.enabled && adb.bridgeOnline && adb.serial) {
         const now = Date.now();
+        const effectiveHoldMs = Math.max(1800, adb.pageHoldMs, intervalMsRef.current * 2 + 300);
         if (!adbLastScrollAtRef.current) {
           adbLastScrollAtRef.current = now;
-        } else if (now - adbLastScrollAtRef.current >= Math.max(1500, adb.pageHoldMs)) {
+        } else if (now - adbLastScrollAtRef.current >= effectiveHoldMs) {
           const swipeCfg = getAdbSwipeStep(adb.pagesMode, adbPageStepRef.current);
           adbPageStepRef.current += 1;
           const swipeRes = await sendAdbScrollSwipe({
