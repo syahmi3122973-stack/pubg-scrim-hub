@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ArrowLeftRight,
   Award,
+  Camera,
   Check,
   CheckCircle2,
   Copy,
@@ -43,6 +44,49 @@ import { extractMatchResultsFromFiles, ignSimilarity } from './pubgOcrEngine';
 const CROP_STORAGE_KEY = 'scrimhub_live_capture_crops_v3';
 const DEBUG_HISTORY_KEY = 'scrimhub_live_debug_history_v1';
 const MATCH_STORE_PREFIX = 'scrimhub_live_match_store_v1:';
+
+function sampleGridLuma(ctx, w, h) {
+  const x0 = Math.round(w * 0.06);
+  const x1 = Math.round(w * 0.9);
+  const y0 = Math.round(h * 0.14);
+  const y1 = Math.round(h * 0.92);
+  const d = ctx.getImageData(0, 0, w, h).data;
+  const out = [];
+  for (let y = y0; y < y1; y += 20) {
+    const rowBase = y * w * 4;
+    for (let x = x0; x < x1; x += 22) {
+      const idx = rowBase + x * 4;
+      out.push(Math.round(0.3 * d[idx] + 0.59 * d[idx + 1] + 0.11 * d[idx + 2]));
+    }
+  }
+  return out;
+}
+
+function calcLumaDiffPct(a, b) {
+  const len = Math.min(a.length, b.length);
+  if (len === 0) return 0;
+  let changed = 0;
+  for (let i = 0; i < len; i += 1) {
+    if (Math.abs(a[i] - b[i]) >= 18) changed += 1;
+  }
+  return Math.round((changed / len) * 1000) / 10;
+}
+
+async function captureSettledVideoFrame(video, wCanvas, wCtx) {
+  wCtx.drawImage(video, 0, 0, wCanvas.width, wCanvas.height);
+  const s0 = sampleGridLuma(wCtx, wCanvas.width, wCanvas.height);
+  await new Promise((r) => window.setTimeout(r, 110));
+  wCtx.drawImage(video, 0, 0, wCanvas.width, wCanvas.height);
+  const s1 = sampleGridLuma(wCtx, wCanvas.width, wCanvas.height);
+  let motionPct = calcLumaDiffPct(s0, s1);
+  if (motionPct >= 5.5) {
+    await new Promise((r) => window.setTimeout(r, 130));
+    wCtx.drawImage(video, 0, 0, wCanvas.width, wCanvas.height);
+    const s2 = sampleGridLuma(wCtx, wCanvas.width, wCanvas.height);
+    motionPct = calcLumaDiffPct(s1, s2);
+  }
+  return { settled: motionPct < 5.5, motionPct };
+}
 
 function resolveCanonicalCardPlayers(cardPlayers = [], sheetPlayersRaw = '') {
   const canonical = String(sheetPlayersRaw || '')
@@ -234,6 +278,7 @@ export default function LiveCapturePanel({
   const [finalizingResultMsg, setFinalizingResultMsg] = useState('');
   const [endgameTurbo, setEndgameTurbo] = useState(false);
   const finalResultInputRef = useRef(null);
+  const forensicStatsRef = useRef({ motionSkipped: 0, partialSkipped: 0, lastMotionPct: 0, lastScanMs: 0 });
 
   // ADB Auto-Scroll states (for 1 Emulator mode so 1 screen sweeps #03–#22)
   const [adbConfig, setAdbConfig] = useState({
@@ -572,8 +617,26 @@ export default function LiveCapturePanel({
     wCanvas.width = Math.round(video.videoWidth * scale);
     wCanvas.height = Math.round(video.videoHeight * scale);
     const wCtx = wCanvas.getContext('2d', { willReadFrequently: true });
-    wCtx.drawImage(video, 0, 0, wCanvas.width, wCanvas.height);
 
+    // Penapis Frame Pegun: reject frames still moving from ADB scroll or fade transition before running OCR
+    const motionRes = await captureSettledVideoFrame(video, wCanvas, wCtx);
+    forensicStatsRef.current.lastMotionPct = motionRes.motionPct;
+    if (!motionRes.settled) {
+      forensicStatsRef.current.motionSkipped += 1;
+      setSourceMeta((prev) => ({
+        ...prev,
+        [slotKey]: {
+          ...prev[slotKey],
+          streamActive: true,
+          lastScanReason: `MOTION_SKIPPED (${motionRes.motionPct}%)`,
+          motionPct: motionRes.motionPct,
+          lastScanAt: Date.now(),
+        },
+      }));
+      return { slotKey, motionSkipped: true, motionPct: motionRes.motionPct, scanMs: 0, scan: null };
+    }
+
+    const scanT0 = performance.now();
     const worker = await ensureWorker();
     const crop = cropsRef.current[slotKey];
     // Keep slot cache active ONLY in stationary Dual mode; always re-verify slots freshly in scrolling 1-Emulator ADB mode
@@ -597,6 +660,8 @@ export default function LiveCapturePanel({
       extractIgns: !isRunningRef.current,
       settledOutMap,
     });
+    const scanMs = Math.round(performance.now() - scanT0);
+    forensicStatsRef.current.lastScanMs = scanMs;
     lastScanRefs.current[slotKey] = scan;
 
     // Sync overlay canvas dimensions & draw HUD grid box indicators
@@ -642,12 +707,14 @@ export default function LiveCapturePanel({
         duplicateSlots,
         remainingTeams: scan.remainingTeams,
         lastScanReason: scan.reason,
+        motionPct: motionRes.motionPct,
+        scanMs,
         frozenSeconds,
         lastScanAt: now,
       },
     }));
 
-    return { slotKey, scan };
+    return { slotKey, scan, motionPct: motionRes.motionPct, scanMs };
   }, [ensureWorker, stopSourceStream]);
 
   const applyStabilityAndSync = useCallback(
@@ -685,7 +752,10 @@ export default function LiveCapturePanel({
         const occInFrame = scan.cards.filter((c) => c.isOccupied).length;
         const resolvedInFrame = scan.cards.filter((c) => c.isOccupied && c.slot).length;
         // Skip noisy half-scrolled frames where multiple card slots failed to resolve
-        if (occInFrame >= 4 && resolvedInFrame < occInFrame - 1) continue;
+        if (occInFrame >= 4 && resolvedInFrame < occInFrame - 1) {
+          forensicStatsRef.current.partialSkipped += 1;
+          continue;
+        }
         for (const card of scan.cards) {
           if (!card.isOccupied || !card.slot) continue;
           const slotNum = Number(card.slot);
@@ -984,19 +1054,23 @@ export default function LiveCapturePanel({
         ...prev,
         [String(targetMatchIdx)]: Object.keys(nextTracked).length,
       }));
-      // Persist compact scan telemetry & OCR raw text so user can export/paste exact bug diagnostics in 1 click
+      // Persist compact forensic telemetry (raw OCR, motion%, scan ms, slot metrics) for 1-click troubleshooting
       try {
         const snapshot = {
           ts: new Date().toISOString(),
           matchIdx: targetMatchIdx,
           mode: captureModeRef.current,
           syncMode: syncModeRef.current,
+          endgameTurbo: endgameTurboRef.current,
           sources: scanResults
             .filter(Boolean)
-            .map(({ slotKey, scan }) => ({
+            .map(({ slotKey, scan, motionPct = null, scanMs = null, motionSkipped = false }) => ({
               source: slotKey,
               ok: Boolean(scan?.ok),
-              reason: scan?.reason || '',
+              motionSkipped: Boolean(motionSkipped),
+              motionPct,
+              scanMs,
+              reason: scan?.reason || (motionSkipped ? 'MOTION_SKIPPED' : ''),
               autoFitted: Boolean(scan?.layout?.autoFitted),
               remainingTeams: scan?.remainingTeams ?? null,
               occupiedCount: scan?.occupiedCount || 0,
@@ -1016,7 +1090,7 @@ export default function LiveCapturePanel({
               })),
             })),
         };
-        const updated = [snapshot, ...debugHistoryRef.current].slice(0, 12);
+        const updated = [snapshot, ...debugHistoryRef.current].slice(0, 20);
         debugHistoryRef.current = updated;
         window.localStorage.setItem(DEBUG_HISTORY_KEY, JSON.stringify(updated));
       } catch {
@@ -1181,7 +1255,7 @@ export default function LiveCapturePanel({
     try {
       const stream = await navigator.mediaDevices.getDisplayMedia({
         video: {
-          frameRate: { ideal: 5, max: 10 },
+          frameRate: { ideal: 15, max: 20 },
           cursor: 'never',
         },
         audio: false,
@@ -1429,6 +1503,94 @@ export default function LiveCapturePanel({
       appendLog('error', msg);
     } finally {
       setFinalizingResultMsg('');
+    }
+  };
+
+  const buildForensicDebugPayload = useCallback(() => {
+    const { rows: activeRows } = getActiveSheetRows(rowsRef.current || []);
+    const activeMatchObj = matches?.[activeMatchIdx] || null;
+    const sheetVsEngine = activeRows.map((r, idx) => {
+      const slot = Number(r?.slot) || idx + 1;
+      const t = trackedSlots?.[slot] || null;
+      const sk = Number(r?.kills) || 0;
+      const ek = t ? Number(t.kills) || 0 : null;
+      const sr = Number(r?.rank) || null;
+      const er = t ? Number(t.elimRank) || null : null;
+      const flags = [];
+      if (t && ek !== sk) flags.push('KILL_DIFF');
+      if (t && er !== sr) flags.push('RANK_DIFF');
+      return {
+        slot,
+        teamName: r?.teamName || '',
+        sheetRank: sr,
+        engineRank: er,
+        sheetKills: sk,
+        engineKills: ek,
+        sheetOut: Boolean(r?.eliminated),
+        engineOut: Boolean(t?.eliminated),
+        sheetPlayers: String(r?.players || ''),
+        enginePlayers: (t?.players || []).map((p) => `${p.ign || '?'}:${p.kills}`).join(', '),
+        flags,
+      };
+    });
+    return {
+      exportedAt: new Date().toISOString(),
+      activeMatch: {
+        index: activeMatchIdx,
+        matchNo: activeMatchIdx + 1,
+        map: activeMatchObj?.map || '',
+        mvpIgn: activeMatchObj?.mvpIgn || '',
+        mvpKills: activeMatchObj?.mvpKills ?? '',
+      },
+      config: {
+        captureMode,
+        syncMode,
+        intervalMs,
+        endgameTurbo,
+        adbEnabled: adbConfig.enabled,
+        pagesMode: adbConfig.pagesMode,
+      },
+      forensicStats: { ...forensicStatsRef.current },
+      health,
+      adbConfig: {
+        bridgeOnline: adbConfig.bridgeOnline,
+        serial: adbConfig.serial,
+        adbPath: adbConfig.adbPath,
+        lastError: adbConfig.lastError,
+      },
+      sourceMeta,
+      sheetVsEngine,
+      trackedSlots: sortedTracked,
+      eventLog,
+      history: debugHistoryRef.current,
+    };
+  }, [activeMatchIdx, matches, captureMode, syncMode, intervalMs, endgameTurbo, adbConfig, health, sourceMeta, trackedSlots, sortedTracked, eventLog]);
+
+  const handleDownloadSnapshotFrames = () => {
+    const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    let savedCount = 0;
+    for (const key of ['A', 'B']) {
+      const c = workCanvasRefs.current[key];
+      if (!c || !c.width || !c.height) continue;
+      c.toBlob(
+        (blob) => {
+          if (!blob) return;
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `scrimhub-frame-${key}-${ts}.jpg`;
+          a.click();
+          URL.revokeObjectURL(url);
+        },
+        'image/jpeg',
+        0.92
+      );
+      savedCount += 1;
+    }
+    if (savedCount === 0) {
+      appendLog('warn', 'Tiada frame aktif untuk disimpan. Sambung sumber emulator dahulu.');
+    } else {
+      appendLog('info', `Frame JPG (${savedCount} sumber) dimuat turun untuk semakan AI.`);
     }
   };
 
@@ -2252,24 +2414,11 @@ export default function LiveCapturePanel({
               <Activity className="w-3.5 h-3.5 text-sky-400" />
               <span className="text-xs font-black text-white uppercase tracking-wider">Log Sensor &amp; Peristiwa</span>
             </div>
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
                 onClick={async () => {
-                  const payload = {
-                    exportedAt: new Date().toISOString(),
-                    health,
-                    adbConfig: {
-                      bridgeOnline: adbConfig.bridgeOnline,
-                      serial: adbConfig.serial,
-                      adbPath: adbConfig.adbPath,
-                      lastError: adbConfig.lastError,
-                    },
-                    sourceMeta,
-                    trackedSlots: sortedTracked,
-                    eventLog,
-                    history: debugHistoryRef.current,
-                  };
+                  const payload = buildForensicDebugPayload();
                   try {
                     await navigator.clipboard.writeText(JSON.stringify(payload, null, 2));
                     setDebugCopied(true);
@@ -2279,23 +2428,24 @@ export default function LiveCapturePanel({
                   }
                 }}
                 className="h-7 px-2 rounded-md bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-[10px] font-bold text-zinc-200 inline-flex items-center gap-1 cursor-pointer"
-                title="Salin JSON debug lengkap (history + metrik kad + raw OCR) untuk dihantar"
+                title="Salin JSON forensik lengkap (Sheets vs Enjin + metrik kad + raw OCR) untuk terus paste ke AI"
               >
                 {debugCopied ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3 text-sky-400" />}
                 <span>{debugCopied ? 'Disalin!' : 'Salin Debug'}</span>
               </button>
               <button
                 type="button"
+                onClick={handleDownloadSnapshotFrames}
+                className="h-7 px-2 rounded-md bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-[10px] font-bold text-zinc-200 inline-flex items-center gap-1 cursor-pointer"
+                title="Muat turun gambar frame tepat (1280px .jpg) yang dilihat enjin OCR untuk dihantar ke AI"
+              >
+                <Camera className="w-3 h-3 text-emerald-400" />
+                <span>Frame .jpg</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => {
-                  const payload = {
-                    exportedAt: new Date().toISOString(),
-                    health,
-                    adbConfig,
-                    sourceMeta,
-                    trackedSlots: sortedTracked,
-                    eventLog,
-                    history: debugHistoryRef.current,
-                  };
+                  const payload = buildForensicDebugPayload();
                   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
                   const url = URL.createObjectURL(blob);
                   const a = document.createElement('a');
@@ -2305,7 +2455,7 @@ export default function LiveCapturePanel({
                   URL.revokeObjectURL(url);
                 }}
                 className="h-7 px-2 rounded-md bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-[10px] font-bold text-zinc-200 inline-flex items-center gap-1 cursor-pointer"
-                title="Muat turun fail sejarah & log debug (.json)"
+                title="Muat turun fail forensik lengkap (.json)"
               >
                 <Download className="w-3 h-3 text-[#D7FF00]" />
                 <span>.json</span>
