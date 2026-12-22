@@ -612,12 +612,21 @@ function parseKillLineString(raw) {
     return 1;
   }
   const noBrackets = rawPrefix.replace(/[()[\]{}?]+/g, '');
+  const hasSplitLoopSuffix = /[)\]}]$/.test(rawPrefix);
   const numPart = /\d/.test(noBrackets)
     ? noBrackets.replace(/^[|!lI]+(?=\d)/, '').replace(/[OoQD]/g, '0')
-    : noBrackets.replace(/^[|!lI]+$/, '1').replace(/^[OoQD]+$/, '0');
+    : !hasSplitLoopSuffix
+    ? noBrackets.replace(/^[|!lI]+$/, '1').replace(/^[OoQD]+$/, '0')
+    : noBrackets.replace(/^[OoQD]+$/, '0');
 
   const mDigits = numPart.match(/(\d{1,2})/);
-  if (mDigits && (mPair || /^\d{1,2}$/.test(numPart) || /elim|minat|mnat|inat|instion|nians/i.test(cleaned))) {
+  if (
+    mDigits &&
+    (mPair ||
+      /^\d{1,2}$/.test(numPart) ||
+      /^\d{1,2}\s+[A-Za-z]{2,}/.test(cleaned) ||
+      /elim|minat|mnat|inat|instion|nians/i.test(cleaned))
+  ) {
     return clampInt(mDigits[1], 0, 25, 0);
   }
   if (/^[BbGgSsZz]$/.test(numPart) && mPair) {
@@ -818,6 +827,120 @@ function matchSlotByRosterIgns(ignList, sheetRows = []) {
   return bestSim >= 0.72 ? bestSlot : null;
 }
 
+/**
+ * Isolates strictly the leading kill digit(s) from a slash-stripped "/X Eliminations" crop
+ * by stopping at the word gap before "Eliminations" so 'E' never bleeds in as '56'/'20'/'9'.
+ */
+function isolateKillDigitCrop(cropCanvas) {
+  const ctx = cropCanvas.getContext('2d', { willReadFrequently: true });
+  const { width, height } = cropCanvas;
+  const data = ctx.getImageData(0, 0, width, height).data;
+  const colInk = new Uint16Array(width);
+  for (let x = 0; x < width; x += 1) {
+    let dark = 0;
+    for (let y = 0; y < height; y += 1) {
+      if (data[(y * width + x) * 4] < 152) dark += 1;
+    }
+    colInk[x] = dark;
+  }
+
+  let dStart = -1;
+  for (let x = 0; x < width; x += 1) {
+    if (colInk[x] >= 2) {
+      dStart = x;
+      break;
+    }
+  }
+  if (dStart < 0) return null;
+
+  // First find horizontal extent [dStart..dEnd] strictly up to the word gap before "Eliminations"
+  const approxGapCols = Math.max(4, Math.round(height * 0.07));
+  const hardWidthCap = Math.round(height * 1.15);
+  let dEnd = dStart;
+  let gapCols = 0;
+  for (let x = dStart; x < width; x += 1) {
+    if (colInk[x] >= 2) {
+      dEnd = x;
+      gapCols = 0;
+    } else {
+      gapCols += 1;
+      if (gapCols >= approxGapCols) break;
+    }
+    if (x - dStart >= hardWidthCap) break;
+  }
+
+  // Re-measure vertical ink bounds [yMin..yMax] STRICTLY inside [dStart..dEnd] so tall 'l'/'i' in "Eliminations" never shift yMin
+  let yMin = height;
+  let yMax = 0;
+  for (let x = dStart; x <= dEnd; x += 1) {
+    if (colInk[x] < 2) continue;
+    for (let y = 0; y < height; y += 1) {
+      if (data[(y * width + x) * 4] < 152) {
+        if (y < yMin) yMin = y;
+        if (y > yMax) yMax = y;
+      }
+    }
+  }
+  const inkH = Math.max(10, yMax - yMin + 1);
+  // Refine dEnd with exact inkH-based word gap & 2-digit width cap
+  const wordGapCols = Math.max(4, Math.round(inkH * 0.16));
+  const maxDigitWidth = Math.round(inkH * 1.42);
+  dEnd = dStart;
+  gapCols = 0;
+  for (let x = dStart; x < width; x += 1) {
+    if (colInk[x] >= 2) {
+      dEnd = x;
+      gapCols = 0;
+    } else {
+      gapCols += 1;
+      if (gapCols >= wordGapCols) break;
+    }
+    if (x - dStart >= maxDigitWidth) break;
+  }
+
+  const sliceW = dEnd - dStart + 1;
+  if (sliceW < 2) return null;
+  const singleDigitLikely = sliceW <= Math.round(inkH * 0.85);
+
+  const boxRatio = (yf0, yf1, xf0, xf1) => {
+    const ya = Math.max(0, Math.round(yMin + inkH * yf0));
+    const yb = Math.min(height, Math.max(ya + 1, Math.round(yMin + inkH * yf1)));
+    const xa = Math.max(0, Math.round(dStart + sliceW * xf0));
+    const xb = Math.min(width, Math.max(xa + 1, Math.round(dStart + sliceW * xf1)));
+    let dark = 0;
+    let tot = 0;
+    for (let y = ya; y < yb; y += 1) {
+      for (let x = xa; x < xb; x += 1) {
+        tot += 1;
+        if (data[(y * width + x) * 4] < 152) dark += 1;
+      }
+    }
+    return tot > 0 ? dark / tot : 0;
+  };
+
+  // Structural check for condensed PUBG '5' (solid top & bottom bars, strong upper-left stem vs open upper-right, open middle-left bay)
+  const tlUpper = boxRatio(0.16, 0.36, 0.0, 0.4);
+  const trUpper = boxRatio(0.16, 0.36, 0.6, 1.0);
+  const mlBay = boxRatio(0.5, 0.68, 0.0, 0.32);
+  const looksLikeFive =
+    singleDigitLikely &&
+    boxRatio(0.0, 0.18, 0.1, 0.9) >= 0.34 &&
+    tlUpper >= 0.45 &&
+    tlUpper - trUpper >= 0.35 &&
+    mlBay <= 0.34 &&
+    boxRatio(0.8, 1.0, 0.1, 0.9) >= 0.3;
+
+  const numCanvas = document.createElement('canvas');
+  numCanvas.width = sliceW + 32;
+  numCanvas.height = height;
+  const nctx = numCanvas.getContext('2d');
+  nctx.fillStyle = '#FFFFFF';
+  nctx.fillRect(0, 0, numCanvas.width, numCanvas.height);
+  nctx.drawImage(cropCanvas, dStart, 0, sliceW, height, 16, 0, sliceW, height);
+
+  return { canvas: numCanvas, singleDigitLikely, looksLikeFive };
+}
+
 export async function readSpectatorCardKills(worker, canvas, ctx, rect, isDimmedCard = false, bgMedian = 25) {
   // Always detect dimmed dead-teammate rows dynamically above card background so faint rows aren't skipped
   const rowThresh = isDimmedCard ? Math.max(40, Math.min(54, Math.round(bgMedian + 24))) : 60;
@@ -854,38 +977,76 @@ export async function readSpectatorCardKills(worker, canvas, ctx, rect, isDimmed
     });
     const res = await worker.recognize(crop);
     const rawLine = String(res?.data?.text || '').trim();
+    const rawLeadToken = rawLine.replace(/^[/?\\+\s]+/, '').split(/\s+/)[0] || '';
+    const hasElimWord = /[A-Za-z}]{5,}/.test(rawLine) || /elim|imin|minat|natio|mos|mtr/i.test(rawLine);
     let kills = parseKillLineString(rawLine);
     let digitRaw = '';
-    if (kills === null) {
-      // Narrow strict-digit fallback on left numeric prefix when condensed font turns 6->B, 1->|, etc.
-      const digitW = Math.max(12, Math.round(crop.width * 0.36));
-      const numCanvas = document.createElement('canvas');
-      numCanvas.width = digitW + 24;
-      numCanvas.height = crop.height;
-      const nctx = numCanvas.getContext('2d');
-      nctx.fillStyle = '#FFFFFF';
-      nctx.fillRect(0, 0, numCanvas.width, numCanvas.height);
-      nctx.drawImage(crop, 0, 0, digitW, crop.height, 12, 0, digitW, crop.height);
-      await worker.setParameters({
-        tessedit_char_whitelist: '0123456789',
-        tessedit_pageseg_mode: '8',
-      });
-      const numRes = await worker.recognize(numCanvas);
-      digitRaw = String(numRes?.data?.text || '').trim();
-      let dMatch = digitRaw.replace(/\D/g, '').slice(0, 2);
-      const rawLeadToken = rawLine.replace(/^[/?\\+\s]+/, '').split(/\s+/)[0] || '';
-      // If full-line token was 1 char (e.g. 'B' / 'Z' / '?'), a 2-digit '1X'/'7X' hit is residual '/' + digit
-      if (dMatch.length === 2 && rawLeadToken.length <= 1 && (dMatch[0] === '1' || dMatch[0] === '7')) {
-        dMatch = dMatch.slice(1);
+
+    // Isolate the digit token strictly before "Eliminations" when OCR missed it OR misread condensed 5/9/6/3
+    // Guard dimmed OUT cards: skip pure short noise like "|", "I f", "omen}" unless "Eliminations" text was actually seen
+    const suspiciousDigit =
+      (hasElimWord || !isDimmedCard) &&
+      (kills === null || kills === 9 || kills === 6 || kills === 3 || /[§?{}[\]]/.test(rawLeadToken));
+    if (suspiciousDigit) {
+      const iso = isolateKillDigitCrop(crop);
+      let resolvedDigit = null;
+      if (iso) {
+        if (iso.looksLikeFive) {
+          resolvedDigit = 5;
+          digitRaw = 'struct:5';
+        } else {
+          await worker.setParameters({
+            tessedit_char_whitelist: '0123456789',
+            tessedit_pageseg_mode: iso.singleDigitLikely ? '10' : '8',
+          });
+          const numRes = await worker.recognize(iso.canvas);
+          digitRaw = String(numRes?.data?.text || '').trim();
+          let dMatch = digitRaw.replace(/\D/g, '').slice(0, 2);
+          if (dMatch.length >= 2 && (iso.singleDigitLikely || (rawLeadToken.length <= 1 && (dMatch[0] === '1' || dMatch[0] === '7')))) {
+            dMatch = iso.singleDigitLikely ? dMatch[0] : dMatch.slice(1);
+          }
+          if (dMatch) resolvedDigit = clampInt(dMatch, 0, 25, 0);
+        }
       }
-      if (dMatch) {
-        kills = clampInt(dMatch, 0, 25, 0);
-      } else if (/^[BbGg]/.test(rawLine.replace(/^[/?]+/, ''))) {
-        kills = 6;
-      } else {
-        kills = 0;
+
+      // If primary crop still failed or returned empty (e.g. '§' thin stroke), retry softer luma isolated digit
+      if (resolvedDigit === null) {
+        const softCrop = prepareOcrCropCanvas(canvas, kx, band.y - 1, kw, band.h + 2, {
+          scale: Math.max(2.6, Math.min(5.5, 64 / Math.max(8, band.h))),
+          mode: 'luma',
+          adaptiveBg: true,
+          autoStretch: true,
+          bgMargin: 4,
+          pad: 14,
+        });
+        eraseLeadingSlashFromCrop(softCrop);
+        const softIso = isolateKillDigitCrop(softCrop);
+        if (softIso) {
+          if (softIso.looksLikeFive) {
+            resolvedDigit = 5;
+            digitRaw = digitRaw ? `${digitRaw}/struct:5` : 'struct:5';
+          } else {
+            await worker.setParameters({
+              tessedit_char_whitelist: '0123456789',
+              tessedit_pageseg_mode: softIso.singleDigitLikely ? '10' : '8',
+            });
+            const sRes = await worker.recognize(softIso.canvas);
+            const sDigits = String(sRes?.data?.text || '').replace(/\D/g, '');
+            digitRaw = digitRaw ? `${digitRaw}|${sDigits}` : `s:${sDigits}`;
+            if (sDigits) {
+              resolvedDigit = clampInt(softIso.singleDigitLikely ? sDigits[0] : sDigits.slice(0, 2), 0, 25, 0);
+            }
+          }
+        }
+      }
+
+      if (resolvedDigit !== null) {
+        kills = resolvedDigit;
+      } else if (kills === null) {
+        kills = hasElimWord && /^[BbGg]/.test(rawLeadToken) ? 6 : 0;
       }
     }
+    if (kills === null) kills = 0;
     rawKillLines.push(digitRaw ? `${rawLine} [d:${digitRaw}]` : rawLine);
     playerKills.push(kills);
     sumKills += kills;

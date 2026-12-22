@@ -673,8 +673,8 @@ export default function LiveCapturePanel({
               prevSt.pendingLowerKills = card.totalKills;
               prevSt.pendingLowerKillsCount = 1;
             }
-            // If 3 consecutive settled scans consistently show lower kills (e.g. false 12 -> real 3), self-correct cleanly
-            if (prevSt.pendingLowerKillsCount >= 3) {
+            // If 2 consecutive settled scans consistently show lower kills (symmetric with 2-frame upward consensus), self-correct cleanly
+            if (prevSt.pendingLowerKillsCount >= 2) {
               const prevCommitted = nextKills;
               nextKills = card.totalKills;
               prevSt.pendingLowerKills = null;
