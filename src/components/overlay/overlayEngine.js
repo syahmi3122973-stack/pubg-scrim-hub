@@ -26,6 +26,46 @@ export function getActiveSheetRows(rows = []) {
   };
 }
 
+/**
+ * Aggregates individual player kills across all matches (M1..M6) from saved match playerStats.
+ */
+export function computeOverallPlayerMvpList(matches = [], rows = []) {
+  const rowById = new Map((Array.isArray(rows) ? rows : []).map((r) => [r?.id, r]));
+  const playersMap = new Map();
+  for (let mIdx = 0; mIdx < (Array.isArray(matches) ? matches.length : 0); mIdx += 1) {
+    const scores = matches[mIdx]?.scores;
+    if (!scores || typeof scores !== 'object') continue;
+    for (const [rowId, sc] of Object.entries(scores)) {
+      const pStats = Array.isArray(sc?.playerStats) ? sc.playerStats : [];
+      if (pStats.length === 0) continue;
+      const row = rowById.get(rowId);
+      const teamLabel = String(row?.teamName || row?.teamTag || '').trim();
+      for (const p of pStats) {
+        const ign = String(p?.ign || '').trim();
+        const key = ign.toUpperCase().replace(/[^A-Z0-9]/g, '');
+        if (!ign || !key) continue;
+        const k = Math.max(0, Math.floor(Number(p?.kills) || 0));
+        const cur = playersMap.get(key) || {
+          key,
+          ign,
+          teamName: teamLabel,
+          slot: Number(row?.slot) || 0,
+          totalKills: 0,
+          matchesPlayed: 0,
+        };
+        cur.totalKills += k;
+        cur.matchesPlayed += 1;
+        if (ign.length > cur.ign.length) cur.ign = ign;
+        if (teamLabel && !cur.teamName) cur.teamName = teamLabel;
+        playersMap.set(key, cur);
+      }
+    }
+  }
+  return Array.from(playersMap.values()).sort(
+    (a, b) => b.totalKills - a.totalKills || b.matchesPlayed - a.matchesPlayed || a.ign.localeCompare(b.ign)
+  );
+}
+
 export const STAGE_WIDTH = 1920;
 export const STAGE_HEIGHT = 1080;
 

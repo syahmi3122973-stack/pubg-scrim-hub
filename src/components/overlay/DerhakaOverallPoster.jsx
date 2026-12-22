@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import {
   OVERLAY_FONT_PRESETS,
+  computeOverallPlayerMvpList,
   computeStandingsSorted,
   resolveFontFamilyByName,
   resolveMasterFontFamily,
@@ -2014,6 +2015,33 @@ export default function DerhakaOverallPoster({
             ))}
           </datalist>
         )}
+        {(() => {
+          const overallList = computeOverallPlayerMvpList(safeMatches, rows);
+          if (overallList.length === 0) return null;
+          return (
+            <div className="pt-2 border-t border-white/[0.06] space-y-1.5">
+              <div className="text-[10px] font-mono uppercase tracking-wider text-amber-300 font-bold">
+                Overall MVP Leaderboard ({safeMatches.length} Match)
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {overallList.slice(0, 5).map((pl, idx) => (
+                  <span
+                    key={pl.key}
+                    className={`px-2 py-1 rounded-lg border text-[11px] font-mono inline-flex items-center gap-1.5 ${
+                      idx === 0
+                        ? 'bg-amber-400/15 border-amber-400/45 text-amber-200 font-black'
+                        : 'bg-[#19191E] border-white/[0.07] text-zinc-200'
+                    }`}
+                  >
+                    <span>#{idx + 1} {pl.ign}</span>
+                    {pl.teamName && <span className="text-[9px] text-zinc-400">({pl.teamName})</span>}
+                    <span className="text-[#D7FF00] font-black">{pl.totalKills}K</span>
+                  </span>
+                ))}
+              </div>
+            </div>
+          );
+        })()}
       </section>
   );
 

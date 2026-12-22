@@ -3,9 +3,11 @@ import {
   Activity,
   AlertTriangle,
   ArrowLeftRight,
+  Award,
   Check,
   CheckCircle2,
   Copy,
+  Crown,
   Download,
   Eye,
   HelpCircle,
@@ -35,12 +37,64 @@ import {
   scanSpectatorCanvas,
   sendAdbScrollSwipe,
 } from './liveSpectatorCapture';
-import { computeStandingsSorted, getActiveSheetRows } from './overlayEngine';
-import { extractMatchResultsFromFiles } from './pubgOcrEngine';
+import { computeOverallPlayerMvpList, computeStandingsSorted, getActiveSheetRows } from './overlayEngine';
+import { extractMatchResultsFromFiles, ignSimilarity } from './pubgOcrEngine';
 
 const CROP_STORAGE_KEY = 'scrimhub_live_capture_crops_v3';
 const DEBUG_HISTORY_KEY = 'scrimhub_live_debug_history_v1';
 const MATCH_STORE_PREFIX = 'scrimhub_live_match_store_v1:';
+
+function resolveCanonicalCardPlayers(cardPlayers = [], sheetPlayersRaw = '') {
+  const canonical = String(sheetPlayersRaw || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 2);
+  const cleaned = (Array.isArray(cardPlayers) ? cardPlayers : []).map((p) => ({
+    ign: String(p?.ign || '').replace(/^[-–—|.:]+$/, '').trim(),
+    kills: Math.max(0, Number(p?.kills) || 0),
+  }));
+  if (canonical.length === 0) return cleaned;
+
+  const used = new Set();
+  return cleaned.map((cp) => {
+    if (!cp.ign) return cp;
+    let bestSim = 0;
+    let bestIgn = '';
+    for (const sp of canonical) {
+      if (used.has(sp)) continue;
+      const sim = ignSimilarity(cp.ign, sp);
+      if (sim > bestSim) {
+        bestSim = sim;
+        bestIgn = sp;
+      }
+    }
+    if (bestSim >= 0.46 && bestIgn) {
+      used.add(bestIgn);
+      return { ign: bestIgn, kills: cp.kills };
+    }
+    return cp;
+  });
+}
+
+function computeMatchMvpFromTracked(trackedMap = {}) {
+  let best = null;
+  for (const item of Object.values(trackedMap || {})) {
+    for (const p of item?.players || []) {
+      const ign = String(p?.ign || '').trim();
+      const k = Math.max(0, Number(p?.kills) || 0);
+      if (ign.length < 2 || k < 1) continue;
+      if (!best || k > best.kills) {
+        best = {
+          ign,
+          kills: k,
+          teamName: item?.teamName || '',
+          slot: Number(item?.slot) || 0,
+        };
+      }
+    }
+  }
+  return best;
+}
 
 function loadPerMatchStore(roomId) {
   try {
@@ -657,8 +711,14 @@ export default function LiveCapturePanel({
           // If admin manually corrected Sheets kills down and live screen also confirms lower kills, resync down cleanly
           let nextKills = sheetRow && sheetKills < prevSt.kills && card.totalKills <= sheetKills ? sheetKills : prevSt.kills;
           let killChanged = false;
-          // Require 2-frame consensus during live Auto-Sync so 1-frame plane/HUD glare never locks a false +1 kill
-          const neededKillFrames = isRunningRef.current && syncModeRef.current === 'live' ? 2 : 1;
+          const killJump = card.totalKills - nextKills;
+          // Require 2-frame consensus normally; in Top-4 Endgame Turbo, commit realistic +1/+2 kill increases immediately (1 frame)
+          const neededKillFrames =
+            isRunningRef.current && syncModeRef.current === 'live'
+              ? endgameTurboRef.current && killJump >= 1 && killJump <= 2
+                ? 1
+                : 2
+              : 1;
           if (card.totalKills > nextKills && card.totalKills <= 45) {
             prevSt.pendingLowerKills = null;
             prevSt.pendingLowerKillsCount = 0;
@@ -775,25 +835,6 @@ export default function LiveCapturePanel({
             prevSt.pendingElimFrames = 0;
           }
 
-          const needsLiveReconcile =
-            isRunningRef.current &&
-            syncModeRef.current === 'live' &&
-            sheetRow &&
-            !sheetRow.locked &&
-            (nextKills > sheetKills || (nextEliminated && (!sheetRow.eliminated || (!sheetRow.rank && nextElimRank))));
-
-          if (killChanged || newlyElimCommit || needsLiveReconcile) {
-            didUpdate = true;
-            batchUpdates.push({
-              slot: slotNum,
-              rowId: sheetRow?.id || null,
-              kills: nextKills,
-              newlyEliminated: newlyElimCommit,
-              eliminated: nextEliminated,
-              elimRank: nextElimRank,
-            });
-          }
-
           const updatedState = {
             ...prevSt,
             kills: nextKills,
@@ -804,13 +845,18 @@ export default function LiveCapturePanel({
           nextStability[slotNum] = updatedState;
           const cardPlayerSum = (card.players || []).reduce((acc, p) => acc + (Number(p?.kills) || 0), 0);
           const prevPlayers = nextTracked[slotNum]?.players;
-          const resolvedPlayers =
+          const rawResolvedPlayers =
             cardPlayerSum === nextKills || !Array.isArray(prevPlayers) || prevPlayers.length === 0
               ? card.players || []
               : prevPlayers;
+          const resolvedPlayers = resolveCanonicalCardPlayers(rawResolvedPlayers, sheetRow?.players);
+          const cleanIgns = resolvedPlayers.map((p) => p.ign).filter((s) => s.length >= 2);
+          const sheetMissingIgns = Boolean(sheetRow && !sheetRow.locked && !String(sheetRow.players || '').trim());
+          const needsIgnSync = Boolean(isRunningRef.current && syncModeRef.current === 'live' && sheetMissingIgns && cleanIgns.length >= 2);
+
           nextTracked[slotNum] = {
             slot: slotNum,
-            teamName: sheetRow?.teamName || card.players?.[0]?.ign || `SLOT #${String(slotNum).padStart(2, '0')}`,
+            teamName: sheetRow?.teamName || resolvedPlayers[0]?.ign || `SLOT #${String(slotNum).padStart(2, '0')}`,
             players: resolvedPlayers,
             source: slotKey,
             kills: nextKills,
@@ -818,6 +864,29 @@ export default function LiveCapturePanel({
             elimRank: nextElimRank,
             matchedSheet: Boolean(sheetRow),
           };
+
+          const needsLiveReconcile =
+            isRunningRef.current &&
+            syncModeRef.current === 'live' &&
+            sheetRow &&
+            !sheetRow.locked &&
+            (nextKills > sheetKills || (nextEliminated && (!sheetRow.eliminated || (!sheetRow.rank && nextElimRank))));
+
+          if (killChanged || newlyElimCommit || needsLiveReconcile || needsIgnSync) {
+            didUpdate = true;
+            batchUpdates.push({
+              slot: slotNum,
+              rowId: sheetRow?.id || null,
+              kills: nextKills,
+              newlyEliminated: newlyElimCommit,
+              eliminated: nextEliminated,
+              elimRank: nextElimRank,
+              ...(sheetMissingIgns && cleanIgns.length > 0 ? { players: cleanIgns.join(', ') } : {}),
+              playerStats: resolvedPlayers
+                .filter((p) => p.ign.length >= 2)
+                .map((p) => ({ ign: p.ign, kills: Number(p.kills) || 0 })),
+            });
+          }
         }
       }
 
@@ -941,8 +1010,9 @@ export default function LiveCapturePanel({
       } catch {
         // ignore storage quota errors
       }
+      const liveMatchMvp = computeMatchMvpFromTracked(nextTracked);
       if (didUpdate && isRunningRef.current && syncModeRef.current === 'live' && batchUpdates.length > 0) {
-        onApplyLiveCaptureUpdate?.(batchUpdates, targetMatchIdx);
+        onApplyLiveCaptureUpdate?.(batchUpdates, targetMatchIdx, liveMatchMvp);
       }
     },
     [appendLog, audioAlerts, onApplyLiveCaptureUpdate]
@@ -1203,6 +1273,20 @@ export default function LiveCapturePanel({
     [standings]
   );
 
+  const liveMatchMvp = useMemo(() => {
+    const trackedMvp = computeMatchMvpFromTracked(trackedSlots);
+    const savedMatch = matches?.[activeMatchIdx];
+    if (savedMatch?.mvpIgn && Number(savedMatch?.mvpKills) > (trackedMvp?.kills || 0)) {
+      return { ign: savedMatch.mvpIgn, kills: Number(savedMatch.mvpKills), teamName: '' };
+    }
+    return trackedMvp;
+  }, [trackedSlots, matches, activeMatchIdx]);
+
+  const overallMvpList = useMemo(
+    () => computeOverallPlayerMvpList(standings?.matches || matches, rows),
+    [standings?.matches, matches, rows]
+  );
+
   const pushTrackedToStandings = useCallback(
     (forceAll = false) => {
       const tracked = Object.values(trackedSlotsRef.current || {});
@@ -1218,9 +1302,12 @@ export default function LiveCapturePanel({
         if (!sheetRow || sheetRow.locked) continue;
         const sheetKills = Number(sheetRow.kills) || 0;
         const itemKills = Math.max(0, Number(item.kills) || 0);
+        const resolvedPlayers = resolveCanonicalCardPlayers(item.players || [], sheetRow?.players);
+        const cleanIgns = resolvedPlayers.map((p) => p.ign).filter((s) => s.length >= 2);
         const needKill = forceAll ? itemKills > sheetKills : itemKills > sheetKills;
         const needElim = Boolean(item.eliminated && (!sheetRow.eliminated || (!sheetRow.rank && item.elimRank)));
-        if (needKill || needElim) {
+        const needIgn = Boolean(!String(sheetRow.players || '').trim() && cleanIgns.length > 0);
+        if (needKill || needElim || needIgn || forceAll) {
           batch.push({
             slot: Number(item.slot),
             rowId: sheetRow.id,
@@ -1232,12 +1319,16 @@ export default function LiveCapturePanel({
                 ? Math.max(2, Number(item.elimRank))
                 : Number(item.elimRank)
               : Number(sheetRow.rank) || null,
+            ...(needIgn ? { players: cleanIgns.join(', ') } : {}),
+            playerStats: resolvedPlayers
+              .filter((p) => p.ign.length >= 2)
+              .map((p) => ({ ign: p.ign, kills: Number(p.kills) || 0 })),
           });
         }
       }
       if (batch.length > 0) {
-        onApplyLiveCaptureUpdate?.(batch, activeMatchIdxRef.current);
-        appendLog('info', `Sync ${batch.length} pasukan dari Engine Capture ke Side Live Standing.`);
+        onApplyLiveCaptureUpdate?.(batch, activeMatchIdxRef.current, computeMatchMvpFromTracked(trackedSlotsRef.current));
+        appendLog('info', `Sync ${batch.length} pasukan + IGN & MVP ke Standings & OBS.`);
       }
     },
     [onApplyLiveCaptureUpdate, appendLog]
@@ -1956,6 +2047,49 @@ export default function LiveCapturePanel({
           </button>
         </div>
       </div>
+
+      {/* Live MVP Match + Overall Multi-Match Leaderboard Strip */}
+      {(liveMatchMvp || overallMvpList.length > 0) && (
+        <div className="bg-[#0F0F13] border border-amber-400/25 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-amber-400/15 border border-amber-400/40 text-amber-300 flex items-center justify-center shrink-0">
+              <Crown className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-[10px] font-mono uppercase tracking-wider text-amber-300/90">
+                Live MVP Match {activeMatchIdx + 1} (Auto-Sync)
+              </div>
+              <div className="text-xs font-black text-white truncate">
+                {liveMatchMvp
+                  ? `${liveMatchMvp.ign} • ${liveMatchMvp.kills} Kills${liveMatchMvp.teamName ? ` (${liveMatchMvp.teamName})` : ''}`
+                  : 'Menunggu bacaan kill individu player...'}
+              </div>
+            </div>
+          </div>
+
+          {overallMvpList.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="inline-flex items-center gap-1 text-[10px] font-mono uppercase text-zinc-400 mr-1">
+                <Award className="w-3.5 h-3.5 text-[#D7FF00]" />
+                Overall ({matches.length || 5}M):
+              </span>
+              {overallMvpList.slice(0, 4).map((pl, idx) => (
+                <span
+                  key={pl.key}
+                  className={`px-2 py-1 rounded-lg border text-[11px] font-mono inline-flex items-center gap-1.5 ${
+                    idx === 0
+                      ? 'bg-amber-400/15 border-amber-400/45 text-amber-200 font-black'
+                      : 'bg-white/[0.04] border-white/[0.08] text-zinc-200'
+                  }`}
+                >
+                  <span>#{idx + 1} {pl.ign}</span>
+                  <span className="text-[#D7FF00] font-black">{pl.totalKills}K</span>
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Live Detected Matrix + Side Live Standing (Stage) + Activity Log */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">

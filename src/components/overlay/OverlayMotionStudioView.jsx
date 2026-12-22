@@ -3419,11 +3419,13 @@ export default function OverlayMotionStudioView({
       const nextScores = { ...(m.scores || {}) };
       for (const r of rows) {
         if (!r?.id) continue;
+        const prevPs = nextScores[r.id]?.playerStats;
         nextScores[r.id] = {
           rank: r.rank ?? '',
           kills: Math.max(0, Number(r.kills) || 0),
           bonusPts: Number(r.bonusPts) || 0,
           eliminated: Boolean(r.eliminated),
+          ...(Array.isArray(prevPs) && prevPs.length > 0 ? { playerStats: prevPs } : {}),
         };
       }
       return { ...m, scores: nextScores };
@@ -4328,16 +4330,27 @@ export default function OverlayMotionStudioView({
         );
 
         const nextScores = { ...(matches[safeTargetIdx]?.scores || {}) };
+        const playersByRowId = new Map();
         for (const resRow of scanOut.results) {
           if (!resRow?.slot) continue;
           const targetRow = rowBySlot.get(Number(resRow.slot));
           if (!targetRow) continue;
           const existingScore = nextScores[targetRow.id] || {};
+          const cleanPlayerStats = Array.isArray(resRow.players)
+            ? resRow.players
+                .slice(0, 4)
+                .map((p) => ({ ign: String(p?.ign || '').trim().slice(0, 32), kills: Math.max(0, Number(p?.kills) || 0) }))
+                .filter((p) => p.ign)
+            : [];
+          if (cleanPlayerStats.length > 0) {
+            playersByRowId.set(targetRow.id, cleanPlayerStats.map((p) => p.ign).join(', '));
+          }
           nextScores[targetRow.id] = {
             rank: Number(resRow.rank) || '',
             kills: Math.max(0, Number(resRow.totalKills) || 0),
             bonusPts: Number(existingScore.bonusPts) || 0,
             eliminated: Number(resRow.rank) > 1,
+            ...(cleanPlayerStats.length > 0 ? { playerStats: cleanPlayerStats } : {}),
           };
         }
 
@@ -4370,8 +4383,11 @@ export default function OverlayMotionStudioView({
               eliminated: false,
             };
           }
+          const guessedPlayers = playersByRowId.get(row.id) || '';
+          const keepPlayers = String(row.players || '').trim();
           return {
             ...row,
+            ...(!keepPlayers && guessedPlayers ? { players: guessedPlayers } : {}),
             rank: sc.rank ?? '',
             kills: Math.max(0, Number(sc.kills) || 0),
             bonusPts: Number(sc.bonusPts) || 0,
@@ -4393,7 +4409,7 @@ export default function OverlayMotionStudioView({
     );
   };
 
-  const handleApplyLiveCaptureUpdate = (updates, expectedMatchIdx = undefined) => {
+  const handleApplyLiveCaptureUpdate = (updates, expectedMatchIdx = undefined, matchMvp = null) => {
     if (!Array.isArray(updates) || updates.length === 0) return;
     const latestStandings = latestConfigRef.current?.standings || config.standings;
     const { activeIdx: curActiveIdx } = getStandingsMatchState(latestStandings);
@@ -4445,8 +4461,11 @@ export default function OverlayMotionStudioView({
               : patchElim && Number(row.rank) === 1
               ? 2
               : row.rank || '';
+          const keepPlayers = String(row.players || '').trim();
+          const patchPlayers = typeof patch.players === 'string' ? patch.players.trim() : '';
           return {
             ...row,
+            ...(!keepPlayers && patchPlayers ? { players: patchPlayers.slice(0, 160) } : {}),
             kills: Math.max(0, Number(patch.kills) || 0),
             ...(patchElim
               ? {
@@ -4465,15 +4484,29 @@ export default function OverlayMotionStudioView({
           if (i !== activeIdx) return m;
           const nextScores = { ...(m.scores || {}) };
           for (const row of nextRows) {
-            if (!patchByRowId.has(row.id)) continue;
+            const patch = patchByRowId.get(row.id);
+            if (!patch) continue;
+            const prevPs = nextScores[row.id]?.playerStats;
+            const nextPs =
+              Array.isArray(patch.playerStats) && patch.playerStats.length > 0
+                ? patch.playerStats
+                : prevPs;
             nextScores[row.id] = {
               rank: row.rank ?? '',
               kills: Math.max(0, Number(row.kills) || 0),
               bonusPts: Number(row.bonusPts) || 0,
               eliminated: Boolean(row.eliminated),
+              ...(Array.isArray(nextPs) && nextPs.length > 0 ? { playerStats: nextPs } : {}),
             };
           }
-          return { ...m, scores: nextScores };
+          const applyMvp =
+            matchMvp && matchMvp.ign && Number(matchMvp.kills) >= 1
+              ? {
+                  mvpIgn: String(matchMvp.ign).slice(0, 32),
+                  mvpKills: Math.max(0, Number(matchMvp.kills) || 0),
+                }
+              : {};
+          return { ...m, scores: nextScores, ...applyMvp };
         });
         return {
           ...base,

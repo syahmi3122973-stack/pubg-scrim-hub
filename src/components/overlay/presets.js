@@ -363,11 +363,21 @@ export function createDefaultScenes() {
 }
 
 function normalizeMatchScore(raw) {
+  const playerStats = Array.isArray(raw?.playerStats)
+    ? raw.playerStats
+        .slice(0, 4)
+        .map((p) => ({
+          ign: String(p?.ign || '').trim().slice(0, 32),
+          kills: Math.max(0, Math.min(99, Math.floor(Number(p?.kills) || 0))),
+        }))
+        .filter((p) => p.ign)
+    : null;
   return {
     rank: raw?.rank === '' || raw?.rank === null || raw?.rank === undefined ? '' : Number(raw.rank),
     kills: Math.max(0, Number(raw?.kills) || 0),
     bonusPts: Number(raw?.bonusPts) || 0,
     eliminated: Boolean(raw?.eliminated),
+    ...(playerStats && playerStats.length > 0 ? { playerStats } : {}),
   };
 }
 
