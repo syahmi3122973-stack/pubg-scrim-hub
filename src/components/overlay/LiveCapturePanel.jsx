@@ -33,6 +33,7 @@ import {
   scanSpectatorCanvas,
   sendAdbScrollSwipe,
 } from './liveSpectatorCapture';
+import { computeStandingsSorted } from './overlayEngine';
 
 const CROP_STORAGE_KEY = 'scrimhub_live_capture_crops_v3';
 const DEBUG_HISTORY_KEY = 'scrimhub_live_debug_history_v1';
@@ -150,6 +151,7 @@ function drawCalibrationOverlay(overlayCanvas, crop, lastScan) {
 
 export default function LiveCapturePanel({
   roomId = '',
+  standings = null,
   matches = [],
   activeMatchIdx = 0,
   onSelectMatch,
@@ -161,7 +163,7 @@ export default function LiveCapturePanel({
   const [crops, setCrops] = useState(loadSavedCrops);
   const [showFineCrop, setShowFineCrop] = useState({ A: false, B: false });
   const [captureMode, setCaptureMode] = useState('dual'); // 'dual' | 'single'
-  const [syncMode, setSyncMode] = useState('preview'); // 'preview' | 'live'
+  const [syncMode, setSyncMode] = useState('live'); // 'preview' | 'live'
   const [isRunning, setIsRunning] = useState(false);
   const [autoPauseOnError, setAutoPauseOnError] = useState(true);
   const [audioAlerts, setAudioAlerts] = useState(true);
@@ -623,6 +625,7 @@ export default function LiveCapturePanel({
           const sheetKills = Number(sheetRow?.kills) || 0;
           // If admin manually corrected Sheets kills down and live screen also confirms lower kills, resync down cleanly
           let nextKills = sheetRow && sheetKills < prevSt.kills && card.totalKills <= sheetKills ? sheetKills : prevSt.kills;
+          let killChanged = false;
           // Require 2-frame consensus during live Auto-Sync so 1-frame plane/HUD glare never locks a false +1 kill
           const neededKillFrames = isRunningRef.current && syncModeRef.current === 'live' ? 2 : 1;
           if (card.totalKills > nextKills && card.totalKills <= 45) {
@@ -637,14 +640,7 @@ export default function LiveCapturePanel({
               nextKills = card.totalKills;
               prevSt.pendingKills = null;
               prevSt.pendingKillsCount = 0;
-              didUpdate = true;
-              batchUpdates.push({
-                slot: slotNum,
-                rowId: sheetRow?.id || null,
-                kills: nextKills,
-                newlyEliminated: false,
-                elimRank: prevSt.elimRank,
-              });
+              killChanged = true;
               appendLog(
                 'info',
                 `Slot #${String(slotNum).padStart(2, '0')} (${sheetRow?.teamName || 'Team'}): ${prevCommitted} → ${nextKills} Kills`
@@ -657,6 +653,7 @@ export default function LiveCapturePanel({
 
           let nextEliminated = prevSt.eliminated;
           let nextElimRank = prevSt.elimRank;
+          let newlyElimCommit = false;
 
           const neededElimFrames = isRunningRef.current && syncModeRef.current === 'live' ? 2 : 1;
           if (!prevSt.eliminated && card.isEliminated) {
@@ -684,14 +681,7 @@ export default function LiveCapturePanel({
                 }
               }
               nextElimRank = candidateRank;
-              didUpdate = true;
-              batchUpdates.push({
-                slot: slotNum,
-                rowId: sheetRow?.id || null,
-                kills: nextKills,
-                newlyEliminated: true,
-                elimRank: nextElimRank,
-              });
+              newlyElimCommit = true;
               appendLog(
                 'elim',
                 `ELIMINATED: Slot #${String(slotNum).padStart(2, '0')} (${sheetRow?.teamName || 'Team'}) • Rank #${nextElimRank} • ${nextKills} Kills`
@@ -700,6 +690,25 @@ export default function LiveCapturePanel({
             }
           } else if (!card.isEliminated) {
             prevSt.pendingElimFrames = 0;
+          }
+
+          const needsLiveReconcile =
+            isRunningRef.current &&
+            syncModeRef.current === 'live' &&
+            sheetRow &&
+            !sheetRow.locked &&
+            (nextKills > sheetKills || (nextEliminated && (!sheetRow.eliminated || (!sheetRow.rank && nextElimRank))));
+
+          if (killChanged || newlyElimCommit || needsLiveReconcile) {
+            didUpdate = true;
+            batchUpdates.push({
+              slot: slotNum,
+              rowId: sheetRow?.id || null,
+              kills: nextKills,
+              newlyEliminated: newlyElimCommit,
+              eliminated: nextEliminated,
+              elimRank: nextElimRank,
+            });
           }
 
           const updatedState = {
@@ -780,7 +789,7 @@ export default function LiveCapturePanel({
       } catch {
         // ignore storage quota errors
       }
-      if (didUpdate && syncModeRef.current === 'live' && batchUpdates.length > 0) {
+      if (didUpdate && isRunningRef.current && syncModeRef.current === 'live' && batchUpdates.length > 0) {
         onApplyLiveCaptureUpdate?.(batchUpdates, targetMatchIdx);
       }
     },
@@ -978,6 +987,47 @@ export default function LiveCapturePanel({
   const sortedTracked = useMemo(
     () => Object.values(trackedSlots).sort((a, b) => a.slot - b.slot),
     [trackedSlots]
+  );
+
+  const stageStandings = useMemo(
+    () => (standings ? computeStandingsSorted(standings) : []),
+    [standings]
+  );
+
+  const pushTrackedToStandings = useCallback(
+    (forceAll = false) => {
+      const tracked = Object.values(trackedSlotsRef.current || {});
+      if (tracked.length === 0) return;
+      const rowBySlot = new Map(
+        (rowsRef.current || [])
+          .filter((r) => !r?.hidden)
+          .map((r, idx) => [Number(r?.slot) || idx + 1, r])
+      );
+      const batch = [];
+      for (const item of tracked) {
+        const sheetRow = rowBySlot.get(Number(item.slot));
+        if (!sheetRow || sheetRow.locked) continue;
+        const sheetKills = Number(sheetRow.kills) || 0;
+        const itemKills = Math.max(0, Number(item.kills) || 0);
+        const needKill = forceAll ? itemKills > sheetKills : itemKills > sheetKills;
+        const needElim = Boolean(item.eliminated && (!sheetRow.eliminated || (!sheetRow.rank && item.elimRank)));
+        if (needKill || needElim) {
+          batch.push({
+            slot: Number(item.slot),
+            rowId: sheetRow.id,
+            kills: Math.max(sheetKills, itemKills),
+            newlyEliminated: Boolean(item.eliminated && !sheetRow.eliminated),
+            eliminated: Boolean(item.eliminated),
+            elimRank: item.elimRank || Number(sheetRow.rank) || null,
+          });
+        }
+      }
+      if (batch.length > 0) {
+        onApplyLiveCaptureUpdate?.(batch, activeMatchIdxRef.current);
+        appendLog('info', `Sync ${batch.length} pasukan dari Engine Capture ke Side Live Standing.`);
+      }
+    },
+    [onApplyLiveCaptureUpdate, appendLog]
   );
 
   const renderSourceCard = (slotKey, title, subtitle) => {
@@ -1517,7 +1567,10 @@ export default function LiveCapturePanel({
             </button>
             <button
               type="button"
-              onClick={() => setSyncMode('live')}
+              onClick={() => {
+                setSyncMode('live');
+                pushTrackedToStandings(true);
+              }}
               className={`px-3 py-1.5 rounded-md text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer ${
                 syncMode === 'live' ? 'bg-emerald-400 text-zinc-950' : 'text-zinc-400 hover:text-white'
               }`}
@@ -1576,15 +1629,15 @@ export default function LiveCapturePanel({
         </div>
       </div>
 
-      {/* Live Detected Matrix + Activity Log */}
-      <div className="grid grid-cols-1 xl:grid-cols-[1.5fr_1fr] gap-4">
+      {/* Live Detected Matrix + Side Live Standing (Stage) + Activity Log */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div className="bg-[#0F0F13] border border-white/[0.08] rounded-xl overflow-hidden">
-          <div className="px-4 py-2.5 border-b border-white/[0.08] flex items-center justify-between">
+          <div className="px-4 py-2.5 border-b border-white/[0.08] flex items-center justify-between gap-2">
             <span className="text-xs font-black text-white uppercase tracking-wider">
               Bacaan Slot Langsung — Match {activeMatchIdx + 1} ({sortedTracked.length} Slot)
             </span>
             <span className="text-[11px] font-mono text-zinc-400">
-              Mod: {syncMode === 'live' ? 'TOLAK KE OBS & SHEETS' : 'PREVIEW SAHAJA'}
+              Mod: {syncMode === 'live' ? 'TOLAK KE STAGE & SHEETS' : 'PREVIEW SAHAJA'}
             </span>
           </div>
           {sortedTracked.length === 0 ? (
@@ -1650,7 +1703,76 @@ export default function LiveCapturePanel({
           )}
         </div>
 
+        {/* Side Live Standing Preview synced 1:1 with Stage HUD (ELM + PTS) */}
         <div className="bg-[#0F0F13] border border-white/[0.08] rounded-xl overflow-hidden flex flex-col">
+          <div className="px-4 py-2.5 border-b border-white/[0.08] flex items-center justify-between gap-2">
+            <div>
+              <span className="text-xs font-black text-white uppercase tracking-wider">
+                Side Live Standing (Stage)
+              </span>
+              <span className="ml-2 text-[10px] font-mono text-emerald-400">
+                • Match {activeMatchIdx + 1} Sync
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => pushTrackedToStandings(true)}
+              disabled={sortedTracked.length === 0}
+              className="h-7 px-2.5 rounded-md bg-emerald-500/20 hover:bg-emerald-500/30 disabled:opacity-40 border border-emerald-500/40 text-[10px] font-bold text-emerald-200 inline-flex items-center gap-1 cursor-pointer"
+              title="Tolak semua bacaan tracker Match aktif terus ke Side Live Standing & OBS Stage"
+            >
+              <Zap className="w-3 h-3" />
+              <span>Sync ke Stage</span>
+            </button>
+          </div>
+          {stageStandings.length === 0 ? (
+            <div className="p-6 text-center text-xs text-zinc-500">
+              Tiada senarai pasukan dalam Sheets lagi.
+            </div>
+          ) : (
+            <div className="overflow-x-auto max-h-[340px]">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-black/40 text-[10px] font-mono uppercase text-zinc-400 sticky top-0">
+                  <tr>
+                    <th className="px-3 py-2 w-10 text-center">Rank</th>
+                    <th className="px-3 py-2">Team</th>
+                    <th className="px-3 py-2 text-center">ELM</th>
+                    <th className="px-3 py-2 text-right">Stage PTS</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/[0.06]">
+                  {stageStandings.map((team, rIdx) => (
+                    <tr
+                      key={team.id}
+                      className={team.eliminated ? 'opacity-55 bg-black/20' : 'hover:bg-white/[0.02]'}
+                    >
+                      <td className="px-3 py-1.5 font-mono font-bold text-center text-zinc-300 tabular-nums">
+                        {rIdx + 1}
+                      </td>
+                      <td className="px-3 py-1.5 font-bold text-white truncate max-w-[170px]">
+                        <span className={team.eliminated ? 'line-through text-zinc-400' : ''}>
+                          {team.teamTag || team.teamName}
+                        </span>
+                        <span className="ml-1.5 text-[10px] font-mono text-zinc-500">
+                          #{String(team.slot).padStart(2, '0')}
+                        </span>
+                      </td>
+                      <td className="px-3 py-1.5 font-mono font-bold text-center text-zinc-200 tabular-nums">
+                        {team.disqualified ? '-' : team.kills}
+                      </td>
+                      <td className="px-3 py-1.5 font-mono font-black text-right text-[#D7FF00] tabular-nums">
+                        {team.disqualified ? 'DISQ' : team.totalPts}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="bg-[#0F0F13] border border-white/[0.08] rounded-xl overflow-hidden flex flex-col">
           <div className="px-4 py-2.5 border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Activity className="w-3.5 h-3.5 text-sky-400" />
@@ -1716,7 +1838,7 @@ export default function LiveCapturePanel({
               </button>
             </div>
           </div>
-          <div className="p-3 space-y-1.5 overflow-y-auto max-h-[340px] font-mono text-[11px]">
+        <div className="p-3 space-y-1.5 overflow-y-auto max-h-[260px] font-mono text-[11px]">
             {eventLog.length === 0 ? (
               <p className="text-zinc-500 text-center py-6 font-sans text-xs">
                 Semua perubahan kill, status team mati &amp; amaran sensor akan direkodkan di sini.
@@ -1740,7 +1862,6 @@ export default function LiveCapturePanel({
                 </div>
               ))
             )}
-          </div>
         </div>
       </div>
     </div>

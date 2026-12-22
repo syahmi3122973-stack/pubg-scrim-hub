@@ -4425,13 +4425,18 @@ export default function OverlayMotionStudioView({
           if (row.locked) return row;
           const patch = patchByRowId.get(row.id);
           if (!patch) return row;
+          const patchElim = Boolean(patch.newlyEliminated || patch.eliminated);
+          const nextRank =
+            patchElim && Number(patch.elimRank) >= 1
+              ? Number(patch.elimRank)
+              : row.rank || '';
           return {
             ...row,
             kills: Math.max(0, Number(patch.kills) || 0),
-            ...(patch.newlyEliminated
+            ...(patchElim
               ? {
                   eliminated: true,
-                  rank: Number(patch.elimRank) || row.rank || '',
+                  rank: nextRank,
                 }
               : {}),
           };
@@ -4460,7 +4465,7 @@ export default function OverlayMotionStudioView({
           },
         };
       },
-      { immediateRemote: true }
+      { immediateRemote: true, flushNow: true }
     );
   };
 
@@ -12854,6 +12859,7 @@ export default function OverlayMotionStudioView({
                   >
                     <LiveCapturePanel
                       roomId={roomId}
+                      standings={config.standings}
                       matches={standingsMatches}
                       activeMatchIdx={activeMatchIdx}
                       onSelectMatch={selectStandingsMatch}
