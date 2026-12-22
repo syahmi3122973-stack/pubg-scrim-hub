@@ -744,31 +744,49 @@ export default function LiveCapturePanel({
         }
       }
 
-      // Compute consensus remainingTeams (ignores isolated single-frame jumps >= 4 like 19->1 or 9->3)
+      // Ignore empty/placeholder slots when a roster is configured in Sheets so they never inflate totalSquads or absorb noise hits
+      const observedActiveSlots = Object.keys(stabilityRef.current).filter(
+        (s) => !hasConfiguredRoster || rowBySlot.has(Number(s))
+      ).length;
+      const totalSquads = hasConfiguredRoster
+        ? Math.max(activeRows.length, observedActiveSlots)
+        : Math.max(rowBySlot.size || 20, Object.keys(stabilityRef.current).length);
+
+      const curElimSquadCount = Object.values(stabilityRef.current || {}).filter((s) => s?.eliminated).length;
+      const maxRealisticRem = Math.max(1, totalSquads - Math.max(0, curElimSquadCount - 2));
+
+      // Compute consensus remainingTeams: reject impossible spikes > maxRealisticRem and upward jumps in late game
       let stableRemainingTeams = null;
       const rawRemList = validResults.map((r) => r.scan?.remainingTeams).filter((n) => Number.isFinite(n) && n >= 1);
       if (rawRemList.length > 0) {
-        const rawRem = Math.max(...rawRemList);
+        const rawRem = Math.min(...rawRemList);
         const rc = remConsensusRef.current;
-        if (rc.committed === null) {
-          rc.committed = rawRem;
-          rc.candidate = rawRem;
-          rc.count = 1;
-        } else if (Math.abs(rawRem - rc.committed) >= 4) {
-          if (rc.candidate !== null && Math.abs(rawRem - rc.candidate) <= 1) {
-            rc.count += 1;
-            if (rc.count >= 2) {
-              rc.committed = rawRem;
-              rc.count = 0;
+        const plausibleRem = curElimSquadCount >= 4 && rawRem > maxRealisticRem + 2 ? null : rawRem;
+        if (plausibleRem !== null) {
+          if (rc.committed === null) {
+            rc.committed = plausibleRem;
+            rc.candidate = plausibleRem;
+            rc.count = 1;
+          } else if (plausibleRem > rc.committed + 1 && rc.committed <= totalSquads - 3) {
+            // Remaining teams in a match cannot climb back up (e.g. 2 -> 12/17 glitch)
+            rc.candidate = rc.committed;
+            rc.count = 0;
+          } else if (Math.abs(plausibleRem - rc.committed) >= 4) {
+            if (rc.candidate !== null && Math.abs(plausibleRem - rc.candidate) <= 1) {
+              rc.count += 1;
+              if (rc.count >= 2) {
+                rc.committed = plausibleRem;
+                rc.count = 0;
+              }
+            } else {
+              rc.candidate = plausibleRem;
+              rc.count = 1;
             }
           } else {
-            rc.candidate = rawRem;
-            rc.count = 1;
+            rc.committed = plausibleRem;
+            rc.candidate = plausibleRem;
+            rc.count = 0;
           }
-        } else {
-          rc.committed = rawRem;
-          rc.candidate = rawRem;
-          rc.count = 0;
         }
         stableRemainingTeams = rc.committed;
       }
@@ -809,14 +827,6 @@ export default function LiveCapturePanel({
         savePerMatchStore(roomIdRef.current, cleanStore);
         appendLog('info', `Memori Match ${targetMatchIdx + 1} disegar semula mengikut Sheets kosong.`);
       }
-
-      // Ignore empty/placeholder slots when a roster is configured in Sheets so they never inflate totalSquads or absorb noise hits
-      const observedActiveSlots = Object.keys(stabilityRef.current).filter(
-        (s) => !hasConfiguredRoster || rowBySlot.has(Number(s))
-      ).length;
-      const totalSquads = hasConfiguredRoster
-        ? Math.max(activeRows.length, observedActiveSlots)
-        : Math.max(rowBySlot.size || 20, Object.keys(stabilityRef.current).length);
 
       const nextTracked = {};
       for (const [k, v] of Object.entries(trackedSlotsRef.current || {})) {
@@ -987,6 +997,10 @@ export default function LiveCapturePanel({
                   usedRanks.size < totalSquads - 5
                     ? Math.max(2, totalSquads - usedRanks.size - 4, visibleAliveCount + 1)
                     : Math.max(2, visibleAliveCount + 1);
+                const saneCeil =
+                  usedRanks.size >= 4 && totalSquads >= 6
+                    ? Math.min(totalSquads, Math.max(2, estRemainingSquads + 2))
+                    : totalSquads;
                 const rawCandidate =
                   stableRemainingTeams && stableRemainingTeams >= 1 && stableRemainingTeams < totalSquads
                     ? stableRemainingTeams + 1
@@ -994,6 +1008,8 @@ export default function LiveCapturePanel({
                 const targetRank =
                   rawCandidate < saneFloor
                     ? Math.max(2, totalSquads - usedRanks.size)
+                    : rawCandidate > saneCeil
+                    ? Math.max(2, estRemainingSquads)
                     : Math.max(2, Math.min(totalSquads, rawCandidate));
 
                 let candidateRank = targetRank;

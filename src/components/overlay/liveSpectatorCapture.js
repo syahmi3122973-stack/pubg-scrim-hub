@@ -585,13 +585,41 @@ export function computeFrameDiagnostics(ctx, width, height) {
 }
 
 async function readSpectatorTeamCounter(worker, canvas, rect) {
-  // Crop strictly the numeric count after "Team" ("Remaining XX Team [YY]")
+  // First pass: read full "Remaining XX Team YY" banner to anchor strictly after the word "Team"
+  // so 'm' in "Team" can never bleed into "12"/"17" when only "2"/"7" teams remain.
+  const fullScale = Math.max(2.2, Math.min(3.4, 88 / Math.max(18, rect.h)));
+  for (const bgMargin of [18, 12]) {
+    const fullCrop = prepareOcrCropCanvas(canvas, rect.x, rect.y + rect.h * 0.1, rect.w * 1.03, rect.h * 0.9, {
+      scale: fullScale,
+      mode: 'luma',
+      adaptiveBg: true,
+      autoStretch: true,
+      bgMargin,
+      pad: 14,
+    });
+    await worker.setParameters({
+      tessedit_char_whitelist: '',
+      tessedit_pageseg_mode: '7',
+    });
+    const res = await worker.recognize(fullCrop);
+    const text = String(res?.data?.text || '');
+    const mTeam = text.match(/t[ea]{1,2}[mn]s?\s*[:-]?\s*([|!/\\]?\s*[0-9lIoOS]{1,2}(?:\s*[0-9lIoOS])?)/i);
+    if (mTeam) {
+      const norm = mTeam[1].replace(/[|!lI]/g, '1').replace(/[Oo]/g, '0').replace(/S/g, '5').replace(/\D/g, '').slice(0, 2);
+      const val = clampInt(norm, 1, 25, 0);
+      if (val >= 1 && val <= 25) {
+        return { raw: text.trim(), remainingTeams: val, remainingPlayers: null };
+      }
+    }
+  }
+
+  // Fallback pass: crop strictly right of "Team" (>= 70% width so '1' in '10'..'25' is never clipped, yet left of 'm')
   const scale = Math.max(2.4, Math.min(3.8, 96 / Math.max(18, rect.h)));
   let singleCandidate = null;
-  for (const xStartFrac of [0.67, 0.62]) {
+  for (const xStartFrac of [0.71, 0.68]) {
     const tx = rect.x + rect.w * xStartFrac;
     const tw = rect.w * (1.03 - xStartFrac);
-    for (const bgMargin of [22, 14]) {
+    for (const bgMargin of [20, 14]) {
       const crop = prepareOcrCropCanvas(canvas, tx, rect.y + rect.h * 0.14, tw, rect.h * 0.86, {
         scale,
         mode: 'luma',
@@ -616,6 +644,7 @@ async function readSpectatorTeamCounter(worker, canvas, rect) {
         }
       }
     }
+    if (singleCandidate) break;
   }
   return { raw: String(singleCandidate || ''), remainingTeams: singleCandidate, remainingPlayers: null };
 }
@@ -954,9 +983,9 @@ function isolateKillDigitCrop(cropCanvas) {
     }
   }
   const inkH = Math.max(10, yMax - yMin + 1);
-  // Refine dEnd with exact inkH-based word gap (digit kerning inside '10'..'25' <= 0.24*inkH; word space before 'Eliminations' >= 0.26*inkH)
-  const wordGapCols = Math.max(5, Math.round(inkH * 0.26));
-  const maxDigitWidth = Math.round(inkH * 1.45);
+  // Refine dEnd with exact inkH-based word gap (digit kerning <= 0.21*inkH; word space before 'Eliminations' >= 0.22*inkH; hard cap 1.24*inkH so 'E' never bleeds as '138')
+  const wordGapCols = Math.max(4, Math.round(inkH * 0.22));
+  const maxDigitWidth = Math.round(inkH * 1.24);
   dEnd = dStart;
   gapCols = 0;
   for (let x = dStart; x < width; x += 1) {
