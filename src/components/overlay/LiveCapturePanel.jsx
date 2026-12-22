@@ -200,6 +200,33 @@ function drawCalibrationOverlay(overlayCanvas, crop, lastScan) {
   ctx.clearRect(0, 0, width, height);
   if (!width || !height) return;
 
+  if (lastScan?.isPostMatchResult && lastScan?.postGeo) {
+    const pg = lastScan.postGeo;
+    const drawPostCard = (y, rankLabel, summary, accent, bgFill) => {
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 2.5;
+      ctx.strokeRect(pg.leftPanelX, y, pg.leftPanelW, pg.leftCardH);
+      const label = summary?.slot
+        ? `#${String(summary.slot).padStart(2, '0')} • ${summary.totalKills}K • ${rankLabel}`
+        : `MENGESAN ${rankLabel}...`;
+      ctx.font = 'bold 12px ui-monospace, SFMono-Regular, monospace';
+      const tw = ctx.measureText(label).width + 14;
+      ctx.fillStyle = bgFill;
+      ctx.fillRect(pg.leftPanelX + 6, y + 6, tw, 22);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillText(label, pg.leftPanelX + 13, y + 21);
+    };
+    drawPostCard(pg.leftTop, 'WWCD (#1)', lastScan.postMatch?.wwcd, 'rgba(250, 204, 21, 0.95)', 'rgba(133, 77, 14, 0.94)');
+    drawPostCard(
+      pg.leftTop + pg.leftCardH + 4,
+      '2ND (#2)',
+      lastScan.postMatch?.second,
+      'rgba(226, 232, 240, 0.95)',
+      'rgba(51, 65, 85, 0.94)'
+    );
+    return;
+  }
+
   const layout =
     lastScan?.layout?.cards?.length === 9
       ? lastScan.layout
@@ -347,6 +374,7 @@ export default function LiveCapturePanel({
   const stabilityRef = useRef({});
   const elimCountRef = useRef(0);
   const remConsensusRef = useRef({ candidate: null, count: 0, committed: null });
+  const postMatchConsensusRef = useRef({ key: '', count: 0, committedMatchIdx: null });
   const prevHealthRef = useRef('ready');
   const scanningLockRef = useRef(false);
 
@@ -404,6 +432,7 @@ export default function LiveCapturePanel({
     stabilityRef.current = targetSnap?.stability ? { ...targetSnap.stability } : {};
     elimCountRef.current = Number(targetSnap?.elimCount) || 0;
     remConsensusRef.current = { candidate: null, count: 0, committed: null };
+    postMatchConsensusRef.current = { key: '', count: 0, committedMatchIdx: null };
     trackedSlotsRef.current = targetSnap?.trackedSlots ? { ...targetSnap.trackedSlots } : {};
     setTrackedSlots(trackedSlotsRef.current);
 
@@ -729,6 +758,131 @@ export default function LiveCapturePanel({
       const rowBySlot = new Map(
         activeRows.map((r, idx) => [Number(r?.slot) || idx + 1, r])
       );
+
+      // Post-Match Result screen auto-finish: lock ONLY #1 (WWCD) & #2 Place with 2-frame settled consensus
+      const postResult = validResults.find((r) => r.scan?.isPostMatchResult);
+      if (postResult) {
+        const pm = postResult.scan?.postMatch;
+        if (
+          pm?.ok &&
+          pm.wwcd?.slot &&
+          pm.second?.slot &&
+          pm.wwcd.slot !== pm.second.slot &&
+          postMatchConsensusRef.current.committedMatchIdx !== targetMatchIdx
+        ) {
+          const r1 = rowBySlot.get(Number(pm.wwcd.slot));
+          const r2 = rowBySlot.get(Number(pm.second.slot));
+          if (r1 && !r1.locked && r2 && !r2.locked) {
+            const cKey = `${pm.wwcd.slot}:${pm.wwcd.totalKills}:${pm.second.slot}:${pm.second.totalKills}`;
+            const cur = postMatchConsensusRef.current;
+            const nextCount = cur.key === cKey ? cur.count + 1 : 1;
+            postMatchConsensusRef.current = {
+              key: cKey,
+              count: nextCount,
+              committedMatchIdx: cur.committedMatchIdx,
+            };
+            const neededPostFrames = isRunningRef.current && syncModeRef.current === 'live' ? 2 : 1;
+            if (nextCount >= neededPostFrames && isRunningRef.current && syncModeRef.current === 'live') {
+              postMatchConsensusRef.current.committedMatchIdx = targetMatchIdx;
+              const nextStability = { ...(stabilityRef.current || {}) };
+              const nextTracked = { ...(trackedSlotsRef.current || {}) };
+
+              nextStability[pm.wwcd.slot] = {
+                ...(nextStability[pm.wwcd.slot] || {}),
+                kills: pm.wwcd.totalKills,
+                eliminated: false,
+                elimRank: 1,
+                pendingElimFrames: 0,
+              };
+              nextTracked[pm.wwcd.slot] = {
+                slot: pm.wwcd.slot,
+                teamName: r1.teamName || pm.wwcd.teamName,
+                players: pm.wwcd.players || [],
+                source: postResult.slotKey,
+                kills: pm.wwcd.totalKills,
+                eliminated: false,
+                elimRank: 1,
+                matchedSheet: true,
+              };
+
+              nextStability[pm.second.slot] = {
+                ...(nextStability[pm.second.slot] || {}),
+                kills: pm.second.totalKills,
+                eliminated: true,
+                elimRank: 2,
+                pendingElimFrames: 0,
+              };
+              nextTracked[pm.second.slot] = {
+                slot: pm.second.slot,
+                teamName: r2.teamName || pm.second.teamName,
+                players: pm.second.players || [],
+                source: postResult.slotKey,
+                kills: pm.second.totalKills,
+                eliminated: true,
+                elimRank: 2,
+                matchedSheet: true,
+              };
+
+              stabilityRef.current = nextStability;
+              trackedSlotsRef.current = nextTracked;
+              setTrackedSlots(nextTracked);
+              const updatedStore = {
+                ...perMatchStoreRef.current,
+                [String(targetMatchIdx)]: {
+                  stability: nextStability,
+                  elimCount: elimCountRef.current,
+                  trackedSlots: nextTracked,
+                  eventLog: eventLogRef.current.slice(0, 35),
+                },
+              };
+              perMatchStoreRef.current = updatedStore;
+              savePerMatchStore(roomIdRef.current, updatedStore);
+
+              const postUpdates = [
+                {
+                  slot: pm.wwcd.slot,
+                  rowId: r1.id,
+                  kills: pm.wwcd.totalKills,
+                  newlyEliminated: false,
+                  eliminated: false,
+                  wwcdRank: 1,
+                  officialFinal: true,
+                  players: (pm.wwcd.players || []).map((p) => p.ign).filter(Boolean).join(', '),
+                  playerStats: (pm.wwcd.players || []).map((p) => ({
+                    ign: p.ign,
+                    kills: Number(p.kills) || 0,
+                  })),
+                },
+                {
+                  slot: pm.second.slot,
+                  rowId: r2.id,
+                  kills: pm.second.totalKills,
+                  newlyEliminated: false,
+                  eliminated: true,
+                  elimRank: 2,
+                  officialFinal: true,
+                  players: (pm.second.players || []).map((p) => p.ign).filter(Boolean).join(', '),
+                  playerStats: (pm.second.players || []).map((p) => ({
+                    ign: p.ign,
+                    kills: Number(p.kills) || 0,
+                  })),
+                },
+              ];
+              const liveMatchMvp = computeMatchMvpFromTracked(nextTracked);
+              onApplyLiveCaptureUpdate?.(postUpdates, targetMatchIdx, liveMatchMvp);
+              appendLog(
+                'elim',
+                `🏆 AUTO-FINISH RESULT: #1 WWCD #${String(pm.wwcd.slot).padStart(2, '0')} (${r1.teamName} • ${pm.wwcd.totalKills}K) & #2 #${String(pm.second.slot).padStart(2, '0')} (${r2.teamName} • ${pm.second.totalKills}K) dikemaskini!`
+              );
+              if (audioAlerts) playSensorTone('elim');
+              setIsRunning(false);
+            }
+          }
+        }
+        return;
+      }
+      postMatchConsensusRef.current.key = '';
+      postMatchConsensusRef.current.count = 0;
 
       // Identify duplicate Sheet rosters (e.g. two slots carrying identical players) so Live OCR can auto-heal the mismatched slot
       const rosterSigCounts = new Map();
@@ -1324,8 +1478,16 @@ export default function LiveCapturePanel({
       applyStabilityAndSync(results, cycleMatchIdx);
 
       // Step ADB Auto-Scroll skipping dead OUT pages and tightening hold in Endgame Turbo
+      // Never auto-swipe when the Post-Match Result screen is visible
       const adb = adbConfigRef.current;
-      if (isRunningRef.current && captureMode === 'single' && adb.enabled && adb.bridgeOnline && adb.serial) {
+      if (
+        isRunningRef.current &&
+        captureMode === 'single' &&
+        adb.enabled &&
+        adb.bridgeOnline &&
+        adb.serial &&
+        !lastScanRefs.current.A?.isPostMatchResult
+      ) {
         const now = Date.now();
         const turbo = endgameTurboRef.current;
         const effectiveHoldMs = turbo

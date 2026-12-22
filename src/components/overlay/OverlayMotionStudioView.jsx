@@ -4443,14 +4443,52 @@ export default function OverlayMotionStudioView({
           activeBaseRows.map((r, idx) => [Number(r?.slot) || idx + 1, r.id])
         );
         const patchByRowId = new Map();
+        const officialRankOwners = new Map();
         for (const upd of updates) {
           const rid = bySlot.get(Number(upd.slot)) || (!hasConfiguredRoster ? upd.rowId : null);
-          if (rid) patchByRowId.set(rid, upd);
+          if (rid) {
+            patchByRowId.set(rid, upd);
+            if (upd.officialFinal) {
+              if (Number(upd.wwcdRank) === 1) officialRankOwners.set(1, rid);
+              if (Boolean(upd.eliminated) && Number(upd.elimRank) === 2) officialRankOwners.set(2, rid);
+            }
+          }
         }
+        const officialRanksClaimed = new Set();
+        for (const row of base.standings?.rows || []) {
+          const rk = Number(row.rank);
+          if (rk >= 1 && rk <= activeBaseRows.length) {
+            const p = patchByRowId.get(row.id);
+            if (!(p?.officialFinal)) officialRanksClaimed.add(rk);
+          }
+        }
+        for (const rk of officialRankOwners.keys()) officialRanksClaimed.add(rk);
+        let nextFreeFallbackRank = 3;
+        const allocateFallbackRank = () => {
+          while (officialRanksClaimed.has(nextFreeFallbackRank) && nextFreeFallbackRank <= activeBaseRows.length) {
+            nextFreeFallbackRank += 1;
+          }
+          if (nextFreeFallbackRank <= activeBaseRows.length) {
+            officialRanksClaimed.add(nextFreeFallbackRank);
+            return nextFreeFallbackRank;
+          }
+          return '';
+        };
+
         const nextRows = (base.standings?.rows || []).map((row) => {
           if (row.locked) return row;
           const patch = patchByRowId.get(row.id);
-          if (!patch) return row;
+          if (!patch) {
+            // If an official Post-Match #1/#2 lock arrived, clear/relocate any earlier noisy duplicate Rank 1/2
+            const curRank = Number(row.rank);
+            if (officialRankOwners.has(1) && curRank === 1 && officialRankOwners.get(1) !== row.id) {
+              return { ...row, rank: '' };
+            }
+            if (officialRankOwners.has(2) && curRank === 2 && officialRankOwners.get(2) !== row.id) {
+              return { ...row, rank: row.eliminated ? allocateFallbackRank() : '' };
+            }
+            return row;
+          }
           const patchElim = Boolean(patch.newlyEliminated || patch.eliminated);
           // Eliminated teams in live capture must never receive Rank #1 (WWCD is reserved for the final match winner)
           const nextRank =

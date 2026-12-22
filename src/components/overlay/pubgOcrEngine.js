@@ -1476,6 +1476,261 @@ export async function extractMatchResultsFromFiles(files, attendanceRoster = [],
 }
 
 /**
+ * Verifies whether a canvas displays the official PUBG Mobile Post-Match Result screen
+ * (gold right-column spine + top-center yellow PUBG badge + dark #1/#2 left panel + warm gold right cards).
+ * Returns result geometry when unmistakably matched, or `null` otherwise.
+ */
+export function detectPostMatchResultScreen(ctx, width, height) {
+  if (!ctx || width < 480 || height < 270) return null;
+  const imgData = ctx.getImageData(0, 0, width, height).data;
+
+  // 1. Check solid vertical yellow/gold spine separating Left (#1/#2) and Right (#3..#19) columns
+  let bestGoldCount = 0;
+  let splitTop = height;
+  let splitBottom = 0;
+  for (let x = Math.round(width * 0.44); x <= Math.round(width * 0.6); x += 1) {
+    let count = 0;
+    let firstY = height;
+    let lastY = 0;
+    for (let y = Math.round(height * 0.14); y <= Math.round(height * 0.91); y += 2) {
+      const idx = (y * width + x) * 4;
+      const r = imgData[idx];
+      const g = imgData[idx + 1];
+      const b = imgData[idx + 2];
+      if (r > 140 && g > 100 && b < 85 && r - b > 75) {
+        count += 1;
+        if (y < firstY) firstY = y;
+        if (y > lastY) lastY = y;
+      }
+    }
+    if (count > bestGoldCount) {
+      bestGoldCount = count;
+      splitTop = firstY;
+      splitBottom = lastY;
+    }
+  }
+  const minSpineSamples = Math.max(32, Math.round(height * 0.08));
+  if (bestGoldCount < minSpineSamples || splitBottom - splitTop < height * 0.45) {
+    return null;
+  }
+
+  // 2. Check top-center yellow "PUBG MOBILE" badge
+  let badgeGold = 0;
+  for (let y = Math.round(height * 0.015); y <= Math.round(height * 0.175); y += 2) {
+    for (let x = Math.round(width * 0.43); x <= Math.round(width * 0.57); x += 2) {
+      const idx = (y * width + x) * 4;
+      const r = imgData[idx];
+      const g = imgData[idx + 1];
+      const b = imgData[idx + 2];
+      if (r > 155 && g > 105 && b < 90 && r - b > 80) badgeGold += 1;
+    }
+  }
+  if (badgeGold < 16) return null;
+
+  const geo = detectResultTableGeometry(ctx, width, height);
+  if (geo.leftCardH < 60 || geo.leftPanelW < 80) return null;
+
+  // 3. Left (#1/#2) cards must have dark background, while Right (#3+) cards have warm olive/gold tint
+  let leftDark = 0;
+  let leftTotal = 0;
+  let leftSum = 0;
+  for (let y = geo.leftTop + 8; y < Math.min(height, geo.leftTop + geo.leftCardH * 2); y += 4) {
+    for (let x = geo.leftPanelX + 8; x < geo.leftPanelX + geo.leftPanelW - 8; x += 6) {
+      const idx = (y * width + x) * 4;
+      const lum = 0.3 * imgData[idx] + 0.59 * imgData[idx + 1] + 0.11 * imgData[idx + 2];
+      leftSum += lum;
+      leftTotal += 1;
+      if (lum < 44) leftDark += 1;
+    }
+  }
+  const leftMean = leftTotal ? leftSum / leftTotal : 99;
+  const leftDarkRatio = leftTotal ? leftDark / leftTotal : 0;
+  if (leftMean > 38 || leftDarkRatio < 0.55) return null;
+
+  let rightRB = 0;
+  let rightTot = 0;
+  for (let y = geo.leftTop + 12; y < Math.min(height, geo.leftTop + geo.leftCardH * 1.8); y += 4) {
+    for (
+      let x = geo.rightPanelX + Math.round(geo.rightPanelW * 0.18);
+      x < geo.rightPanelX + Math.round(geo.rightPanelW * 0.72);
+      x += 6
+    ) {
+      const idx = (y * width + x) * 4;
+      rightRB += imgData[idx] - imgData[idx + 2];
+      rightTot += 1;
+    }
+  }
+  const meanRightRB = rightTot ? rightRB / rightTot : 0;
+  if (meanRightRB < 16) return null;
+
+  return geo;
+}
+
+function buildResultRosterFromRows(sheetRows = []) {
+  return (Array.isArray(sheetRows) ? sheetRows : [])
+    .filter((r) => r && !r.hidden && !r.locked)
+    .map((r, idx) => {
+      const slot = Number(r.slot) || idx + 1;
+      const players = Array.isArray(r.players)
+        ? r.players.map((s) => String(s || '').trim()).filter(Boolean)
+        : String(r.players || '')
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean);
+      const teamName = String(r.teamName || '').trim();
+      const teamTag = String(r.teamTag || '').trim();
+      const hasRealName = Boolean(teamTag || (teamName && !/^(TEAM|SQUAD|SLOT)\s*\d*$/i.test(teamName)));
+      if (players.length === 0 && !hasRealName) return null;
+      return {
+        slot,
+        rowId: r.id || null,
+        teamName,
+        teamTag,
+        logoUrl: r.logoUrl || '',
+        players,
+      };
+    })
+    .filter(Boolean);
+}
+
+function isConfidentTopTwoMatch(match, rosterTeam) {
+  if (!match?.slot) return false;
+  const matchedCount = match.matchedPlayers?.length || 0;
+  const rosterCount = rosterTeam?.players?.length || 0;
+  if (matchedCount >= 2) return true;
+  if (matchedCount === 1 && (match.confidence >= 72 || rosterCount <= 1)) return true;
+  if (matchedCount === 0 && rosterCount === 0 && match.score >= 1.1) return true;
+  return false;
+}
+
+function resolveMatchedBlockSummary(blk, match, rosterTeam) {
+  const claimedIgns = new Set((match.matchedPlayers || []).map((mp) => mp.canonicalIgn));
+  const remainingRosterIgns = rosterTeam
+    ? (rosterTeam.players || []).filter((ign) => !claimedIgns.has(ign))
+    : [];
+  const unresolvedIdx = [];
+  const preResolved = (blk.players || []).map((bp, idx) => {
+    const pair = (match.matchedPlayers || []).find((mp) => mp.rawIgn === bp.ign);
+    if (pair?.canonicalIgn) {
+      return { ign: pair.canonicalIgn, kills: Math.max(0, Number(bp.kills) || 0) };
+    }
+    unresolvedIdx.push(idx);
+    return { ign: bp.ign, kills: Math.max(0, Number(bp.kills) || 0) };
+  });
+  if (unresolvedIdx.length === 1 && remainingRosterIgns.length === 1) {
+    preResolved[unresolvedIdx[0]].ign = remainingRosterIgns[0];
+  }
+  return {
+    rank: blk.rank,
+    slot: match.slot,
+    rowId: rosterTeam?.rowId || null,
+    teamName: match.teamName || `SLOT #${String(match.slot).padStart(2, '0')}`,
+    confidence: match.confidence || 0,
+    matchedCount: match.matchedPlayers?.length || 0,
+    totalKills: Math.min(45, Math.max(0, Number(blk.totalKills) || 0)),
+    players: preResolved,
+  };
+}
+
+/**
+ * Extracts strictly #1 (WWCD) and #2 (2nd Place) from the default post-match Result screen
+ * without requiring any scrolling, enforcing strict roster match confidence on both teams.
+ */
+export async function extractPostMatchTopTwoFromCanvas(
+  canvas,
+  ctx,
+  workerOrPool,
+  sheetRows = [],
+  preGeo = null
+) {
+  const geo = preGeo || detectPostMatchResultScreen(ctx, canvas.width, canvas.height);
+  if (!geo) return { ok: false, reason: 'NOT_RESULT_SCREEN', wwcd: null, second: null };
+
+  const activeRoster = buildResultRosterFromRows(sheetRows);
+  if (activeRoster.length < 2) {
+    return { ok: false, reason: 'INSUFFICIENT_ROSTER', geo, wwcd: null, second: null };
+  }
+
+  const exec =
+    workerOrPool && typeof workerOrPool.withWorker === 'function'
+      ? workerOrPool
+      : {
+          withWorker: (fn) => fn(workerOrPool),
+        };
+
+  // Expand left box edge closer to the trophy icon so 16:9 IGNs (starting at ~14% X) are never clipped
+  const leftPad = Math.round(geo.leftPanelW * 0.14);
+  const scanLeftX = Math.max(8, geo.leftPanelX - leftPad);
+  const scanLeftW = geo.leftPanelW + (geo.leftPanelX - scanLeftX);
+
+  const [b1, b2] = await Promise.all([
+    exec.withWorker((w) =>
+      readRankBlockFromRegion(w, canvas, ctx, {
+        x: scanLeftX,
+        y: geo.leftTop,
+        w: scanLeftW,
+        h: geo.leftCardH,
+        fixedRank: 1,
+        isGoldBg: false,
+      })
+    ),
+    exec.withWorker((w) =>
+      readRankBlockFromRegion(w, canvas, ctx, {
+        x: scanLeftX,
+        y: geo.leftTop + geo.leftCardH + 4,
+        w: scanLeftW,
+        h: geo.leftCardH,
+        fixedRank: 2,
+        isGoldBg: false,
+      })
+    ),
+  ]);
+
+  if (!b1 || !b2 || (b1.players?.length || 0) === 0 || (b2.players?.length || 0) === 0) {
+    return { ok: false, reason: 'TOP2_UNREADABLE', geo, wwcd: null, second: null };
+  }
+
+  // Assign #1 and #2 uniquely prioritizing highest match score so the stronger match picks first
+  const m1Raw = matchBlockToAttendance(b1.players, activeRoster);
+  const m2Raw = matchBlockToAttendance(b2.players, activeRoster);
+  let m1 = m1Raw;
+  let m2 = m2Raw;
+  if (m1.slot && m2.slot && m1.slot === m2.slot) {
+    if ((m1.score || 0) >= (m2.score || 0)) {
+      m2 = matchBlockToAttendance(b2.players, activeRoster, new Set([m1.slot]));
+    } else {
+      m1 = matchBlockToAttendance(b1.players, activeRoster, new Set([m2.slot]));
+    }
+  }
+
+  const r1 = m1.slot ? activeRoster.find((t) => t.slot === m1.slot) : null;
+  const r2 = m2.slot ? activeRoster.find((t) => t.slot === m2.slot) : null;
+  if (
+    !m1.slot ||
+    !m2.slot ||
+    m1.slot === m2.slot ||
+    !isConfidentTopTwoMatch(m1, r1) ||
+    !isConfidentTopTwoMatch(m2, r2)
+  ) {
+    return {
+      ok: false,
+      reason: 'LOW_CONFIDENCE_MATCH',
+      geo,
+      wwcd: null,
+      second: null,
+    };
+  }
+
+  return {
+    ok: true,
+    reason: 'OK',
+    geo,
+    wwcd: resolveMatchedBlockSummary(b1, m1, r1),
+    second: resolveMatchedBlockSummary(b2, m2, r2),
+  };
+}
+
+/**
  * Aggregates cumulative kills per player across multiple scanned matches in a Scrim session.
  */
 export function computeScrimMvpLeaderboard(scannedMatchesByIdx = {}) {

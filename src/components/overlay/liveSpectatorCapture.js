@@ -1,5 +1,12 @@
 import { createWorker } from 'tesseract.js';
-import { clampInt, detectActiveRowBands, ignSimilarity, prepareOcrCropCanvas } from './pubgOcrEngine';
+import {
+  clampInt,
+  detectActiveRowBands,
+  detectPostMatchResultScreen,
+  extractPostMatchTopTwoFromCanvas,
+  ignSimilarity,
+  prepareOcrCropCanvas,
+} from './pubgOcrEngine';
 
 export async function createSpectatorWorker() {
   return createWorker('eng');
@@ -1363,6 +1370,42 @@ export async function scanSpectatorCanvas(
     };
   }
 
+  // Check if the emulator transitioned from Spectator Grid into the official PUBG Post-Match Result screen first
+  const postGeo = detectPostMatchResultScreen(ctx, width, height);
+  if (postGeo) {
+    const ownPostWorker = worker ? null : await createWorker('eng');
+    const postExec =
+      worker && typeof worker.withWorker === 'function'
+        ? worker
+        : createSerializedWorkerExecutor(worker || ownPostWorker);
+    try {
+      const postMatch = await extractPostMatchTopTwoFromCanvas(
+        canvas,
+        ctx,
+        postExec,
+        sheetRows || [],
+        postGeo
+      );
+      return {
+        ok: true,
+        diag,
+        layout: baseLayout,
+        postGeo,
+        isPostMatchResult: true,
+        postMatch,
+        remainingTeams: 1,
+        remainingPlayers: null,
+        cards: [],
+        occupiedCount: 0,
+        reason: 'POST_MATCH_RESULTS',
+      };
+    } finally {
+      if (ownPostWorker) {
+        await ownPostWorker.terminate().catch(() => {});
+      }
+    }
+  }
+
   const autoLayout = crop?.autoDetect !== false ? autoDetectSpectatorGrid(ctx, width, height, crop) : null;
   let layout = autoLayout || baseLayout;
 
@@ -1577,6 +1620,13 @@ export function evaluateCaptureSensorHealth({
         level: 'error',
         code: 'MINIMIZED',
         message: `${label}: Skrin gelap / diminimize! Buka tingkap emulator di desktop (jangan minimize ke taskbar).`,
+      };
+    }
+    if (src.lastScanReason === 'POST_MATCH_RESULTS') {
+      return {
+        level: 'ok',
+        code: 'POST_MATCH_RESULTS',
+        message: `${label}: Skrin Keputusan Match dikesan — membaca #1 WWCD & #2 Place secara automatik.`,
       };
     }
     if (src.lastScanReason === 'NO_SPECTATOR_GRID') {
