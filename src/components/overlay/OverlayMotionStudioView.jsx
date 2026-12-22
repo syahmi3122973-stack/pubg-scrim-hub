@@ -4440,6 +4440,8 @@ export default function OverlayMotionStudioView({
           const nextRank =
             patchElim && Number(patch.elimRank) >= 2
               ? Number(patch.elimRank)
+              : !patchElim && Number(patch.wwcdRank) === 1
+              ? 1
               : patchElim && Number(row.rank) === 1
               ? 2
               : row.rank || '';
@@ -4450,6 +4452,11 @@ export default function OverlayMotionStudioView({
               ? {
                   eliminated: true,
                   rank: nextRank,
+                }
+              : Number(patch.wwcdRank) === 1
+              ? {
+                  eliminated: false,
+                  rank: 1,
                 }
               : {}),
           };

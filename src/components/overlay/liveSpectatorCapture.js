@@ -1183,6 +1183,7 @@ export async function scanSpectatorCanvas(
     sheetRows = null,
     ignCacheBySlot = null,
     extractIgns = false,
+    settledOutMap = null,
   } = options;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   const { width, height } = canvas;
@@ -1252,6 +1253,28 @@ export async function scanSpectatorCanvas(
     counter = await readSpectatorTeamCounter(ownWorker, canvas, layout.teamCounterRect);
     for (const card of pixelCards) {
       if (!card.isOccupied) continue;
+
+      const cachedSlot = slotCacheByCell ? slotCacheByCell.get(card.index) : null;
+      let detected = null;
+      if (skipSlotOcrIfCached && cachedSlot >= 1 && cachedSlot <= 25) {
+        detected = cachedSlot;
+      } else {
+        detected = await readSpectatorCardSlot(ownWorker, canvas, card);
+      }
+
+      // Fast-path: already-settled dead squad (OUT for >= 2 scans) needs ZERO kill/IGN Tesseract calls
+      const settledInfo =
+        card.isEliminated && detected && settledOutMap ? settledOutMap.get(detected) : null;
+      if (settledInfo) {
+        card.slot = detected;
+        if (slotCacheByCell) slotCacheByCell.set(card.index, detected);
+        card.totalKills = settledInfo.kills;
+        card.playerKills = (settledInfo.players || []).map((p) => Number(p?.kills) || 0);
+        card.players = settledInfo.players || [];
+        card.rawKillLines = ['[settled-out-cached]'];
+        continue;
+      }
+
       const killInfo = await readSpectatorCardKills(
         ownWorker,
         canvas,
@@ -1265,21 +1288,13 @@ export async function scanSpectatorCanvas(
       card.playerKills = killInfo.playerKills;
       card.rawKillLines = killInfo.rawKillLines;
 
-      const cachedSlot = slotCacheByCell ? slotCacheByCell.get(card.index) : null;
-      let detected = null;
-      if (skipSlotOcrIfCached && cachedSlot >= 1 && cachedSlot <= 25) {
-        detected = cachedSlot;
-      } else {
-        detected = await readSpectatorCardSlot(ownWorker, canvas, card);
-      }
-
+      const cachedIgns = ignCacheBySlot && detected ? ignCacheBySlot.get(detected) || null : null;
       const needIgnRead =
         extractIgns ||
-        card.isEliminated ||
         !detected ||
-        (ignCacheBySlot && detected && !ignCacheBySlot.has(detected));
+        !cachedIgns;
 
-      let ignList = ignCacheBySlot && detected ? ignCacheBySlot.get(detected) || null : null;
+      let ignList = cachedIgns;
       if (needIgnRead) {
         ignList = await readSpectatorCardIgnsByBands(ownWorker, canvas, ctx, card, killInfo.bands, card.isDimmed);
         if (sheetRows && sheetRows.length > 0 && (!detected || detected > 12 || card.isEliminated)) {

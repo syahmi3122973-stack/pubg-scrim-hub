@@ -178,6 +178,7 @@ export default function LiveCapturePanel({
   const [debugCopied, setDebugCopied] = useState(false);
   const [matchSlotCounts, setMatchSlotCounts] = useState({});
   const [finalizingResultMsg, setFinalizingResultMsg] = useState('');
+  const [endgameTurbo, setEndgameTurbo] = useState(false);
   const finalResultInputRef = useRef(null);
 
   // ADB Auto-Scroll states (for 1 Emulator mode so 1 screen sweeps #03–#22)
@@ -257,6 +258,8 @@ export default function LiveCapturePanel({
   const adbConfigRef = useRef(adbConfig);
   const captureModeRef = useRef(captureMode);
   const intervalMsRef = useRef(intervalMs);
+  const endgameTurboRef = useRef(false);
+  const adbZoneRef = useRef('top');
 
   useEffect(() => {
     roomIdRef.current = roomId;
@@ -519,14 +522,26 @@ export default function LiveCapturePanel({
 
     const worker = await ensureWorker();
     const crop = cropsRef.current[slotKey];
-    const isScrollingSingle = captureModeRef.current === 'single' && adbConfigRef.current.enabled;
-    const hasCachedAll = !isScrollingSingle && slotCacheRefs.current[slotKey].size >= 6;
+    const adbControlsScroll = captureModeRef.current === 'single' && adbConfigRef.current.enabled && adbConfigRef.current.bridgeOnline;
+    const isManualSingleScroll = captureModeRef.current === 'single' && !adbControlsScroll;
+    const hasCachedAll = !isManualSingleScroll && slotCacheRefs.current[slotKey].size >= 6;
+    const settledOutMap = new Map();
+    for (const [sKey, stVal] of Object.entries(stabilityRef.current || {})) {
+      const sNum = Number(sKey);
+      if (stVal?.eliminated && (stVal.settledElimScans || 0) >= 2 && trackedSlotsRef.current?.[sNum]) {
+        settledOutMap.set(sNum, {
+          kills: stVal.kills,
+          players: trackedSlotsRef.current[sNum].players || [],
+        });
+      }
+    }
     const scan = await scanSpectatorCanvas(wCanvas, crop, worker, {
-      slotCacheByCell: isScrollingSingle ? null : slotCacheRefs.current[slotKey],
+      slotCacheByCell: isManualSingleScroll ? null : slotCacheRefs.current[slotKey],
       skipSlotOcrIfCached: hasCachedAll,
       sheetRows: rowsRef.current,
       ignCacheBySlot: ignCacheRef.current,
       extractIgns: !isRunningRef.current,
+      settledOutMap,
     });
     lastScanRefs.current[slotKey] = scan;
 
@@ -697,7 +712,17 @@ export default function LiveCapturePanel({
           let nextElimRank = prevSt.elimRank;
           let newlyElimCommit = false;
 
-          const neededElimFrames = isRunningRef.current && syncModeRef.current === 'live' ? 2 : 1;
+          const preLoopElimCount = Object.values(nextStability).filter((s) => s?.eliminated).length;
+          const estRemainingSquads = Math.max(0, totalSquads - preLoopElimCount);
+          const neededElimFrames =
+            isRunningRef.current && syncModeRef.current === 'live'
+              ? estRemainingSquads <= 3 && totalSquads >= 6 && card.hasElimsBadge && card.isDimmed
+                ? 1
+                : 2
+              : 1;
+          if (prevSt.eliminated && card.isEliminated) {
+            prevSt.settledElimScans = (prevSt.settledElimScans || 0) + 1;
+          }
           if (!prevSt.eliminated && card.isEliminated) {
             prevSt.pendingElimFrames += 1;
             if (prevSt.pendingElimFrames >= neededElimFrames) {
@@ -796,6 +821,69 @@ export default function LiveCapturePanel({
         }
       }
 
+      // Evaluate Endgame Turbo (<= 4 alive teams) & Auto-WWCD (#1) when 1 final team remains
+      const activeTrackedList = hasConfiguredRoster
+        ? activeRows.map((r, idx) => {
+            const sn = Number(r?.slot) || idx + 1;
+            return (
+              nextTracked[sn] || {
+                slot: sn,
+                teamName: r.teamName,
+                kills: Number(r.kills) || 0,
+                eliminated: Boolean(r.eliminated),
+              }
+            );
+          })
+        : Object.values(nextTracked);
+      const elimActive = activeTrackedList.filter((t) => t.eliminated);
+      const aliveActive = activeTrackedList.filter((t) => !t.eliminated);
+      const aliveCount = hasConfiguredRoster ? aliveActive.length : Math.max(0, totalSquads - elimActive.length);
+      const nextTurbo = isRunningRef.current && elimActive.length >= 4 && aliveCount >= 1 && aliveCount <= 4;
+      if (endgameTurboRef.current !== nextTurbo) {
+        endgameTurboRef.current = nextTurbo;
+        setEndgameTurbo(nextTurbo);
+        if (nextTurbo) {
+          appendLog(
+            'info',
+            `⚡ TURBO ENDGAME (${aliveCount} pasukan hidup): Imbasan 0.5s & langkau halaman OUT aktif.`
+          );
+        }
+      }
+
+      const lastRemainingHud = validResults.some((vr) => vr.scan?.remainingTeams === 1);
+      if (
+        isRunningRef.current &&
+        syncModeRef.current === 'live' &&
+        aliveActive.length === 1 &&
+        elimActive.length >= Math.max(4, activeTrackedList.length - 1) &&
+        (lastRemainingHud || elimActive.length >= totalSquads - 1)
+      ) {
+        const winner = aliveActive[0];
+        const wSlot = Number(winner.slot);
+        const wSheetRow = rowBySlot.get(wSlot);
+        const wKills = Math.max(Number(nextTracked[wSlot]?.kills) || 0, Number(wSheetRow?.kills) || 0);
+        if (wSheetRow && !wSheetRow.locked && Number(wSheetRow.rank) !== 1) {
+          didUpdate = true;
+          batchUpdates.push({
+            slot: wSlot,
+            rowId: wSheetRow.id,
+            kills: wKills,
+            newlyEliminated: false,
+            eliminated: false,
+            wwcdRank: 1,
+          });
+          nextTracked[wSlot] = {
+            ...nextTracked[wSlot],
+            elimRank: 1,
+            eliminated: false,
+          };
+          appendLog(
+            'elim',
+            `🏆 AUTO-WWCD (#1): Slot #${String(wSlot).padStart(2, '0')} (${wSheetRow.teamName || 'Winner'}) • ${wKills} Kills!`
+          );
+        }
+      }
+
       stabilityRef.current = nextStability;
       elimCountRef.current = nextElimTotal;
       trackedSlotsRef.current = nextTracked;
@@ -860,21 +948,54 @@ export default function LiveCapturePanel({
     [appendLog, audioAlerts, onApplyLiveCaptureUpdate]
   );
 
-  const getAdbSwipeStep = useCallback((pagesMode, stepIdx) => {
-    if (pagesMode === 2) {
-      const s = stepIdx % 2;
-      return s === 0
-        ? { direction: 'down', durationMs: 480, lowPct: 84, highPct: 24, desc: 'Halaman Bawah (#14–#22)' }
-        : { direction: 'up', durationMs: 420, lowPct: 88, highPct: 26, desc: 'Kembali Atas (#03–#13)' };
+  const getNextSmartAdbSwipe = useCallback((pagesMode) => {
+    const tracked = trackedSlotsRef.current || {};
+    const { rows: activeRows, hasConfiguredRoster } = getActiveSheetRows(rowsRef.current || []);
+    const trackedCount = Object.keys(tracked).length;
+
+    // Determine which scroll zones still have at least 1 ALIVE squad once teams are tracked
+    let neededZones = pagesMode === 2 ? ['top', 'bot'] : ['top', 'mid', 'bot'];
+    if (trackedCount >= 4) {
+      const aliveSlots = (hasConfiguredRoster
+        ? activeRows.map((r, idx) => {
+            const sn = Number(r?.slot) || idx + 1;
+            const eliminated = Boolean(tracked[sn]?.eliminated ?? r.eliminated);
+            return eliminated ? null : sn;
+          })
+        : Object.values(tracked).map((t) => (t.eliminated ? null : Number(t.slot)))
+      ).filter((s) => Number.isFinite(s) && s >= 1);
+
+      if (aliveSlots.length > 0 && aliveSlots.length <= 8) {
+        const zones = [];
+        if (aliveSlots.some((s) => s <= 11)) zones.push('top');
+        if (pagesMode === 3 && aliveSlots.some((s) => s >= 12 && s <= 14)) zones.push('mid');
+        if (aliveSlots.some((s) => (pagesMode === 2 ? s >= 12 : s >= 15))) zones.push('bot');
+        if (zones.length > 0) neededZones = zones;
+      }
     }
-    const s = stepIdx % 3;
-    if (s === 0) {
-      return { direction: 'down', durationMs: 1150, lowPct: 73, highPct: 31, desc: 'Halaman Tengah (#09–#17)' };
+
+    const curZone = adbZoneRef.current || 'top';
+    // Lock on current page when all alive teams sit on that single page (zero scroll delay!)
+    if (neededZones.length === 1 && curZone === neededZones[0]) {
+      return null;
     }
-    if (s === 1) {
-      return { direction: 'down', durationMs: 1150, lowPct: 73, highPct: 31, desc: 'Halaman Bawah (#15–#22)' };
+
+    const idx = neededZones.indexOf(curZone);
+    const targetZone = idx >= 0 ? neededZones[(idx + 1) % neededZones.length] : neededZones[0];
+
+    if (curZone === 'top' && targetZone === 'mid') {
+      return { direction: 'down', durationMs: 1150, lowPct: 73, highPct: 31, toZone: 'mid', desc: 'Halaman Tengah (#09–#17)' };
     }
-    return { direction: 'up', durationMs: 420, lowPct: 88, highPct: 26, desc: 'Kembali Atas (#03–#11)' };
+    if (curZone === 'top' && targetZone === 'bot') {
+      return { direction: 'down', durationMs: 480, lowPct: 84, highPct: 24, toZone: 'bot', desc: 'Halaman Bawah (#14–#22)' };
+    }
+    if (curZone === 'mid' && targetZone === 'bot') {
+      return { direction: 'down', durationMs: 1150, lowPct: 73, highPct: 31, toZone: 'bot', desc: 'Halaman Bawah (#15–#22)' };
+    }
+    if (curZone === 'bot' && targetZone === 'mid') {
+      return { direction: 'up', durationMs: 420, lowPct: 88, highPct: 26, toZone: 'top', desc: 'Kembali Atas (#03–#11)' };
+    }
+    return { direction: 'up', durationMs: 420, lowPct: 88, highPct: 26, toZone: 'top', desc: 'Kembali Atas (#03–#11)' };
   }, []);
 
   const runSingleCaptureCycle = useCallback(async () => {
@@ -890,35 +1011,45 @@ export default function LiveCapturePanel({
       const results = await Promise.all(tasks);
       applyStabilityAndSync(results, cycleMatchIdx);
 
-      // Step ADB Auto-Scroll only after holding long enough for >= 2 settled scans so 2-frame consensus commits Page 2 & Page 3 cleanly
+      // Step ADB Auto-Scroll skipping dead OUT pages and tightening hold in Endgame Turbo
       const adb = adbConfigRef.current;
       if (isRunningRef.current && captureMode === 'single' && adb.enabled && adb.bridgeOnline && adb.serial) {
         const now = Date.now();
-        const effectiveHoldMs = Math.max(1800, adb.pageHoldMs, intervalMsRef.current * 2 + 300);
+        const turbo = endgameTurboRef.current;
+        const effectiveHoldMs = turbo
+          ? 1250
+          : Math.max(1600, adb.pageHoldMs, intervalMsRef.current * 2 + 250);
         if (!adbLastScrollAtRef.current) {
           adbLastScrollAtRef.current = now;
         } else if (now - adbLastScrollAtRef.current >= effectiveHoldMs) {
-          const swipeCfg = getAdbSwipeStep(adb.pagesMode, adbPageStepRef.current);
-          adbPageStepRef.current += 1;
-          const swipeRes = await sendAdbScrollSwipe({
-            serial: adb.serial,
-            direction: swipeCfg.direction,
-            durationMs: swipeCfg.durationMs,
-            lowPct: swipeCfg.lowPct,
-            highPct: swipeCfg.highPct,
-          });
-          if (!swipeRes.ok) {
-            const errMsg = swipeRes.error || 'ADB Swipe gagal';
-            setAdbConfig((p) => ({ ...p, lastError: errMsg }));
-            setSensorAlertBanner(`ADB Auto-Scroll gagal mid-game: ${errMsg}`);
-            appendLog('error', `ADB SWIPE GAGAL: ${errMsg}`);
-            if (audioAlerts) playSensorTone('error');
-            if (autoPauseOnError) setIsRunning(false);
+          const swipeCfg = getNextSmartAdbSwipe(adb.pagesMode);
+          if (!swipeCfg) {
+            adbLastScrollAtRef.current = now;
           } else {
-            const settleDoneAt = Date.now() + 900;
-            adbSettlingUntilRef.current = settleDoneAt;
-            adbLastScrollAtRef.current = settleDoneAt;
-            appendLog('info', `ADB Auto-Scroll → ${swipeCfg.desc}`);
+            adbPageStepRef.current += 1;
+            const swipeRes = await sendAdbScrollSwipe({
+              serial: adb.serial,
+              direction: swipeCfg.direction,
+              durationMs: swipeCfg.durationMs,
+              lowPct: swipeCfg.lowPct,
+              highPct: swipeCfg.highPct,
+            });
+            if (!swipeRes.ok) {
+              const errMsg = swipeRes.error || 'ADB Swipe gagal';
+              setAdbConfig((p) => ({ ...p, lastError: errMsg }));
+              setSensorAlertBanner(`ADB Auto-Scroll gagal mid-game: ${errMsg}`);
+              appendLog('error', `ADB SWIPE GAGAL: ${errMsg}`);
+              if (audioAlerts) playSensorTone('error');
+              if (autoPauseOnError) setIsRunning(false);
+            } else {
+              adbZoneRef.current = swipeCfg.toZone;
+              slotCacheRefs.current.A.clear();
+              const settleMs = turbo ? 550 : 850;
+              const settleDoneAt = Date.now() + settleMs;
+              adbSettlingUntilRef.current = settleDoneAt;
+              adbLastScrollAtRef.current = settleDoneAt;
+              appendLog('info', `ADB Auto-Scroll → ${swipeCfg.desc}`);
+            }
           }
         }
       }
@@ -929,23 +1060,34 @@ export default function LiveCapturePanel({
     } finally {
       scanningLockRef.current = false;
     }
-  }, [captureMode, processOneSource, applyStabilityAndSync, getAdbSwipeStep, appendLog, audioAlerts, autoPauseOnError]);
+  }, [captureMode, processOneSource, applyStabilityAndSync, getNextSmartAdbSwipe, appendLog, audioAlerts, autoPauseOnError]);
 
   useEffect(() => {
     runSingleCaptureCycleRef.current = runSingleCaptureCycle;
   }, [runSingleCaptureCycle]);
 
   useEffect(() => {
+    if (!isRunning) {
+      adbPageStepRef.current = 0;
+      adbLastScrollAtRef.current = 0;
+      adbSettlingUntilRef.current = 0;
+      adbZoneRef.current = 'top';
+      endgameTurboRef.current = false;
+      setEndgameTurbo(false);
+      return undefined;
+    }
+    return undefined;
+  }, [isRunning]);
+
+  const effectiveTimerMs = endgameTurbo ? 500 : Math.max(600, intervalMs);
+  useEffect(() => {
     if (!isRunning) return undefined;
-    adbPageStepRef.current = 0;
-    adbLastScrollAtRef.current = 0;
-    adbSettlingUntilRef.current = 0;
     const timer = window.setInterval(() => {
       runSingleCaptureCycleRef.current?.();
-    }, Math.max(900, intervalMs));
+    }, effectiveTimerMs);
     runSingleCaptureCycleRef.current?.();
     return () => window.clearInterval(timer);
-  }, [isRunning, intervalMs]);
+  }, [isRunning, effectiveTimerMs]);
 
   const handlePickScreen = async (slotKey) => {
     if (!navigator.mediaDevices?.getDisplayMedia) {
@@ -1673,6 +1815,7 @@ export default function LiveCapturePanel({
                     lowPct: 73,
                     highPct: 31,
                   });
+                  if (res.ok) slotCacheRefs.current.A.clear();
                   appendLog(res.ok ? 'info' : 'error', res.ok ? 'Test ADB Scroll Bawah (1 Halaman) berjaya!' : `Gagal scroll: ${res.error}`);
                 }}
                 className="h-8 px-2.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 disabled:opacity-40 border border-sky-500/40 text-xs font-bold text-sky-200 cursor-pointer"
@@ -1690,6 +1833,7 @@ export default function LiveCapturePanel({
                     lowPct: 88,
                     highPct: 26,
                   });
+                  if (res.ok) slotCacheRefs.current.A.clear();
                   appendLog(res.ok ? 'info' : 'error', res.ok ? 'Test ADB Scroll Atas (#03) berjaya!' : `Gagal scroll: ${res.error}`);
                 }}
                 className="h-8 px-2.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 disabled:opacity-40 border border-sky-500/40 text-xs font-bold text-sky-200 cursor-pointer"
@@ -1737,17 +1881,26 @@ export default function LiveCapturePanel({
             </button>
           </div>
 
-          <div className="flex items-center gap-1.5 text-xs text-zinc-400 pl-2">
+          <div className="flex flex-wrap items-center gap-1.5 text-xs text-zinc-400 pl-2">
             <span>Kadar Imbas:</span>
             <select
               value={intervalMs}
               onChange={(e) => setIntervalMs(Number(e.target.value) || 1500)}
               className="bg-[#141418] border border-white/10 rounded-lg px-2 py-1 text-xs text-white"
             >
+              <option value={650}>0.65s (Ultra Pantas)</option>
               <option value={1000}>1.0s (Laju)</option>
               <option value={1500}>1.5s (Disyorkan)</option>
               <option value={2500}>2.5s (Jimat CPU)</option>
             </select>
+            {endgameTurbo && (
+              <span
+                className="px-2 py-0.5 rounded-full bg-amber-400/20 border border-amber-400/50 text-[10px] font-black text-amber-200 animate-pulse"
+                title="<= 4 pasukan hidup: imbasan automatik 0.5s & halaman pasukan mati dilangkau"
+              >
+                ⚡ TURBO ENDGAME 0.5s
+              </span>
+            )}
           </div>
         </div>
 
