@@ -315,7 +315,7 @@ export function autoDetectSpectatorGrid(ctx, width, height, crop = EMULATOR_CROP
           if (elimTxt >= 6) elimAligned += 1;
           if (elimTxt > midGapTxt) slotInBox += 1;
         }
-        const gapTextPen = (colText[gxL] + colText[gx01] + colText[gx12] + colText[gxR]) * 8;
+        const gapTextPen = (colText[gx01] + colText[gx12]) * 8 + (colText[gxL] + colText[gxR]) * 2;
         const score = stepSharp * 2.5 + elimAligned * 30 + slotInBox * 10 - gapTextPen;
         if (score > bestXScore) {
           bestXScore = score;
@@ -449,7 +449,7 @@ export function inspectSpectatorCardState(ctx, rect) {
   bgLumas.sort((a, b) => a - b);
   const bgMedian = bgLumas[Math.floor(bgLumas.length * 0.35)] ?? 20;
   ignSamples.sort((a, b) => a - b);
-  const p98IgnLuma = ignSamples[Math.min(ignSamples.length - 1, Math.floor(ignSamples.length * 0.98))] ?? 0;
+  const p98IgnLuma = ignSamples[Math.min(ignSamples.length - 1, Math.floor(ignSamples.length * 0.992))] ?? 0;
 
   // Check right-hand "/X Eliminations" column specifically so empty 9th slots don't look occupied
   let elimColBright = 0;
@@ -954,9 +954,9 @@ function isolateKillDigitCrop(cropCanvas) {
     }
   }
   const inkH = Math.max(10, yMax - yMin + 1);
-  // Refine dEnd with exact inkH-based word gap & 2-digit width cap
-  const wordGapCols = Math.max(4, Math.round(inkH * 0.16));
-  const maxDigitWidth = Math.round(inkH * 1.42);
+  // Refine dEnd with exact inkH-based word gap (digit kerning inside '10'..'25' <= 0.24*inkH; word space before 'Eliminations' >= 0.26*inkH)
+  const wordGapCols = Math.max(5, Math.round(inkH * 0.26));
+  const maxDigitWidth = Math.round(inkH * 1.45);
   dEnd = dStart;
   gapCols = 0;
   for (let x = dStart; x < width; x += 1) {
@@ -972,7 +972,40 @@ function isolateKillDigitCrop(cropCanvas) {
 
   const sliceW = dEnd - dStart + 1;
   if (sliceW < 2) return null;
-  const singleDigitLikely = sliceW <= Math.round(inkH * 0.85);
+
+  // Count distinct horizontal dark runs inside [dStart..dEnd] so 2-digit numbers like '11' are NEVER sent to single-char PSM 10
+  const subRuns = [];
+  let inSub = false;
+  let subStart = dStart;
+  let subGap = 0;
+  for (let x = dStart; x <= dEnd; x += 1) {
+    if (colInk[x] >= 2) {
+      if (!inSub) {
+        inSub = true;
+        subStart = x;
+      }
+      subGap = 0;
+    } else if (inSub) {
+      subGap += 1;
+      if (subGap >= 2) {
+        subRuns.push({ start: subStart, end: x - subGap, w: x - subGap - subStart + 1 });
+        inSub = false;
+        subGap = 0;
+      }
+    }
+  }
+  if (inSub) {
+    const endX = dEnd - subGap;
+    subRuns.push({ start: subStart, end: endX, w: Math.max(1, endX - subStart + 1) });
+  }
+
+  const twoDigitLikely = subRuns.length >= 2;
+  const singleDigitLikely = !twoDigitLikely && sliceW <= Math.round(inkH * 0.72);
+  // Structural check for double vertical '11' strokes (two narrow tall '1' glyphs side-by-side)
+  const looksLikeEleven =
+    subRuns.length === 2 &&
+    subRuns.every((r) => r.w <= Math.round(inkH * 0.44)) &&
+    sliceW <= Math.round(inkH * 1.15);
 
   const boxRatio = (yf0, yf1, xf0, xf1) => {
     const ya = Math.max(0, Math.round(yMin + inkH * yf0));
@@ -1010,7 +1043,7 @@ function isolateKillDigitCrop(cropCanvas) {
   nctx.fillRect(0, 0, numCanvas.width, numCanvas.height);
   nctx.drawImage(cropCanvas, dStart, 0, sliceW, height, 16, 0, sliceW, height);
 
-  return { canvas: numCanvas, singleDigitLikely, looksLikeFive };
+  return { canvas: numCanvas, singleDigitLikely, twoDigitLikely, looksLikeFive, looksLikeEleven };
 }
 
 export async function readSpectatorCardKills(worker, canvas, ctx, rect, isDimmedCard = false, bgMedian = 25) {
@@ -1094,8 +1127,17 @@ export async function readSpectatorCardKills(worker, canvas, ctx, rect, isDimmed
           const numRes = await worker.recognize(iso.canvas);
           digitRaw = String(numRes?.data?.text || '').trim();
           let dMatch = digitRaw.replace(/\D/g, '').slice(0, 2);
-          if (dMatch.length >= 2 && (iso.singleDigitLikely || (rawLeadToken.length <= 1 && (dMatch[0] === '1' || dMatch[0] === '7')))) {
+          if (
+            !iso.twoDigitLikely &&
+            dMatch.length >= 2 &&
+            (iso.singleDigitLikely || (rawLeadToken.length <= 1 && (dMatch[0] === '1' || dMatch[0] === '7')))
+          ) {
             dMatch = iso.singleDigitLikely ? dMatch[0] : dMatch.slice(1);
+          }
+          if (dMatch.length === 1 && iso.looksLikeEleven && dMatch === '1') {
+            dMatch = '11';
+          } else if (!dMatch && iso.looksLikeEleven) {
+            dMatch = '11';
           }
           if (dMatch) resolvedDigit = clampInt(dMatch, 0, 25, 0);
         }
@@ -1126,7 +1168,11 @@ export async function readSpectatorCardKills(worker, canvas, ctx, rect, isDimmed
             const sDigits = String(sRes?.data?.text || '').replace(/\D/g, '');
             digitRaw = digitRaw ? `${digitRaw}|${sDigits}` : `s:${sDigits}`;
             if (sDigits) {
-              resolvedDigit = clampInt(softIso.singleDigitLikely ? sDigits[0] : sDigits.slice(0, 2), 0, 25, 0);
+              let finalStr = softIso.singleDigitLikely ? sDigits[0] : sDigits.slice(0, 2);
+              if (finalStr === '1' && softIso.looksLikeEleven) finalStr = '11';
+              resolvedDigit = clampInt(finalStr, 0, 25, 0);
+            } else if (softIso.looksLikeEleven) {
+              resolvedDigit = 11;
             }
           }
         }
@@ -1235,6 +1281,19 @@ function repairGridAscendingSlots(pixelCards) {
         const next = Number(occ[i + 1].slot);
         if (next - 1 >= 1) occ[i].slot = next - 1;
       }
+    }
+  }
+  // Final duplicate & strict monotonic sanity guard so stale/noisy duplicates can never persist on the same screen
+  const seenSlots = new Set();
+  let lastValid = 0;
+  for (let i = 0; i < occ.length; i += 1) {
+    const cur = Number(occ[i].slot) || 0;
+    if (cur < 1 || cur > 25) continue;
+    if (cur <= lastValid || seenSlots.has(cur)) {
+      occ[i].slot = null;
+    } else {
+      seenSlots.add(cur);
+      lastValid = cur;
     }
   }
 }
@@ -1419,7 +1478,8 @@ export async function scanSpectatorCanvas(
           const ignList = prefetchedIgns || ignsRead || cachedIgns;
           if (!resolvedSlot && sheetRows && sheetRows.length > 0 && Array.isArray(ignList)) {
             const rosterSlot = matchSlotByRosterIgns(ignList, sheetRows);
-            if (rosterSlot) resolvedSlot = rosterSlot;
+            const alreadyUsedOnScreen = rosterSlot && pixelCards.some((c) => c !== card && c.slot === rosterSlot);
+            if (rosterSlot && !alreadyUsedOnScreen) resolvedSlot = rosterSlot;
           }
           if (resolvedSlot && ignCacheBySlot && Array.isArray(ignList) && ignList.some(Boolean)) {
             ignCacheBySlot.set(resolvedSlot, ignList);

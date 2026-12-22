@@ -641,9 +641,9 @@ export default function LiveCapturePanel({
     const scanT0 = performance.now();
     const worker = await ensureWorker();
     const crop = cropsRef.current[slotKey];
-    // Keep slot cache active ONLY in stationary Dual mode; always re-verify slots freshly in scrolling 1-Emulator ADB mode
+    // Keep slot cache active ONLY in stationary Dual mode? No — parallel 4-worker OCR reads all slots freshly (~150ms), preventing stale frozen slots
     const isSingleMode = captureModeRef.current === 'single';
-    const hasCachedAll = !isSingleMode && slotCacheRefs.current[slotKey].size >= 6;
+    const hasCachedAll = false;
     const settledOutMap = new Map();
     for (const [sKey, stVal] of Object.entries(stabilityRef.current || {})) {
       const sNum = Number(sKey);
