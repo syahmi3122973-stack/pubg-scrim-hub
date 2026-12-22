@@ -374,6 +374,7 @@ export default function LiveCapturePanel({
   const stabilityRef = useRef({});
   const elimCountRef = useRef(0);
   const remConsensusRef = useRef({ candidate: null, count: 0, committed: null });
+  const lobbyTeamsRef = useRef(null);
   const postMatchConsensusRef = useRef({ key: '', count: 0, committedMatchIdx: null });
   const prevHealthRef = useRef('ready');
   const scanningLockRef = useRef(false);
@@ -432,6 +433,7 @@ export default function LiveCapturePanel({
     stabilityRef.current = targetSnap?.stability ? { ...targetSnap.stability } : {};
     elimCountRef.current = Number(targetSnap?.elimCount) || 0;
     remConsensusRef.current = { candidate: null, count: 0, committed: null };
+    lobbyTeamsRef.current = null;
     postMatchConsensusRef.current = { key: '', count: 0, committedMatchIdx: null };
     trackedSlotsRef.current = targetSnap?.trackedSlots ? { ...targetSnap.trackedSlots } : {};
     setTrackedSlots(trackedSlotsRef.current);
@@ -902,9 +904,12 @@ export default function LiveCapturePanel({
       const observedActiveSlots = Object.keys(stabilityRef.current).filter(
         (s) => !hasConfiguredRoster || rowBySlot.has(Number(s))
       ).length;
-      const totalSquads = hasConfiguredRoster
-        ? Math.max(activeRows.length, observedActiveSlots)
-        : Math.max(rowBySlot.size || 20, Object.keys(stabilityRef.current).length);
+      const totalSquads =
+        lobbyTeamsRef.current && lobbyTeamsRef.current >= 4 && lobbyTeamsRef.current <= activeRows.length
+          ? lobbyTeamsRef.current
+          : hasConfiguredRoster
+          ? Math.max(activeRows.length, observedActiveSlots)
+          : Math.max(rowBySlot.size || 20, Object.keys(stabilityRef.current).length);
 
       const curElimSquadCount = Object.values(stabilityRef.current || {}).filter((s) => s?.eliminated).length;
       const maxRealisticRem = Math.max(1, totalSquads - Math.max(0, curElimSquadCount - 2));
@@ -914,6 +919,16 @@ export default function LiveCapturePanel({
       const rawRemList = validResults.map((r) => r.scan?.remainingTeams).filter((n) => Number.isFinite(n) && n >= 1);
       if (rawRemList.length > 0) {
         const rawRem = Math.min(...rawRemList);
+        // Lock true match lobby size early so absent/AFK Sheet teams (e.g. #21 on Miramar) never inflate placement math
+        if (
+          !lobbyTeamsRef.current &&
+          curElimSquadCount <= 1 &&
+          hasConfiguredRoster &&
+          rawRem >= Math.max(4, activeRows.length - 4) &&
+          rawRem <= activeRows.length
+        ) {
+          lobbyTeamsRef.current = rawRem;
+        }
         const rc = remConsensusRef.current;
         const plausibleRem = curElimSquadCount >= 4 && rawRem > maxRealisticRem + 2 ? null : rawRem;
         if (plausibleRem !== null) {
@@ -1060,7 +1075,12 @@ export default function LiveCapturePanel({
                 `Slot #${String(slotNum).padStart(2, '0')} (${sheetRow?.teamName || 'Team'}): ${prevCommitted} → ${nextKills} Kills`
               );
             }
-          } else if (card.totalKills < nextKills && (card.totalKills >= 1 || nextKills <= 2)) {
+          } else if (
+            card.totalKills < nextKills &&
+            !card.isEliminated &&
+            !card.isDimmed &&
+            (card.totalKills >= 1 || nextKills <= 2)
+          ) {
             prevSt.pendingKills = null;
             prevSt.pendingKillsCount = 0;
             if (prevSt.pendingLowerKills === card.totalKills) {
@@ -1168,14 +1188,30 @@ export default function LiveCapturePanel({
 
                 let candidateRank = targetRank;
                 if (usedRanks.has(candidateRank)) {
-                  for (let offset = 1; offset <= totalSquads; offset += 1) {
+                  const maxSearchOffset = estRemainingSquads <= 6 ? 4 : totalSquads;
+                  let foundNear = false;
+                  for (let offset = 1; offset <= maxSearchOffset; offset += 1) {
                     if (targetRank - offset >= 2 && !usedRanks.has(targetRank - offset)) {
                       candidateRank = targetRank - offset;
+                      foundNear = true;
                       break;
                     }
                     if (targetRank + offset <= totalSquads && !usedRanks.has(targetRank + offset)) {
                       candidateRank = targetRank + offset;
+                      foundNear = true;
                       break;
+                    }
+                  }
+                  if (!foundNear) {
+                    for (let offset = maxSearchOffset + 1; offset <= totalSquads; offset += 1) {
+                      if (targetRank - offset >= 2 && !usedRanks.has(targetRank - offset)) {
+                        candidateRank = targetRank - offset;
+                        break;
+                      }
+                      if (targetRank + offset <= totalSquads && !usedRanks.has(targetRank + offset)) {
+                        candidateRank = targetRank + offset;
+                        break;
+                      }
                     }
                   }
                 }

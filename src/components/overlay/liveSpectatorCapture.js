@@ -1071,6 +1071,20 @@ function isolateKillDigitCrop(cropCanvas) {
     mlBay <= 0.34 &&
     boxRatio(0.8, 1.0, 0.1, 0.9) >= 0.3;
 
+  // Structural check for condensed PUBG '6' (strong left stem + open upper-right bay + closed bottom loop on both sides + mid crossbar)
+  const midBar = boxRatio(0.38, 0.56, 0.15, 0.85);
+  const mrBot = boxRatio(0.58, 0.84, 0.6, 1.0);
+  const looksLikeSix =
+    singleDigitLikely &&
+    !looksLikeFive &&
+    tlUpper >= 0.42 &&
+    trUpper <= 0.3 &&
+    tlUpper - trUpper >= 0.22 &&
+    mlBay >= 0.38 &&
+    mrBot >= 0.36 &&
+    midBar >= 0.3 &&
+    boxRatio(0.8, 1.0, 0.1, 0.9) >= 0.3;
+
   const numCanvas = document.createElement('canvas');
   numCanvas.width = sliceW + 32;
   numCanvas.height = height;
@@ -1079,7 +1093,7 @@ function isolateKillDigitCrop(cropCanvas) {
   nctx.fillRect(0, 0, numCanvas.width, numCanvas.height);
   nctx.drawImage(cropCanvas, dStart, 0, sliceW, height, 16, 0, sliceW, height);
 
-  return { canvas: numCanvas, singleDigitLikely, twoDigitLikely, looksLikeFive, looksLikeEleven };
+  return { canvas: numCanvas, singleDigitLikely, twoDigitLikely, looksLikeFive, looksLikeSix, looksLikeEleven };
 }
 
 export async function readSpectatorCardKills(worker, canvas, ctx, rect, isDimmedCard = false, bgMedian = 25) {
@@ -1132,7 +1146,7 @@ export async function readSpectatorCardKills(worker, canvas, ctx, rect, isDimmed
     const res = await worker.recognize(crop);
     const rawLine = String(res?.data?.text || '').trim();
     const rawLeadToken = rawLine.replace(/^[/?\\+\s]+/, '').split(/\s+/)[0] || '';
-    const hasElimWord = /[A-Za-z}]{5,}/.test(rawLine) || /elim|imin|minat|natio|mos|mtr/i.test(rawLine);
+    const hasElimWord = /[A-Za-z}]{4,}/.test(rawLine) || /elim|imin|minat|natio|mos|mtr/i.test(rawLine);
     let kills = parseKillLineString(rawLine);
     let digitRaw = '';
 
@@ -1155,6 +1169,9 @@ export async function readSpectatorCardKills(worker, canvas, ctx, rect, isDimmed
         if (iso.looksLikeFive) {
           resolvedDigit = 5;
           digitRaw = 'struct:5';
+        } else if (iso.looksLikeSix) {
+          resolvedDigit = 6;
+          digitRaw = 'struct:6';
         } else {
           await worker.setParameters({
             tessedit_char_whitelist: '0123456789',
@@ -1195,6 +1212,9 @@ export async function readSpectatorCardKills(worker, canvas, ctx, rect, isDimmed
           if (softIso.looksLikeFive) {
             resolvedDigit = 5;
             digitRaw = digitRaw ? `${digitRaw}/struct:5` : 'struct:5';
+          } else if (softIso.looksLikeSix) {
+            resolvedDigit = 6;
+            digitRaw = digitRaw ? `${digitRaw}/struct:6` : 'struct:6';
           } else {
             await worker.setParameters({
               tessedit_char_whitelist: '0123456789',
@@ -1214,14 +1234,15 @@ export async function readSpectatorCardKills(worker, canvas, ctx, rect, isDimmed
         }
       }
 
+      const isShortBG =
+        rawLeadToken.length <= 2 &&
+        !/elim|imin|bimin|gimin/i.test(rawLeadToken) &&
+        /^[BbGg]/.test(rawLeadToken);
       if (resolvedDigit !== null) {
-        kills = resolvedDigit;
+        // PUBG condensed '6' often reads as 'B' on full-line OCR and '0' on isolated digits — never wipe 'B'/'G' down to 0
+        kills = resolvedDigit === 0 && hasElimWord && isShortBG ? 6 : resolvedDigit;
       } else if (kills === null) {
-        const isShortDigitPrefix =
-          rawLeadToken.length <= 2 &&
-          !/elim|imin|bimin|gimin/i.test(rawLeadToken) &&
-          /^[BbGg]/.test(rawLeadToken);
-        kills = hasElimWord && isShortDigitPrefix ? 6 : 0;
+        kills = hasElimWord && isShortBG ? 6 : 0;
       }
     }
     if (kills === null) kills = 0;

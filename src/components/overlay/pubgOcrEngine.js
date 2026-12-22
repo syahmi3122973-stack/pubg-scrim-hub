@@ -1302,11 +1302,16 @@ export async function extractMatchResultsFromFiles(files, attendanceRoster = [],
       const geo = detectResultTableGeometry(ctx, width, height);
       const candidates = [];
 
+      // Expand left card margin slightly so 16:9 full IGNs & 2nd-place players never clip on left edge
+      const leftPad = Math.round(geo.leftPanelW * 0.14);
+      const scanLeftX = Math.max(8, geo.leftPanelX - leftPad);
+      const scanLeftW = geo.leftPanelW + (geo.leftPanelX - scanLeftX);
+
       if (!blocksByRank.has(1)) {
         const b1 = await readRankBlockFromRegion(worker, canvas, ctx, {
-          x: geo.leftPanelX,
+          x: scanLeftX,
           y: geo.leftTop,
-          w: geo.leftPanelW,
+          w: scanLeftW,
           h: geo.leftCardH,
           fixedRank: 1,
           isGoldBg: false,
@@ -1315,10 +1320,10 @@ export async function extractMatchResultsFromFiles(files, attendanceRoster = [],
       }
       if (!blocksByRank.has(2)) {
         const b2 = await readRankBlockFromRegion(worker, canvas, ctx, {
-          x: geo.leftPanelX,
+          x: scanLeftX,
           y: geo.leftTop + geo.leftCardH + 4,
-          w: geo.leftPanelW,
-          h: geo.leftCardH,
+          w: scanLeftW,
+          h: Math.round(geo.leftCardH * 1.05),
           fixedRank: 2,
           isGoldBg: false,
         });
