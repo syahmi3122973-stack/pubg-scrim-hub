@@ -4458,6 +4458,8 @@ export default function OverlayMotionStudioView({
               ? Number(patch.elimRank)
               : !patchElim && Number(patch.wwcdRank) === 1
               ? 1
+              : patch.reviveAlive && !patchElim
+              ? ''
               : patchElim && Number(row.rank) === 1
               ? 2
               : row.rank || '';
@@ -4465,7 +4467,7 @@ export default function OverlayMotionStudioView({
           const patchPlayers = typeof patch.players === 'string' ? patch.players.trim() : '';
           return {
             ...row,
-            ...(!keepPlayers && patchPlayers ? { players: patchPlayers.slice(0, 160) } : {}),
+            ...((!keepPlayers || patch.forcePlayers) && patchPlayers ? { players: patchPlayers.slice(0, 160) } : {}),
             kills: Math.max(0, Number(patch.kills) || 0),
             ...(patchElim
               ? {
@@ -4476,6 +4478,11 @@ export default function OverlayMotionStudioView({
               ? {
                   eliminated: false,
                   rank: 1,
+                }
+              : patch.reviveAlive
+              ? {
+                  eliminated: false,
+                  rank: '',
                 }
               : {}),
           };

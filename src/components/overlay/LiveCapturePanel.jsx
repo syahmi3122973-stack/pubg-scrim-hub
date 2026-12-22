@@ -31,7 +31,7 @@ import {
   EMULATOR_CROP_PRESETS,
   computeSpectatorGridLayout,
   connectAdbTarget,
-  createSpectatorWorker,
+  createSpectatorWorkerPool,
   evaluateCaptureSensorHealth,
   playSensorTone,
   probeAdbBridge,
@@ -75,17 +75,17 @@ function calcLumaDiffPct(a, b) {
 async function captureSettledVideoFrame(video, wCanvas, wCtx) {
   wCtx.drawImage(video, 0, 0, wCanvas.width, wCanvas.height);
   const s0 = sampleGridLuma(wCtx, wCanvas.width, wCanvas.height);
-  await new Promise((r) => window.setTimeout(r, 110));
+  await new Promise((r) => window.setTimeout(r, 95));
   wCtx.drawImage(video, 0, 0, wCanvas.width, wCanvas.height);
   const s1 = sampleGridLuma(wCtx, wCanvas.width, wCanvas.height);
   let motionPct = calcLumaDiffPct(s0, s1);
-  if (motionPct >= 5.5) {
-    await new Promise((r) => window.setTimeout(r, 130));
+  if (motionPct >= 2.5) {
+    await new Promise((r) => window.setTimeout(r, 110));
     wCtx.drawImage(video, 0, 0, wCanvas.width, wCanvas.height);
     const s2 = sampleGridLuma(wCtx, wCanvas.width, wCanvas.height);
     motionPct = calcLumaDiffPct(s1, s2);
   }
-  return { settled: motionPct < 5.5, motionPct };
+  return { settled: motionPct < 2.5, motionPct };
 }
 
 function resolveCanonicalCardPlayers(cardPlayers = [], sheetPlayersRaw = '') {
@@ -346,6 +346,7 @@ export default function LiveCapturePanel({
   const prevMatchIdxRef = useRef(activeMatchIdx);
   const stabilityRef = useRef({});
   const elimCountRef = useRef(0);
+  const remConsensusRef = useRef({ candidate: null, count: 0, committed: null });
   const prevHealthRef = useRef('ready');
   const scanningLockRef = useRef(false);
 
@@ -402,6 +403,7 @@ export default function LiveCapturePanel({
     const targetSnap = nextStore[String(activeMatchIdx)] || null;
     stabilityRef.current = targetSnap?.stability ? { ...targetSnap.stability } : {};
     elimCountRef.current = Number(targetSnap?.elimCount) || 0;
+    remConsensusRef.current = { candidate: null, count: 0, committed: null };
     trackedSlotsRef.current = targetSnap?.trackedSlots ? { ...targetSnap.trackedSlots } : {};
     setTrackedSlots(trackedSlotsRef.current);
 
@@ -589,7 +591,7 @@ export default function LiveCapturePanel({
 
   const ensureWorker = useCallback(async () => {
     if (!workerRef.current) {
-      workerRef.current = await createSpectatorWorker();
+      workerRef.current = await createSpectatorWorkerPool();
     }
     return workerRef.current;
   }, []);
@@ -645,7 +647,7 @@ export default function LiveCapturePanel({
     const settledOutMap = new Map();
     for (const [sKey, stVal] of Object.entries(stabilityRef.current || {})) {
       const sNum = Number(sKey);
-      if (stVal?.eliminated && (stVal.settledElimScans || 0) >= 2 && trackedSlotsRef.current?.[sNum]) {
+      if (stVal?.eliminated && (stVal.settledElimScans || 0) >= 3 && !(stVal.aliveHealFrames > 0) && trackedSlotsRef.current?.[sNum]) {
         settledOutMap.set(sNum, {
           kills: stVal.kills,
           players: trackedSlotsRef.current[sNum].players || [],
@@ -727,6 +729,86 @@ export default function LiveCapturePanel({
       const rowBySlot = new Map(
         activeRows.map((r, idx) => [Number(r?.slot) || idx + 1, r])
       );
+
+      // Identify duplicate Sheet rosters (e.g. two slots carrying identical players) so Live OCR can auto-heal the mismatched slot
+      const rosterSigCounts = new Map();
+      for (const r of activeRows) {
+        const sig = String(r?.players || '').toLowerCase().replace(/\s+/g, '').trim();
+        if (sig.length >= 6) rosterSigCounts.set(sig, (rosterSigCounts.get(sig) || 0) + 1);
+      }
+      const dupRosterSlots = new Set();
+      for (const r of activeRows) {
+        const sig = String(r?.players || '').toLowerCase().replace(/\s+/g, '').trim();
+        if (sig.length >= 6 && (rosterSigCounts.get(sig) || 0) >= 2) {
+          dupRosterSlots.add(Number(r.slot));
+        }
+      }
+
+      // Compute consensus remainingTeams (ignores isolated single-frame jumps >= 4 like 19->1 or 9->3)
+      let stableRemainingTeams = null;
+      const rawRemList = validResults.map((r) => r.scan?.remainingTeams).filter((n) => Number.isFinite(n) && n >= 1);
+      if (rawRemList.length > 0) {
+        const rawRem = Math.max(...rawRemList);
+        const rc = remConsensusRef.current;
+        if (rc.committed === null) {
+          rc.committed = rawRem;
+          rc.candidate = rawRem;
+          rc.count = 1;
+        } else if (Math.abs(rawRem - rc.committed) >= 4) {
+          if (rc.candidate !== null && Math.abs(rawRem - rc.candidate) <= 1) {
+            rc.count += 1;
+            if (rc.count >= 2) {
+              rc.committed = rawRem;
+              rc.count = 0;
+            }
+          } else {
+            rc.candidate = rawRem;
+            rc.count = 1;
+          }
+        } else {
+          rc.committed = rawRem;
+          rc.candidate = rawRem;
+          rc.count = 0;
+        }
+        stableRemainingTeams = rc.committed;
+      }
+
+      // Auto-purge stale cached match detection if Sheets was reset to zero (kills=0, no rank/OUT) and contradicts live screen
+      const sheetsAreAllReset =
+        hasConfiguredRoster &&
+        activeRows.length >= 2 &&
+        activeRows.every((r) => !r.eliminated && !r.rank && (Number(r.kills) || 0) === 0);
+      const cachedElimSlots = Object.entries(stabilityRef.current || {})
+        .filter(([, s]) => s?.eliminated)
+        .map(([k]) => Number(k));
+      const anyVisibleAliveContradictsCache = validResults.some((r) =>
+        (r.scan?.cards || []).some(
+          (c) =>
+            c.isOccupied &&
+            c.slot &&
+            !c.isEliminated &&
+            !c.isDimmed &&
+            stabilityRef.current?.[Number(c.slot)]?.eliminated
+        )
+      );
+      if (sheetsAreAllReset && (cachedElimSlots.length >= 2 || anyVisibleAliveContradictsCache)) {
+        stabilityRef.current = {};
+        elimCountRef.current = 0;
+        trackedSlotsRef.current = {};
+        slotCacheRefs.current.A.clear();
+        slotCacheRefs.current.B.clear();
+        ignCacheRef.current.clear();
+        remConsensusRef.current = {
+          candidate: stableRemainingTeams,
+          count: 0,
+          committed: stableRemainingTeams,
+        };
+        const cleanStore = { ...perMatchStoreRef.current };
+        delete cleanStore[String(targetMatchIdx)];
+        perMatchStoreRef.current = cleanStore;
+        savePerMatchStore(roomIdRef.current, cleanStore);
+        appendLog('info', `Memori Match ${targetMatchIdx + 1} disegar semula mengikut Sheets kosong.`);
+      }
 
       // Ignore empty/placeholder slots when a roster is configured in Sheets so they never inflate totalSquads or absorb noise hits
       const observedActiveSlots = Object.keys(stabilityRef.current).filter(
@@ -842,8 +924,12 @@ export default function LiveCapturePanel({
           }
 
           let nextEliminated = prevSt.eliminated;
-          let nextElimRank = prevSt.elimRank;
+          let nextElimRank =
+            prevSt.eliminated && (Number(prevSt.elimRank) > totalSquads || Number(prevSt.elimRank) < 2)
+              ? null
+              : prevSt.elimRank;
           let newlyElimCommit = false;
+          let reviveAliveCommit = false;
 
           const preLoopElimCount = Object.values(nextStability).filter((s) => s?.eliminated).length;
           const estRemainingSquads = Math.max(0, totalSquads - preLoopElimCount);
@@ -853,10 +939,31 @@ export default function LiveCapturePanel({
                 ? 1
                 : 2
               : 1;
-          if (prevSt.eliminated && card.isEliminated) {
+          const clearlyAliveOnScreen =
+            !card.isEliminated && !card.isDimmed && !card.hasElimsBadge && (card.p98IgnLuma ?? 0) >= 175;
+          if (prevSt.eliminated && card.isEliminated && card.hasElimsBadge && card.isDimmed) {
             prevSt.settledElimScans = (prevSt.settledElimScans || 0) + 1;
+            prevSt.aliveHealFrames = 0;
+          } else if (prevSt.eliminated && clearlyAliveOnScreen) {
+            prevSt.aliveHealFrames = (prevSt.aliveHealFrames || 0) + 1;
+            prevSt.settledElimScans = 0;
+            if (prevSt.aliveHealFrames >= 2) {
+              nextEliminated = false;
+              nextElimRank = null;
+              prevSt.pendingElimFrames = 0;
+              prevSt.aliveHealFrames = 0;
+              nextElimTotal = Math.max(0, nextElimTotal - 1);
+              if (sheetRow?.eliminated && !sheetRow.locked) {
+                reviveAliveCommit = true;
+              }
+              appendLog(
+                'warn',
+                `PEMULIHAN ALIVE: Slot #${String(slotNum).padStart(2, '0')} (${sheetRow?.teamName || 'Team'}) masih aktif di skrin.`
+              );
+            }
           }
-          if (!prevSt.eliminated && card.isEliminated) {
+          if (!nextEliminated && card.isEliminated) {
+            prevSt.aliveHealFrames = 0;
             prevSt.pendingElimFrames += 1;
             if (prevSt.pendingElimFrames >= neededElimFrames) {
               nextEliminated = true;
@@ -881,8 +988,8 @@ export default function LiveCapturePanel({
                     ? Math.max(2, totalSquads - usedRanks.size - 4, visibleAliveCount + 1)
                     : Math.max(2, visibleAliveCount + 1);
                 const rawCandidate =
-                  scan.remainingTeams && scan.remainingTeams >= 1 && scan.remainingTeams < totalSquads
-                    ? scan.remainingTeams + 1
+                  stableRemainingTeams && stableRemainingTeams >= 1 && stableRemainingTeams < totalSquads
+                    ? stableRemainingTeams + 1
                     : Math.max(2, totalSquads - nextElimTotal + 1);
                 const targetRank =
                   rawCandidate < saneFloor
@@ -922,7 +1029,6 @@ export default function LiveCapturePanel({
             elimRank: nextElimRank,
             source: slotKey,
           };
-          nextStability[slotNum] = updatedState;
           const cardPlayerSum = (card.players || []).reduce((acc, p) => acc + (Number(p?.kills) || 0), 0);
           const prevPlayers = nextTracked[slotNum]?.players;
           const rawResolvedPlayers =
@@ -932,7 +1038,37 @@ export default function LiveCapturePanel({
           const resolvedPlayers = resolveCanonicalCardPlayers(rawResolvedPlayers, sheetRow?.players);
           const cleanIgns = resolvedPlayers.map((p) => p.ign).filter((s) => s.length >= 2);
           const sheetMissingIgns = Boolean(sheetRow && !sheetRow.locked && !String(sheetRow.players || '').trim());
-          const needsIgnSync = Boolean(isRunningRef.current && syncModeRef.current === 'live' && sheetMissingIgns && cleanIgns.length >= 2);
+
+          // Self-heal duplicated wrong Sheet rosters when Live OCR consistently reads >= 3 distinct IGNs with ~0% match
+          let dupIgnMismatchHeal = false;
+          if (sheetRow && !sheetRow.locked && !sheetMissingIgns && dupRosterSlots.has(slotNum) && cleanIgns.length >= 3) {
+            const existingRoster = String(sheetRow.players || '')
+              .split(',')
+              .map((s) => s.trim())
+              .filter((s) => s.length >= 2);
+            let maxSim = 0;
+            for (const cIgn of cleanIgns) {
+              for (const sIgn of existingRoster) {
+                const sim = ignSimilarity(cIgn, sIgn);
+                if (sim > maxSim) maxSim = sim;
+              }
+            }
+            if (maxSim < 0.25) {
+              updatedState.pendingIgnHealCount = (prevSt.pendingIgnHealCount || 0) + 1;
+              if (updatedState.pendingIgnHealCount >= 2) dupIgnMismatchHeal = true;
+            } else {
+              updatedState.pendingIgnHealCount = 0;
+            }
+          } else {
+            updatedState.pendingIgnHealCount = 0;
+          }
+          nextStability[slotNum] = updatedState;
+          const needsIgnSync = Boolean(
+            isRunningRef.current &&
+              syncModeRef.current === 'live' &&
+              (sheetMissingIgns || dupIgnMismatchHeal) &&
+              cleanIgns.length >= 2
+          );
 
           nextTracked[slotNum] = {
             slot: slotNum,
@@ -950,11 +1086,12 @@ export default function LiveCapturePanel({
             syncModeRef.current === 'live' &&
             sheetRow &&
             !sheetRow.locked &&
-            (nextKills !== sheetKills && killChanged
-              ? true
-              : nextKills > sheetKills || (nextEliminated && (!sheetRow.eliminated || (!sheetRow.rank && nextElimRank))));
+            ((nextKills !== sheetKills && killChanged) ||
+              nextKills > sheetKills ||
+              (nextEliminated && (!sheetRow.eliminated || (!sheetRow.rank && nextElimRank))) ||
+              (!nextEliminated && sheetRow.eliminated && reviveAliveCommit));
 
-          if (killChanged || newlyElimCommit || needsLiveReconcile || needsIgnSync) {
+          if (killChanged || newlyElimCommit || reviveAliveCommit || needsLiveReconcile || needsIgnSync) {
             didUpdate = true;
             batchUpdates.push({
               slot: slotNum,
@@ -963,7 +1100,10 @@ export default function LiveCapturePanel({
               newlyEliminated: newlyElimCommit,
               eliminated: nextEliminated,
               elimRank: nextElimRank,
-              ...(sheetMissingIgns && cleanIgns.length > 0 ? { players: cleanIgns.join(', ') } : {}),
+              ...(reviveAliveCommit ? { reviveAlive: true } : {}),
+              ...((sheetMissingIgns || dupIgnMismatchHeal) && cleanIgns.length > 0
+                ? { players: cleanIgns.join(', '), forcePlayers: dupIgnMismatchHeal }
+                : {}),
               playerStats: resolvedPlayers
                 .filter((p) => p.ign.length >= 2)
                 .map((p) => ({ ign: p.ign, kills: Number(p.kills) || 0 })),
@@ -1001,7 +1141,7 @@ export default function LiveCapturePanel({
         }
       }
 
-      const lastRemainingHud = validResults.some((vr) => vr.scan?.remainingTeams === 1);
+      const lastRemainingHud = stableRemainingTeams === 1;
       if (
         isRunningRef.current &&
         syncModeRef.current === 'live' &&
