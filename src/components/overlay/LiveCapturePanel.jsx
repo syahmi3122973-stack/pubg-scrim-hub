@@ -712,12 +712,13 @@ export default function LiveCapturePanel({
           let nextKills = sheetRow && sheetKills < prevSt.kills && card.totalKills <= sheetKills ? sheetKills : prevSt.kills;
           let killChanged = false;
           const killJump = card.totalKills - nextKills;
-          // Require 2-frame consensus normally; in Top-4 Endgame Turbo, commit realistic +1/+2 kill increases immediately (1 frame)
+          const isSubSecond = intervalMsRef.current < 950;
+          // Require 3-frame stability in 0.65s Ultra mode (2 frames at 1.0s+) so fast scans never cause livestream bounce
           const neededKillFrames =
             isRunningRef.current && syncModeRef.current === 'live'
               ? endgameTurboRef.current && killJump >= 1 && killJump <= 2
-                ? 1
-                : 2
+                ? isSubSecond ? 2 : 1
+                : isSubSecond ? 3 : 2
               : 1;
           if (card.totalKills > nextKills && card.totalKills <= 45) {
             prevSt.pendingLowerKills = null;
@@ -739,8 +740,8 @@ export default function LiveCapturePanel({
                 `Slot #${String(slotNum).padStart(2, '0')} (${sheetRow?.teamName || 'Team'}): ${prevCommitted} → ${nextKills} Kills`
               );
             }
-          } else if (card.totalKills < nextKills && (card.totalKills >= 1 || nextKills <= 1)) {
-            // Never auto-wipe a >= 2 kill squad down to 0 from a momentary dropped/occluded scan (only 1->0 noise or >=1 digit fixes)
+          } else if (card.totalKills < nextKills && card.totalKills >= 1 && nextKills - card.totalKills >= 4) {
+            // Only auto-correct downward for clear multi-digit spikes (drop >= 4 & remaining >= 1 across 4 scans) to prevent -1 livestream flicker
             prevSt.pendingKills = null;
             prevSt.pendingKillsCount = 0;
             if (prevSt.pendingLowerKills === card.totalKills) {
@@ -749,8 +750,7 @@ export default function LiveCapturePanel({
               prevSt.pendingLowerKills = card.totalKills;
               prevSt.pendingLowerKillsCount = 1;
             }
-            // If 2 consecutive settled scans consistently show lower kills (symmetric with 2-frame upward consensus), self-correct cleanly
-            if (prevSt.pendingLowerKillsCount >= 2) {
+            if (prevSt.pendingLowerKillsCount >= 4) {
               const prevCommitted = nextKills;
               nextKills = card.totalKills;
               prevSt.pendingLowerKills = null;
@@ -1114,7 +1114,7 @@ export default function LiveCapturePanel({
             } else {
               adbZoneRef.current = swipeCfg.toZone;
               slotCacheRefs.current.A.clear();
-              const settleMs = turbo ? 550 : 850;
+              const settleMs = turbo ? 850 : 1150;
               const settleDoneAt = Date.now() + settleMs;
               adbSettlingUntilRef.current = settleDoneAt;
               adbLastScrollAtRef.current = settleDoneAt;
