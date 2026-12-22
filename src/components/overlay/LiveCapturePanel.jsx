@@ -664,7 +664,8 @@ export default function LiveCapturePanel({
                 `Slot #${String(slotNum).padStart(2, '0')} (${sheetRow?.teamName || 'Team'}): ${prevCommitted} → ${nextKills} Kills`
               );
             }
-          } else if (card.totalKills < nextKills && card.totalKills >= 0) {
+          } else if (card.totalKills < nextKills && (card.totalKills >= 1 || nextKills <= 1)) {
+            // Never auto-wipe a >= 2 kill squad down to 0 from a momentary dropped/occluded scan (only 1->0 noise or >=1 digit fixes)
             prevSt.pendingKills = null;
             prevSt.pendingKillsCount = 0;
             if (prevSt.pendingLowerKills === card.totalKills) {

@@ -566,7 +566,8 @@ function eraseLeadingSlashFromCrop(cropCanvas) {
     }
     colInk[x] = dark;
   }
-  const minRunPx = Math.max(2, Math.round(height * 0.1));
+  // Keep threshold high enough (~7% height) to avoid bridging '/' and '0' noise, yet low enough to keep '4' crossbars intact
+  const minRunPx = Math.max(3, Math.round(height * 0.07));
   // Collect connected horizontal ink runs in left 58% of crop
   const runs = [];
   let inRun = false;
@@ -961,13 +962,26 @@ export async function readSpectatorCardKills(worker, canvas, ctx, rect, isDimmed
   const kw = rect.w * 0.282;
 
   for (const band of bands) {
+    // Measure per-row peak luma so a dimmed dead-teammate row inside an ALIVE card keeps crisp contrast too
+    const bx = Math.max(0, Math.round(kx));
+    const by = Math.max(0, Math.round(band.y));
+    const bw = Math.max(4, Math.min(canvas.width - bx, Math.round(kw * 0.45)));
+    const bh = Math.max(2, Math.min(canvas.height - by, Math.round(band.h)));
+    const bData = ctx.getImageData(bx, by, bw, bh).data;
+    let bandPeak = 0;
+    for (let i = 0; i < bData.length; i += 8) {
+      const m = Math.max(bData[i], bData[i + 1], bData[i + 2]);
+      if (m > bandPeak) bandPeak = m;
+    }
+    const rowBgMargin = isDimmedCard || bandPeak < 175 ? 5 : 12;
+
     const scale = Math.max(2.0, Math.min(5.0, 56 / Math.max(8, band.h)));
     const crop = prepareOcrCropCanvas(canvas, kx, band.y - 1, kw, band.h + 2, {
       scale,
       mode: 'max',
       adaptiveBg: true,
       autoStretch: true,
-      bgMargin: isDimmedCard ? 5 : 12,
+      bgMargin: rowBgMargin,
       pad: 14,
     });
     eraseLeadingSlashFromCrop(crop);
@@ -986,7 +1000,13 @@ export async function readSpectatorCardKills(worker, canvas, ctx, rect, isDimmed
     // Guard dimmed OUT cards: skip pure short noise like "|", "I f", "omen}" unless "Eliminations" text was actually seen
     const suspiciousDigit =
       (hasElimWord || !isDimmedCard) &&
-      (kills === null || kills === 9 || kills === 6 || kills === 3 || /[§?{}[\]]/.test(rawLeadToken));
+      (kills === null ||
+        kills === 9 ||
+        kills === 6 ||
+        kills === 3 ||
+        kills >= 15 ||
+        /^[§?{}[\]()]/.test(rawLeadToken) ||
+        /[§?{}[\]]/.test(rawLeadToken));
     if (suspiciousDigit) {
       const iso = isolateKillDigitCrop(crop);
       let resolvedDigit = null;
@@ -1043,7 +1063,11 @@ export async function readSpectatorCardKills(worker, canvas, ctx, rect, isDimmed
       if (resolvedDigit !== null) {
         kills = resolvedDigit;
       } else if (kills === null) {
-        kills = hasElimWord && /^[BbGg]/.test(rawLeadToken) ? 6 : 0;
+        const isShortDigitPrefix =
+          rawLeadToken.length <= 2 &&
+          !/elim|imin|bimin|gimin/i.test(rawLeadToken) &&
+          /^[BbGg]/.test(rawLeadToken);
+        kills = hasElimWord && isShortDigitPrefix ? 6 : 0;
       }
     }
     if (kills === null) kills = 0;
