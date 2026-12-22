@@ -4385,9 +4385,12 @@ export default function OverlayMotionStudioView({
     });
   };
 
-  const handleApplyLiveCaptureUpdate = (updates) => {
+  const handleApplyLiveCaptureUpdate = (updates, expectedMatchIdx = undefined) => {
     if (!Array.isArray(updates) || updates.length === 0) return;
-    const curRows = latestConfigRef.current?.standings?.rows || config.standings?.rows || [];
+    const latestStandings = latestConfigRef.current?.standings || config.standings;
+    const { activeIdx: curActiveIdx } = getStandingsMatchState(latestStandings);
+    if (expectedMatchIdx !== undefined && expectedMatchIdx !== curActiveIdx) return;
+    const curRows = latestStandings?.rows || [];
     const rowBySlot = new Map(
       curRows.map((r, idx) => [Number(r?.slot) || idx + 1, r])
     );
@@ -4407,6 +4410,9 @@ export default function OverlayMotionStudioView({
       (cur) => {
         const base = cur || config;
         const { matches, activeIdx } = getStandingsMatchState(base.standings);
+        if (expectedMatchIdx !== undefined && expectedMatchIdx !== activeIdx) {
+          return base;
+        }
         const bySlot = new Map(
           (base.standings?.rows || []).map((r, idx) => [Number(r?.slot) || idx + 1, r.id])
         );
@@ -12847,8 +12853,11 @@ export default function OverlayMotionStudioView({
                     }
                   >
                     <LiveCapturePanel
+                      roomId={roomId}
+                      matches={standingsMatches}
+                      activeMatchIdx={activeMatchIdx}
+                      onSelectMatch={selectStandingsMatch}
                       rows={config.standings?.rows || []}
-                      activeMatchIdx={Number(config.standings?.activeMatchIdx) || 0}
                       bridgeConnected={Boolean(roomId && (isLocalOnlyMode || dbSyncState.status !== 'error'))}
                       onApplyLiveCaptureUpdate={handleApplyLiveCaptureUpdate}
                       onSensorSummaryChange={setLiveCaptureSensor}

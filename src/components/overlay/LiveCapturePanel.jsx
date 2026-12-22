@@ -36,6 +36,28 @@ import {
 
 const CROP_STORAGE_KEY = 'scrimhub_live_capture_crops_v3';
 const DEBUG_HISTORY_KEY = 'scrimhub_live_debug_history_v1';
+const MATCH_STORE_PREFIX = 'scrimhub_live_match_store_v1:';
+
+function loadPerMatchStore(roomId) {
+  try {
+    const raw = window.localStorage.getItem(`${MATCH_STORE_PREFIX}${roomId || 'local'}`);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return {};
+}
+
+function savePerMatchStore(roomId, store) {
+  try {
+    window.localStorage.setItem(`${MATCH_STORE_PREFIX}${roomId || 'local'}`, JSON.stringify(store || {}));
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 function loadDebugHistory() {
   try {
@@ -127,8 +149,11 @@ function drawCalibrationOverlay(overlayCanvas, crop, lastScan) {
 }
 
 export default function LiveCapturePanel({
-  rows = [],
+  roomId = '',
+  matches = [],
   activeMatchIdx = 0,
+  onSelectMatch,
+  rows = [],
   bridgeConnected = false,
   onApplyLiveCaptureUpdate,
   onSensorSummaryChange,
@@ -145,6 +170,7 @@ export default function LiveCapturePanel({
   const [eventLog, setEventLog] = useState([]);
   const [showAdbGuide, setShowAdbGuide] = useState(false);
   const [debugCopied, setDebugCopied] = useState(false);
+  const [matchSlotCounts, setMatchSlotCounts] = useState({});
 
   // ADB Auto-Scroll states (for 1 Emulator mode so 1 screen sweeps #03–#22)
   const [adbConfig, setAdbConfig] = useState({
@@ -153,14 +179,18 @@ export default function LiveCapturePanel({
     adbPath: '',
     devices: [],
     serial: '',
-    pageHoldMs: 3200,
-    swipeDurationMs: 520,
-    pagesMode: 2, // 2 = Top <-> Bottom | 3 = Top -> Mid -> Bottom
+    pageHoldMs: 2800,
+    swipeDurationMs: 1150,
+    pagesMode: 3, // 3 = Top (#03–#11) -> Mid (#09–#17) -> Bottom (#15–#22) | 2 = Top <-> Bottom
     lastError: '',
   });
   const adbPageStepRef = useRef(0);
   const adbLastScrollAtRef = useRef(0);
   const adbSettlingUntilRef = useRef(0);
+  const trackedSlotsRef = useRef({});
+  const runSingleCaptureCycleRef = useRef(null);
+  const roomIdRef = useRef(roomId);
+  const eventLogRef = useRef(eventLog);
 
   const [sourceMeta, setSourceMeta] = useState({
     A: {
@@ -203,6 +233,9 @@ export default function LiveCapturePanel({
   const debugHistoryRef = useRef(loadDebugHistory());
   const sigRefs = useRef({ A: { sig: null, unchangedSince: 0 }, B: { sig: null, unchangedSince: 0 } });
   const lastScanRefs = useRef({ A: null, B: null });
+  const perMatchStoreRef = useRef({});
+  const hydratedMatchKeyRef = useRef('');
+  const prevMatchIdxRef = useRef(activeMatchIdx);
   const stabilityRef = useRef({});
   const elimCountRef = useRef(0);
   const prevHealthRef = useRef('ready');
@@ -210,19 +243,92 @@ export default function LiveCapturePanel({
 
   const cropsRef = useRef(crops);
   const rowsRef = useRef(rows);
+  const activeMatchIdxRef = useRef(activeMatchIdx);
   const syncModeRef = useRef(syncMode);
   const isRunningRef = useRef(isRunning);
   const adbConfigRef = useRef(adbConfig);
   const captureModeRef = useRef(captureMode);
 
   useEffect(() => {
+    roomIdRef.current = roomId;
+    eventLogRef.current = eventLog;
     cropsRef.current = crops;
     rowsRef.current = rows;
+    activeMatchIdxRef.current = activeMatchIdx;
     syncModeRef.current = syncMode;
     isRunningRef.current = isRunning;
     adbConfigRef.current = adbConfig;
     captureModeRef.current = captureMode;
-  }, [crops, rows, syncMode, isRunning, adbConfig, captureMode]);
+  }, [roomId, eventLog, crops, rows, activeMatchIdx, syncMode, isRunning, adbConfig, captureMode]);
+
+  // Hydrate and isolate detection state per Match (M1, M2, M3...) without leaking between matches
+  useEffect(() => {
+    const storeKey = `${roomId || 'local'}:${activeMatchIdx}`;
+    if (hydratedMatchKeyRef.current === storeKey) return;
+
+    const loaded = loadPerMatchStore(roomId);
+    const prevIdx = prevMatchIdxRef.current;
+    const isInitialMount = hydratedMatchKeyRef.current === '';
+    let nextStore = { ...loaded, ...perMatchStoreRef.current };
+
+    if (!isInitialMount && prevIdx !== activeMatchIdx) {
+      nextStore = {
+        ...nextStore,
+        [String(prevIdx)]: {
+          stability: { ...stabilityRef.current },
+          elimCount: elimCountRef.current,
+          trackedSlots: { ...trackedSlotsRef.current },
+          eventLog: (eventLogRef.current || []).slice(0, 35),
+        },
+      };
+      savePerMatchStore(roomId, nextStore);
+    }
+    perMatchStoreRef.current = nextStore;
+    hydratedMatchKeyRef.current = storeKey;
+    prevMatchIdxRef.current = activeMatchIdx;
+
+    const targetSnap = nextStore[String(activeMatchIdx)] || null;
+    stabilityRef.current = targetSnap?.stability ? { ...targetSnap.stability } : {};
+    elimCountRef.current = Number(targetSnap?.elimCount) || 0;
+    trackedSlotsRef.current = targetSnap?.trackedSlots ? { ...targetSnap.trackedSlots } : {};
+    setTrackedSlots(trackedSlotsRef.current);
+
+    const counts = {};
+    for (const [k, v] of Object.entries(nextStore)) {
+      counts[k] = Object.keys(v?.trackedSlots || {}).length;
+    }
+    setMatchSlotCounts(counts);
+
+    if (Array.isArray(targetSnap?.eventLog) && targetSnap.eventLog.length > 0) {
+      setEventLog(targetSnap.eventLog);
+    } else if (!isInitialMount) {
+      setEventLog([
+        {
+          id: `${Date.now()}-switch`,
+          time: new Date().toLocaleTimeString('ms-MY', {
+            hour12: false,
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+          }),
+          kind: 'info',
+          msg: `Match ${activeMatchIdx + 1} diasingkan — sedia untuk bacaan Match ${activeMatchIdx + 1}.`,
+        },
+      ]);
+    } else {
+      setEventLog([]);
+    }
+
+    if (!isInitialMount) {
+      slotCacheRefs.current.A.clear();
+      slotCacheRefs.current.B.clear();
+      ignCacheRef.current.clear();
+      adbPageStepRef.current = 0;
+      adbLastScrollAtRef.current = 0;
+      adbSettlingUntilRef.current = 0;
+      setSensorAlertBanner('');
+    }
+  }, [roomId, activeMatchIdx]);
 
   useEffect(() => {
     try {
@@ -278,12 +384,21 @@ export default function LiveCapturePanel({
   }, []);
 
   useEffect(() => {
-    if (captureMode !== 'single') return undefined;
+    if (captureMode !== 'single' || !adbConfig.enabled) return undefined;
     const t = window.setTimeout(() => {
-      refreshAdbStatus(false);
+      refreshAdbStatus(true);
     }, 50);
-    return () => window.clearTimeout(t);
-  }, [captureMode, refreshAdbStatus]);
+    if (adbConfig.bridgeOnline && adbConfig.serial) {
+      return () => window.clearTimeout(t);
+    }
+    const poll = window.setInterval(() => {
+      refreshAdbStatus(true);
+    }, 3500);
+    return () => {
+      window.clearTimeout(t);
+      window.clearInterval(poll);
+    };
+  }, [captureMode, adbConfig.enabled, adbConfig.bridgeOnline, adbConfig.serial, refreshAdbStatus]);
 
   useEffect(() => {
     onSensorSummaryChange?.({
@@ -457,7 +572,8 @@ export default function LiveCapturePanel({
   }, [ensureWorker, stopSourceStream]);
 
   const applyStabilityAndSync = useCallback(
-    (scanResults) => {
+    (scanResults, targetMatchIdx = activeMatchIdxRef.current) => {
+      if (targetMatchIdx !== activeMatchIdxRef.current) return;
       const validResults = scanResults.filter((r) => r && r.scan?.ok);
       if (validResults.length === 0) return;
 
@@ -473,34 +589,39 @@ export default function LiveCapturePanel({
         Object.keys(stabilityRef.current).length
       );
 
-      const nextTracked = { ...trackedSlots };
+      const nextTracked = { ...trackedSlotsRef.current };
+      const nextStability = { ...stabilityRef.current };
+      let nextElimTotal = elimCountRef.current;
       const batchUpdates = [];
       let didUpdate = false;
+      const isSingleScrolling = captureModeRef.current === 'single' && adbConfigRef.current.enabled;
 
       for (const { slotKey, scan } of validResults) {
         for (const card of scan.cards) {
           if (!card.isOccupied || !card.slot) continue;
           const slotNum = Number(card.slot);
           const sheetRow = rowBySlot.get(slotNum);
-          const prevSt = stabilityRef.current[slotNum] || {
-            kills: Number(sheetRow?.kills) || 0,
-            pendingKills: null,
-            pendingKillsCount: 0,
-            eliminated: Boolean(sheetRow?.eliminated),
-            elimRank: Number(sheetRow?.rank) || null,
-            pendingElimFrames: 0,
-            source: slotKey,
+          const prevSt = {
+            ...(nextStability[slotNum] || {
+              kills: Number(sheetRow?.kills) || 0,
+              pendingKills: null,
+              pendingKillsCount: 0,
+              eliminated: Boolean(sheetRow?.eliminated),
+              elimRank: Number(sheetRow?.rank) || null,
+              pendingElimFrames: 0,
+              source: slotKey,
+            }),
           };
 
           // Respect manual lock on a row
           if (sheetRow?.locked) {
-            stabilityRef.current[slotNum] = { ...prevSt, source: slotKey };
+            nextStability[slotNum] = { ...prevSt, source: slotKey };
             continue;
           }
 
           let nextKills = prevSt.kills;
-          // Require 2-frame consensus only during live Auto-Sync; show immediate read in single-shot Test/Preview
-          const neededKillFrames = isRunningRef.current && syncModeRef.current === 'live' ? 2 : 1;
+          // In scrolling 1-Emulator mode commit immediately per settled page scan; otherwise require 2-frame consensus
+          const neededKillFrames = isRunningRef.current && syncModeRef.current === 'live' && !isSingleScrolling ? 2 : 1;
           if (card.totalKills > prevSt.kills && card.totalKills <= 45) {
             if (prevSt.pendingKills === card.totalKills) {
               prevSt.pendingKillsCount += 1;
@@ -533,12 +654,12 @@ export default function LiveCapturePanel({
           let nextEliminated = prevSt.eliminated;
           let nextElimRank = prevSt.elimRank;
 
-          const neededElimFrames = isRunningRef.current && syncModeRef.current === 'live' ? 2 : 1;
+          const neededElimFrames = isRunningRef.current && syncModeRef.current === 'live' && !isSingleScrolling ? 2 : 1;
           if (!prevSt.eliminated && card.isEliminated) {
             prevSt.pendingElimFrames += 1;
             if (prevSt.pendingElimFrames >= neededElimFrames) {
               nextEliminated = true;
-              elimCountRef.current += 1;
+              nextElimTotal += 1;
 
               // Calculate descending placement from Team YY HUD or remaining active count
               const usedRanks = new Set(
@@ -550,11 +671,11 @@ export default function LiveCapturePanel({
               let candidateRank =
                 scan.remainingTeams && scan.remainingTeams >= 1 && scan.remainingTeams < totalSquads
                   ? scan.remainingTeams + 1
-                  : Math.max(2, totalSquads - elimCountRef.current + 1);
+                  : Math.max(2, totalSquads - nextElimTotal + 1);
               while (usedRanks.has(candidateRank) && candidateRank >= 2) {
                 candidateRank += usedRanks.has(candidateRank + 1) ? -1 : 1;
                 if (candidateRank > totalSquads) {
-                  candidateRank = Math.max(2, totalSquads - elimCountRef.current);
+                  candidateRank = Math.max(2, totalSquads - nextElimTotal);
                   break;
                 }
               }
@@ -584,7 +705,7 @@ export default function LiveCapturePanel({
             elimRank: nextElimRank,
             source: slotKey,
           };
-          stabilityRef.current[slotNum] = updatedState;
+          nextStability[slotNum] = updatedState;
           nextTracked[slotNum] = {
             slot: slotNum,
             teamName: sheetRow?.teamName || card.players?.[0]?.ign || `SLOT #${String(slotNum).padStart(2, '0')}`,
@@ -598,11 +719,30 @@ export default function LiveCapturePanel({
         }
       }
 
+      stabilityRef.current = nextStability;
+      elimCountRef.current = nextElimTotal;
+      trackedSlotsRef.current = nextTracked;
       setTrackedSlots(nextTracked);
+      const updatedStore = {
+        ...perMatchStoreRef.current,
+        [String(targetMatchIdx)]: {
+          stability: nextStability,
+          elimCount: nextElimTotal,
+          trackedSlots: nextTracked,
+          eventLog: eventLogRef.current.slice(0, 35),
+        },
+      };
+      perMatchStoreRef.current = updatedStore;
+      savePerMatchStore(roomIdRef.current, updatedStore);
+      setMatchSlotCounts((prev) => ({
+        ...prev,
+        [String(targetMatchIdx)]: Object.keys(nextTracked).length,
+      }));
       // Persist compact scan telemetry & OCR raw text so user can export/paste exact bug diagnostics in 1 click
       try {
         const snapshot = {
           ts: new Date().toISOString(),
+          matchIdx: targetMatchIdx,
           mode: captureModeRef.current,
           syncMode: syncModeRef.current,
           sources: scanResults
@@ -637,15 +777,33 @@ export default function LiveCapturePanel({
         // ignore storage quota errors
       }
       if (didUpdate && syncModeRef.current === 'live' && batchUpdates.length > 0) {
-        onApplyLiveCaptureUpdate?.(batchUpdates);
+        onApplyLiveCaptureUpdate?.(batchUpdates, targetMatchIdx);
       }
     },
-    [trackedSlots, appendLog, audioAlerts, onApplyLiveCaptureUpdate]
+    [appendLog, audioAlerts, onApplyLiveCaptureUpdate]
   );
+
+  const getAdbSwipeStep = useCallback((pagesMode, stepIdx) => {
+    if (pagesMode === 2) {
+      const s = stepIdx % 2;
+      return s === 0
+        ? { direction: 'down', durationMs: 480, lowPct: 84, highPct: 24, desc: 'Halaman Bawah (#14–#22)' }
+        : { direction: 'up', durationMs: 420, lowPct: 88, highPct: 26, desc: 'Kembali Atas (#03–#13)' };
+    }
+    const s = stepIdx % 3;
+    if (s === 0) {
+      return { direction: 'down', durationMs: 1150, lowPct: 73, highPct: 31, desc: 'Halaman Tengah (#09–#17)' };
+    }
+    if (s === 1) {
+      return { direction: 'down', durationMs: 1150, lowPct: 73, highPct: 31, desc: 'Halaman Bawah (#15–#22)' };
+    }
+    return { direction: 'up', durationMs: 420, lowPct: 88, highPct: 26, desc: 'Kembali Atas (#03–#11)' };
+  }, []);
 
   const runSingleCaptureCycle = useCallback(async () => {
     if (scanningLockRef.current) return;
     if (Date.now() < adbSettlingUntilRef.current) return;
+    const cycleMatchIdx = activeMatchIdxRef.current;
     scanningLockRef.current = true;
     try {
       const tasks = [];
@@ -653,24 +811,23 @@ export default function LiveCapturePanel({
       if (captureMode === 'dual' && streamsRef.current.B) tasks.push(processOneSource('B'));
       if (tasks.length === 0) return;
       const results = await Promise.all(tasks);
-      applyStabilityAndSync(results);
+      applyStabilityAndSync(results, cycleMatchIdx);
 
-      // Step ADB Auto-Scroll after scanning current viewport so next page can settle before OCR
+      // Step ADB Auto-Scroll after scanning current viewport so next page settles cleanly before OCR
       const adb = adbConfigRef.current;
       if (isRunningRef.current && captureMode === 'single' && adb.enabled && adb.bridgeOnline && adb.serial) {
         const now = Date.now();
         if (!adbLastScrollAtRef.current) {
           adbLastScrollAtRef.current = now;
-        } else if (now - adbLastScrollAtRef.current >= Math.max(2000, adb.pageHoldMs)) {
-          adbLastScrollAtRef.current = now;
-          const totalDirs = adb.pagesMode === 3 ? 4 : 2; // 2-page: [down, up] | 3-page: [down, down, up, up]
-          const step = adbPageStepRef.current % totalDirs;
-          const dir = adb.pagesMode === 3 ? (step < 2 ? 'down' : 'up') : step === 0 ? 'down' : 'up';
+        } else if (now - adbLastScrollAtRef.current >= Math.max(1500, adb.pageHoldMs)) {
+          const swipeCfg = getAdbSwipeStep(adb.pagesMode, adbPageStepRef.current);
           adbPageStepRef.current += 1;
           const swipeRes = await sendAdbScrollSwipe({
             serial: adb.serial,
-            direction: dir,
-            durationMs: adb.swipeDurationMs,
+            direction: swipeCfg.direction,
+            durationMs: swipeCfg.durationMs,
+            lowPct: swipeCfg.lowPct,
+            highPct: swipeCfg.highPct,
           });
           if (!swipeRes.ok) {
             const errMsg = swipeRes.error || 'ADB Swipe gagal';
@@ -680,8 +837,10 @@ export default function LiveCapturePanel({
             if (audioAlerts) playSensorTone('error');
             if (autoPauseOnError) setIsRunning(false);
           } else {
-            adbSettlingUntilRef.current = Date.now() + 950;
-            appendLog('info', `ADB Auto-Scroll → ${dir === 'down' ? 'Bawah' : 'Atas'} (tunggu 950ms stabil)`);
+            const settleDoneAt = Date.now() + 900;
+            adbSettlingUntilRef.current = settleDoneAt;
+            adbLastScrollAtRef.current = settleDoneAt;
+            appendLog('info', `ADB Auto-Scroll → ${swipeCfg.desc}`);
           }
         }
       }
@@ -692,16 +851,23 @@ export default function LiveCapturePanel({
     } finally {
       scanningLockRef.current = false;
     }
-  }, [captureMode, processOneSource, applyStabilityAndSync, appendLog, audioAlerts, autoPauseOnError]);
+  }, [captureMode, processOneSource, applyStabilityAndSync, getAdbSwipeStep, appendLog, audioAlerts, autoPauseOnError]);
+
+  useEffect(() => {
+    runSingleCaptureCycleRef.current = runSingleCaptureCycle;
+  }, [runSingleCaptureCycle]);
 
   useEffect(() => {
     if (!isRunning) return undefined;
+    adbPageStepRef.current = 0;
+    adbLastScrollAtRef.current = 0;
+    adbSettlingUntilRef.current = 0;
     const timer = window.setInterval(() => {
-      runSingleCaptureCycle();
+      runSingleCaptureCycleRef.current?.();
     }, Math.max(900, intervalMs));
-    runSingleCaptureCycle();
+    runSingleCaptureCycleRef.current?.();
     return () => window.clearInterval(timer);
-  }, [isRunning, intervalMs, runSingleCaptureCycle]);
+  }, [isRunning, intervalMs]);
 
   const handlePickScreen = async (slotKey) => {
     if (!navigator.mediaDevices?.getDisplayMedia) {
@@ -772,12 +938,36 @@ export default function LiveCapturePanel({
   const handleResetTracker = () => {
     stabilityRef.current = {};
     elimCountRef.current = 0;
+    adbPageStepRef.current = 0;
+    adbLastScrollAtRef.current = 0;
+    adbSettlingUntilRef.current = 0;
     slotCacheRefs.current.A.clear();
     slotCacheRefs.current.B.clear();
     ignCacheRef.current.clear();
+    trackedSlotsRef.current = {};
     setTrackedSlots({});
+    const clearedLog = [
+      {
+        id: `${Date.now()}-reset`,
+        time: new Date().toLocaleTimeString('ms-MY', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+        kind: 'warn',
+        msg: `Tracker Match ${activeMatchIdx + 1} direset.`,
+      },
+    ];
+    setEventLog(clearedLog);
+    const updatedStore = {
+      ...perMatchStoreRef.current,
+      [String(activeMatchIdx)]: {
+        stability: {},
+        elimCount: 0,
+        trackedSlots: {},
+        eventLog: clearedLog,
+      },
+    };
+    perMatchStoreRef.current = updatedStore;
+    savePerMatchStore(roomIdRef.current, updatedStore);
+    setMatchSlotCounts((prev) => ({ ...prev, [String(activeMatchIdx)]: 0 }));
     setSensorAlertBanner('');
-    appendLog('warn', `Tracker Match ${activeMatchIdx + 1} direset.`);
   };
 
   const sortedTracked = useMemo(
@@ -957,6 +1147,38 @@ export default function LiveCapturePanel({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {Array.isArray(matches) && matches.length > 0 && onSelectMatch && (
+            <div className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-black border border-white/10">
+              {matches.map((m, idx) => {
+                const isActive = idx === activeMatchIdx;
+                const savedCount = isActive
+                  ? Object.keys(trackedSlots).length
+                  : Number(matchSlotCounts[String(idx)]) || 0;
+                return (
+                  <button
+                    key={m?.id || idx}
+                    type="button"
+                    onClick={() => onSelectMatch(idx)}
+                    className={`px-2 py-1 rounded-md text-[11px] font-bold transition cursor-pointer inline-flex items-center gap-1 ${
+                      isActive ? 'bg-sky-500 text-zinc-950' : 'text-zinc-400 hover:text-white'
+                    }`}
+                    title={`Fokus capture untuk Match ${idx + 1}${m?.map ? ` (${m.map})` : ''}`}
+                  >
+                    <span>M{idx + 1}</span>
+                    {savedCount > 0 && (
+                      <span
+                        className={`px-1 rounded text-[9px] font-mono ${
+                          isActive ? 'bg-black/25 text-zinc-950' : 'bg-white/10 text-zinc-300'
+                        }`}
+                      >
+                        {savedCount}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
           <div className="inline-flex p-0.5 rounded-lg bg-black border border-white/10">
             <button
               type="button"
@@ -1206,23 +1428,26 @@ export default function LiveCapturePanel({
                 <label className="block text-[10px] font-mono text-zinc-400">Kitaran Halaman</label>
                 <select
                   value={adbConfig.pagesMode}
-                  onChange={(e) => setAdbConfig((p) => ({ ...p, pagesMode: Number(e.target.value) || 2 }))}
+                  onChange={(e) => {
+                    adbPageStepRef.current = 0;
+                    setAdbConfig((p) => ({ ...p, pagesMode: Number(e.target.value) || 3 }));
+                  }}
                   className="w-full bg-[#141418] border border-white/10 rounded-lg px-2 py-1.5 text-xs text-white"
                 >
-                  <option value={2}>2 Halaman (Atas ↔ Bawah)</option>
                   <option value={3}>3 Halaman (Atas → Tengah → Bawah)</option>
+                  <option value={2}>2 Halaman (Atas ↔ Bawah)</option>
                 </select>
               </div>
               <div className="space-y-1">
                 <label className="block text-[10px] font-mono text-zinc-400">Tunggu Per Halaman</label>
                 <select
                   value={adbConfig.pageHoldMs}
-                  onChange={(e) => setAdbConfig((p) => ({ ...p, pageHoldMs: Number(e.target.value) || 3200 }))}
+                  onChange={(e) => setAdbConfig((p) => ({ ...p, pageHoldMs: Number(e.target.value) || 2800 }))}
                   className="w-full bg-[#141418] border border-white/10 rounded-lg px-2 py-1.5 text-xs text-white"
                 >
-                  <option value={2500}>2.5s (Pantas)</option>
-                  <option value={3200}>3.2s (Disyorkan)</option>
-                  <option value={4500}>4.5s (Santai)</option>
+                  <option value={1800}>1.8s (Pantas)</option>
+                  <option value={2800}>2.8s (Disyorkan)</option>
+                  <option value={4000}>4.0s (Santai)</option>
                 </select>
               </div>
               <button
@@ -1232,9 +1457,11 @@ export default function LiveCapturePanel({
                   const res = await sendAdbScrollSwipe({
                     serial: adbConfig.serial,
                     direction: 'down',
-                    durationMs: adbConfig.swipeDurationMs,
+                    durationMs: 1150,
+                    lowPct: 73,
+                    highPct: 31,
                   });
-                  appendLog(res.ok ? 'info' : 'error', res.ok ? 'Test ADB Scroll Bawah berjaya!' : `Gagal scroll: ${res.error}`);
+                  appendLog(res.ok ? 'info' : 'error', res.ok ? 'Test ADB Scroll Bawah (1 Halaman) berjaya!' : `Gagal scroll: ${res.error}`);
                 }}
                 className="h-8 px-2.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 disabled:opacity-40 border border-sky-500/40 text-xs font-bold text-sky-200 cursor-pointer"
               >
@@ -1247,9 +1474,11 @@ export default function LiveCapturePanel({
                   const res = await sendAdbScrollSwipe({
                     serial: adbConfig.serial,
                     direction: 'up',
-                    durationMs: adbConfig.swipeDurationMs,
+                    durationMs: 420,
+                    lowPct: 88,
+                    highPct: 26,
                   });
-                  appendLog(res.ok ? 'info' : 'error', res.ok ? 'Test ADB Scroll Atas berjaya!' : `Gagal scroll: ${res.error}`);
+                  appendLog(res.ok ? 'info' : 'error', res.ok ? 'Test ADB Scroll Atas (#03) berjaya!' : `Gagal scroll: ${res.error}`);
                 }}
                 className="h-8 px-2.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 disabled:opacity-40 border border-sky-500/40 text-xs font-bold text-sky-200 cursor-pointer"
               >
@@ -1347,7 +1576,7 @@ export default function LiveCapturePanel({
         <div className="bg-[#0F0F13] border border-white/[0.08] rounded-xl overflow-hidden">
           <div className="px-4 py-2.5 border-b border-white/[0.08] flex items-center justify-between">
             <span className="text-xs font-black text-white uppercase tracking-wider">
-              Bacaan Slot Langsung ({sortedTracked.length} Slot Dikesan)
+              Bacaan Slot Langsung — Match {activeMatchIdx + 1} ({sortedTracked.length} Slot)
             </span>
             <span className="text-[11px] font-mono text-zinc-400">
               Mod: {syncMode === 'live' ? 'TOLAK KE OBS & SHEETS' : 'PREVIEW SAHAJA'}

@@ -112,11 +112,11 @@ export function autoDetectSpectatorGrid(ctx, width, height, crop = EMULATOR_CROP
   let bestY = null;
   let bestYScore = -Infinity;
 
-  for (let y0 = Math.round(vh * 0.1); y0 <= Math.round(vh * 0.24); y0 += 2) {
-    for (let rH = Math.round(vh * 0.18); rH <= Math.round(vh * 0.27); rH += 3) {
-      for (let gY = Math.max(3, Math.round(vh * 0.01)); gY <= Math.round(vh * 0.026); gY += 2) {
+  for (let y0 = Math.round(vh * 0.1); y0 <= Math.round(vh * 0.22); y0 += 2) {
+    for (let rH = Math.round(vh * 0.228); rH <= Math.round(vh * 0.275); rH += 3) {
+      for (let gY = Math.max(3, Math.round(vh * 0.01)); gY <= Math.round(vh * 0.028); gY += 2) {
         const r2End = y0 + 3 * rH + 2 * gY;
-        if (r2End > vh * 0.96) continue;
+        if (r2End > vh * 0.975) continue;
         const yGapTop = Math.max(1, y0 - Math.max(2, Math.round(gY * 0.5)));
         const yGap01 = y0 + rH + Math.round(gY * 0.5);
         const yGap12 = y0 + 2 * rH + gY + Math.round(gY * 0.5);
@@ -156,8 +156,8 @@ export function autoDetectSpectatorGrid(ctx, width, height, crop = EMULATOR_CROP
           if (txtPeakRows >= 3) rowHasText += 1;
         }
         if (rowBgs.length < 3 || rowHasText < 2) continue;
-        // Guard against absorbing bottom window seekbars/taskbars into Row 2
-        if (Math.abs(rowBgs[2] - rowBgs[0]) > 14) continue;
+        // Guard against absorbing bright bottom window seekbars/taskbars into Row 2, while allowing partial bottom pages (1-2 cards) over terrain
+        if (Math.abs(rowBgs[2] - rowBgs[0]) > 28) continue;
 
         let remBanner = 0;
         for (let y = Math.max(0, y0 - Math.round(vh * 0.11)); y < Math.max(0, y0 - Math.round(vh * 0.02)); y += 2) {
@@ -727,9 +727,7 @@ async function readSpectatorCardSlot(worker, canvas, rect) {
       }
     }
   }
-  if (singleDigitCandidate) return singleDigitCandidate;
-
-  // Unconstrained pass for thin dimmed digits (e.g. dimmed orange '11' read as 'll' / 'II')
+  // Unconstrained pass for thin dimmed or 2-digit split digits (e.g. '11' as 'll', '16' as '1G', '18' as '1B') before accepting 1-digit fallback
   const softCrop = prepareOcrCropCanvas(canvas, sx, sy, sw, sh, {
     scale,
     mode: 'max',
@@ -750,6 +748,7 @@ async function readSpectatorCardSlot(worker, canvas, rect) {
       if (parsed >= 1 && parsed <= 25) return parsed;
     }
   }
+  if (singleDigitCandidate) return singleDigitCandidate;
   return null;
 }
 
@@ -916,21 +915,63 @@ function repairGridAscendingSlots(pixelCards) {
   }
   if (bestIdx < 0) return;
   const anchorSlot = Number(occ[bestIdx].slot);
-  // First clear any non-monotonic / duplicate slot outliers relative to dominant ascending chain
+  // First clear any non-monotonic / duplicate / extreme-jump outliers relative to dominant ascending chain
   for (let i = 0; i < occ.length; i += 1) {
     const cur = Number(occ[i].slot) || 0;
+    if (cur < 1) continue;
     const diff = i - bestIdx;
-    if (cur >= 1 && ((diff > 0 && cur < anchorSlot + diff) || (diff < 0 && cur > anchorSlot + diff))) {
+    const expected = anchorSlot + diff;
+    const extremeJump = bestScore >= 3 && Math.abs(cur - expected) >= 4;
+    const impossibleLow = bestScore >= 3 && anchorSlot >= 5 && cur <= 2;
+    let breaksChainNeighbor = false;
+    if (diff > 0 && i !== bestIdx) {
+      for (let j = i + 1; j < occ.length; j += 1) {
+        const sj = Number(occ[j].slot) || 0;
+        const expJ = anchorSlot + (j - bestIdx);
+        if (sj >= 1 && Math.abs(sj - expJ) <= 1 && cur >= sj) {
+          breaksChainNeighbor = true;
+          break;
+        }
+      }
+    }
+    if ((diff > 0 && cur < expected) || (diff < 0 && cur > expected) || extremeJump || impossibleLow || breaksChainNeighbor) {
       occ[i].slot = null;
     }
   }
-  // Only fill a missing slot when strictly sandwiched between two valid anchors (e.g. 17, ?, 19 -> 18)
-  for (let i = 1; i < occ.length - 1; i += 1) {
-    const cur = Number(occ[i].slot) || 0;
-    const prev = Number(occ[i - 1].slot) || 0;
-    const next = Number(occ[i + 1].slot) || 0;
-    if (prev >= 1 && next >= prev + 2 && next - prev === 2 && (cur <= prev || cur >= next)) {
-      occ[i].slot = prev + 1;
+  // Fill missing slots strictly sandwiched between two valid anchors matching exact step count (e.g. 16, ?, ?, 19 -> 17, 18)
+  for (let i = 0; i < occ.length; i += 1) {
+    const prev = Number(occ[i].slot) || 0;
+    if (prev < 1) continue;
+    let nextIdx = -1;
+    for (let j = i + 1; j < occ.length; j += 1) {
+      if ((Number(occ[j].slot) || 0) >= 1) {
+        nextIdx = j;
+        break;
+      }
+    }
+    if (nextIdx > i + 1) {
+      const next = Number(occ[nextIdx].slot) || 0;
+      const gapCards = nextIdx - i;
+      if (next - prev === gapCards) {
+        for (let k = 1; k < gapCards; k += 1) {
+          occ[i + k].slot = prev + k;
+        }
+      }
+    }
+  }
+  // When a contiguous ascending chain (>= 3 +1 cards) anchors the page, propagate +-1 across remaining null edge cards
+  if (bestScore >= 3) {
+    for (let i = 1; i < occ.length; i += 1) {
+      if (!occ[i].slot && occ[i - 1].slot) {
+        const prev = Number(occ[i - 1].slot);
+        if (prev + 1 <= 25) occ[i].slot = prev + 1;
+      }
+    }
+    for (let i = occ.length - 2; i >= 0; i -= 1) {
+      if (!occ[i].slot && occ[i + 1].slot) {
+        const next = Number(occ[i + 1].slot);
+        if (next - 1 >= 1) occ[i].slot = next - 1;
+      }
     }
   }
 }

@@ -211,22 +211,50 @@ fn handle_adb_http(method: &str, path: &str, body: &str) -> (u16, String) {
             .get("direction")
             .and_then(|v| v.as_str())
             .unwrap_or("down");
-        let dist_frac = parsed
-            .get("distanceFrac")
-            .and_then(|v| v.as_f64())
-            .unwrap_or(0.46)
-            .clamp(0.15, 0.78);
         let dur_ms = parsed
             .get("durationMs")
             .and_then(|v| v.as_u64())
-            .unwrap_or(520)
-            .clamp(120, 1500);
+            .unwrap_or(1150)
+            .clamp(120, 2200);
 
         let (_, wm_out) = run_adb_cmd(&adb, &["-s", &serial, "shell", "wm", "size"]);
         let (w, h) = parse_wm_size(&wm_out);
-        let cx = ((w as f64) * 0.5).round() as u32;
-        let top_y = ((h as f64) * 0.30).round() as u32;
-        let bot_y = (((h as f64) * (0.30 + dist_frac)).round() as u32).min(h.saturating_sub(24));
+        let x_pct = parsed
+            .get("xPct")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(50.0)
+            .clamp(15.0, 85.0)
+            / 100.0;
+        let cx = ((w as f64) * x_pct).round() as u32;
+        let has_pcts = parsed.get("lowPct").is_some() || parsed.get("highPct").is_some();
+        let (top_y, bot_y) = if has_pcts {
+            let low_pct = parsed
+                .get("lowPct")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(73.0)
+                .clamp(50.0, 92.0)
+                / 100.0;
+            let high_pct = parsed
+                .get("highPct")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(31.0)
+                .clamp(12.0, 48.0)
+                / 100.0;
+            (
+                ((h as f64) * high_pct).round() as u32,
+                ((h as f64) * low_pct).round() as u32,
+            )
+        } else {
+            let dist_frac = parsed
+                .get("distanceFrac")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.42)
+                .clamp(0.15, 0.78);
+            (
+                ((h as f64) * 0.31).round() as u32,
+                (((h as f64) * (0.31 + dist_frac)).round() as u32).min(h.saturating_sub(24)),
+            )
+        };
         let (y1, y2) = if direction == "up" {
             (top_y, bot_y)
         } else {
