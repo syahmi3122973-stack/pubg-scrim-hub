@@ -1,10 +1,15 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::collections::HashMap;
+use std::path::Path;
+use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+#[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
 
 use futures_util::{SinkExt, StreamExt};
+use serde_json::{json, Value};
 use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
@@ -21,6 +26,261 @@ use tokio_tungstenite::tungstenite::Message;
 const BRIDGE_ADDR: &str = "127.0.0.1:4177";
 const STUDIO_URL: &str = "https://scrim.rykhor.my/overlay-studio?desktop=1";
 const MAX_PAYLOAD_BYTES: usize = 262_144; // 256 KiB safety limit
+
+#[cfg(target_os = "windows")]
+const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+fn run_adb_cmd(adb_bin: &str, args: &[&str]) -> (i32, String) {
+    let mut cmd = Command::new(adb_bin);
+    cmd.args(args);
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+
+    match cmd.output() {
+        Ok(out) => {
+            let code = out.status.code().unwrap_or(1);
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            (code, format!("{stdout}\n{stderr}").trim().to_string())
+        }
+        Err(err) => (1, err.to_string()),
+    }
+}
+
+fn resolve_adb_binary() -> Option<String> {
+    let local_app = std::env::var("LOCALAPPDATA").unwrap_or_default();
+    let mut candidates = Vec::new();
+    if !local_app.is_empty() {
+        candidates.push(format!("{local_app}\\Android\\Sdk\\platform-tools\\adb.exe"));
+    }
+    candidates.extend(
+        [
+            r"D:\TxGameAssistant\ui\adb.exe",
+            r"D:\Program Files\TxGameAssistant\ui\adb.exe",
+            r"C:\Program Files\TxGameAssistant\ui\adb.exe",
+            r"C:\Program Files (x86)\TxGameAssistant\ui\adb.exe",
+            r"C:\TxGameAssistant\ui\adb.exe",
+            r"C:\Program Files\BlueStacks_nxt\HD-Adb.exe",
+            r"C:\Program Files (x86)\BlueStacks_nxt\HD-Adb.exe",
+            r"C:\ProgramData\BlueStacks_nxt\HD-Adb.exe",
+            r"D:\Program Files\BlueStacks_nxt\HD-Adb.exe",
+        ]
+        .iter()
+        .map(|s| (*s).to_string()),
+    );
+    for p in candidates {
+        if Path::new(&p).exists() {
+            return Some(p);
+        }
+    }
+    if run_adb_cmd("adb", &["version"]).0 == 0 {
+        return Some("adb".to_string());
+    }
+    None
+}
+
+fn parse_adb_devices(adb_bin: &str) -> (Vec<Value>, String, String) {
+    let (code, text) = run_adb_cmd(adb_bin, &["devices"]);
+    if code != 0 {
+        return (Vec::new(), String::new(), text);
+    }
+    let mut list = Vec::new();
+    let mut preferred = String::new();
+    for line in text.lines().skip(1) {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let mut parts = trimmed.split_whitespace();
+        if let (Some(serial), Some(state)) = (parts.next(), parts.next()) {
+            if state == "device" && preferred.is_empty() {
+                preferred = serial.to_string();
+            }
+            list.push(json!({ "serial": serial, "state": state }));
+        }
+    }
+    (list, preferred, String::new())
+}
+
+fn parse_wm_size(text: &str) -> (u32, u32) {
+    let (mut w, mut h) = (1920u32, 1080u32);
+    for line in text.lines() {
+        if let Some(pos) = line.rfind(':') {
+            let dim = line[pos + 1..].trim();
+            if let Some((a, b)) = dim.split_once('x') {
+                if let (Ok(na), Ok(nb)) = (a.trim().parse::<u32>(), b.trim().parse::<u32>()) {
+                    w = na.max(nb);
+                    h = na.min(nb);
+                }
+            }
+        }
+    }
+    (w, h)
+}
+
+fn handle_adb_http(method: &str, path: &str, body: &str) -> (u16, String) {
+    if path == "/adb/status" && method == "GET" {
+        let Some(adb) = resolve_adb_binary() else {
+            return (
+                200,
+                json!({
+                    "ok": false,
+                    "service": "scrimhub-adb-bridge",
+                    "port": 4177,
+                    "adbPath": "",
+                    "devices": [],
+                    "preferredSerial": "",
+                    "error": "ADB binary tidak ditemui. Pasang GameLoop/BlueStacks atau Android Platform Tools."
+                })
+                .to_string(),
+            );
+        };
+        let (devices, preferred, error) = parse_adb_devices(&adb);
+        return (
+            200,
+            json!({
+                "ok": error.is_empty(),
+                "service": "scrimhub-adb-bridge",
+                "port": 4177,
+                "adbPath": adb,
+                "devices": devices,
+                "preferredSerial": preferred,
+                "error": error
+            })
+            .to_string(),
+        );
+    }
+
+    if path == "/adb/connect" && method == "POST" {
+        let Some(adb) = resolve_adb_binary() else {
+            return (400, json!({ "ok": false, "error": "ADB binary tidak ditemui" }).to_string());
+        };
+        let parsed: Value = serde_json::from_str(body).unwrap_or_else(|_| json!({}));
+        let target = parsed
+            .get("target")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("127.0.0.1:5555");
+        let (code, msg) = run_adb_cmd(&adb, &["connect", target]);
+        let (devices, preferred, _) = parse_adb_devices(&adb);
+        let connected = msg.to_ascii_lowercase().contains("connected");
+        return (
+            200,
+            json!({
+                "ok": code == 0 && (connected || !devices.is_empty()),
+                "message": msg,
+                "devices": devices,
+                "preferredSerial": preferred
+            })
+            .to_string(),
+        );
+    }
+
+    if path == "/adb/swipe" && method == "POST" {
+        let Some(adb) = resolve_adb_binary() else {
+            return (400, json!({ "ok": false, "error": "ADB binary tidak ditemui" }).to_string());
+        };
+        let parsed: Value = serde_json::from_str(body).unwrap_or_else(|_| json!({}));
+        let (_, mut preferred, _) = parse_adb_devices(&adb);
+        let mut serial = parsed
+            .get("serial")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if serial.is_empty() {
+            serial = std::mem::take(&mut preferred);
+        }
+        if serial.is_empty() {
+            let _ = run_adb_cmd(&adb, &["connect", "127.0.0.1:5555"]);
+            let (_, pref2, _) = parse_adb_devices(&adb);
+            serial = pref2;
+        }
+        if serial.is_empty() {
+            return (
+                400,
+                json!({
+                    "ok": false,
+                    "error": "Tiada emulator ADB bersambung (hidupkan ADB Debugging di GameLoop/BlueStacks)."
+                })
+                .to_string(),
+            );
+        }
+
+        let direction = parsed
+            .get("direction")
+            .and_then(|v| v.as_str())
+            .unwrap_or("down");
+        let dist_frac = parsed
+            .get("distanceFrac")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.46)
+            .clamp(0.15, 0.78);
+        let dur_ms = parsed
+            .get("durationMs")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(520)
+            .clamp(120, 1500);
+
+        let (_, wm_out) = run_adb_cmd(&adb, &["-s", &serial, "shell", "wm", "size"]);
+        let (w, h) = parse_wm_size(&wm_out);
+        let cx = ((w as f64) * 0.5).round() as u32;
+        let top_y = ((h as f64) * 0.30).round() as u32;
+        let bot_y = (((h as f64) * (0.30 + dist_frac)).round() as u32).min(h.saturating_sub(24));
+        let (y1, y2) = if direction == "up" {
+            (top_y, bot_y)
+        } else {
+            (bot_y, top_y)
+        };
+
+        let sx = cx.to_string();
+        let sy1 = y1.to_string();
+        let sy2 = y2.to_string();
+        let sd = dur_ms.to_string();
+        let (mut code, mut msg) = run_adb_cmd(
+            &adb,
+            &["-s", &serial, "shell", "input", "swipe", &sx, &sy1, &sx, &sy2, &sd],
+        );
+        let mut retried = false;
+        let low = msg.to_ascii_lowercase();
+        if code != 0 && (low.contains("closed") || low.contains("offline") || low.contains("not found") || low.contains("device")) {
+            retried = true;
+            if serial.contains(':') {
+                let _ = run_adb_cmd(&adb, &["connect", &serial]);
+            }
+            let retry = run_adb_cmd(
+                &adb,
+                &["-s", &serial, "shell", "input", "swipe", &sx, &sy1, &sx, &sy2, &sd],
+            );
+            code = retry.0;
+            msg = retry.1;
+        }
+        return (
+            if code == 0 { 200 } else { 500 },
+            json!({
+                "ok": code == 0,
+                "serial": serial,
+                "direction": direction,
+                "coords": { "cx": cx, "y1": y1, "y2": y2, "w": w, "h": h },
+                "durationMs": dur_ms,
+                "retried": retried,
+                "error": if code == 0 { "" } else { msg.as_str() }
+            })
+            .to_string(),
+        );
+    }
+
+    (
+        200,
+        json!({
+            "ok": true,
+            "service": "scrimhub-local-bridge",
+            "port": 4177,
+            "adb": true
+        })
+        .to_string(),
+    )
+}
 
 type PeerTx = mpsc::UnboundedSender<Message>;
 type RoomMap = Arc<Mutex<HashMap<String, Vec<(u64, PeerTx)>>>>;
@@ -69,11 +329,59 @@ async fn handle_connection(mut stream: TcpStream, rooms: RoomMap) {
     };
     let head = String::from_utf8_lossy(&peek_buf[..n]).to_ascii_lowercase();
     if !head.contains("upgrade: websocket") {
-        let mut drain = [0u8; 2048];
-        let _ = stream.read(&mut drain).await;
-        let body = r#"{"ok":true,"service":"scrimhub-local-bridge","port":4177}"#;
+        let mut req_buf = vec![0u8; 8192];
+        let mut total = stream.read(&mut req_buf).await.unwrap_or(0);
+        let raw_head = String::from_utf8_lossy(&req_buf[..total]).to_string();
+        let (method, path_only, content_len, header_end) = {
+            let hdr_end = raw_head.find("\r\n\r\n").map(|p| p + 4).unwrap_or(total);
+            let hdr_slice = &raw_head[..hdr_end.min(raw_head.len())];
+            let first_line = hdr_slice.lines().next().unwrap_or("");
+            let mut parts = first_line.split_whitespace();
+            let m = parts.next().unwrap_or("GET").to_string();
+            let p = parts.next().unwrap_or("/").split('?').next().unwrap_or("/").to_string();
+            let cl = hdr_slice
+                .lines()
+                .find_map(|l| {
+                    let (k, v) = l.split_once(':')?;
+                    if k.trim().eq_ignore_ascii_case("content-length") {
+                        v.trim().parse::<usize>().ok()
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or(0);
+            (m, p, cl, hdr_end)
+        };
+        while total < header_end + content_len && total < 16_384 {
+            let mut chunk = [0u8; 2048];
+            let read_n = stream.read(&mut chunk).await.unwrap_or(0);
+            if read_n == 0 {
+                break;
+            }
+            req_buf.truncate(total);
+            req_buf.extend_from_slice(&chunk[..read_n]);
+            total += read_n;
+        }
+        if method == "OPTIONS" {
+            let resp = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\nConnection: close\r\n\r\n";
+            let _ = stream.write_all(resp.as_bytes()).await;
+            return;
+        }
+        let body_str = if header_end <= total {
+            String::from_utf8_lossy(&req_buf[header_end..total.min(header_end + content_len)]).to_string()
+        } else {
+            String::new()
+        };
+        let (status, body) = tokio::task::spawn_blocking(move || handle_adb_http(&method, &path_only, &body_str))
+            .await
+            .unwrap_or_else(|_| (500, r#"{"ok":false,"error":"Internal ADB bridge error"}"#.to_string()));
+        let status_line = match status {
+            400 => "400 Bad Request",
+            500 => "500 Internal Server Error",
+            _ => "200 OK",
+        };
         let resp = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
             body.len(),
             body
         );

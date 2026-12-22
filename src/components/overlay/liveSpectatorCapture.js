@@ -346,7 +346,7 @@ export function inspectSpectatorCardState(ctx, rect) {
 
   // Sample background, IGN brightness (immune to right-edge Stage 4 timer popups), and /Eliminations column
   const bgLumas = [];
-  let maxIgnLuma = 0;
+  const ignSamples = [];
   let darkCardPixels = 0;
   let totalSampled = 0;
 
@@ -365,7 +365,10 @@ export function inspectSpectatorCardState(ctx, rect) {
       const luma = 0.299 * r + 0.587 * g + 0.114 * b;
       totalSampled += 1;
       if (luma < 56) darkCardPixels += 1;
-      if (maxC > maxIgnLuma) maxIgnLuma = maxC;
+      // Skip top-left badge overlap zone when sampling card IGN brightness
+      if (y >= Math.round(h * 0.22) || x >= Math.round(w * 0.36)) {
+        ignSamples.push(maxC);
+      }
       if (bgLumas.length < 400 && (x % 6 === 0 || y % 6 === 0)) {
         bgLumas.push(luma);
       }
@@ -374,6 +377,8 @@ export function inspectSpectatorCardState(ctx, rect) {
 
   bgLumas.sort((a, b) => a - b);
   const bgMedian = bgLumas[Math.floor(bgLumas.length * 0.35)] ?? 20;
+  ignSamples.sort((a, b) => a - b);
+  const p98IgnLuma = ignSamples[Math.min(ignSamples.length - 1, Math.floor(ignSamples.length * 0.98))] ?? 0;
 
   // Check right-hand "/X Eliminations" column specifically so empty 9th slots don't look occupied
   let elimColBright = 0;
@@ -404,7 +409,7 @@ export function inspectSpectatorCardState(ctx, rect) {
       const idx = (y * w + x) * 4;
       const maxC = Math.max(data[idx], data[idx + 1], data[idx + 2]);
       badgeSamples += 1;
-      if (maxC - bgMedian > 42) badgeBright += 1;
+      if (maxC - bgMedian > 34) badgeBright += 1;
       if (maxC > badgePeak) badgePeak = maxC;
     }
   }
@@ -447,9 +452,9 @@ export function inspectSpectatorCardState(ctx, rect) {
   }
   if (inTextRow && textRowHeight >= 2) activeTextRows += 1;
 
-  // Eliminated squads show circular "Elims" stamp at bottom-left AND dimmed IGN column (< ~195 vs ~220-255 alive)
-  const isDimmed = maxIgnLuma < 192;
-  const hasElimsBadge = badgeDensity >= 0.06 && badgePeak - bgMedian >= 40;
+  // Eliminated squads show circular "Elims" stamp at bottom-left AND dimmed IGN column (p98 < ~185 vs ~215-255 alive)
+  const isDimmed = p98IgnLuma < 185;
+  const hasElimsBadge = badgeDensity >= 0.055 && badgePeak - bgMedian >= 35;
   const isEliminated = Boolean(hasElimsBadge && isDimmed && activeTextRows >= 2);
 
   const isOccupied =
@@ -465,6 +470,7 @@ export function inspectSpectatorCardState(ctx, rect) {
     isEliminated,
     hasElimsBadge,
     isDimmed,
+    p98IgnLuma: Math.round(p98IgnLuma),
     badgeDensity: Number(badgeDensity.toFixed(3)),
     elimColDensity: Number(elimColDensity.toFixed(3)),
     elimColPeak: Math.round(elimColPeak),
@@ -594,17 +600,41 @@ function eraseLeadingSlashFromCrop(cropCanvas) {
 function parseKillLineString(raw) {
   const cleaned = String(raw || '')
     .trim()
-    .replace(/\|/g, '1')
-    .replace(/!/g, '1');
-  const mStart = cleaned.match(/^(\d{1,2})\s*(?:[Ee]|$)/);
-  if (mStart) return clampInt(mStart[1], 0, 25, 0);
-  const mBeforeElim = cleaned.match(/(\d{1,2})\s*[Ee][l1iI!][imn]/i);
-  if (mBeforeElim) return clampInt(mBeforeElim[1], 0, 25, 0);
-  const mAny = cleaned.match(/^(\d{1,2})\b/);
-  if (mAny && /elim|mnat|inat|minat/i.test(cleaned)) {
-    return clampInt(mAny[1], 0, 25, 0);
+    .replace(/^[/?\\+]+/, '')
+    .trim();
+  if (!cleaned) return null;
+
+  // Match "[prefixToken] <Eliminations-like word (4+ letters)>" cleanly even when OCR garbles "Eliminations" -> "Himinstion"
+  const mPair = cleaned.match(/^([^\s]+)\s+[A-Za-z]{4,}/);
+  const rawPrefix = (mPair ? mPair[1] : cleaned).replace(/\(\)|\[\]|\{\}/g, '0');
+  if (mPair && /^[([{]$/.test(rawPrefix)) {
+    return 1;
   }
-  return 0;
+  const noBrackets = rawPrefix.replace(/[()[\]{}?]+/g, '');
+  const numPart = /\d/.test(noBrackets)
+    ? noBrackets.replace(/^[|!lI]+(?=\d)/, '').replace(/[OoQD]/g, '0')
+    : noBrackets.replace(/^[|!lI]+$/, '1').replace(/^[OoQD]+$/, '0');
+
+  const mDigits = numPart.match(/(\d{1,2})/);
+  if (mDigits && (mPair || /^\d{1,2}$/.test(numPart) || /elim|minat|mnat|inat|instion|nians/i.test(cleaned))) {
+    return clampInt(mDigits[1], 0, 25, 0);
+  }
+  if (/^[BbGgSsZz]$/.test(numPart) && mPair) {
+    return null;
+  }
+  return null;
+}
+
+function normalizeSlotLookalikeDigits(raw) {
+  return String(raw || '')
+    .trim()
+    .replace(/[lI|!]/g, '1')
+    .replace(/[oODQ]/g, '0')
+    .replace(/[Ss]/g, '5')
+    .replace(/[Zz]/g, '2')
+    .replace(/[Gg]/g, '6')
+    .replace(/[Bb]/g, '8')
+    .replace(/\D/g, '');
 }
 
 function findSlotDigitVerticalBand(canvas, sx, sw, yTop, yBot, fallbackSy, fallbackSh) {
@@ -668,32 +698,59 @@ async function readSpectatorCardSlot(worker, canvas, rect) {
   const scale = Math.max(2.4, Math.min(4.2, 74 / Math.max(10, sh)));
 
   let singleDigitCandidate = null;
+  let lastRawText = '';
   for (const mode of ['max', 'luma']) {
-    const crop = prepareOcrCropCanvas(canvas, sx, sy, sw, sh, {
-      scale,
-      mode,
-      adaptiveBg: true,
-      autoStretch: true,
-      bgMargin: mode === 'max' ? 6 : 8,
-      pad: 18,
-    });
-    for (const psm of ['7', '8']) {
-      await worker.setParameters({
-        tessedit_char_whitelist: '0123456789',
-        tessedit_pageseg_mode: psm,
+    for (const bgMargin of mode === 'max' ? [6, 4] : [8, 4]) {
+      const crop = prepareOcrCropCanvas(canvas, sx, sy, sw, sh, {
+        scale,
+        mode,
+        adaptiveBg: true,
+        autoStretch: true,
+        bgMargin,
+        pad: 18,
       });
-      const res = await worker.recognize(crop);
-      const digits = String(res?.data?.text || '').replace(/\D/g, '');
-      if (digits.length >= 2) {
-        const parsed = Number.parseInt(digits.slice(0, 2), 10);
-        if (parsed >= 1 && parsed <= 25) return parsed;
-      } else if (digits.length === 1 && !singleDigitCandidate) {
-        const parsed = Number.parseInt(digits, 10);
-        if (parsed >= 1 && parsed <= 9) singleDigitCandidate = parsed;
+      for (const psm of ['7', '8']) {
+        await worker.setParameters({
+          tessedit_char_whitelist: '0123456789',
+          tessedit_pageseg_mode: psm,
+        });
+        const res = await worker.recognize(crop);
+        lastRawText = String(res?.data?.text || '').trim();
+        const digits = lastRawText.replace(/\D/g, '');
+        if (digits.length >= 2) {
+          const parsed = Number.parseInt(digits.slice(0, 2), 10);
+          if (parsed >= 1 && parsed <= 25) return parsed;
+        } else if (digits.length === 1 && !singleDigitCandidate) {
+          const parsed = Number.parseInt(digits, 10);
+          if (parsed >= 1 && parsed <= 9) singleDigitCandidate = parsed;
+        }
       }
     }
   }
-  return singleDigitCandidate;
+  if (singleDigitCandidate) return singleDigitCandidate;
+
+  // Unconstrained pass for thin dimmed digits (e.g. dimmed orange '11' read as 'll' / 'II')
+  const softCrop = prepareOcrCropCanvas(canvas, sx, sy, sw, sh, {
+    scale,
+    mode: 'max',
+    adaptiveBg: true,
+    autoStretch: true,
+    bgMargin: 4,
+    pad: 18,
+  });
+  for (const psm of ['7', '6']) {
+    await worker.setParameters({
+      tessedit_char_whitelist: '',
+      tessedit_pageseg_mode: psm,
+    });
+    const res = await worker.recognize(softCrop);
+    const normDigits = normalizeSlotLookalikeDigits(res?.data?.text);
+    if (normDigits.length >= 2) {
+      const parsed = Number.parseInt(normDigits.slice(0, 2), 10);
+      if (parsed >= 1 && parsed <= 25) return parsed;
+    }
+  }
+  return null;
 }
 
 async function readSpectatorCardIgnsByBands(worker, canvas, ctx, rect, bands = [], isDimmedCard = false) {
@@ -761,8 +818,9 @@ function matchSlotByRosterIgns(ignList, sheetRows = []) {
   return bestSim >= 0.72 ? bestSlot : null;
 }
 
-async function readSpectatorCardKills(worker, canvas, ctx, rect, isDimmedCard = false) {
-  // Always detect dimmed dead-teammate rows too (54 luma) so kills of dimmed/Elims teammates are never missed
+export async function readSpectatorCardKills(worker, canvas, ctx, rect, isDimmedCard = false, bgMedian = 25) {
+  // Always detect dimmed dead-teammate rows dynamically above card background so faint rows aren't skipped
+  const rowThresh = isDimmedCard ? Math.max(40, Math.min(54, Math.round(bgMedian + 24))) : 60;
   const bands = detectActiveRowBands(
     ctx,
     rect.x + rect.w * 0.715,
@@ -771,10 +829,11 @@ async function readSpectatorCardKills(worker, canvas, ctx, rect, isDimmedCard = 
     rect.h * 0.94,
     4,
     false,
-    isDimmedCard ? 54 : 62
+    rowThresh
   );
   let sumKills = 0;
   const playerKills = [];
+  const rawKillLines = [];
   const kx = rect.x + rect.w * 0.708;
   const kw = rect.w * 0.282;
 
@@ -785,7 +844,7 @@ async function readSpectatorCardKills(worker, canvas, ctx, rect, isDimmedCard = 
       mode: 'max',
       adaptiveBg: true,
       autoStretch: true,
-      bgMargin: isDimmedCard ? 6 : 12,
+      bgMargin: isDimmedCard ? 5 : 12,
       pad: 14,
     });
     eraseLeadingSlashFromCrop(crop);
@@ -794,12 +853,40 @@ async function readSpectatorCardKills(worker, canvas, ctx, rect, isDimmedCard = 
       tessedit_pageseg_mode: '7',
     });
     const res = await worker.recognize(crop);
-    const kills = parseKillLineString(res?.data?.text);
+    const rawLine = String(res?.data?.text || '').trim();
+    let kills = parseKillLineString(rawLine);
+    let digitRaw = '';
+    if (kills === null) {
+      // Narrow strict-digit fallback on left numeric prefix when condensed font turns 6->B, 1->|, etc.
+      const digitW = Math.max(12, Math.round(crop.width * 0.36));
+      const numCanvas = document.createElement('canvas');
+      numCanvas.width = digitW + 24;
+      numCanvas.height = crop.height;
+      const nctx = numCanvas.getContext('2d');
+      nctx.fillStyle = '#FFFFFF';
+      nctx.fillRect(0, 0, numCanvas.width, numCanvas.height);
+      nctx.drawImage(crop, 0, 0, digitW, crop.height, 12, 0, digitW, crop.height);
+      await worker.setParameters({
+        tessedit_char_whitelist: '0123456789',
+        tessedit_pageseg_mode: '8',
+      });
+      const numRes = await worker.recognize(numCanvas);
+      digitRaw = String(numRes?.data?.text || '').trim();
+      const dMatch = digitRaw.replace(/\D/g, '').slice(0, 2);
+      if (dMatch) {
+        kills = clampInt(dMatch, 0, 25, 0);
+      } else if (/^[BbGg]/.test(rawLine.replace(/^[/?]+/, ''))) {
+        kills = 6;
+      } else {
+        kills = 0;
+      }
+    }
+    rawKillLines.push(digitRaw ? `${rawLine} [d:${digitRaw}]` : rawLine);
     playerKills.push(kills);
     sumKills += kills;
   }
 
-  return { totalKills: sumKills, playerKills, bands };
+  return { totalKills: sumKills, playerKills, bands, rawKillLines };
 }
 
 function repairGridAscendingSlots(pixelCards) {
@@ -933,10 +1020,18 @@ export async function scanSpectatorCanvas(
     counter = await readSpectatorTeamCounter(ownWorker, canvas, layout.teamCounterRect);
     for (const card of pixelCards) {
       if (!card.isOccupied) continue;
-      const killInfo = await readSpectatorCardKills(ownWorker, canvas, ctx, card, card.isDimmed);
+      const killInfo = await readSpectatorCardKills(
+        ownWorker,
+        canvas,
+        ctx,
+        card,
+        card.isDimmed,
+        card.bgMedian
+      );
       bandsByCard.set(card.index, killInfo.bands);
       card.totalKills = killInfo.totalKills;
       card.playerKills = killInfo.playerKills;
+      card.rawKillLines = killInfo.rawKillLines;
 
       const cachedSlot = slotCacheByCell ? slotCacheByCell.get(card.index) : null;
       let detected = null;
@@ -1179,17 +1274,22 @@ export function evaluateCaptureSensorHealth({
   };
 }
 
-const ADB_BRIDGE_ENDPOINTS = ['http://127.0.0.1:4178', 'http://127.0.0.1:4177'];
+function getAdbBridgeEndpoints() {
+  if (typeof window !== 'undefined' && window.__SCRIMHUB_DESKTOP__) {
+    return ['http://127.0.0.1:4177', 'http://127.0.0.1:4178'];
+  }
+  return ['http://127.0.0.1:4178', 'http://127.0.0.1:4177'];
+}
 
 async function fetchAdbEndpoint(path, init = undefined, timeoutMs = 2500) {
-  for (const base of ADB_BRIDGE_ENDPOINTS) {
+  for (const base of getAdbBridgeEndpoints()) {
     const ctrl = new AbortController();
     const timer = window.setTimeout(() => ctrl.abort(), timeoutMs);
     try {
       const res = await fetch(`${base}${path}`, { ...init, signal: ctrl.signal, cache: 'no-store' });
       if (res.ok || res.status === 400 || res.status === 500) {
         const data = await res.json().catch(() => null);
-        if (data && ('service' in data || 'devices' in data || 'coords' in data || 'error' in data)) {
+        if (data && ('adbPath' in data || 'devices' in data || 'coords' in data || ('ok' in data && 'error' in data))) {
           return { base, status: res.status, data };
         }
       }

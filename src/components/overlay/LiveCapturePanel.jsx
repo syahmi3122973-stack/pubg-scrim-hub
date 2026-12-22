@@ -3,8 +3,12 @@ import {
   Activity,
   AlertTriangle,
   ArrowLeftRight,
+  Check,
   CheckCircle2,
+  Copy,
+  Download,
   Eye,
+  HelpCircle,
   Monitor,
   Pause,
   Play,
@@ -31,6 +35,20 @@ import {
 } from './liveSpectatorCapture';
 
 const CROP_STORAGE_KEY = 'scrimhub_live_capture_crops_v3';
+const DEBUG_HISTORY_KEY = 'scrimhub_live_debug_history_v1';
+
+function loadDebugHistory() {
+  try {
+    const raw = window.localStorage.getItem(DEBUG_HISTORY_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed.slice(0, 12) : [];
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return [];
+}
 
 function loadSavedCrops() {
   try {
@@ -125,6 +143,8 @@ export default function LiveCapturePanel({
   const [intervalMs, setIntervalMs] = useState(1500);
   const [sensorAlertBanner, setSensorAlertBanner] = useState('');
   const [eventLog, setEventLog] = useState([]);
+  const [showAdbGuide, setShowAdbGuide] = useState(false);
+  const [debugCopied, setDebugCopied] = useState(false);
 
   // ADB Auto-Scroll states (for 1 Emulator mode so 1 screen sweeps #03–#22)
   const [adbConfig, setAdbConfig] = useState({
@@ -180,6 +200,7 @@ export default function LiveCapturePanel({
   const workerRef = useRef(null);
   const slotCacheRefs = useRef({ A: new Map(), B: new Map() });
   const ignCacheRef = useRef(new Map());
+  const debugHistoryRef = useRef(loadDebugHistory());
   const sigRefs = useRef({ A: { sig: null, unchangedSince: 0 }, B: { sig: null, unchangedSince: 0 } });
   const lastScanRefs = useRef({ A: null, B: null });
   const stabilityRef = useRef({});
@@ -578,6 +599,43 @@ export default function LiveCapturePanel({
       }
 
       setTrackedSlots(nextTracked);
+      // Persist compact scan telemetry & OCR raw text so user can export/paste exact bug diagnostics in 1 click
+      try {
+        const snapshot = {
+          ts: new Date().toISOString(),
+          mode: captureModeRef.current,
+          syncMode: syncModeRef.current,
+          sources: scanResults
+            .filter(Boolean)
+            .map(({ slotKey, scan }) => ({
+              source: slotKey,
+              ok: Boolean(scan?.ok),
+              reason: scan?.reason || '',
+              autoFitted: Boolean(scan?.layout?.autoFitted),
+              remainingTeams: scan?.remainingTeams ?? null,
+              occupiedCount: scan?.occupiedCount || 0,
+              cards: (scan?.cards || []).map((c) => ({
+                idx: c.index,
+                slot: c.slot,
+                occ: Boolean(c.isOccupied),
+                dim: Boolean(c.isDimmed),
+                p98Ign: c.p98IgnLuma ?? null,
+                badge: Boolean(c.hasElimsBadge),
+                bDens: c.badgeDensity ?? 0,
+                elim: Boolean(c.isEliminated),
+                kills: c.totalKills ?? 0,
+                pk: c.playerKills || [],
+                rawKills: c.rawKillLines || [],
+                players: c.players || [],
+              })),
+            })),
+        };
+        const updated = [snapshot, ...debugHistoryRef.current].slice(0, 12);
+        debugHistoryRef.current = updated;
+        window.localStorage.setItem(DEBUG_HISTORY_KEY, JSON.stringify(updated));
+      } catch {
+        // ignore storage quota errors
+      }
       if (didUpdate && syncModeRef.current === 'live' && batchUpdates.length > 0) {
         onApplyLiveCaptureUpdate?.(batchUpdates);
       }
@@ -1076,10 +1134,18 @@ export default function LiveCapturePanel({
               <p className="text-[11px] text-zinc-400 mt-0.5">
                 {adbConfig.adbPath
                   ? `Enjin ADB ditemui: ${adbConfig.adbPath}`
-                  : 'Jalankan scripts\\Start-ADB-Bridge.bat pada PC anda supaya Chrome/Desktop boleh skrol emulator automatik.'}
+                  : 'Overlay Station Desktop ada ADB Bridge terbina (4177); jika guna browser Chrome sahaja, klik scripts\\Start-ADB-Bridge.bat.'}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setShowAdbGuide((v) => !v)}
+                className="h-8 px-2.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 text-xs font-semibold text-zinc-300 inline-flex items-center gap-1 transition cursor-pointer"
+              >
+                <HelpCircle className="w-3.5 h-3.5 text-sky-400" />
+                <span>Cara Guna &amp; Setup</span>
+              </button>
               <button
                 type="button"
                 onClick={() => setAdbConfig((p) => ({ ...p, enabled: !p.enabled, lastError: '' }))}
@@ -1100,6 +1166,21 @@ export default function LiveCapturePanel({
               </button>
             </div>
           </div>
+
+          {showAdbGuide && (
+            <div className="rounded-lg bg-sky-500/[0.07] border border-sky-500/25 p-3 text-xs text-zinc-200 space-y-1.5 leading-relaxed">
+              <p className="font-bold text-sky-300">Macam Mana ADB Auto-Scroll Berfungsi Walaupun GameLoop Di Tab Lain?</p>
+              <p className="text-zinc-300">
+                Enjin tidak gerakkan cursor mouse Windows. Sebaliknya, ADB hantar arahan sentuhan (<code>input swipe</code>) terus ke port tempatan Android <code>127.0.0.1:5555</code> di dalam GameLoop/BlueStacks — jadi emulator tetap skrol automatik walaupun tetingkapnya di belakang app lain (jangan minimize sahaja).
+              </p>
+              <p className="font-bold text-sky-300 pt-1">Cara Pasang Paling Mudah:</p>
+              <ol className="list-decimal list-inside space-y-0.5 text-zinc-300">
+                <li>Hidupkan tetapan <strong>ADB Debugging</strong> dalam setting GameLoop / BlueStacks.</li>
+                <li>Guna app desktop <strong>ScrimHub Overlay Station</strong>: ADB Bridge sudah terbina di port <code>4177</code> (tiada setup tambahan).</li>
+                <li>Jika guna Chrome biasa tanpa Overlay Station, klik dua kali fail <code>scripts\Start-ADB-Bridge.bat</code> sekali, kemudian klik <strong>Semak &amp; Connect 5555</strong>.</li>
+              </ol>
+            </div>
+          )}
 
           {adbConfig.enabled && (
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 pt-2 border-t border-white/[0.07] items-end">
@@ -1336,9 +1417,70 @@ export default function LiveCapturePanel({
         </div>
 
         <div className="bg-[#0F0F13] border border-white/[0.08] rounded-xl overflow-hidden flex flex-col">
-          <div className="px-4 py-2.5 border-b border-white/[0.08] flex items-center gap-2">
-            <Activity className="w-3.5 h-3.5 text-sky-400" />
-            <span className="text-xs font-black text-white uppercase tracking-wider">Log Sensor &amp; Peristiwa</span>
+          <div className="px-4 py-2.5 border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Activity className="w-3.5 h-3.5 text-sky-400" />
+              <span className="text-xs font-black text-white uppercase tracking-wider">Log Sensor &amp; Peristiwa</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={async () => {
+                  const payload = {
+                    exportedAt: new Date().toISOString(),
+                    health,
+                    adbConfig: {
+                      bridgeOnline: adbConfig.bridgeOnline,
+                      serial: adbConfig.serial,
+                      adbPath: adbConfig.adbPath,
+                      lastError: adbConfig.lastError,
+                    },
+                    sourceMeta,
+                    trackedSlots: sortedTracked,
+                    eventLog,
+                    history: debugHistoryRef.current,
+                  };
+                  try {
+                    await navigator.clipboard.writeText(JSON.stringify(payload, null, 2));
+                    setDebugCopied(true);
+                    window.setTimeout(() => setDebugCopied(false), 2000);
+                  } catch {
+                    appendLog('warn', 'Gagal salin ke clipboard — guna Export .json di sebelah.');
+                  }
+                }}
+                className="h-7 px-2 rounded-md bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-[10px] font-bold text-zinc-200 inline-flex items-center gap-1 cursor-pointer"
+                title="Salin JSON debug lengkap (history + metrik kad + raw OCR) untuk dihantar"
+              >
+                {debugCopied ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3 text-sky-400" />}
+                <span>{debugCopied ? 'Disalin!' : 'Salin Debug'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const payload = {
+                    exportedAt: new Date().toISOString(),
+                    health,
+                    adbConfig,
+                    sourceMeta,
+                    trackedSlots: sortedTracked,
+                    eventLog,
+                    history: debugHistoryRef.current,
+                  };
+                  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `scrimhub-debug-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}.json`;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                }}
+                className="h-7 px-2 rounded-md bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-[10px] font-bold text-zinc-200 inline-flex items-center gap-1 cursor-pointer"
+                title="Muat turun fail sejarah & log debug (.json)"
+              >
+                <Download className="w-3 h-3 text-[#D7FF00]" />
+                <span>.json</span>
+              </button>
+            </div>
           </div>
           <div className="p-3 space-y-1.5 overflow-y-auto max-h-[340px] font-mono text-[11px]">
             {eventLog.length === 0 ? (
