@@ -996,7 +996,7 @@ export async function readSpectatorCardKills(worker, canvas, ctx, rect, isDimmed
     let kills = parseKillLineString(rawLine);
     let digitRaw = '';
 
-    // Isolate the digit token strictly before "Eliminations" when OCR missed it OR misread condensed 5/9/6/3
+    // Isolate the digit token strictly before "Eliminations" when OCR missed it, read ambiguous 5/9/6/3/1-slash, or hit brackets
     // Guard dimmed OUT cards: skip pure short noise like "|", "I f", "omen}" unless "Eliminations" text was actually seen
     const suspiciousDigit =
       (hasElimWord || !isDimmedCard) &&
@@ -1005,6 +1005,7 @@ export async function readSpectatorCardKills(worker, canvas, ctx, rect, isDimmed
         kills === 6 ||
         kills === 3 ||
         kills >= 15 ||
+        /^[|!lI]+$/.test(rawLeadToken) ||
         /^[§?{}[\]()]/.test(rawLeadToken) ||
         /[§?{}[\]]/.test(rawLeadToken));
     if (suspiciousDigit) {
@@ -1251,23 +1252,55 @@ export async function scanSpectatorCanvas(
   const bandsByCard = new Map();
   try {
     counter = await readSpectatorTeamCounter(ownWorker, canvas, layout.teamCounterRect);
+    const ignPrefetchByIndex = new Map();
+
+    // PHASE 1: Read raw slot numbers across all occupied cards first
     for (const card of pixelCards) {
       if (!card.isOccupied) continue;
-
       const cachedSlot = slotCacheByCell ? slotCacheByCell.get(card.index) : null;
-      let detected = null;
       if (skipSlotOcrIfCached && cachedSlot >= 1 && cachedSlot <= 25) {
-        detected = cachedSlot;
+        card.slot = cachedSlot;
       } else {
-        detected = await readSpectatorCardSlot(ownWorker, canvas, card);
+        card.slot = await readSpectatorCardSlot(ownWorker, canvas, card);
       }
+    }
 
-      // Fast-path: already-settled dead squad (OUT for >= 2 scans) needs ZERO kill/IGN Tesseract calls
+    // PHASE 2: Repair ascending order across the grid BEFORE caching IGNs or reading kills
+    repairGridAscendingSlots(pixelCards);
+
+    // Rescue any remaining null outlier slot via Sheet IGN lookup (or card IGN matching on OUT/high cards)
+    if (sheetRows && sheetRows.length > 0) {
+      for (const card of pixelCards) {
+        if (!card.isOccupied || card.slot) continue;
+        const bands = detectActiveRowBands(
+          ctx,
+          card.x + card.w * 0.2,
+          card.y + card.h * 0.03,
+          card.w * 0.5,
+          card.h * 0.94,
+          4,
+          false,
+          card.isDimmed ? Math.max(40, Math.min(54, Math.round(card.bgMedian + 24))) : 60
+        );
+        bandsByCard.set(card.index, bands);
+        const igns = await readSpectatorCardIgnsByBands(ownWorker, canvas, ctx, card, bands, card.isDimmed);
+        ignPrefetchByIndex.set(card.index, igns);
+        const matched = matchSlotByRosterIgns(igns, sheetRows);
+        if (matched) card.slot = matched;
+      }
+      repairGridAscendingSlots(pixelCards);
+    }
+
+    // PHASE 3: With verified repaired slot numbers, apply settled-OUT cache skip or run kills + IGN OCR safely
+    for (const card of pixelCards) {
+      if (!card.isOccupied) continue;
+      const detected = card.slot;
+
+      // Fast-path: already-settled dead squad (OUT for >= 2 scans) skips both Kill and IGN Tesseract calls
       const settledInfo =
         card.isEliminated && detected && settledOutMap ? settledOutMap.get(detected) : null;
       if (settledInfo) {
-        card.slot = detected;
-        if (slotCacheByCell) slotCacheByCell.set(card.index, detected);
+        if (detected && slotCacheByCell) slotCacheByCell.set(card.index, detected);
         card.totalKills = settledInfo.kills;
         card.playerKills = (settledInfo.players || []).map((p) => Number(p?.kills) || 0);
         card.players = settledInfo.players || [];
@@ -1288,25 +1321,23 @@ export async function scanSpectatorCanvas(
       card.playerKills = killInfo.playerKills;
       card.rawKillLines = killInfo.rawKillLines;
 
-      const cachedIgns = ignCacheBySlot && detected ? ignCacheBySlot.get(detected) || null : null;
-      const needIgnRead =
-        extractIgns ||
-        !detected ||
-        !cachedIgns;
+      let resolvedSlot = detected;
+      const cachedIgns = ignCacheBySlot && resolvedSlot ? ignCacheBySlot.get(resolvedSlot) || null : null;
+      const prefetchedIgns = ignPrefetchByIndex.get(card.index) || null;
+      const needIgnRead = !prefetchedIgns && (extractIgns || !resolvedSlot || !cachedIgns);
 
-      let ignList = cachedIgns;
+      let ignList = prefetchedIgns || cachedIgns;
       if (needIgnRead) {
         ignList = await readSpectatorCardIgnsByBands(ownWorker, canvas, ctx, card, killInfo.bands, card.isDimmed);
-        if (sheetRows && sheetRows.length > 0 && (!detected || detected > 12 || card.isEliminated)) {
+        if (sheetRows && sheetRows.length > 0 && !resolvedSlot) {
           const rosterSlot = matchSlotByRosterIgns(ignList, sheetRows);
-          if (rosterSlot) detected = rosterSlot;
-        }
-        if (detected && ignCacheBySlot && ignList.some(Boolean)) {
-          ignCacheBySlot.set(detected, ignList);
+          if (rosterSlot) resolvedSlot = rosterSlot;
         }
       }
-
-      card.slot = detected;
+      if (resolvedSlot && ignCacheBySlot && Array.isArray(ignList) && ignList.some(Boolean)) {
+        ignCacheBySlot.set(resolvedSlot, ignList);
+      }
+      card.slot = resolvedSlot;
       if (card.slot && slotCacheByCell) {
         slotCacheByCell.set(card.index, card.slot);
       }
@@ -1316,30 +1347,6 @@ export async function scanSpectatorCanvas(
       }));
       if (card.players.length === 0 && killInfo.playerKills.length > 0) {
         card.players = killInfo.playerKills.map((k) => ({ ign: '', kills: k }));
-      }
-    }
-    repairGridAscendingSlots(pixelCards);
-    // For any card whose slot became null (either failed OCR or invalidated out-of-order outlier), try Sheet IGN lookup!
-    if (sheetRows && sheetRows.length > 0) {
-      for (const card of pixelCards) {
-        if (!card.isOccupied || card.slot) continue;
-        let igns = (card.players || []).map((p) => p.ign).filter(Boolean);
-        if (igns.length === 0) {
-          igns = await readSpectatorCardIgnsByBands(
-            ownWorker,
-            canvas,
-            ctx,
-            card,
-            bandsByCard.get(card.index) || [],
-            card.isDimmed
-          );
-          card.players = igns.map((ign, idx) => ({ ign, kills: card.playerKills[idx] ?? 0 }));
-        }
-        const matched = matchSlotByRosterIgns(igns, sheetRows);
-        if (matched) {
-          card.slot = matched;
-          if (slotCacheByCell) slotCacheByCell.set(card.index, matched);
-        }
       }
     }
   } finally {

@@ -576,9 +576,9 @@ export default function LiveCapturePanel({
 
     const worker = await ensureWorker();
     const crop = cropsRef.current[slotKey];
-    const adbControlsScroll = captureModeRef.current === 'single' && adbConfigRef.current.enabled && adbConfigRef.current.bridgeOnline;
-    const isManualSingleScroll = captureModeRef.current === 'single' && !adbControlsScroll;
-    const hasCachedAll = !isManualSingleScroll && slotCacheRefs.current[slotKey].size >= 6;
+    // Keep slot cache active ONLY in stationary Dual mode; always re-verify slots freshly in scrolling 1-Emulator ADB mode
+    const isSingleMode = captureModeRef.current === 'single';
+    const hasCachedAll = !isSingleMode && slotCacheRefs.current[slotKey].size >= 6;
     const settledOutMap = new Map();
     for (const [sKey, stVal] of Object.entries(stabilityRef.current || {})) {
       const sNum = Number(sKey);
@@ -590,7 +590,7 @@ export default function LiveCapturePanel({
       }
     }
     const scan = await scanSpectatorCanvas(wCanvas, crop, worker, {
-      slotCacheByCell: isManualSingleScroll ? null : slotCacheRefs.current[slotKey],
+      slotCacheByCell: isSingleMode ? null : slotCacheRefs.current[slotKey],
       skipSlotOcrIfCached: hasCachedAll,
       sheetRows: rowsRef.current,
       ignCacheBySlot: ignCacheRef.current,
@@ -682,6 +682,10 @@ export default function LiveCapturePanel({
       let didUpdate = false;
 
       for (const { slotKey, scan } of validResults) {
+        const occInFrame = scan.cards.filter((c) => c.isOccupied).length;
+        const resolvedInFrame = scan.cards.filter((c) => c.isOccupied && c.slot).length;
+        // Skip noisy half-scrolled frames where multiple card slots failed to resolve
+        if (occInFrame >= 4 && resolvedInFrame < occInFrame - 1) continue;
         for (const card of scan.cards) {
           if (!card.isOccupied || !card.slot) continue;
           const slotNum = Number(card.slot);
@@ -711,15 +715,15 @@ export default function LiveCapturePanel({
           // If admin manually corrected Sheets kills down and live screen also confirms lower kills, resync down cleanly
           let nextKills = sheetRow && sheetKills < prevSt.kills && card.totalKills <= sheetKills ? sheetKills : prevSt.kills;
           let killChanged = false;
-          const killJump = card.totalKills - nextKills;
-          const isSubSecond = intervalMsRef.current < 950;
-          // Require 3-frame stability in 0.65s Ultra mode (2 frames at 1.0s+) so fast scans never cause livestream bounce
+          const isSubSecond = intervalMsRef.current < 950 || endgameTurboRef.current;
+          // Always require >= 2 settled frames (3 frames at sub-1s Turbo) before committing upward so 1 glitch frame never enters livestream
           const neededKillFrames =
             isRunningRef.current && syncModeRef.current === 'live'
-              ? endgameTurboRef.current && killJump >= 1 && killJump <= 2
-                ? isSubSecond ? 2 : 1
-                : isSubSecond ? 3 : 2
+              ? isSubSecond ? 3 : 2
               : 1;
+          const lowerDrop = nextKills - card.totalKills;
+          // Self-correct downward when OCR consistently proves a lower value: 2 frames for big spikes (>=4), 3-4 frames for +1/+2 noise (never wipe >=3 down to 0)
+          const neededLowerFrames = lowerDrop >= 4 ? 2 : isSubSecond ? 4 : 3;
           if (card.totalKills > nextKills && card.totalKills <= 45) {
             prevSt.pendingLowerKills = null;
             prevSt.pendingLowerKillsCount = 0;
@@ -740,8 +744,7 @@ export default function LiveCapturePanel({
                 `Slot #${String(slotNum).padStart(2, '0')} (${sheetRow?.teamName || 'Team'}): ${prevCommitted} → ${nextKills} Kills`
               );
             }
-          } else if (card.totalKills < nextKills && card.totalKills >= 1 && nextKills - card.totalKills >= 4) {
-            // Only auto-correct downward for clear multi-digit spikes (drop >= 4 & remaining >= 1 across 4 scans) to prevent -1 livestream flicker
+          } else if (card.totalKills < nextKills && (card.totalKills >= 1 || nextKills <= 2)) {
             prevSt.pendingKills = null;
             prevSt.pendingKillsCount = 0;
             if (prevSt.pendingLowerKills === card.totalKills) {
@@ -750,7 +753,7 @@ export default function LiveCapturePanel({
               prevSt.pendingLowerKills = card.totalKills;
               prevSt.pendingLowerKillsCount = 1;
             }
-            if (prevSt.pendingLowerKillsCount >= 4) {
+            if (prevSt.pendingLowerKillsCount >= neededLowerFrames) {
               const prevCommitted = nextKills;
               nextKills = card.totalKills;
               prevSt.pendingLowerKills = null;
@@ -796,40 +799,47 @@ export default function LiveCapturePanel({
                   ...Object.values(nextTracked).map((t) => Number(t?.elimRank)),
                 ].filter((n) => Number.isFinite(n) && n >= 2 && n <= totalSquads)
               );
-              const visibleAliveCount = scan.cards.filter((c) => c.isOccupied && !c.isEliminated).length;
-              const saneFloor =
-                usedRanks.size < totalSquads - 5
-                  ? Math.max(2, totalSquads - usedRanks.size - 4, visibleAliveCount + 1)
-                  : Math.max(2, visibleAliveCount + 1);
-              const rawCandidate =
-                scan.remainingTeams && scan.remainingTeams >= 1 && scan.remainingTeams < totalSquads
-                  ? scan.remainingTeams + 1
-                  : Math.max(2, totalSquads - nextElimTotal + 1);
-              const targetRank =
-                rawCandidate < saneFloor
-                  ? Math.max(2, totalSquads - usedRanks.size)
-                  : Math.max(2, Math.min(totalSquads, rawCandidate));
+              // If all 2..totalSquads ranks are ALREADY assigned, this sole remaining squad is #1 WWCD (e.g. end-screen fade-out) — never assign a duplicate Rank 02
+              if (usedRanks.size >= totalSquads - 1) {
+                nextEliminated = false;
+                nextElimRank = 1;
+                prevSt.pendingElimFrames = 0;
+              } else {
+                const visibleAliveCount = scan.cards.filter((c) => c.isOccupied && !c.isEliminated).length;
+                const saneFloor =
+                  usedRanks.size < totalSquads - 5
+                    ? Math.max(2, totalSquads - usedRanks.size - 4, visibleAliveCount + 1)
+                    : Math.max(2, visibleAliveCount + 1);
+                const rawCandidate =
+                  scan.remainingTeams && scan.remainingTeams >= 1 && scan.remainingTeams < totalSquads
+                    ? scan.remainingTeams + 1
+                    : Math.max(2, totalSquads - nextElimTotal + 1);
+                const targetRank =
+                  rawCandidate < saneFloor
+                    ? Math.max(2, totalSquads - usedRanks.size)
+                    : Math.max(2, Math.min(totalSquads, rawCandidate));
 
-              let candidateRank = targetRank;
-              if (usedRanks.has(candidateRank)) {
-                for (let offset = 1; offset <= totalSquads; offset += 1) {
-                  if (targetRank - offset >= 2 && !usedRanks.has(targetRank - offset)) {
-                    candidateRank = targetRank - offset;
-                    break;
-                  }
-                  if (targetRank + offset <= totalSquads && !usedRanks.has(targetRank + offset)) {
-                    candidateRank = targetRank + offset;
-                    break;
+                let candidateRank = targetRank;
+                if (usedRanks.has(candidateRank)) {
+                  for (let offset = 1; offset <= totalSquads; offset += 1) {
+                    if (targetRank - offset >= 2 && !usedRanks.has(targetRank - offset)) {
+                      candidateRank = targetRank - offset;
+                      break;
+                    }
+                    if (targetRank + offset <= totalSquads && !usedRanks.has(targetRank + offset)) {
+                      candidateRank = targetRank + offset;
+                      break;
+                    }
                   }
                 }
+                nextElimRank = Math.max(2, Math.min(totalSquads, candidateRank));
+                newlyElimCommit = true;
+                appendLog(
+                  'elim',
+                  `ELIMINATED: Slot #${String(slotNum).padStart(2, '0')} (${sheetRow?.teamName || 'Team'}) • Rank #${nextElimRank} • ${nextKills} Kills`
+                );
+                if (audioAlerts) playSensorTone('elim');
               }
-              nextElimRank = Math.max(2, Math.min(totalSquads, candidateRank));
-              newlyElimCommit = true;
-              appendLog(
-                'elim',
-                `ELIMINATED: Slot #${String(slotNum).padStart(2, '0')} (${sheetRow?.teamName || 'Team'}) • Rank #${nextElimRank} • ${nextKills} Kills`
-              );
-              if (audioAlerts) playSensorTone('elim');
             }
           } else if (!card.isEliminated) {
             prevSt.pendingElimFrames = 0;
@@ -870,7 +880,9 @@ export default function LiveCapturePanel({
             syncModeRef.current === 'live' &&
             sheetRow &&
             !sheetRow.locked &&
-            (nextKills > sheetKills || (nextEliminated && (!sheetRow.eliminated || (!sheetRow.rank && nextElimRank))));
+            (nextKills !== sheetKills && killChanged
+              ? true
+              : nextKills > sheetKills || (nextEliminated && (!sheetRow.eliminated || (!sheetRow.rank && nextElimRank))));
 
           if (killChanged || newlyElimCommit || needsLiveReconcile || needsIgnSync) {
             didUpdate = true;
