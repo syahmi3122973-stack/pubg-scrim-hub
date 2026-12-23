@@ -81,7 +81,7 @@ def preprocess_crop_to_tensor_16x24(
 def _render_synthetic_digit_patch(digit: int, rng: np.random.Generator) -> np.ndarray:
     """Renders crisp condensed HUD-like digit glyph patch when a class has scarce real crops."""
     h, w = 36, 24
-    canvas = np.zeros((h, w), dtype=np.float32)
+    canvas_u8 = np.zeros((h, w), dtype=np.uint8)
     fonts = [cv2.FONT_HERSHEY_SIMPLEX, cv2.FONT_HERSHEY_DUPLEX, cv2.FONT_HERSHEY_COMPLEX_SMALL]
     font = int(rng.choice(fonts))
     scale = float(rng.uniform(0.75, 0.95))
@@ -90,7 +90,8 @@ def _render_synthetic_digit_patch(digit: int, rng: np.random.Generator) -> np.nd
     (tw, th), _ = cv2.getTextSize(text, font, scale, thickness)
     x = max(1, (w - tw) // 2 + int(rng.integers(-1, 2)))
     y = min(h - 2, max(th + 2, (h + th) // 2 + int(rng.integers(-1, 2))))
-    cv2.putText(canvas, text, (x, y), font, scale, 1.0, thickness, cv2.LINE_AA)
+    cv2.putText(canvas_u8, text, (x, y), font, scale, 255, thickness, cv2.LINE_AA)
+    canvas = canvas_u8.astype(np.float32) / 255.0
     ys, xs = np.where(canvas > 0.15)
     if ys.size > 0 and xs.size > 0:
         y0, y1 = max(0, int(ys.min()) - 1), min(h, int(ys.max()) + 2)

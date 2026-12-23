@@ -261,8 +261,8 @@ fn isolate_digits_by_projection(
         if bw <= 1 && bh <= 3 {
             continue;
         }
-        // If two digits touch (`width > height * 0.88`), split at deepest vertical projection valley
-        if (bw as f32) > (bh as f32) * 0.88 && bw >= 8 {
+        // If two condensed PUBG digits touch (`width > height * 0.72`, catches `11/13/15/20/21`), split at deepest vertical projection valley
+        if (bw as f32) > (bh as f32) * 0.72 && bw >= 8 {
             let mid_lo = bx0 + ((bw as f32) * 0.30) as usize;
             let mid_hi = (bx0 + ((bw as f32) * 0.72) as usize).min(bx1.saturating_sub(1));
             if mid_hi > mid_lo {

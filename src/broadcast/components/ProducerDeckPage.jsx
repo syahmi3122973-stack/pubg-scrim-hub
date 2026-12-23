@@ -301,13 +301,20 @@ export default function ProducerDeckPage() {
             >
               ScrimHub Producer Deck
             </h1>
-            <div className="flex items-center gap-3 mt-1 text-[11px] font-mono text-zinc-400 tabular-nums">
+            <div className="flex items-center gap-3 mt-1 text-[11px] font-mono text-zinc-400 tabular-nums flex-wrap">
               <span className={wsConnected ? 'text-[#CCFF00]' : 'text-rose-400'}>
                 {wsConnected ? 'LIVE WS' : 'RECONNECTING'}
               </span>
               <span>ALIVE {tick?.playersRemaining ?? '--'}</span>
               <span>TEAMS {tick?.teamsAlive ?? '--'}</span>
               <span>KILLS {tick?.totalConfirmedKills ?? '--'}</span>
+              {tick?.zoneRadar && (
+                <span className="px-1.5 py-0.5 rounded bg-white/5 border border-white/10 text-[10px] text-sky-300">
+                  {tick.zoneRadar.lockedAnchor
+                    ? `LOCK ${tick.zoneRadar.lockedAnchor}`
+                    : `TOP ${tick.zoneRadar.topAlive} · MID ${tick.zoneRadar.skippedMid ? 'SKIP' : tick.zoneRadar.midAlive} · BOT ${tick.zoneRadar.bottomAlive}`}
+                </span>
+              )}
               {tick?.matchFinalized && <span className="text-amber-300 font-bold">FINALIZED</span>}
             </div>
           </div>

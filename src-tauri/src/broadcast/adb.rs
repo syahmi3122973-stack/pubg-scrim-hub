@@ -43,6 +43,14 @@ pub enum ScrollAnchor {
     Bottom,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum SchedulerGear {
+    Gear1FullSweep,
+    Gear2SplitEndgame,
+    Gear3ZoneLock,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AdbDeviceItem {
@@ -69,6 +77,10 @@ pub struct AdbSchedulerStatus {
     pub border_diff_pct: f32,
     pub sweep_count: u64,
     pub last_auto_snap: Option<YAutoSnapResult>,
+    pub last_scroll_correction_px: Option<i32>,
+    pub learned_mid_drag_y_end: i32,
+    pub active_gear: SchedulerGear,
+    pub zone_radar: Option<crate::broadcast::state::ZoneRadarSnapshot>,
     pub last_error: Option<String>,
 }
 
@@ -91,6 +103,10 @@ impl Default for AdbSchedulerStatus {
             border_diff_pct: 0.0,
             sweep_count: 0,
             last_auto_snap: None,
+            last_scroll_correction_px: None,
+            learned_mid_drag_y_end: 240,
+            active_gear: SchedulerGear::Gear1FullSweep,
+            zone_radar: None,
             last_error: None,
         }
     }
@@ -361,10 +377,6 @@ pub struct AdbController {
 }
 
 impl AdbController {
-    pub fn new(initial_serial: String) -> Self {
-        Self::new_with_roi(initial_serial, ScoreboardRoiConfig::default())
-    }
-
     pub fn new_with_roi(initial_serial: String, initial_roi: ScoreboardRoiConfig) -> Self {
         let adb_bin = resolve_adb_binary().unwrap_or_default();
         let status = AdbSchedulerStatus {
@@ -633,12 +645,27 @@ impl AdbController {
         let (preview_bytes, maybe_frame, eff_roi) = if let Some(frame) = settled_frame {
             let eff_roi = if anchor == ScrollAnchor::Mid {
                 let snap = detect_mid_y_autosnap(&frame, roi, profile.enable_y_autosnap);
+                let mut learned_correction = None;
+                let mut learned_y_end = profile.mid_drag_y_end;
+                if snap.applied {
+                    let mut updated_prof = profile.clone();
+                    if let Some(corr_px) = learn_mid_drag_correction(&mut updated_prof, snap.delta_y, frame.height()) {
+                        learned_correction = Some(corr_px);
+                        learned_y_end = updated_prof.mid_drag_y_end;
+                        let _ = server_state.db.save_adb_scroll_profile(&updated_prof);
+                    }
+                }
                 let shifted = if snap.applied {
                     apply_y_autosnap_to_roi(roi, snap.delta_y)
                 } else {
                     roi.clone()
                 };
-                self.status.write().await.last_auto_snap = Some(snap);
+                {
+                    let mut st = self.status.write().await;
+                    st.last_auto_snap = Some(snap);
+                    st.last_scroll_correction_px = learned_correction;
+                    st.learned_mid_drag_y_end = learned_y_end;
+                }
                 shifted
             } else {
                 roi.clone()
@@ -731,16 +758,30 @@ impl AdbController {
                     .load_adb_scroll_profile(None)
                     .unwrap_or_default();
                 let alive = ctrl.teams_alive_atomic.load(Ordering::Relaxed);
-                let locked = ctrl.endgame_locked_flag.load(Ordering::Relaxed) || alive <= 9;
+                let now_ms = crate::broadcast::state::now_epoch_ms();
+                let plan = server_state
+                    .match_state
+                    .read()
+                    .await
+                    .compute_alive_zone_plan(now_ms);
+                let (gear, gear_cadence_ms) =
+                    select_scheduler_gear(plan.locked_anchor, plan.radar.skipped_mid, alive);
+                {
+                    let mut st = ctrl.status.write().await;
+                    st.zone_radar = Some(plan.radar.clone());
+                    st.active_gear = gear;
+                    st.endgame_locked = plan.locked_anchor.is_some();
+                }
 
-                if locked {
+                // True Single-Zone Lock: when all living squads fit on 1 screen (TOP, MID, or BOTTOM),
+                // anchor permanently on THAT exact zone, stop all ADB scrolling, and capture at 150ms–300ms.
+                if let Some(lock_anchor) = plan.locked_anchor {
                     ctrl.endgame_locked_flag.store(true, Ordering::Relaxed);
-                    // Anchor permanently at TOP once, then halt all ADB scrolling for rest of match
                     let cur_anchor = ctrl.status.read().await.current_anchor;
-                    if cur_anchor != Some(ScrollAnchor::Top) {
+                    if cur_anchor != Some(lock_anchor) {
                         if let Err(err) = ctrl
                             .execute_anchor_step(
-                                ScrollAnchor::Top,
+                                lock_anchor,
                                 &profile,
                                 window_id,
                                 &roi,
@@ -753,7 +794,6 @@ impl AdbController {
                         }
                     }
 
-                    // Continuous 300ms zero-scroll real-time capture + inference mode
                     ctrl.set_sweep_state(SweepState::Capturing, &server_state).await;
                     let captured_opt = if let Some(win_id) = window_id {
                         match tokio::task::spawn_blocking(move || capture_window_rgba(win_id)).await {
@@ -776,7 +816,7 @@ impl AdbController {
                     ctrl.set_sweep_state(SweepState::Merging, &server_state).await;
                     if let Some(img) = captured_opt {
                         server_state
-                            .process_live_frame_and_broadcast(&img, &roi, Some(ScrollAnchor::Top))
+                            .process_live_frame_and_broadcast(&img, &roi, Some(lock_anchor))
                             .await;
                     }
                     let cnt = ctrl.sweep_counter.fetch_add(1, Ordering::Relaxed) + 1;
@@ -787,22 +827,29 @@ impl AdbController {
                         st.scheduler_running = true;
                     }
                     ctrl.set_sweep_state(SweepState::Idle, &server_state).await;
-                    tokio::time::sleep(Duration::from_millis(300)).await;
+                    // Gear 3: True Single-Zone Lock -> 0.10s (100ms) zero-scroll realtime capture
+                    tokio::time::sleep(Duration::from_millis(gear_cadence_ms)).await;
                     continue;
                 }
 
-                // Choose next ScrollAnchor based on Adaptive Sweep Scheduler rules:
-                // - teams_alive >= 19: TOP -> MID -> BOTTOM
-                // - teams_alive 10..18: TOP -> MID only, injecting single BOTTOM dip if flagged
-                let dip = if alive < 19 {
-                    ctrl.bottom_dip_flag.swap(false, Ordering::Relaxed)
+                // Multi-Zone Alive-Only Smart Cycle (e.g. [TOP, BOTTOM] skips dead MID completely!)
+                ctrl.endgame_locked_flag.store(false, Ordering::Relaxed);
+                let anchors = if plan.active_anchors.is_empty() {
+                    vec![ScrollAnchor::Top]
                 } else {
-                    false
+                    plan.active_anchors
                 };
-                if dip {
-                    ctrl.status.write().await.bottom_dip_pending = false;
+                let next_anchor = if let Some(hot) = plan.hot_anchor {
+                    if cycle_idx % 2 == 0 { hot } else { anchors[cycle_idx % anchors.len()] }
+                } else {
+                    anchors[cycle_idx % anchors.len()]
+                };
+                cycle_idx = cycle_idx.wrapping_add(1);
+                if cycle_idx % anchors.len() == 0 {
+                    // If a full alive-zone sweep finished with no new kills matching a header drop,
+                    // fold pending drop into non_kill_deaths (blue zone / fall / DC).
+                    server_state.match_state.write().await.record_non_kill_death_if_idle();
                 }
-                let next_anchor = next_adaptive_anchor(alive, dip, &mut cycle_idx);
 
                 if let Err(err) = ctrl
                     .execute_anchor_step(next_anchor, &profile, window_id, &roi, &server_state)
@@ -814,9 +861,22 @@ impl AdbController {
                         st.sweep_state = SweepState::Idle;
                     }
                     ctrl.emit_telemetry(&server_state).await;
-                    tokio::time::sleep(Duration::from_millis(600)).await;
+                    tokio::time::sleep(Duration::from_millis(500)).await;
                 } else {
-                    tokio::time::sleep(Duration::from_millis(80)).await;
+                    // If Remaining dropped with 0 kills on this screen, jump immediately to next alive zone!
+                    let interrupted = server_state
+                        .match_state
+                        .read()
+                        .await
+                        .compute_alive_zone_plan(now_ms)
+                        .radar
+                        .last_header_interrupt;
+                    tokio::time::sleep(Duration::from_millis(if interrupted {
+                        10
+                    } else {
+                        gear_cadence_ms
+                    }))
+                    .await;
                 }
             }
         });
@@ -824,6 +884,47 @@ impl AdbController {
         *self.scheduler_handle.lock().await = Some(handle);
         Ok(self.get_status().await)
     }
+}
+
+pub fn select_scheduler_gear(
+    locked_anchor: Option<ScrollAnchor>,
+    skipped_mid: bool,
+    teams_alive: i32,
+) -> (SchedulerGear, u64) {
+    if locked_anchor.is_some() {
+        // Gear 3: Single-Zone Lock (0.10s = 100ms zero-scroll realtime capture)
+        (SchedulerGear::Gear3ZoneLock, 100)
+    } else if skipped_mid || teams_alive <= 9 {
+        // Gear 2: Split Endgame TOP <-> BOTTOM hard-wall fling (~1.0s cycle, 120ms cadence)
+        (SchedulerGear::Gear2SplitEndgame, 120)
+    } else {
+        // Gear 1: Full sweep incl. MID slow drag (calm 250ms cadence to keep GameLoop/OBS smooth)
+        (SchedulerGear::Gear1FullSweep, 250)
+    }
+}
+
+pub fn learn_mid_drag_correction(
+    profile: &mut AdbScrollProfileRow,
+    delta_y_norm: f32,
+    frame_h: u32,
+) -> Option<i32> {
+    // Deadband prevents micro-jitter oscillation once cards are cleanly framed
+    if delta_y_norm.abs() <= 0.015 || frame_h == 0 {
+        return None;
+    }
+    let error_px = delta_y_norm * (frame_h as f32);
+    // Damped proportional step (0.70 gain) clamped cleanly so drag never flips direction or overshoots
+    let corr_px = (error_px * 0.70).round().clamp(-180.0, 180.0) as i32;
+    if corr_px == 0 {
+        return None;
+    }
+    let max_end = (profile.mid_drag_y_start - 120).max(160);
+    let next_end = (profile.mid_drag_y_end + corr_px).clamp(80, max_end);
+    if next_end == profile.mid_drag_y_end {
+        return None;
+    }
+    profile.mid_drag_y_end = next_end;
+    Some(corr_px)
 }
 
 pub fn next_adaptive_anchor(
@@ -870,6 +971,44 @@ mod tests {
         assert_eq!(next_adaptive_anchor(13, false, &mut mid_idx), ScrollAnchor::Top);
 
         assert_eq!(next_adaptive_anchor(9, true, &mut mid_idx), ScrollAnchor::Top);
+    }
+
+    #[test]
+    fn closed_loop_mid_drag_learner_adjusts_and_ignores_deadband() {
+        let mut prof = AdbScrollProfileRow::default();
+        prof.mid_drag_y_start = 820;
+        prof.mid_drag_y_end = 240;
+
+        // Inside deadband (<= 1.5% frame height) -> zero correction
+        assert_eq!(learn_mid_drag_correction(&mut prof, 0.010, 1080), None);
+        assert_eq!(prof.mid_drag_y_end, 240);
+
+        // Overshoot/shifted UP (negative delta_y) -> relaxes drag end slightly toward start
+        let corr = learn_mid_drag_correction(&mut prof, -0.06, 1080);
+        assert!(corr.is_some_and(|c| c < 0));
+        assert!(prof.mid_drag_y_end < 240);
+
+        // Undershoot (positive delta_y) -> pulls drag end closer to start to scroll less next sweep
+        let prev = prof.mid_drag_y_end;
+        let corr2 = learn_mid_drag_correction(&mut prof, 0.08, 1080);
+        assert!(corr2.is_some_and(|c| c > 0));
+        assert!(prof.mid_drag_y_end > prev);
+    }
+
+    #[test]
+    fn adaptive_three_gear_selects_expected_cadence() {
+        assert_eq!(
+            select_scheduler_gear(Some(ScrollAnchor::Bottom), true, 4),
+            (SchedulerGear::Gear3ZoneLock, 100)
+        );
+        assert_eq!(
+            select_scheduler_gear(None, true, 5),
+            (SchedulerGear::Gear2SplitEndgame, 120)
+        );
+        assert_eq!(
+            select_scheduler_gear(None, false, 18),
+            (SchedulerGear::Gear1FullSweep, 250)
+        );
     }
 
     #[tokio::test]

@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -153,6 +153,30 @@ impl TeamInternalState {
     }
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ZoneRadarSnapshot {
+    pub top_alive: i32,
+    pub mid_alive: i32,
+    pub bottom_alive: i32,
+    pub active_anchors: Vec<ScrollAnchor>,
+    pub locked_anchor: Option<ScrollAnchor>,
+    pub hot_anchor: Option<ScrollAnchor>,
+    pub skipped_mid: bool,
+    pub safety_sweep_active: bool,
+    pub dead_frozen_count: i32,
+    pub last_header_interrupt: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct AliveZonePlan {
+    pub active_anchors: Vec<ScrollAnchor>,
+    pub locked_anchor: Option<ScrollAnchor>,
+    pub hot_anchor: Option<ScrollAnchor>,
+    pub safety_sweep_active: bool,
+    pub radar: ZoneRadarSnapshot,
+}
+
 pub struct MatchState {
     pub settings: MatchSettingsRow,
     pub placement_table: Vec<i32>,
@@ -168,6 +192,12 @@ pub struct MatchState {
     pub wwcd_triggered: bool,
     pub finalized: bool,
     pub broadcast_seq: u64,
+    card_hashes: [u64; 9],
+    card_last_slot: [Option<i32>; 9],
+    zone_slots: [BTreeSet<i32>; 3],
+    last_kill_at_ms: [u64; 3],
+    last_header_interrupt: bool,
+    pending_non_kill_drop: i32,
 }
 
 impl MatchState {
@@ -214,6 +244,12 @@ impl MatchState {
             wwcd_triggered: false,
             finalized: false,
             broadcast_seq: 0,
+            card_hashes: [0u64; 9],
+            card_last_slot: [None; 9],
+            zone_slots: [BTreeSet::new(), BTreeSet::new(), BTreeSet::new()],
+            last_kill_at_ms: [0, 0, 0],
+            last_header_interrupt: false,
+            pending_non_kill_drop: 0,
         }
     }
 
@@ -271,6 +307,141 @@ impl MatchState {
         list
     }
 
+    fn anchor_index(anchor: ScrollAnchor) -> usize {
+        match anchor {
+            ScrollAnchor::Top => 0,
+            ScrollAnchor::Mid => 1,
+            ScrollAnchor::Bottom => 2,
+        }
+    }
+
+    pub fn record_slot_in_anchor(&mut self, anchor: ScrollAnchor, slot_number: i32) {
+        if slot_number < self.settings.valid_slot_min || slot_number > self.settings.valid_slot_max {
+            return;
+        }
+        self.zone_slots[Self::anchor_index(anchor)].insert(slot_number);
+    }
+
+    pub fn record_non_kill_death_if_idle(&mut self) {
+        if self.pending_non_kill_drop > 0 {
+            self.non_kill_deaths += self.pending_non_kill_drop;
+            self.pending_non_kill_drop = 0;
+        }
+    }
+
+    fn effective_zone_slots(&self, anchor: ScrollAnchor) -> BTreeSet<i32> {
+        let idx = Self::anchor_index(anchor);
+        if !self.zone_slots[idx].is_empty() {
+            return self.zone_slots[idx].clone();
+        }
+        let (lo, hi) = match anchor {
+            ScrollAnchor::Top => (self.settings.valid_slot_min, (self.settings.valid_slot_min + 8).min(self.settings.valid_slot_max)),
+            ScrollAnchor::Mid => ((self.settings.valid_slot_min + 6).min(self.settings.valid_slot_max), (self.settings.valid_slot_min + 14).min(self.settings.valid_slot_max)),
+            ScrollAnchor::Bottom => (self.settings.valid_slot_max.saturating_sub(8).max(self.settings.valid_slot_min), self.settings.valid_slot_max),
+        };
+        (lo..=hi).collect()
+    }
+
+    /// Computes the minimal set of ADB anchors needed to monitor ONLY alive squads.
+    /// Prefers hard-wall anchors (`TOP` & `BOTTOM`) over `MID` to prevent inertia/cut-off rows,
+    /// triggers True Single-Zone Lock when all alive squads fit on 1 screen, and forces a safety
+    /// sweep if `header_teams_alive` exceeds known alive squads (or during Recall lobbies).
+    pub fn compute_alive_zone_plan(&self, now_ms: u64) -> AliveZonePlan {
+        let alive_slots: BTreeSet<i32> = self
+            .teams
+            .values()
+            .filter(|t| !t.is_eliminated)
+            .map(|t| t.slot_number)
+            .collect();
+        let dead_frozen_count = if self.settings.recall_enabled {
+            0
+        } else {
+            self.teams.values().filter(|t| t.is_eliminated).count() as i32
+        };
+
+        let top_set = self.effective_zone_slots(ScrollAnchor::Top);
+        let mid_set = self.effective_zone_slots(ScrollAnchor::Mid);
+        let bot_set = self.effective_zone_slots(ScrollAnchor::Bottom);
+
+        let top_alive_slots: BTreeSet<i32> = alive_slots.intersection(&top_set).copied().collect();
+        let mid_alive_slots: BTreeSet<i32> = alive_slots.intersection(&mid_set).copied().collect();
+        let bot_alive_slots: BTreeSet<i32> = alive_slots.intersection(&bot_set).copied().collect();
+
+        let top_n = top_alive_slots.len() as i32;
+        let mid_n = mid_alive_slots.len() as i32;
+        let bot_n = bot_alive_slots.len() as i32;
+
+        let safety_sweep_active = self.header_teams_alive > (alive_slots.len() as i32)
+            || (alive_slots.is_empty() && self.header_teams_alive > 0);
+
+        let active_anchors = if safety_sweep_active {
+            vec![ScrollAnchor::Top, ScrollAnchor::Mid, ScrollAnchor::Bottom]
+        } else if !alive_slots.is_empty() && top_alive_slots == alive_slots {
+            vec![ScrollAnchor::Top]
+        } else if !alive_slots.is_empty() && bot_alive_slots == alive_slots {
+            vec![ScrollAnchor::Bottom]
+        } else if !alive_slots.is_empty() && mid_alive_slots == alive_slots {
+            vec![ScrollAnchor::Mid]
+        } else {
+            // Greedy cover preferring hard-wall TOP & BOTTOM first (zero cut-off drift)
+            let mut covered: BTreeSet<i32> = BTreeSet::new();
+            let mut chosen: Vec<ScrollAnchor> = Vec::new();
+            if !top_alive_slots.is_empty() {
+                covered.extend(top_alive_slots.iter().copied());
+                chosen.push(ScrollAnchor::Top);
+            }
+            if !bot_alive_slots.is_empty() {
+                covered.extend(bot_alive_slots.iter().copied());
+                chosen.push(ScrollAnchor::Bottom);
+            }
+            if covered != alive_slots && !mid_alive_slots.is_empty() {
+                chosen.push(ScrollAnchor::Mid);
+            }
+            if chosen.is_empty() {
+                vec![ScrollAnchor::Top]
+            } else {
+                chosen
+            }
+        };
+
+        let locked_anchor = if active_anchors.len() == 1 && !safety_sweep_active {
+            Some(active_anchors[0])
+        } else {
+            None
+        };
+        let skipped_mid = !active_anchors.contains(&ScrollAnchor::Mid);
+
+        // Fight-priority hint: highlight active anchor with a confirmed kill in the last 5s
+        let hot_anchor = active_anchors
+            .iter()
+            .copied()
+            .filter(|a| {
+                let ts = self.last_kill_at_ms[Self::anchor_index(*a)];
+                ts > 0 && now_ms.saturating_sub(ts) <= 5000
+            })
+            .max_by_key(|a| self.last_kill_at_ms[Self::anchor_index(*a)]);
+
+        let radar = ZoneRadarSnapshot {
+            top_alive: top_n,
+            mid_alive: mid_n,
+            bottom_alive: bot_n,
+            active_anchors: active_anchors.clone(),
+            locked_anchor,
+            hot_anchor,
+            skipped_mid,
+            safety_sweep_active,
+            dead_frozen_count,
+            last_header_interrupt: self.last_header_interrupt,
+        };
+        AliveZonePlan {
+            active_anchors,
+            locked_anchor,
+            hot_anchor,
+            safety_sweep_active,
+            radar,
+        }
+    }
+
     pub fn build_broadcast_tick(
         &mut self,
         events: Vec<BroadcastSyntheticEvent>,
@@ -279,7 +450,8 @@ impl MatchState {
     ) -> Value {
         self.broadcast_seq += 1;
         let teams_alive = self.active_teams_alive();
-        let endgame = endgame_locked || teams_alive <= 9;
+        let zone_plan = self.compute_alive_zone_plan(now_ms);
+        let endgame = endgame_locked || zone_plan.locked_anchor.is_some() || teams_alive <= 9;
         let ui_mode = if teams_alive > 0 && teams_alive <= 4 {
             "TOP_4_ENDGAME"
         } else {
@@ -293,9 +465,11 @@ impl MatchState {
             "teamsAlive": teams_alive,
             "playersRemaining": self.last_verified_remaining,
             "totalConfirmedKills": self.total_confirmed_kills,
+            "nonKillDeaths": self.non_kill_deaths,
             "endgameLocked": endgame,
             "matchFinalized": self.finalized,
             "uiMode": ui_mode,
+            "zoneRadar": zone_plan.radar,
             "events": events,
             "leaderboard": self.sorted_leaderboard(),
         })
@@ -556,6 +730,36 @@ impl MatchState {
         let mut dirty = false;
         let mut events = Vec::new();
         let mut anomalies_out = Vec::new();
+        let fw = frame.width();
+        let fh = frame.height();
+        let teams_alive_now = self.active_teams_alive();
+        let prev_remaining = self.last_verified_remaining;
+        let prev_kills_total = self.total_confirmed_kills;
+        let mut remaining_dropped = false;
+        self.last_header_interrupt = false;
+
+        // Compute fast 64-point per-card luminance signatures so unchanged cards skip redundant ONNX passes
+        let mut card_unchanged = [false; 9];
+        let mut card_clipped = [false; 9];
+        for card_idx in 0..9usize {
+            let col = card_idx % 3;
+            let row = card_idx / 3;
+            let rx = roi.cols_x[col];
+            let ry = roi.rows_y[row];
+            let rw = roi.card_w;
+            let rh = roi.card_h;
+            // Partial-Card Rejection Gate: skip cut-off cards during mid-scroll self-correction
+            if ry < 0.02 || ry + rh > 0.99 {
+                card_clipped[card_idx] = true;
+                continue;
+            }
+            let sig = compute_card_signature(frame, fw, fh, rx, ry, rw, rh);
+            if sig != 0 && self.card_hashes[card_idx] == sig {
+                card_unchanged[card_idx] = true;
+            } else {
+                self.card_hashes[card_idx] = sig;
+            }
+        }
 
         // 1. Header Remaining & Team count inference
         if let Ok(rem_crops) = segment_header_number_tensors(frame, roi.remaining_box) {
@@ -569,6 +773,9 @@ impl MatchState {
                         self.initial_players = rem_i32;
                     }
                     if self.settings.recall_enabled || rem_i32 <= self.last_verified_remaining {
+                        if rem_i32 < prev_remaining {
+                            remaining_dropped = true;
+                        }
                         self.last_verified_remaining = rem_i32;
                         dirty = true;
                     }
@@ -611,6 +818,17 @@ impl MatchState {
         };
 
         for card_idx in card_order {
+            if card_clipped[card_idx] || card_unchanged[card_idx] {
+                continue;
+            }
+            // Dead-Team Freeze: skip ONNX inference completely on confirmed-eliminated squads unless Recall is enabled
+            if !self.settings.recall_enabled {
+                if let Some(cached_slot) = self.card_last_slot[card_idx] {
+                    if self.teams.get(&cached_slot).is_some_and(|t| t.is_eliminated) {
+                        continue;
+                    }
+                }
+            }
             let Some(slot_crops) = slot_by_card.get(&card_idx) else {
                 continue;
             };
@@ -632,6 +850,14 @@ impl MatchState {
                 continue;
             }
             if !self.teams.contains_key(&slot_num) {
+                continue;
+            }
+            self.card_last_slot[card_idx] = Some(slot_num);
+            if let Some(a) = anchor {
+                self.record_slot_in_anchor(a, slot_num);
+            }
+            // Skip all 4 dead rows when squad is already confirmed eliminated (Recall disabled)
+            if !self.settings.recall_enabled && self.teams.get(&slot_num).is_some_and(|t| t.is_eliminated) {
                 continue;
             }
 
@@ -661,9 +887,16 @@ impl MatchState {
 
                 {
                     let recall = self.settings.recall_enabled;
-                    let debounce = self.settings.debounce_frames.max(1) as u32;
+                    // Fast Top-4 Endgame consensus (2 frames) vs rock-solid early/mid game (3 frames)
+                    let base_debounce = self.settings.debounce_frames.max(1) as u32;
+                    let debounce = if teams_alive_now <= 4 {
+                        base_debounce.min(2)
+                    } else {
+                        base_debounce
+                    };
+                    // Allow blue-zone/fall/non-kill deaths in conservation headroom
                     let max_possible_kills =
-                        (self.initial_players - self.last_verified_remaining).max(0);
+                        (self.initial_players - self.last_verified_remaining - self.non_kill_deaths).max(0);
                     let current_total_kills = self.total_confirmed_kills;
 
                     let team = self.teams.get_mut(&slot_num).expect("slot verified above");
@@ -827,6 +1060,9 @@ impl MatchState {
 
                 if let Some((new_k, p_ign)) = row_confirmed_kill {
                     dirty = true;
+                    if let Some(a) = anchor {
+                        self.last_kill_at_ms[Self::anchor_index(a)] = now_ms;
+                    }
                     let was_zero = !self.first_blood_awarded && self.total_confirmed_kills == 0;
                     self.recompute_global_kills();
                     if was_zero && self.total_confirmed_kills > 0 {
@@ -977,12 +1213,21 @@ impl MatchState {
             }
         }
 
+        let header_interrupt = remaining_dropped && self.total_confirmed_kills == prev_kills_total;
+        if header_interrupt {
+            self.last_header_interrupt = true;
+            self.pending_non_kill_drop += (prev_remaining - self.last_verified_remaining).max(0);
+        } else if self.total_confirmed_kills > prev_kills_total {
+            self.pending_non_kill_drop = 0;
+        }
+
         Ok(IngestFrameReport {
             dirty,
             digits_evaluated,
             events,
             anomalies: anomalies_out,
             teams_alive,
+            header_interrupt,
         })
     }
 }
@@ -993,6 +1238,8 @@ pub struct IngestFrameReport {
     pub events: Vec<BroadcastSyntheticEvent>,
     pub anomalies: Vec<Value>,
     pub teams_alive: i32,
+    #[allow(dead_code)]
+    pub header_interrupt: bool,
 }
 
 pub fn parse_placement_table(raw_json: &str) -> Vec<i32> {
@@ -1005,6 +1252,35 @@ pub fn placement_points_for(table: &[i32], rank: i32) -> i32 {
         return 0;
     }
     table.get((rank - 1) as usize).copied().unwrap_or(0)
+}
+
+fn compute_card_signature(
+    frame: &RgbaImage,
+    fw: u32,
+    fh: u32,
+    rx: f32,
+    ry: f32,
+    rw: f32,
+    rh: f32,
+) -> u64 {
+    if fw == 0 || fh == 0 {
+        return 0;
+    }
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for sy in 0..8u32 {
+        let ny = (ry + rh * ((sy as f32 + 0.5) / 8.0)).clamp(0.0, 0.999);
+        let py = (ny * (fh as f32)) as u32;
+        for sx in 0..8u32 {
+            let nx = (rx + rw * ((sx as f32 + 0.5) / 8.0)).clamp(0.0, 0.999);
+            let px = (nx * (fw as f32)) as u32;
+            let p = frame.get_pixel(px.min(fw - 1), py.min(fh - 1));
+            // Quantize slightly (>>3) to ignore tiny JPEG/encoder compression flicker
+            let q = ((p[0] >> 3) as u64) ^ (((p[1] >> 3) as u64) << 5) ^ (((p[2] >> 3) as u64) << 10);
+            hash ^= q;
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    hash
 }
 
 pub fn format_standings_csv(rows: &[TeamLiveSnapshot]) -> String {
@@ -1182,5 +1458,41 @@ mod tests {
         assert!(events.iter().any(|e| e.event_type == "WWCD"));
         let csv = export.get("csv").and_then(|v| v.as_str()).unwrap_or("");
         assert!(csv.contains("RYK") && csv.contains("RYK_Ace"));
+    }
+
+    #[test]
+    fn alive_zone_plan_skips_dead_mid_and_locks_single_living_zone() {
+        let settings = MatchSettingsRow::default_for("m-zone");
+        let mut st = MatchState::new(settings, &[]);
+        st.header_teams_alive = 4;
+        // Eliminate everyone except slots #3, #4 (TOP) and #17, #18 (BOTTOM)
+        for slot in 3..=22 {
+            let alive = matches!(slot, 3 | 4 | 17 | 18);
+            st.manual_override(slot, Some([0, 0, 0, 0]), Some([alive; 4]), Some(!alive), None).unwrap();
+        }
+        // Learn realistic GameLoop zones
+        for s in 3..=11 { st.record_slot_in_anchor(ScrollAnchor::Top, s); }
+        for s in 9..=17 { st.record_slot_in_anchor(ScrollAnchor::Mid, s); }
+        for s in 14..=22 { st.record_slot_in_anchor(ScrollAnchor::Bottom, s); }
+
+        // Split TOP + BOTTOM -> MID must be skipped completely!
+        let plan_split = st.compute_alive_zone_plan(1000);
+        assert_eq!(plan_split.active_anchors, vec![ScrollAnchor::Top, ScrollAnchor::Bottom]);
+        assert!(plan_split.radar.skipped_mid);
+        assert_eq!(plan_split.locked_anchor, None);
+
+        // Eliminate #3 and #4 -> only #17 & #18 remain -> True Single-Zone Lock on BOTTOM (NOT TOP!)
+        st.header_teams_alive = 2;
+        st.manual_override(3, Some([0, 0, 0, 0]), Some([false; 4]), Some(true), None).unwrap();
+        st.manual_override(4, Some([0, 0, 0, 0]), Some([false; 4]), Some(true), None).unwrap();
+        let plan_bot = st.compute_alive_zone_plan(2000);
+        assert_eq!(plan_bot.active_anchors, vec![ScrollAnchor::Bottom]);
+        assert_eq!(plan_bot.locked_anchor, Some(ScrollAnchor::Bottom));
+
+        // Header mismatch safety sweep: header claims 3 teams alive but only 2 known -> sweep all 3 anchors
+        st.header_teams_alive = 3;
+        let plan_safe = st.compute_alive_zone_plan(3000);
+        assert!(plan_safe.safety_sweep_active);
+        assert_eq!(plan_safe.active_anchors, vec![ScrollAnchor::Top, ScrollAnchor::Mid, ScrollAnchor::Bottom]);
     }
 }
