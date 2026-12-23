@@ -675,8 +675,11 @@ function SheetCellInput({
   maxRank = 25,
   takenValues = null,
   disabled = false,
+  selected = false,
   onCommit,
   onNavigate,
+  onCellMouseDown,
+  onCellMouseEnter,
   className = '',
   placeholder = '',
   maxLength,
@@ -689,7 +692,9 @@ function SheetCellInput({
       return Number.isFinite(n) && n >= 1 ? String(Math.trunc(n)).padStart(2, '0') : '';
     }
     if (kind === 'kills') {
-      return String(Math.max(0, Math.trunc(Number(v) || 0)));
+      if (v === '' || v === null || v === undefined) return '';
+      const n = Number(v);
+      return Number.isFinite(n) ? String(Math.max(0, Math.trunc(n))) : '';
     }
     if (kind === 'signed') {
       const n = Number(v);
@@ -708,7 +713,9 @@ function SheetCellInput({
       return Number.isFinite(n) && n >= 1 ? String(Math.trunc(n)) : '';
     }
     if (kind === 'kills') {
-      return String(Math.max(0, Math.trunc(Number(v) || 0)));
+      if (v === '' || v === null || v === undefined) return '';
+      const n = Number(v);
+      return Number.isFinite(n) ? String(Math.max(0, Math.trunc(n))) : '';
     }
     if (kind === 'signed') {
       const n = Number(v);
@@ -746,9 +753,10 @@ function SheetCellInput({
     if (kind === 'kills') {
       const clean = String(draft).replace(/[^0-9]/g, '');
       const parsed = Number(clean);
-      const nextVal = clean === '' || !Number.isFinite(parsed) ? 0 : Math.min(999, Math.max(0, Math.trunc(parsed)));
-      setDraft(String(nextVal));
-      if (nextVal !== Math.max(0, Number(value) || 0)) {
+      const nextVal = clean === '' || !Number.isFinite(parsed) ? '' : Math.min(999, Math.max(0, Math.trunc(parsed)));
+      setDraft(nextVal === '' ? '' : String(nextVal));
+      const curNorm = value === '' || value === null || value === undefined ? '' : Math.max(0, Number(value) || 0);
+      if (nextVal !== curNorm) {
         onCommit(nextVal);
       }
       return;
@@ -783,6 +791,12 @@ function SheetCellInput({
       placeholder={placeholder}
       aria-label={ariaLabel}
       value={focused ? (dirty ? draft : formatEditable(value)) : formatDisplay(value)}
+      onMouseDown={(e) => {
+        onCellMouseDown?.(e);
+      }}
+      onMouseEnter={(e) => {
+        onCellMouseEnter?.(e);
+      }}
       onFocus={(e) => {
         setDirty(false);
         setFocused(true);
@@ -824,7 +838,9 @@ function SheetCellInput({
         if (kind === 'kills') {
           const clean = raw.replace(/[^0-9]/g, '').slice(0, 3);
           setDraft(clean);
-          if (clean !== '') {
+          if (clean === '') {
+            onCommit('');
+          } else {
             onCommit(Math.min(999, Math.max(0, Math.trunc(Number(clean)))));
           }
           return;
@@ -888,7 +904,8 @@ function SheetCellInput({
         setFocused(false);
         commitIfDirty();
       }}
-      className={className}
+      data-sheet-selected={selected ? 'true' : undefined}
+      className={`${className}${selected ? ' !bg-sky-500/20 !ring-1 !ring-inset !ring-sky-400/80' : ''}`}
     />
   );
 }
@@ -1459,6 +1476,23 @@ export default function OverlayMotionStudioView({
   const pendingLogoRowRef = useRef(null);
   const addSourceMenuRef = useRef(null);
   const sheetCellRefs = useRef(new Map());
+  const sheetDraggingRef = useRef(false);
+  const [sheetRange, setSheetRange] = useState(null);
+  const [sheetClipboardFlash, setSheetClipboardFlash] = useState('');
+  useEffect(() => {
+    const endDrag = () => {
+      sheetDraggingRef.current = false;
+    };
+    window.addEventListener('mouseup', endDrag);
+    return () => window.removeEventListener('mouseup', endDrag);
+  }, []);
+  useEffect(() => {
+    setSheetRange(null);
+  }, [sheetsViewScope]);
+  const flashSheetClip = useCallback((msg) => {
+    setSheetClipboardFlash(msg);
+    window.setTimeout(() => setSheetClipboardFlash(''), 1800);
+  }, []);
   const sheetsScrollContainerRef = useRef(null);
   const sheetsSizerRef = useRef(null);
   const sheetsTableRef = useRef(null);
@@ -7138,11 +7172,222 @@ export default function OverlayMotionStudioView({
               rowIdx,
             }));
             const isAllMatchesView = sheetsViewScope === 'all';
+            const rankColBase = showStandingsIgn ? 3 : 2;
             const maxSheetCol = isAllMatchesView
               ? 1 + standingsMatches.length * 2
               : showStandingsIgn
               ? 5
               : 4;
+            const normRange = sheetRange
+              ? {
+                  rMin: Math.min(sheetRange.r1, sheetRange.r2),
+                  rMax: Math.max(sheetRange.r1, sheetRange.r2),
+                  cMin: Math.min(sheetRange.c1, sheetRange.c2),
+                  cMax: Math.max(sheetRange.c1, sheetRange.c2),
+                }
+              : null;
+            const isMultiRange = Boolean(normRange && (normRange.rMax > normRange.rMin || normRange.cMax > normRange.cMin));
+            const isCellSelected = (r, c) =>
+              Boolean(isMultiRange && normRange && r >= normRange.rMin && r <= normRange.rMax && c >= normRange.cMin && c <= normRange.cMax);
+            const handleCellMouseDown = (e, r, c) => {
+              if (e.button !== 0) return;
+              if (e.shiftKey && sheetRange) {
+                e.preventDefault();
+                setSheetRange({ r1: sheetRange.r1, c1: sheetRange.c1, r2: r, c2: c });
+                return;
+              }
+              sheetDraggingRef.current = true;
+              setSheetRange({ r1: r, c1: c, r2: r, c2: c });
+            };
+            const handleCellMouseEnter = (_e, r, c) => {
+              if (!sheetDraggingRef.current) return;
+              setSheetRange((prev) => (prev ? { ...prev, r2: r, c2: c } : { r1: r, c1: c, r2: r, c2: c }));
+              try {
+                window.getSelection?.()?.removeAllRanges?.();
+              } catch {
+                // ignore
+              }
+            };
+            const getCellSpec = (cIdx) => {
+              if (cIdx === 0) return { field: 'teamTag', matchIdx: null };
+              if (cIdx === 1) return { field: 'teamName', matchIdx: null };
+              if (isAllMatchesView) {
+                const rel = cIdx - 2;
+                if (rel < 0) return null;
+                const mIdx = Math.floor(rel / 2);
+                if (mIdx >= standingsMatches.length) return null;
+                return { field: rel % 2 === 0 ? 'rank' : 'kills', matchIdx: mIdx };
+              }
+              if (showStandingsIgn && cIdx === 2) return { field: 'players', matchIdx: null };
+              if (cIdx === rankColBase) return { field: 'rank', matchIdx: activeMatchIdx };
+              if (cIdx === rankColBase + 1) return { field: 'kills', matchIdx: activeMatchIdx };
+              if (cIdx === rankColBase + 2) return { field: 'bonusPts', matchIdx: activeMatchIdx };
+              return null;
+            };
+            const readCellExportValue = (rowObj, cIdx) => {
+              const spec = getCellSpec(cIdx);
+              if (!spec) return '';
+              if (spec.matchIdx === null) return String(rowObj[spec.field] ?? '');
+              const sc =
+                spec.matchIdx === activeMatchIdx
+                  ? rowObj
+                  : standingsMatches[spec.matchIdx]?.scores?.[rowObj.id] || {};
+              if (spec.field === 'rank') return sc.rank === '' || sc.rank == null ? '' : String(sc.rank);
+              if (spec.field === 'kills') return String(Math.max(0, Number(sc.kills) || 0));
+              if (spec.field === 'bonusPts') {
+                const bv = Number(sc.bonusPts) || 0;
+                return bv === 0 ? '' : String(bv);
+              }
+              return '';
+            };
+            const applyBatchGridValues = (startR, startC, grid) => {
+              const maxRankVal = Math.max(19, allRows.length);
+              const targetCount = grid.reduce((acc, r) => acc + r.length, 0);
+              if (!targetCount) return 0;
+              let applied = 0;
+              updateConfig(
+                (cur) => {
+                  const base = cur || config;
+                  const st = base.standings || {};
+                  const { matches, activeIdx: curActive } = getStandingsMatchState(st);
+                  const nextRows = (st.rows || []).map((r) => ({ ...r }));
+                  const nextMatches = matches.map((m) => ({
+                    ...m,
+                    scores: { ...(m.scores || {}) },
+                  }));
+                  const rowById = new Map(nextRows.map((r) => [r.id, r]));
+
+                  for (let dr = 0; dr < grid.length; dr += 1) {
+                    const visEntry = sheetRows[startR + dr];
+                    if (!visEntry) continue;
+                    const rowObj = rowById.get(visEntry.row.id);
+                    if (!rowObj || rowObj.locked) continue;
+                    const cells = grid[dr];
+                    for (let dc = 0; dc < cells.length; dc += 1) {
+                      const cIdx = startC + dc;
+                      const spec = getCellSpec(cIdx);
+                      if (!spec) continue;
+                      const raw = String(cells[dc] ?? '').trim();
+                      if (spec.matchIdx === null) {
+                        if (spec.field === 'teamTag') rowObj.teamTag = raw.toUpperCase().slice(0, 12);
+                        else if (spec.field === 'teamName') rowObj.teamName = raw.toUpperCase().slice(0, 32);
+                        else if (spec.field === 'players') rowObj.players = raw.slice(0, 160);
+                        applied += 1;
+                      } else if (spec.matchIdx === curActive) {
+                        if (spec.field === 'rank') {
+                          const clean = raw.replace(/[^0-9]/g, '');
+                          const n = Number(clean);
+                          rowObj.rank = clean === '' || !Number.isFinite(n) || n < 1 ? '' : Math.min(maxRankVal, Math.trunc(n));
+                        } else if (spec.field === 'kills') {
+                          const clean = raw.replace(/[^0-9]/g, '');
+                          const n = Number(clean);
+                          rowObj.kills = clean === '' || !Number.isFinite(n) ? '' : Math.min(999, Math.max(0, Math.trunc(n)));
+                        } else if (spec.field === 'bonusPts') {
+                          const n = Number(raw);
+                          rowObj.bonusPts = raw === '' || !Number.isFinite(n) ? 0 : Math.max(-999, Math.min(999, Math.trunc(n)));
+                        }
+                        if (nextMatches[curActive]) {
+                          const prevSc = nextMatches[curActive].scores[rowObj.id] || { rank: '', kills: 0, bonusPts: 0, eliminated: false };
+                          nextMatches[curActive].scores[rowObj.id] = {
+                            ...prevSc,
+                            rank: rowObj.rank,
+                            kills: rowObj.kills,
+                            bonusPts: rowObj.bonusPts,
+                          };
+                        }
+                        applied += 1;
+                      } else if (nextMatches[spec.matchIdx]) {
+                        const prevSc = nextMatches[spec.matchIdx].scores[rowObj.id] || { rank: '', kills: 0, bonusPts: 0, eliminated: false };
+                        const upd = { ...prevSc };
+                        if (spec.field === 'rank') {
+                          const clean = raw.replace(/[^0-9]/g, '');
+                          const n = Number(clean);
+                          upd.rank = clean === '' || !Number.isFinite(n) || n < 1 ? '' : Math.min(maxRankVal, Math.trunc(n));
+                        } else if (spec.field === 'kills') {
+                          const clean = raw.replace(/[^0-9]/g, '');
+                          const n = Number(clean);
+                          upd.kills = clean === '' || !Number.isFinite(n) ? '' : Math.min(999, Math.max(0, Math.trunc(n)));
+                        } else if (spec.field === 'bonusPts') {
+                          const n = Number(raw);
+                          upd.bonusPts = raw === '' || !Number.isFinite(n) ? 0 : Math.max(-999, Math.min(999, Math.trunc(n)));
+                        }
+                        nextMatches[spec.matchIdx].scores[rowObj.id] = upd;
+                        applied += 1;
+                      }
+                    }
+                  }
+                  return {
+                    ...base,
+                    standings: {
+                      ...st,
+                      rows: nextRows,
+                      matches: nextMatches,
+                    },
+                  };
+                },
+                { immediateRemote: true }
+              );
+              return applied;
+            };
+            const buildRangeTsv = () => {
+              if (!normRange) return '';
+              const lines = [];
+              for (let r = normRange.rMin; r <= normRange.rMax; r += 1) {
+                const visEntry = sheetRows[r];
+                if (!visEntry) continue;
+                const cols = [];
+                for (let c = normRange.cMin; c <= normRange.cMax; c += 1) {
+                  cols.push(readCellExportValue(visEntry.row, c));
+                }
+                lines.push(cols.join('\t'));
+              }
+              return lines.join('\n');
+            };
+            const clearSelectedRange = () => {
+              if (!normRange) return;
+              const rowsN = normRange.rMax - normRange.rMin + 1;
+              const colsN = normRange.cMax - normRange.cMin + 1;
+              const emptyGrid = Array.from({ length: rowsN }, () => Array(colsN).fill(''));
+              const n = applyBatchGridValues(normRange.rMin, normRange.cMin, emptyGrid);
+              flashSheetClip(`Kosongkan ${n} sel`);
+            };
+            const handleSheetsCopy = (e) => {
+              if (!isMultiRange || !normRange) return;
+              const tsv = buildRangeTsv();
+              if (!tsv) return;
+              e.preventDefault();
+              e.clipboardData?.setData('text/plain', tsv);
+              const count = (normRange.rMax - normRange.rMin + 1) * (normRange.cMax - normRange.cMin + 1);
+              flashSheetClip(`Disalin ${count} sel (TSV)`);
+            };
+            const handleSheetsCut = (e) => {
+              if (!isMultiRange || !normRange) return;
+              const tsv = buildRangeTsv();
+              if (!tsv) return;
+              e.preventDefault();
+              e.clipboardData?.setData('text/plain', tsv);
+              clearSelectedRange();
+            };
+            const handleSheetsPaste = (e) => {
+              const rawText = e.clipboardData?.getData('text/plain') || '';
+              if (!rawText) return;
+              const lines = rawText.replace(/\r/g, '').split('\n');
+              while (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
+              const grid = lines.map((line) => line.split('\t'));
+              const isMultiPaste = grid.length > 1 || (grid[0]?.length || 0) > 1;
+              if (!isMultiPaste && !isMultiRange) return;
+              e.preventDefault();
+              const startR = normRange ? normRange.rMin : 0;
+              const startC = normRange ? normRange.cMin : isAllMatchesView ? 2 : rankColBase;
+              const n = applyBatchGridValues(startR, startC, grid);
+              setSheetRange({
+                r1: startR,
+                c1: startC,
+                r2: Math.min(sheetRows.length - 1, startR + grid.length - 1),
+                c2: Math.min(maxSheetCol, startC + Math.max(...grid.map((g) => g.length)) - 1),
+              });
+              flashSheetClip(`Tampal ${n} sel`);
+            };
             const focusSheetCell = (rIdx, cIdx) => {
               const el = sheetCellRefs.current.get(`${rIdx}:${cIdx}`);
               if (el && !el.disabled) {
@@ -7185,12 +7430,30 @@ export default function OverlayMotionStudioView({
 
             return (
               <div
-                onKeyDown={(e) => handleZoomShortcutKeyDown(e, updateSheetsZoom, 1)}
+                onCopy={handleSheetsCopy}
+                onCut={handleSheetsCut}
+                onPaste={handleSheetsPaste}
+                onKeyDown={(e) => {
+                  if (isMultiRange && (e.key === 'Delete' || e.key === 'Backspace')) {
+                    e.preventDefault();
+                    clearSelectedRange();
+                    return;
+                  }
+                  if (e.key === 'Escape' && isMultiRange) {
+                    setSheetRange(null);
+                    return;
+                  }
+                  handleZoomShortcutKeyDown(e, updateSheetsZoom, 1);
+                }}
                 className="border border-white/[0.16] bg-[#050507] overflow-hidden"
               >
                 <div className="px-2.5 py-1.5 bg-[#13131A] border-b border-white/[0.12] flex items-center justify-between gap-2 text-[10px] font-mono text-zinc-400 flex-wrap">
                   <span className="truncate">
-                    Sheets • Arrow/Enter/Tab • Scroll Mouse Zoom (PC) / Pinch
+                    Sheets • Drag/Shift+Klik Copy-Paste (Ctrl+C/X/V/Del) • Arrow/Enter/Tab
+                    {isMultiRange && normRange
+                      ? ` • ${normRange.rMax - normRange.rMin + 1}×${normRange.cMax - normRange.cMin + 1} sel`
+                      : ''}
+                    {sheetClipboardFlash ? ` • ${sheetClipboardFlash}` : ''}
                   </span>
                   <div className="flex items-center gap-2 shrink-0">
                     <div
@@ -7610,6 +7873,9 @@ export default function OverlayMotionStudioView({
                                               value={sc.rank ?? ''}
                                               placeholder="--"
                                               aria-label={`Rank M${mIdx + 1} ${row.teamName || `Slot ${slotNum}`}`}
+                                              selected={isCellSelected(rowIdx, rCol)}
+                                              onCellMouseDown={(e) => handleCellMouseDown(e, rowIdx, rCol)}
+                                              onCellMouseEnter={(e) => handleCellMouseEnter(e, rowIdx, rCol)}
                                               onCommit={(val) =>
                                                 updateStandingsMatchScore(mIdx, row.id, { rank: val })
                                               }
@@ -7631,8 +7897,18 @@ export default function OverlayMotionStudioView({
                                               }}
                                               kind="kills"
                                               disabled={isLocked}
-                                              value={Math.max(0, Number(sc.kills) || 0)}
+                                              value={
+                                                sc.kills === '' || sc.kills === null || sc.kills === undefined
+                                                  ? ''
+                                                  : (sc.rank === '' || sc.rank == null) && Number(sc.kills) === 0
+                                                  ? ''
+                                                  : Math.max(0, Number(sc.kills) || 0)
+                                              }
+                                              placeholder=""
                                               aria-label={`Kill M${mIdx + 1} ${row.teamName || `Slot ${slotNum}`}`}
+                                              selected={isCellSelected(rowIdx, kCol)}
+                                              onCellMouseDown={(e) => handleCellMouseDown(e, rowIdx, kCol)}
+                                              onCellMouseEnter={(e) => handleCellMouseEnter(e, rowIdx, kCol)}
                                               onCommit={(val) =>
                                                 updateStandingsMatchScore(mIdx, row.id, { kills: val })
                                               }
@@ -7875,6 +8151,9 @@ export default function OverlayMotionStudioView({
                                       value={row.rank ?? ''}
                                       placeholder="--"
                                       aria-label={`Rank Match ${activeMatchIdx + 1} ${row.teamName}`}
+                                      selected={isCellSelected(rowIdx, rankColIdx)}
+                                      onCellMouseDown={(e) => handleCellMouseDown(e, rowIdx, rankColIdx)}
+                                      onCellMouseEnter={(e) => handleCellMouseEnter(e, rowIdx, rankColIdx)}
                                       onCommit={(val) => updateStandingsRow(row.id, { rank: val })}
                                       onNavigate={(dir) => moveSheetFocus(rowIdx, rankColIdx, dir)}
                                       className="w-full h-8 px-1 bg-transparent text-center text-xs font-bold tabular-nums text-white placeholder:text-zinc-600 focus:outline-none focus:bg-[#D7FF00]/15 focus:ring-2 focus:ring-inset focus:ring-[#D7FF00] disabled:opacity-50"
@@ -7890,8 +8169,18 @@ export default function OverlayMotionStudioView({
                                   }}
                                   kind="kills"
                                   disabled={isLocked}
-                                  value={kills}
+                                  value={
+                                    row.kills === '' || row.kills === null || row.kills === undefined
+                                      ? ''
+                                      : (row.rank === '' || row.rank == null) && Number(row.kills) === 0
+                                      ? ''
+                                      : kills
+                                  }
+                                  placeholder=""
                                   aria-label={`Kill Match ${activeMatchIdx + 1} ${row.teamName}`}
+                                  selected={isCellSelected(rowIdx, killsColIdx)}
+                                  onCellMouseDown={(e) => handleCellMouseDown(e, rowIdx, killsColIdx)}
+                                  onCellMouseEnter={(e) => handleCellMouseEnter(e, rowIdx, killsColIdx)}
                                   onCommit={(val) => updateStandingsRow(row.id, { kills: val })}
                                   onNavigate={(dir) => moveSheetFocus(rowIdx, killsColIdx, dir)}
                                   className="w-full h-8 px-1 bg-transparent text-center text-xs font-bold tabular-nums text-white focus:outline-none focus:bg-[#D7FF00]/15 focus:ring-2 focus:ring-inset focus:ring-[#D7FF00] disabled:opacity-50"
@@ -7908,6 +8197,9 @@ export default function OverlayMotionStudioView({
                                   value={bonusPts}
                                   placeholder=""
                                   aria-label={`Merit Match ${activeMatchIdx + 1} ${row.teamName}`}
+                                  selected={isCellSelected(rowIdx, meritColIdx)}
+                                  onCellMouseDown={(e) => handleCellMouseDown(e, rowIdx, meritColIdx)}
+                                  onCellMouseEnter={(e) => handleCellMouseEnter(e, rowIdx, meritColIdx)}
                                   onCommit={(val) => updateStandingsRow(row.id, { bonusPts: val })}
                                   onNavigate={(dir) => moveSheetFocus(rowIdx, meritColIdx, dir)}
                                   className={`w-full h-8 px-1 bg-transparent text-center text-xs font-bold tabular-nums focus:outline-none focus:bg-[#D7FF00]/15 focus:ring-2 focus:ring-inset focus:ring-[#D7FF00] disabled:opacity-50 ${

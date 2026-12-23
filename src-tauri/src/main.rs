@@ -13,8 +13,7 @@ use std::os::windows::process::CommandExt;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use tauri::webview::NewWindowResponse;
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
-use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_updater::UpdaterExt;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -559,36 +558,17 @@ async fn check_for_desktop_updates(app: AppHandle) {
     let Ok(Some(update)) = updater.check().await else {
         return;
     };
-
-    let version = update.version.clone();
-    let confirm = app
-        .dialog()
-        .message(format!(
-            "Kemaskini ScrimHub Overlay Station v{version} tersedia!\n\nTekan Yes untuk muat turun & pasang automatik sekarang (app akan restart sendiri)."
-        ))
-        .title("Kemaskini ScrimHub Overlay Station")
-        .kind(MessageDialogKind::Info)
-        .buttons(MessageDialogButtons::YesNo)
-        .blocking_show();
-
-    if !confirm {
-        return;
-    }
-
-    if let Err(err) = update.download_and_install(|_, _| {}, || {}).await {
-        app.dialog()
-            .message(format!("Gagal memasang kemaskini automatik: {err}"))
-            .title("Kemaskini ScrimHub Overlay Station")
-            .kind(MessageDialogKind::Error)
-            .blocking_show();
-        return;
-    }
-
-    app.restart();
+    let _ = app.emit(
+        "desktop-update-available",
+        json!({
+            "version": update.version,
+            "body": update.body.unwrap_or_default(),
+        }),
+    );
 }
 
 #[tauri::command]
-async fn check_and_install_desktop_update(app: AppHandle) -> Result<String, String> {
+async fn desktop_check_update(app: AppHandle) -> Result<Option<Value>, String> {
     let updater = app
         .updater()
         .map_err(|e| format!("Updater tidak tersedia: {e}"))?;
@@ -597,29 +577,56 @@ async fn check_and_install_desktop_update(app: AppHandle) -> Result<String, Stri
         .await
         .map_err(|e| format!("Gagal menyemak kemaskini: {e}"))?
     else {
-        return Ok("UP_TO_DATE".to_string());
+        return Ok(None);
     };
+    Ok(Some(json!({
+        "version": update.version,
+        "body": update.body.unwrap_or_default(),
+    })))
+}
 
+#[tauri::command]
+async fn desktop_download_and_install_update(app: AppHandle) -> Result<String, String> {
+    let updater = app
+        .updater()
+        .map_err(|e| format!("Updater tidak tersedia: {e}"))?;
+    let Some(update) = updater
+        .check()
+        .await
+        .map_err(|e| format!("Gagal menyemak kemaskini: {e}"))?
+    else {
+        return Err("Tiada kemaskini baharu ditemui.".to_string());
+    };
     let version = update.version.clone();
-    let confirm = app
-        .dialog()
-        .message(format!(
-            "Kemaskini ScrimHub Overlay Station v{version} tersedia!\n\nTekan Yes untuk muat turun & pasang automatik sekarang (app akan restart sendiri)."
-        ))
-        .title("Kemaskini ScrimHub Overlay Station")
-        .kind(MessageDialogKind::Info)
-        .buttons(MessageDialogButtons::YesNo)
-        .blocking_show();
-
-    if !confirm {
-        return Ok("CANCELLED".to_string());
-    }
+    let app_for_prog = app.clone();
+    let mut downloaded_total: u64 = 0;
 
     update
-        .download_and_install(|_, _| {}, || {})
+        .download_and_install(
+            move |chunk_len, content_len| {
+                downloaded_total += chunk_len as u64;
+                let percent = content_len
+                    .filter(|&t| t > 0)
+                    .map(|total| ((downloaded_total as f64 / total as f64) * 100.0).min(100.0).round() as u32);
+                let _ = app_for_prog.emit(
+                    "desktop-update-progress",
+                    json!({
+                        "downloaded": downloaded_total,
+                        "total": content_len,
+                        "percent": percent,
+                    }),
+                );
+            },
+            || {},
+        )
         .await
-        .map_err(|e| format!("Gagal memasang kemaskini automatik: {e}"))?;
+        .map_err(|e| format!("Gagal muat turun/pasang kemaskini: {e}"))?;
 
+    Ok(version)
+}
+
+#[tauri::command]
+fn desktop_restart_app(app: AppHandle) {
     app.restart();
 }
 
@@ -629,7 +636,9 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
-            check_and_install_desktop_update,
+            desktop_check_update,
+            desktop_download_and_install_update,
+            desktop_restart_app,
             broadcast::get_lan_urls,
             broadcast::emit_dummy_tick,
             broadcast::list_capture_windows,

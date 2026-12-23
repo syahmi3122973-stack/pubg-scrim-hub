@@ -1841,6 +1841,7 @@ export default function App() {
   const isAppUpdateAvailable = Boolean(availableBuildId) && availableBuildId !== dismissedBuildId;
   const [isAppUpdateConfirmOpen, setIsAppUpdateConfirmOpen] = useState(false);
   const [isRefreshingApp, setIsRefreshingApp] = useState(false);
+  const [desktopUpdate, setDesktopUpdate] = useState(null);
 
   useEffect(() => {
     const syncInstallable = () => setCanInstallPwa(Boolean(window.__pwaInstallPrompt));
@@ -1908,20 +1909,79 @@ export default function App() {
     };
   }, []);
 
+  useEffect(() => {
+    const listen = window.__TAURI__?.event?.listen;
+    if (!listen) return undefined;
+    let unlistenAvail = null;
+    let unlistenProg = null;
+    listen('desktop-update-available', (ev) => {
+      const payload = ev?.payload;
+      if (payload?.version) {
+        setDesktopUpdate({
+          state: 'available',
+          version: payload.version,
+          percent: 0,
+          error: '',
+        });
+      }
+    }).then((fn) => { unlistenAvail = fn; }).catch(() => {});
+    listen('desktop-update-progress', (ev) => {
+      const pct = Number(ev?.payload?.percent);
+      setDesktopUpdate((prev) =>
+        prev
+          ? {
+              ...prev,
+              state: 'downloading',
+              percent: Number.isFinite(pct) ? Math.min(100, Math.max(0, pct)) : prev.percent,
+            }
+          : prev
+      );
+    }).then((fn) => { unlistenProg = fn; }).catch(() => {});
+    return () => {
+      unlistenAvail?.();
+      unlistenProg?.();
+    };
+  }, []);
+
+  const handleDownloadDesktopUpdate = async () => {
+    const tauriInvoke = window.__TAURI__?.core?.invoke || window.__TAURI_INTERNALS__?.invoke;
+    if (!tauriInvoke) return;
+    setDesktopUpdate((prev) => (prev ? { ...prev, state: 'downloading', percent: 0, error: '' } : prev));
+    try {
+      const installedVer = await tauriInvoke('desktop_download_and_install_update');
+      setDesktopUpdate({ state: 'ready', version: installedVer || desktopUpdate?.version || '', percent: 100, error: '' });
+    } catch (err) {
+      setDesktopUpdate((prev) =>
+        prev
+          ? { ...prev, state: 'error', error: err?.message || String(err || 'Gagal muat turun kemaskini') }
+          : { state: 'error', version: '', percent: 0, error: String(err || 'Gagal muat turun kemaskini') }
+      );
+    }
+  };
+
+  const handleRestartDesktopApp = async () => {
+    const tauriInvoke = window.__TAURI__?.core?.invoke || window.__TAURI_INTERNALS__?.invoke;
+    if (!tauriInvoke) return;
+    try {
+      await tauriInvoke('desktop_restart_app');
+    } catch (err) {
+      showToast(`Gagal restart: ${err?.message || err}`);
+    }
+  };
+
   const handleApplyAppUpdate = async () => {
     setIsRefreshingApp(true);
     try {
       const tauriInvoke = window.__TAURI__?.core?.invoke || window.__TAURI_INTERNALS__?.invoke;
       if (tauriInvoke) {
         try {
-          const updStatus = await tauriInvoke('check_and_install_desktop_update');
-          if (updStatus === 'CANCELLED') {
+          const found = await tauriInvoke('desktop_check_update');
+          if (found?.version) {
+            setDesktopUpdate({ state: 'available', version: found.version, percent: 0, error: '' });
             setIsRefreshingApp(false);
             return;
           }
-          if (updStatus === 'UP_TO_DATE') {
-            showToast('Versi desktop sudah terkini — menyegarkan profil & UI...');
-          }
+          showToast('Versi desktop sudah terkini — menyegarkan profil & UI...');
         } catch (err) {
           console.warn('Desktop updater check note:', err);
         }
@@ -8476,6 +8536,94 @@ export default function App() {
     return (
       <>
         {!isObsOverlayRoute && appUpdatePromptNode}
+        {desktopUpdate && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="fixed bottom-4 right-4 z-[999] w-[320px] rounded-2xl bg-[#0D0F16]/95 backdrop-blur-md border border-[#D7FF00]/45 shadow-[0_20px_56px_rgba(0,0,0,0.85)] p-3.5 text-zinc-100 space-y-2.5"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-xs font-extrabold text-white">
+                  {desktopUpdate.state === 'ready'
+                    ? `Update v${desktopUpdate.version} Sedia Dipasang`
+                    : desktopUpdate.state === 'downloading'
+                    ? `Memuat Turun v${desktopUpdate.version}...`
+                    : desktopUpdate.state === 'error'
+                    ? 'Gagal Kemaskini Desktop'
+                    : `Kemaskini v${desktopUpdate.version} Tersedia`}
+                </div>
+                <div className="text-[11px] font-mono text-zinc-400 mt-0.5 truncate">
+                  {desktopUpdate.state === 'ready'
+                    ? 'Tekan Restart untuk terus guna versi baru.'
+                    : desktopUpdate.state === 'downloading'
+                    ? `${desktopUpdate.percent || 0}% selesai`
+                    : desktopUpdate.state === 'error'
+                    ? desktopUpdate.error
+                    : 'Muat turun & pasang tanpa install manual.'}
+                </div>
+              </div>
+              {desktopUpdate.state !== 'downloading' && (
+                <button
+                  type="button"
+                  onClick={() => setDesktopUpdate(null)}
+                  className="text-zinc-500 hover:text-white text-xs px-1 cursor-pointer"
+                  aria-label="Tutup notifikasi update"
+                >
+                  ×
+                </button>
+              )}
+            </div>
+
+            {desktopUpdate.state === 'downloading' && (
+              <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
+                <div
+                  className="h-full bg-[#D7FF00] transition-all duration-200"
+                  style={{ width: `${Math.max(4, desktopUpdate.percent || 0)}%` }}
+                />
+              </div>
+            )}
+
+            <div className="flex items-center gap-2">
+              {desktopUpdate.state === 'available' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleDownloadDesktopUpdate}
+                    className="flex-1 h-9 rounded-lg bg-[#D7FF00] hover:bg-[#e7ff5e] text-zinc-950 font-extrabold text-xs cursor-pointer"
+                  >
+                    Download &amp; Install
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDesktopUpdate(null)}
+                    className="h-9 px-3 rounded-lg bg-white/10 hover:bg-white/15 text-zinc-200 font-semibold text-xs cursor-pointer"
+                  >
+                    Nanti
+                  </button>
+                </>
+              )}
+              {desktopUpdate.state === 'ready' && (
+                <button
+                  type="button"
+                  onClick={handleRestartDesktopApp}
+                  className="w-full h-9 rounded-lg bg-[#D7FF00] hover:bg-[#e7ff5e] text-zinc-950 font-extrabold text-xs cursor-pointer"
+                >
+                  Restart to Update
+                </button>
+              )}
+              {desktopUpdate.state === 'error' && (
+                <button
+                  type="button"
+                  onClick={handleDownloadDesktopUpdate}
+                  className="w-full h-9 rounded-lg bg-amber-400 hover:bg-amber-300 text-zinc-950 font-bold text-xs cursor-pointer"
+                >
+                  Cuba Semula
+                </button>
+              )}
+            </div>
+          </div>
+        )}
         <React.Suspense fallback={<div className="min-h-screen bg-black" />}>
           <OverlayMotionStudioView
             ownerEmail={currentUser?.email || null}
