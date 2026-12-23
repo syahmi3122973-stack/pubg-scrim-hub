@@ -1229,6 +1229,7 @@ export default function OverlayMotionStudioView({
   const [videoUploading, setVideoUploading] = useState(false);
   const [standingsSearch, setStandingsSearch] = useState('');
   const standingsInputMode = 'sheets';
+  const [sheetsViewScope, setSheetsViewScope] = useState('match'); // 'match' | 'all'
   const [sheetsZoom, setSheetsZoom] = useState(() => {
     try {
       const saved = Number(window.localStorage.getItem('scrimhub_sheets_zoom_v1'));
@@ -1570,12 +1571,15 @@ export default function OverlayMotionStudioView({
     [syncSheetsPanMetrics]
   );
 
+  const matchesCountForPan = Array.isArray(config?.standings?.matches)
+    ? config.standings.matches.length
+    : 1;
   useEffect(() => {
     sheetsZoomRef.current = sheetsZoom;
     syncScaledSizer(sheetsSizerRef.current, sheetsTableRef.current, sheetsZoom);
     const id = requestAnimationFrame(syncSheetsPanMetrics);
     return () => cancelAnimationFrame(id);
-  }, [sheetsZoom, standingsInputMode, showStandingsIgn, syncSheetsPanMetrics]);
+  }, [sheetsZoom, standingsInputMode, sheetsViewScope, matchesCountForPan, showStandingsIgn, syncSheetsPanMetrics]);
 
   useEffect(() => {
     casterScaleRef.current = casterScale;
@@ -3735,6 +3739,69 @@ export default function OverlayMotionStudioView({
     return true;
   };
 
+  const updateStandingsMatchScore = (matchIdx, rowId, patch) => {
+    const { activeIdx: curActiveIdx } = getStandingsMatchState(config.standings);
+    if (matchIdx === curActiveIdx) {
+      return updateStandingsRow(rowId, patch);
+    }
+    const normalizedRank =
+      'rank' in patch
+        ? patch.rank === '' || patch.rank === null || patch.rank === undefined
+          ? ''
+          : Math.trunc(Number(patch.rank))
+        : undefined;
+    updateConfig(
+      (cur) => {
+        const base = cur || config;
+        const st = base.standings || {};
+        const { matches, activeIdx } = getStandingsMatchState(st);
+        if (matchIdx < 0 || matchIdx >= matches.length) return base;
+        if (matchIdx === activeIdx) return base;
+        const rows = st.rows || [];
+        const targetRow = rows.find((r) => r.id === rowId);
+        if (!targetRow || targetRow.locked) return base;
+
+        const nextMatches = matches.map((m, i) => {
+          if (i !== matchIdx) return m;
+          const prevScores = { ...(m.scores || {}) };
+          const curSc = prevScores[rowId] || {
+            rank: '',
+            kills: 0,
+            bonusPts: 0,
+            eliminated: false,
+          };
+          const nextRank = normalizedRank !== undefined ? normalizedRank : curSc.rank ?? '';
+          if (typeof nextRank === 'number' && nextRank >= 1) {
+            for (const r of rows) {
+              if (!r?.id || r.id === rowId || r.locked || r.hidden) continue;
+              const otherSc = prevScores[r.id];
+              if (otherSc && Number(otherSc.rank) === nextRank) {
+                prevScores[r.id] = { ...otherSc, rank: '' };
+              }
+            }
+          }
+          prevScores[rowId] = {
+            ...curSc,
+            rank: nextRank,
+            kills: 'kills' in patch ? Math.max(0, Number(patch.kills) || 0) : Math.max(0, Number(curSc.kills) || 0),
+            bonusPts: 'bonusPts' in patch ? Number(patch.bonusPts) || 0 : Number(curSc.bonusPts) || 0,
+          };
+          return { ...m, scores: prevScores };
+        });
+
+        return {
+          ...base,
+          standings: {
+            ...st,
+            matches: nextMatches,
+          },
+        };
+      },
+      { immediateRemote: false }
+    );
+    return true;
+  };
+
   const addStandingsTeam = () => {
     const rows = config.standings?.rows || [];
     const maxSlot = rows.reduce((mx, r, idx) => Math.max(mx, Number(r?.slot) || idx + 1), 0);
@@ -4251,6 +4318,38 @@ export default function OverlayMotionStudioView({
         })),
       },
     });
+  };
+
+  const resetStandingsAliveStatus = () => {
+    setElimNotice([]);
+    updateConfig(
+      (cur) => {
+        const base = cur || config;
+        const st = base.standings || {};
+        const { matches, activeIdx } = getStandingsMatchState(st);
+        const nextRows = (st.rows || []).map((r) => ({ ...r, eliminated: false }));
+        const nextMatches = matches.map((m, idx) => {
+          if (idx !== activeIdx) return m;
+          const nextScores = { ...(m.scores || {}) };
+          for (const [rid, sc] of Object.entries(nextScores)) {
+            if (sc && typeof sc === 'object') {
+              nextScores[rid] = { ...sc, eliminated: false };
+            }
+          }
+          return { ...m, scores: nextScores };
+        });
+        return {
+          ...base,
+          standings: {
+            ...st,
+            lastElimNotice: null,
+            matches: nextMatches,
+            rows: nextRows,
+          },
+        };
+      },
+      { immediateRemote: true, flushNow: true }
+    );
   };
 
   const handleApplyDirectoryTeamToSlot = (entry) => {
@@ -7022,7 +7121,12 @@ export default function OverlayMotionStudioView({
               slotNum,
               rowIdx,
             }));
-            const maxSheetCol = showStandingsIgn ? 5 : 4;
+            const isAllMatchesView = sheetsViewScope === 'all';
+            const maxSheetCol = isAllMatchesView
+              ? 1 + standingsMatches.length * 2
+              : showStandingsIgn
+              ? 5
+              : 4;
             const focusSheetCell = (rIdx, cIdx) => {
               const el = sheetCellRefs.current.get(`${rIdx}:${cIdx}`);
               if (el && !el.disabled) {
@@ -7107,9 +7211,53 @@ export default function OverlayMotionStudioView({
                         +
                       </button>
                     </div>
+                    <div
+                      role="group"
+                      aria-label="Mod paparan Sheets"
+                      className="inline-flex items-center rounded-md bg-[#1B1B24] border border-white/[0.10] p-0.5"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setSheetsViewScope('match')}
+                        aria-pressed={!isAllMatchesView}
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold transition cursor-pointer ${
+                          !isAllMatchesView
+                            ? 'bg-[#D7FF00] text-zinc-950'
+                            : 'text-zinc-300 hover:text-white'
+                        }`}
+                      >
+                        Match {activeMatchIdx + 1}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSheetsViewScope('all')}
+                        aria-pressed={isAllMatchesView}
+                        title="Papar jadual lengkap semua match (Slot, Nama, Rank, Kill, Merit, Total Kill, Total Placement & Total Pts)"
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold transition cursor-pointer ${
+                          isAllMatchesView
+                            ? 'bg-[#D7FF00] text-zinc-950'
+                            : 'text-zinc-300 hover:text-white'
+                        }`}
+                      >
+                        All Match ({standingsMatches.length})
+                      </button>
+                    </div>
                     <span className="hidden sm:inline text-[#D7FF00]">
-                      MATCH {activeMatchIdx + 1} • {activeMapName.toUpperCase()}
+                      {isAllMatchesView
+                        ? `MASTER • ${standingsMatches.length} MATCH`
+                        : `MATCH ${activeMatchIdx + 1} • ${activeMapName.toUpperCase()}`}
                     </span>
+                    {showStatusControl && (
+                      <button
+                        type="button"
+                        onClick={resetStandingsAliveStatus}
+                        title="Reset semua status IN/OUT kembali ke Alive (IN) tanpa membuang nama team atau markah"
+                        className="px-2 py-0.5 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer transition"
+                      >
+                        <RotateCcw className="w-2.5 h-2.5" />
+                        <span>Reset Alive</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={resetFullStandingsSheets}
@@ -7215,6 +7363,311 @@ export default function OverlayMotionStudioView({
                         style={{ touchAction: 'pan-x pan-y' }}
                         className="min-w-[540px] border-collapse text-xs font-mono"
                       >
+                      {isAllMatchesView ? (
+                        <>
+                          <thead>
+                            <tr className="bg-[#15151C] text-[10px] font-sans font-bold uppercase tracking-wider text-zinc-300 border-b border-white/[0.10]">
+                              <th rowSpan={2} className="w-9 py-1.5 px-1.5 text-center border-r border-white/[0.08] bg-[#15151C]">
+                                Slot
+                              </th>
+                              <th rowSpan={2} className="w-[62px] py-1.5 px-1.5 text-center border-r border-white/[0.08]">
+                                Tag
+                              </th>
+                              <th rowSpan={2} className="min-w-[160px] py-1.5 px-2 text-left border-r border-white/[0.12]">
+                                Team Name
+                              </th>
+                              {standingsMatches.map((m, mIdx) => {
+                                const isActiveM = mIdx === activeMatchIdx;
+                                const mapLabel = String(m?.map || 'Erangel').slice(0, 4).toUpperCase();
+                                return (
+                                  <th
+                                    key={m.id || `hdr-m-${mIdx}`}
+                                    colSpan={2}
+                                    className={`py-1 px-1.5 text-center border-b border-r border-white/[0.12] ${
+                                      isActiveM
+                                        ? 'bg-emerald-950/70 text-[#D7FF00]'
+                                        : 'bg-[#171720] text-zinc-300'
+                                    }`}
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={() => selectStandingsMatch(mIdx)}
+                                      title={`Pilih Match ${mIdx + 1} (${m?.map || 'Erangel'})`}
+                                      className="inline-flex items-center gap-1 hover:underline cursor-pointer"
+                                    >
+                                      <span>M{mIdx + 1} · {mapLabel}</span>
+                                    </button>
+                                  </th>
+                                );
+                              })}
+                              <th rowSpan={2} className="w-[58px] py-1.5 px-1.5 text-center bg-[#181822] text-zinc-200 border-r border-white/[0.08]">
+                                Merit
+                              </th>
+                              <th rowSpan={2} className="w-[62px] py-1.5 px-1.5 text-center bg-[#181822] text-sky-300 border-r border-white/[0.08]">
+                                Total Kill
+                              </th>
+                              <th rowSpan={2} className="w-[68px] py-1.5 px-1.5 text-center bg-[#181822] text-emerald-300 border-r border-white/[0.08]">
+                                Total Place
+                              </th>
+                              <th rowSpan={2} className="w-[64px] py-1.5 px-1.5 text-center bg-[#1C1E14] text-[#D7FF00]">
+                                Total Pts
+                              </th>
+                            </tr>
+                            <tr className="bg-[#181820] text-[10px] font-sans font-bold uppercase tracking-wider border-b border-white/[0.12]">
+                              {standingsMatches.map((m, mIdx) => {
+                                const isActiveM = mIdx === activeMatchIdx;
+                                return (
+                                  <React.Fragment key={m.id || `sub-m-${mIdx}`}>
+                                    <th
+                                      className={`w-[44px] py-1 px-1 text-center border-r border-white/[0.07] ${
+                                        isActiveM ? 'bg-[#D7FF00]/15 text-[#D7FF00]' : 'text-zinc-300'
+                                      }`}
+                                    >
+                                      Rank
+                                    </th>
+                                    <th
+                                      className={`w-[44px] py-1 px-1 text-center border-r border-white/[0.12] ${
+                                        isActiveM ? 'bg-[#D7FF00]/15 text-[#D7FF00]' : 'text-zinc-300'
+                                      }`}
+                                    >
+                                      Kill
+                                    </th>
+                                  </React.Fragment>
+                                );
+                              })}
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {sheetRows.length === 0 ? (
+                              <tr>
+                                <td
+                                  colSpan={7 + standingsMatches.length * 2}
+                                  className="py-8 px-4 text-center font-sans text-xs text-zinc-400"
+                                >
+                                  Tiada team padan dengan &ldquo;{standingsSearch}&rdquo;.
+                                </td>
+                              </tr>
+                            ) : (
+                              sheetRows.map(({ row, slotNum, rowIdx }) => {
+                                const isEliminated = Boolean(row.eliminated);
+                                const isHidden = Boolean(row.hidden);
+                                const isLocked = Boolean(row.locked);
+                                const isDisq = Boolean(row.disqualified);
+                                let totalKillsAll = 0;
+                                let totalPlaceAll = 0;
+                                let totalMeritAll = 0;
+                                const meritDetails = [];
+                                for (let mIdx = 0; mIdx < standingsMatches.length; mIdx++) {
+                                  const sc =
+                                    mIdx === activeMatchIdx
+                                      ? {
+                                          rank: row.rank ?? '',
+                                          kills: row.kills ?? 0,
+                                          bonusPts: row.bonusPts ?? 0,
+                                        }
+                                      : standingsMatches[mIdx]?.scores?.[row.id] || {
+                                          rank: '',
+                                          kills: 0,
+                                          bonusPts: 0,
+                                        };
+                                  const mRank =
+                                    sc.rank === '' || sc.rank === null || sc.rank === undefined
+                                      ? 0
+                                      : Number(sc.rank);
+                                  const mKills = Math.max(0, Number(sc.kills) || 0);
+                                  const mMerit = Number(sc.bonusPts) || 0;
+                                  totalKillsAll += mKills;
+                                  totalPlaceAll += getPlacementPoints(mRank);
+                                  totalMeritAll += mMerit;
+                                  if (mMerit !== 0) {
+                                    meritDetails.push(`M${mIdx + 1}: ${mMerit > 0 ? `+${mMerit}` : mMerit}`);
+                                  }
+                                }
+                                const totalPtsAll = isDisq
+                                  ? 0
+                                  : totalPlaceAll + totalKillsAll + totalMeritAll;
+                                const liveRank = liveRankById.get(row.id) || slotNum;
+
+                                return (
+                                  <tr
+                                    key={row.id}
+                                    className={`border-b border-white/[0.07] transition-colors ${
+                                      isHidden
+                                        ? 'bg-zinc-900/40 opacity-55'
+                                        : isEliminated
+                                        ? 'bg-rose-950/15'
+                                        : rowIdx % 2 === 1
+                                        ? 'bg-white/[0.015]'
+                                        : 'bg-[#0B0B0F]'
+                                    }`}
+                                  >
+                                    <td
+                                      title={`Slot #${slotNum} • Live #${liveRank}`}
+                                      className="py-0 px-1.5 text-center text-[11px] font-bold text-zinc-400 tabular-nums border-r border-white/[0.07] bg-[#101016]"
+                                    >
+                                      {String(slotNum).padStart(2, '0')}
+                                    </td>
+                                    <td className="p-0 border-r border-white/[0.07]">
+                                      <SheetCellInput
+                                        cellRef={(el) => {
+                                          if (el) sheetCellRefs.current.set(`${rowIdx}:0`, el);
+                                          else sheetCellRefs.current.delete(`${rowIdx}:0`);
+                                        }}
+                                        kind="tag"
+                                        disabled={isLocked}
+                                        maxLength={12}
+                                        value={row.teamTag || ''}
+                                        placeholder="TAG"
+                                        aria-label={`Tag slot ${slotNum}`}
+                                        onCommit={(val) =>
+                                          updateStandingsRow(row.id, { teamTag: val }, { immediateRemote: false })
+                                        }
+                                        onNavigate={(dir) => moveSheetFocus(rowIdx, 0, dir)}
+                                        className={`w-full h-8 px-1 bg-transparent text-center text-[11px] font-bold uppercase focus:outline-none focus:bg-[#D7FF00]/10 focus:ring-2 focus:ring-inset focus:ring-[#D7FF00] disabled:opacity-50 ${
+                                          isEliminated ? 'text-zinc-400 line-through' : 'text-[#D7FF00]'
+                                        }`}
+                                      />
+                                    </td>
+                                    <td className="p-0 border-r border-white/[0.12] font-sans">
+                                      <SheetCellInput
+                                        cellRef={(el) => {
+                                          if (el) sheetCellRefs.current.set(`${rowIdx}:1`, el);
+                                          else sheetCellRefs.current.delete(`${rowIdx}:1`);
+                                        }}
+                                        kind="upperText"
+                                        disabled={isLocked}
+                                        maxLength={32}
+                                        value={row.teamName || ''}
+                                        placeholder={`Team ${slotNum}`}
+                                        aria-label={`Nama team slot ${slotNum}`}
+                                        onCommit={(val) =>
+                                          updateStandingsRow(row.id, { teamName: val }, { immediateRemote: false })
+                                        }
+                                        onNavigate={(dir) => moveSheetFocus(rowIdx, 1, dir)}
+                                        className={`w-full h-8 px-2 bg-transparent text-xs font-semibold uppercase focus:outline-none focus:bg-[#D7FF00]/10 focus:ring-2 focus:ring-inset focus:ring-[#D7FF00] disabled:opacity-50 ${
+                                          isEliminated ? 'text-zinc-400 line-through' : 'text-white'
+                                        }`}
+                                      />
+                                    </td>
+                                    {standingsMatches.map((m, mIdx) => {
+                                      const sc =
+                                        mIdx === activeMatchIdx
+                                          ? { rank: row.rank ?? '', kills: row.kills ?? 0 }
+                                          : m?.scores?.[row.id] || { rank: '', kills: 0 };
+                                      const rCol = 2 + mIdx * 2;
+                                      const kCol = rCol + 1;
+                                      const isActiveM = mIdx === activeMatchIdx;
+                                      const mRankNum =
+                                        sc.rank === '' || sc.rank === null || sc.rank === undefined
+                                          ? 0
+                                          : Number(sc.rank);
+                                      const takenInMatch = new Set();
+                                      for (const other of allRows) {
+                                        if (!other?.id || other.id === row.id || other.hidden) continue;
+                                        const otherRank =
+                                          mIdx === activeMatchIdx
+                                            ? other.rank
+                                            : m?.scores?.[other.id]?.rank;
+                                        const rn = Number(otherRank);
+                                        if (Number.isFinite(rn) && rn >= 1) takenInMatch.add(rn);
+                                      }
+                                      return (
+                                        <React.Fragment key={m.id || `cell-m-${mIdx}-${row.id}`}>
+                                          <td
+                                            className={`p-0 border-r border-white/[0.07] ${
+                                              mRankNum === 1
+                                                ? 'bg-[#D7FF00]/12'
+                                                : isActiveM
+                                                ? 'bg-emerald-950/20'
+                                                : 'bg-white/[0.015]'
+                                            }`}
+                                          >
+                                            <SheetCellInput
+                                              cellRef={(el) => {
+                                                if (el) sheetCellRefs.current.set(`${rowIdx}:${rCol}`, el);
+                                                else sheetCellRefs.current.delete(`${rowIdx}:${rCol}`);
+                                              }}
+                                              kind="rank"
+                                              maxRank={maxRankLimit}
+                                              takenValues={takenInMatch}
+                                              disabled={isLocked}
+                                              value={sc.rank ?? ''}
+                                              placeholder="--"
+                                              aria-label={`Rank M${mIdx + 1} ${row.teamName || `Slot ${slotNum}`}`}
+                                              onCommit={(val) =>
+                                                updateStandingsMatchScore(mIdx, row.id, { rank: val })
+                                              }
+                                              onNavigate={(dir) => moveSheetFocus(rowIdx, rCol, dir)}
+                                              className={`w-full h-8 px-1 bg-transparent text-center text-xs font-bold tabular-nums placeholder:text-zinc-600 focus:outline-none focus:bg-[#D7FF00]/15 focus:ring-2 focus:ring-inset focus:ring-[#D7FF00] disabled:opacity-50 ${
+                                                mRankNum === 1 ? 'text-[#D7FF00]' : 'text-white'
+                                              }`}
+                                            />
+                                          </td>
+                                          <td
+                                            className={`p-0 border-r border-white/[0.12] ${
+                                              isActiveM ? 'bg-emerald-950/20' : 'bg-white/[0.015]'
+                                            }`}
+                                          >
+                                            <SheetCellInput
+                                              cellRef={(el) => {
+                                                if (el) sheetCellRefs.current.set(`${rowIdx}:${kCol}`, el);
+                                                else sheetCellRefs.current.delete(`${rowIdx}:${kCol}`);
+                                              }}
+                                              kind="kills"
+                                              disabled={isLocked}
+                                              value={Math.max(0, Number(sc.kills) || 0)}
+                                              aria-label={`Kill M${mIdx + 1} ${row.teamName || `Slot ${slotNum}`}`}
+                                              onCommit={(val) =>
+                                                updateStandingsMatchScore(mIdx, row.id, { kills: val })
+                                              }
+                                              onNavigate={(dir) => moveSheetFocus(rowIdx, kCol, dir)}
+                                              className="w-full h-8 px-1 bg-transparent text-center text-xs font-bold tabular-nums text-white focus:outline-none focus:bg-[#D7FF00]/15 focus:ring-2 focus:ring-inset focus:ring-[#D7FF00] disabled:opacity-50"
+                                            />
+                                          </td>
+                                        </React.Fragment>
+                                      );
+                                    })}
+                                    <td
+                                      title={
+                                        meritDetails.length > 0
+                                          ? `Pecahan Merit: ${meritDetails.join(', ')}`
+                                          : 'Jumlah Merit semua match'
+                                      }
+                                      className={`py-1 px-1.5 text-center text-xs font-bold tabular-nums border-r border-white/[0.08] bg-[#101118] ${
+                                        totalMeritAll < 0
+                                          ? 'text-rose-400'
+                                          : totalMeritAll > 0
+                                          ? 'text-emerald-400'
+                                          : 'text-zinc-400'
+                                      }`}
+                                    >
+                                      {totalMeritAll > 0 ? `+${totalMeritAll}` : totalMeritAll}
+                                    </td>
+                                    <td className="py-1 px-1.5 text-center text-xs font-bold tabular-nums text-sky-300 border-r border-white/[0.08] bg-[#101118]">
+                                      {isDisq ? 0 : totalKillsAll}
+                                    </td>
+                                    <td className="py-1 px-1.5 text-center text-xs font-bold tabular-nums text-emerald-300 border-r border-white/[0.08] bg-[#101118]">
+                                      {isDisq ? 0 : totalPlaceAll}
+                                    </td>
+                                    <td className="py-1 px-1.5 text-center bg-[#14160F]">
+                                      {isDisq ? (
+                                        <span className="inline-flex items-center justify-center px-1.5 py-0.5 rounded-md bg-rose-500/20 border border-rose-500/45 text-rose-300 font-black tabular-nums text-[10px] tracking-wider select-none">
+                                          DISQ
+                                        </span>
+                                      ) : (
+                                        <span className="font-black tabular-nums text-sm text-[#D7FF00]">
+                                          {totalPtsAll}
+                                        </span>
+                                      )}
+                                    </td>
+                                  </tr>
+                                );
+                              })
+                            )}
+                          </tbody>
+                        </>
+                      ) : (
+                        <>
                       <thead>
                         <tr className="bg-[#15151C] text-[10px] font-sans font-bold uppercase tracking-wider text-zinc-300 border-b border-white/[0.10]">
                           <th rowSpan={2} className="w-8 py-1.5 px-1.5 text-center border-r border-white/[0.08] bg-[#15151C]">
@@ -7471,6 +7924,8 @@ export default function OverlayMotionStudioView({
                         })
                       )}
                     </tbody>
+                        </>
+                      )}
                       </table>
                     </div>
                   </div>
@@ -8088,7 +8543,7 @@ export default function OverlayMotionStudioView({
     const playersById = new Map((st.rows || []).map((r) => [r?.id, r?.players || '']));
     const hudStyle = getMaster1HudStyle(st, Math.max(1, sortedCasterRows.length));
     const z = Math.max(0.35, Math.min(2.5, Number(casterScale) || 0.9));
-    const colTemplate = `${Math.max(36, Math.round(hudStyle.layout.rankW))}px minmax(0, 1fr) 56px 104px ${Math.max(44, Math.round(hudStyle.layout.ptsW * 0.9))}px`;
+    const colTemplate = `${Math.max(36, Math.round(hudStyle.layout.rankW))}px minmax(0, 1fr) 56px 68px ${Math.max(44, Math.round(hudStyle.layout.ptsW * 0.9))}px`;
     const justifyFromAlign = (al) =>
       al === 'left'
         ? 'justify-start text-left'
@@ -8103,10 +8558,47 @@ export default function OverlayMotionStudioView({
     );
     const killRankById = new Map(killsRanking.map((r, idx) => [r.id, idx + 1]));
     const top1Pts = Math.round(Number(sortedCasterRows[0]?.totalPts) || 0);
-    const top8CutoffPts =
-      sortedCasterRows.length >= 8 ? Math.round(Number(sortedCasterRows[7]?.totalPts) || 0) : null;
-    const rank9Pts =
-      sortedCasterRows.length > 8 ? Math.round(Number(sortedCasterRows[8]?.totalPts) || 0) : null;
+    const casterRowsList = Array.isArray(st.rows) ? st.rows : [];
+    const matchWinnersList = casterMatches.map((m, mIdx) => {
+      const scores = m?.scores || {};
+      let wwcdRow = null;
+      let bestPlayerIgn = '';
+      let bestPlayerKills = 0;
+      for (const r of casterRowsList) {
+        if (!r?.id) continue;
+        const sc = scores[r.id];
+        if (sc && Number(sc.rank) === 1 && !wwcdRow) {
+          wwcdRow = r;
+        }
+        if (Array.isArray(sc?.playerStats)) {
+          for (const ps of sc.playerStats) {
+            const pk = Math.max(0, Number(ps?.kills) || 0);
+            const pName = String(ps?.ign || '').trim();
+            if (pName && pk > bestPlayerKills) {
+              bestPlayerIgn = pName;
+              bestPlayerKills = pk;
+            }
+          }
+        }
+      }
+      const wwcdLabel = wwcdRow
+        ? casterShowFullName
+          ? wwcdRow.teamName || wwcdRow.teamTag || `Slot ${wwcdRow.slot || '?'}`
+          : wwcdRow.teamTag || wwcdRow.teamName || `Slot ${wwcdRow.slot || '?'}`
+        : '';
+      const mvpIgn = String(m?.mvpIgn || '').trim() || bestPlayerIgn;
+      const mvpKillsRaw =
+        m?.mvpKills !== '' && m?.mvpKills !== undefined ? Number(m.mvpKills) : bestPlayerKills;
+      const mvpKills =
+        Number.isFinite(mvpKillsRaw) && mvpKillsRaw > 0 ? Math.round(mvpKillsRaw) : 0;
+      return {
+        matchNo: mIdx + 1,
+        mapName: m?.map || 'Erangel',
+        wwcdLabel,
+        mvpIgn,
+        mvpKills,
+      };
+    });
 
     const remoteAlert = st.casterAlert || null;
     const activeAlert = localCasterAlert?.dismissed
@@ -8197,8 +8689,6 @@ export default function OverlayMotionStudioView({
             const killRank = killRankById.get(row.id) || rankNo;
             const ptsNum = Math.round(Number(row.totalPts) || 0);
             const gapTo1 = Math.max(0, top1Pts - ptsNum);
-            const gapToTop8 = top8CutoffPts !== null ? Math.max(0, top8CutoffPts - ptsNum) : null;
-            const safeAbove9 = rank9Pts !== null ? Math.max(0, ptsNum - rank9Pts) : null;
 
             return (
               <div
@@ -8270,28 +8760,13 @@ export default function OverlayMotionStudioView({
                   )}
                 </div>
 
-                <div className="px-1 py-0.5 flex items-center justify-center gap-1.5 bg-[#090B10] border-l border-white/[0.05] font-mono text-[10px] tabular-nums leading-none whitespace-nowrap">
+                <div className="px-1 py-0.5 flex items-center justify-center bg-[#090B10] border-l border-white/[0.05] font-mono text-[10px] tabular-nums leading-none whitespace-nowrap">
                   {row.disqualified ? (
                     <span className="text-rose-400">DISQ</span>
                   ) : rankNo === 1 ? (
-                    <span className="text-[#D7FF00] font-bold">
-                      LEAD{sortedCasterRows[1] ? ` +${Math.max(0, ptsNum - (Number(sortedCasterRows[1].totalPts) || 0))}` : ''}
-                    </span>
+                    <span className="text-[#D7FF00] font-bold">0</span>
                   ) : (
-                    <>
-                      <span className="text-zinc-300">-{gapTo1}</span>
-                      {rankNo <= 8 && safeAbove9 !== null ? (
-                        <span className="text-emerald-400/90 text-[9px]">+{safeAbove9}&gt;#9</span>
-                      ) : gapToTop8 !== null ? (
-                        <span
-                          className={`text-[9px] ${
-                            gapToTop8 <= 8 ? 'text-amber-300 font-bold' : 'text-zinc-500'
-                          }`}
-                        >
-                          -{gapToTop8} T8
-                        </span>
-                      ) : null}
-                    </>
+                    <span className="text-zinc-200">-{gapTo1}</span>
                   )}
                 </div>
 
@@ -8315,6 +8790,49 @@ export default function OverlayMotionStudioView({
           })}
         </div>
       );
+
+    const renderMatchWinnersFooter = () => (
+      <div className="border-t border-white/[0.10] bg-[#0B0D14] px-2.5 py-2 shrink-0 max-h-[155px] overflow-y-auto">
+        <div className="flex items-center justify-between gap-2 mb-1.5">
+          <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+            <Crown className="w-3 h-3 text-[#D7FF00]" />
+            <span>WWCD &amp; MVP Setiap Match</span>
+          </div>
+          <span className="text-[10px] font-mono text-zinc-500">
+            {matchWinnersList.length} Match
+          </span>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+          {matchWinnersList.map((mw) => (
+            <div
+              key={`caster-mw-${mw.matchNo}`}
+              className="px-2 py-1 rounded-lg bg-[#12141C] border border-white/[0.07] flex items-center justify-between gap-2 text-[10px] font-mono"
+            >
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="px-1 py-0.5 rounded bg-white/[0.07] text-zinc-200 font-bold shrink-0">
+                  M{mw.matchNo}
+                </span>
+                <span className="text-zinc-500 text-[9px] uppercase shrink-0">
+                  {String(mw.mapName || '').slice(0, 3)}
+                </span>
+                <span className="font-sans font-bold uppercase truncate text-[#D7FF00]">
+                  {mw.wwcdLabel || '—'}
+                </span>
+              </div>
+              <div className="flex items-center gap-1 shrink-0 text-right">
+                <span className="text-[9px] text-zinc-500 uppercase">MVP</span>
+                <span className="font-sans font-semibold text-sky-300 truncate max-w-[92px]">
+                  {mw.mvpIgn || '—'}
+                </span>
+                {mw.mvpIgn && mw.mvpKills > 0 && (
+                  <span className="text-amber-300 font-bold tabular-nums">{mw.mvpKills}K</span>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
 
     const renderStandingsBoardBlock = (isFloating = false) =>
       standalone && !isFloating ? (
@@ -8356,31 +8874,35 @@ export default function OverlayMotionStudioView({
                   <div style={{ backgroundColor: hudStyle.css.hdrRank }} className={`py-1.5 px-1 flex items-center ${justifyFromAlign(hudStyle.align.rank)}`}>RANK</div>
                   <div style={{ backgroundColor: hudStyle.css.hdrTeam }} className={`py-1.5 px-2 flex items-center ${justifyFromAlign(hudStyle.align.team)}`}>TEAM</div>
                   <div style={{ backgroundColor: hudStyle.css.hdrElm }} className="py-1.5 px-1 flex items-center justify-center">ELM</div>
-                  <div className="py-1.5 px-1 flex items-center justify-center bg-[#12151E]">GAP #1 / T8</div>
+                  <div className="py-1.5 px-1 flex items-center justify-center bg-[#12151E]">GAP PTS</div>
                   <div style={{ backgroundColor: hudStyle.css.hdrPts }} className={`py-1.5 px-1 flex items-center ${justifyFromAlign(hudStyle.align.pts)}`}>PTS</div>
                 </div>
                 {renderDeckBoardRows(true)}
+                {renderMatchWinnersFooter()}
               </div>
             </div>
           )}
         </div>
       ) : (
-        <div className="flex-1 min-h-0 overflow-y-auto bg-[#07080C]">
-          <div
-            style={{
-              gridTemplateColumns: colTemplate,
-              fontFamily: hudStyle.fontFamily,
-              color: hudStyle.text.hasExplicitHdr ? hudStyle.text.hdr : 'rgba(255, 255, 255, 0.92)',
-            }}
-            className="sticky top-0 z-10 grid items-stretch text-[11px] font-bold tracking-wide uppercase leading-none border-b border-white/[0.10]"
-          >
-            <div style={{ backgroundColor: hudStyle.css.hdrRank }} className={`py-1.5 px-1 flex items-center ${justifyFromAlign(hudStyle.align.rank)}`}>RANK</div>
-            <div style={{ backgroundColor: hudStyle.css.hdrTeam }} className={`py-1.5 px-2 flex items-center ${justifyFromAlign(hudStyle.align.team)}`}>TEAM</div>
-            <div style={{ backgroundColor: hudStyle.css.hdrElm }} className="py-1.5 px-1 flex items-center justify-center">ELM</div>
-            <div className="py-1.5 px-1 flex items-center justify-center bg-[#12151E]">GAP #1 / T8</div>
-            <div style={{ backgroundColor: hudStyle.css.hdrPts }} className={`py-1.5 px-1 flex items-center ${justifyFromAlign(hudStyle.align.pts)}`}>PTS</div>
+        <div className="flex-1 min-h-0 flex flex-col bg-[#07080C]">
+          <div className="flex-1 min-h-0 overflow-y-auto">
+            <div
+              style={{
+                gridTemplateColumns: colTemplate,
+                fontFamily: hudStyle.fontFamily,
+                color: hudStyle.text.hasExplicitHdr ? hudStyle.text.hdr : 'rgba(255, 255, 255, 0.92)',
+              }}
+              className="sticky top-0 z-10 grid items-stretch text-[11px] font-bold tracking-wide uppercase leading-none border-b border-white/[0.10]"
+            >
+              <div style={{ backgroundColor: hudStyle.css.hdrRank }} className={`py-1.5 px-1 flex items-center ${justifyFromAlign(hudStyle.align.rank)}`}>RANK</div>
+              <div style={{ backgroundColor: hudStyle.css.hdrTeam }} className={`py-1.5 px-2 flex items-center ${justifyFromAlign(hudStyle.align.team)}`}>TEAM</div>
+              <div style={{ backgroundColor: hudStyle.css.hdrElm }} className="py-1.5 px-1 flex items-center justify-center">ELM</div>
+              <div className="py-1.5 px-1 flex items-center justify-center bg-[#12151E]">GAP PTS</div>
+              <div style={{ backgroundColor: hudStyle.css.hdrPts }} className={`py-1.5 px-1 flex items-center ${justifyFromAlign(hudStyle.align.pts)}`}>PTS</div>
+            </div>
+            <div style={{ fontFamily: hudStyle.fontFamily }}>{renderDeckBoardRows(true)}</div>
           </div>
-          <div style={{ fontFamily: hudStyle.fontFamily }}>{renderDeckBoardRows(true)}</div>
+          {renderMatchWinnersFooter()}
         </div>
       );
 
@@ -8524,7 +9046,7 @@ export default function OverlayMotionStudioView({
 
     const anyFloatingOpen = Object.values(casterFloats).some((p) => p?.open);
     const panelMeta = [
-      { id: 'standings', label: 'Standings & Gap #1/T8' },
+      { id: 'standings', label: 'Standings & GAP PTS' },
       { id: 'kills', label: 'Kedudukan Kills Semasa' },
       { id: 'alerts', label: 'Butang Alert Pantas' },
       { id: 'notes', label: 'Nota Caster' },
@@ -8744,6 +9266,15 @@ export default function OverlayMotionStudioView({
               <>
                 <button
                   type="button"
+                  onClick={resetStandingsAliveStatus}
+                  title="Reset semua status IN/OUT kembali ke Alive (IN) tanpa membuang nama team atau markah"
+                  className="h-7 px-2.5 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-[11px] font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>Reset Alive</span>
+                </button>
+                <button
+                  type="button"
                   onClick={handleCopyCasterUrl}
                   className="h-7 px-2.5 rounded-md bg-[#141418] hover:bg-[#1E1E24] border border-white/[0.10] text-zinc-200 text-[11px] font-semibold inline-flex items-center gap-1.5 transition cursor-pointer"
                 >
@@ -8838,7 +9369,7 @@ export default function OverlayMotionStudioView({
                 <div className="rounded-xl border border-white/[0.10] bg-[#07080C] flex flex-col min-h-0 overflow-hidden">
                   {renderDockedHeader(
                     'standings',
-                    'Standings & Gap #1 / Top 8',
+                    'Standings & GAP PTS',
                     <span className="text-[10px] font-mono text-zinc-400">{totalCount} Team</span>
                   )}
                   {renderStandingsBoardBlock(false)}
