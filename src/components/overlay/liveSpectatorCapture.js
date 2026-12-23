@@ -1071,19 +1071,37 @@ function isolateKillDigitCrop(cropCanvas) {
     mlBay <= 0.34 &&
     boxRatio(0.8, 1.0, 0.1, 0.9) >= 0.3;
 
-  // Structural check for condensed PUBG '6' (strong left stem + open upper-right bay + closed bottom loop on both sides + mid crossbar)
+  // Structural check for condensed PUBG '9' (solid top & upper-right loop, open lower-left bay, right-heavy vs '6')
   const midBar = boxRatio(0.38, 0.56, 0.15, 0.85);
   const mrBot = boxRatio(0.58, 0.84, 0.6, 1.0);
+  const topBar = boxRatio(0.0, 0.18, 0.1, 0.9);
+  const botBar = boxRatio(0.8, 1.0, 0.1, 0.9);
+  const looksLikeNine =
+    singleDigitLikely &&
+    !looksLikeFive &&
+    trUpper >= 0.4 &&
+    mlBay <= 0.28 &&
+    trUpper - mlBay >= 0.2 &&
+    mrBot >= 0.34 &&
+    midBar >= 0.28 &&
+    topBar >= 0.28 &&
+    botBar >= 0.24;
+
+  // Structural check for condensed PUBG '6' (strong left stem + strictly open upper-right bay + full lower-left loop)
   const looksLikeSix =
     singleDigitLikely &&
     !looksLikeFive &&
+    !looksLikeNine &&
     tlUpper >= 0.42 &&
-    trUpper <= 0.3 &&
-    tlUpper - trUpper >= 0.22 &&
-    mlBay >= 0.38 &&
+    trUpper <= 0.24 &&
+    tlUpper - trUpper >= 0.26 &&
+    mlBay >= 0.42 &&
+    mlBay - trUpper >= 0.22 &&
     mrBot >= 0.36 &&
     midBar >= 0.3 &&
-    boxRatio(0.8, 1.0, 0.1, 0.9) >= 0.3;
+    botBar >= 0.3;
+  // Indisputable '6' required before overriding a full-line OCR '9'
+  const sixStrict = looksLikeSix && trUpper <= 0.18 && mlBay >= 0.46;
 
   const numCanvas = document.createElement('canvas');
   numCanvas.width = sliceW + 32;
@@ -1093,7 +1111,16 @@ function isolateKillDigitCrop(cropCanvas) {
   nctx.fillRect(0, 0, numCanvas.width, numCanvas.height);
   nctx.drawImage(cropCanvas, dStart, 0, sliceW, height, 16, 0, sliceW, height);
 
-  return { canvas: numCanvas, singleDigitLikely, twoDigitLikely, looksLikeFive, looksLikeSix, looksLikeEleven };
+  return {
+    canvas: numCanvas,
+    singleDigitLikely,
+    twoDigitLikely,
+    looksLikeFive,
+    looksLikeSix,
+    sixStrict,
+    looksLikeNine,
+    looksLikeEleven,
+  };
 }
 
 export async function readSpectatorCardKills(worker, canvas, ctx, rect, isDimmedCard = false, bgMedian = 25) {
@@ -1169,7 +1196,10 @@ export async function readSpectatorCardKills(worker, canvas, ctx, rect, isDimmed
         if (iso.looksLikeFive) {
           resolvedDigit = 5;
           digitRaw = 'struct:5';
-        } else if (iso.looksLikeSix) {
+        } else if (iso.looksLikeNine) {
+          resolvedDigit = 9;
+          digitRaw = 'struct:9';
+        } else if (iso.looksLikeSix && (kills !== 9 || iso.sixStrict)) {
           resolvedDigit = 6;
           digitRaw = 'struct:6';
         } else {
@@ -1212,7 +1242,10 @@ export async function readSpectatorCardKills(worker, canvas, ctx, rect, isDimmed
           if (softIso.looksLikeFive) {
             resolvedDigit = 5;
             digitRaw = digitRaw ? `${digitRaw}/struct:5` : 'struct:5';
-          } else if (softIso.looksLikeSix) {
+          } else if (softIso.looksLikeNine) {
+            resolvedDigit = 9;
+            digitRaw = digitRaw ? `${digitRaw}/struct:9` : 'struct:9';
+          } else if (softIso.looksLikeSix && (kills !== 9 || softIso.sixStrict)) {
             resolvedDigit = 6;
             digitRaw = digitRaw ? `${digitRaw}/struct:6` : 'struct:6';
           } else {
