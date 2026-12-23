@@ -1776,14 +1776,18 @@ export function evaluateCaptureSensorHealth({
   };
 }
 
+let lastWorkingAdbBase = null;
+
 function getAdbBridgeEndpoints() {
-  if (typeof window !== 'undefined' && window.__SCRIMHUB_DESKTOP__) {
-    return ['http://127.0.0.1:4177', 'http://127.0.0.1:4178'];
+  // Always try the last known working bridge first, then embedded Rust Tauri bridge (:4177) before Node fallback (:4178)
+  const ordered = ['http://127.0.0.1:4177', 'http://127.0.0.1:4178'];
+  if (lastWorkingAdbBase && ordered.includes(lastWorkingAdbBase)) {
+    return [lastWorkingAdbBase, ...ordered.filter((u) => u !== lastWorkingAdbBase)];
   }
-  return ['http://127.0.0.1:4178', 'http://127.0.0.1:4177'];
+  return ordered;
 }
 
-async function fetchAdbEndpoint(path, init = undefined, timeoutMs = 2500) {
+async function fetchAdbEndpoint(path, init = undefined, timeoutMs = 3500) {
   for (const base of getAdbBridgeEndpoints()) {
     const ctrl = new AbortController();
     const timer = window.setTimeout(() => ctrl.abort(), timeoutMs);
@@ -1792,11 +1796,14 @@ async function fetchAdbEndpoint(path, init = undefined, timeoutMs = 2500) {
       if (res.ok || res.status === 400 || res.status === 500) {
         const data = await res.json().catch(() => null);
         if (data && ('adbPath' in data || 'devices' in data || 'coords' in data || ('ok' in data && 'error' in data))) {
+          lastWorkingAdbBase = base;
           return { base, status: res.status, data };
         }
       }
     } catch {
-      // Try next candidate bridge port
+      if (lastWorkingAdbBase === base) {
+        lastWorkingAdbBase = null;
+      }
     } finally {
       window.clearTimeout(timer);
     }
@@ -1805,7 +1812,7 @@ async function fetchAdbEndpoint(path, init = undefined, timeoutMs = 2500) {
 }
 
 export async function probeAdbBridge() {
-  const out = await fetchAdbEndpoint('/adb/status', undefined, 2500);
+  const out = await fetchAdbEndpoint('/adb/status', undefined, 3500);
   if (!out?.data) {
     return { bridgeOnline: false, devices: [], preferredSerial: '', adbPath: '', error: 'Bridge tidak dikesan' };
   }
@@ -1827,7 +1834,7 @@ export async function connectAdbTarget(target = '127.0.0.1:5555') {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ target }),
     },
-    4500
+    6000
   );
   if (!out?.data) {
     return { ok: false, devices: [], preferredSerial: '', message: 'ADB Bridge tidak aktif' };
@@ -1843,17 +1850,21 @@ export async function sendAdbScrollSwipe({
   lowPct = 74,
   highPct = 26,
 }) {
-  const out = await fetchAdbEndpoint(
-    '/adb/swipe',
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ serial, direction, durationMs, xPct, lowPct, highPct }),
-    },
-    5000
-  );
+  const timeoutMs = Math.max(9000, Number(durationMs || 520) + 7000);
+  const reqInit = {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ serial, direction, durationMs, xPct, lowPct, highPct }),
+  };
+
+  let out = await fetchAdbEndpoint('/adb/swipe', reqInit, timeoutMs);
   if (!out?.data) {
-    return { ok: false, error: 'ADB Bridge terputus' };
+    // Transient timeout/hiccup retry once before declaring bridge lost
+    await new Promise((resolve) => window.setTimeout(resolve, 250));
+    out = await fetchAdbEndpoint('/adb/swipe', reqInit, timeoutMs);
+  }
+  if (!out?.data) {
+    return { ok: false, error: 'ADB Bridge terputus (selepas cubaan semula)' };
   }
   return out.data;
 }

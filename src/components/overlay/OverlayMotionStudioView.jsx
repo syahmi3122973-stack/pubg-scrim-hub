@@ -16,6 +16,8 @@ import {
   ChevronRight,
   ChevronsUpDown,
   Copy,
+  Cpu,
+  Crosshair,
   Crown,
   Database,
   Download,
@@ -57,6 +59,7 @@ import {
   Sliders,
   Smartphone,
   Sparkles,
+  Tag,
   Trash2,
   Trophy,
   Tv,
@@ -70,6 +73,13 @@ import {
   Zap,
 } from 'lucide-react';
 import OverlayStage from './OverlayStage';
+import BroadcastServerWidget from '../../broadcast/components/BroadcastServerWidget';
+const RoiCalibratorPage = React.lazy(() => import('../../broadcast/components/RoiCalibratorPage'));
+const AdbScrollCalibratorPanel = React.lazy(() => import('../../broadcast/components/AdbScrollCalibratorPanel'));
+const DatasetLabelerTab = React.lazy(() => import('../../broadcast/components/DatasetLabelerTab'));
+const MatchRosterAndEngineTab = React.lazy(() => import('../../broadcast/components/MatchRosterAndEngineTab'));
+const AiVisionModelManagerTab = React.lazy(() => import('../../broadcast/components/AiVisionModelManagerTab'));
+const DiagnosticsPanel = React.lazy(() => import('../../broadcast/components/DiagnosticsPanel'));
 import { parseWhatsAppTeamImport } from '../../utils/waImport';
 import {
   ELEMENT_BOXES,
@@ -283,6 +293,12 @@ const TABS = [
   { id: 'data-manager', label: 'Data Manager · Storage', Icon: Database },
   { id: 'ocr-scanner', label: 'OCR Scanner (SS1–SS7)', Icon: ScanText },
   { id: 'live-capture', label: 'Live Capture (Dual Emulator)', Icon: Video },
+  { id: 'roi-calibrator', label: 'ROI Calibrator (Local AI)', Icon: Crosshair },
+  { id: 'adb-calibrator', label: 'ADB Scroll Calibrator', Icon: Smartphone },
+  { id: 'dataset-labeler', label: 'AI Dataset Labeler', Icon: Tag },
+  { id: 'engine-roster', label: 'ONNX Engine & Roster', Icon: Cpu },
+  { id: 'vision-manager', label: 'AI Vision & Model Manager', Icon: Eye },
+  { id: 'self-test', label: 'Engine Self-Test', Icon: Activity },
   { id: 'sponsors', label: 'Sponsor & Loop', Icon: Sparkles },
   { id: 'logs', label: 'Logs & Deployments', Icon: Activity },
   { id: 'obs', label: 'Settings & OBS Export', Icon: Settings },
@@ -9870,6 +9886,15 @@ export default function OverlayMotionStudioView({
               </button>
             </div>
           )}
+          <BroadcastServerWidget
+            alwaysVisible={isDesktopApp}
+            onOpenCalibrator={() => setActiveTab('roi-calibrator')}
+            onOpenAdbCalibrator={() => setActiveTab('adb-calibrator')}
+            onOpenDatasetLabeler={() => setActiveTab('dataset-labeler')}
+            onOpenEngineRoster={() => setActiveTab('engine-roster')}
+            onOpenVisionManager={() => setActiveTab('vision-manager')}
+            onOpenDiagnostics={() => setActiveTab('self-test')}
+          />
           {(liveCaptureSensor.isRunning || liveCaptureSensor.activeStreams > 0) && (
             <button
               type="button"
@@ -13501,6 +13526,132 @@ export default function OverlayMotionStudioView({
                   </React.Suspense>
                 </PanelErrorBoundary>
               </div>
+            </div>
+          )}
+
+          {/* FEATURE 5C: LOCAL AI VISUAL ROI CALIBRATOR (Phase 2) */}
+          {activeTab === 'roi-calibrator' && (
+            <div
+              role="tabpanel"
+              aria-labelledby="scrim-overlay-tab-roi-calibrator"
+              className="flex-1 min-h-0 flex flex-col overflow-hidden"
+            >
+              <PanelErrorBoundary key="tab-roi-cal" title="Visual ROI Calibrator">
+                <React.Suspense
+                  fallback={
+                    <div className="p-6 text-xs font-mono text-zinc-400">
+                      Memuatkan Visual ROI Calibrator…
+                    </div>
+                  }
+                >
+                  <RoiCalibratorPage />
+                </React.Suspense>
+              </PanelErrorBoundary>
+            </div>
+          )}
+
+          {/* FEATURE 5D: PERSISTENT ADB AUTO-SCROLL CALIBRATOR (Phase 3) */}
+          {activeTab === 'adb-calibrator' && (
+            <div
+              role="tabpanel"
+              aria-labelledby="scrim-overlay-tab-adb-calibrator"
+              className="flex-1 min-h-0 flex flex-col overflow-hidden"
+            >
+              <PanelErrorBoundary key="tab-adb-cal" title="ADB Scroll Calibrator">
+                <React.Suspense
+                  fallback={
+                    <div className="p-6 text-xs font-mono text-zinc-400">
+                      Memuatkan ADB Scroll Calibrator…
+                    </div>
+                  }
+                >
+                  <AdbScrollCalibratorPanel />
+                </React.Suspense>
+              </PanelErrorBoundary>
+            </div>
+          )}
+
+          {/* FEATURE 5E: 30-SECOND AI DATASET LABELER (Phase 4) */}
+          {activeTab === 'dataset-labeler' && (
+            <div
+              role="tabpanel"
+              aria-labelledby="scrim-overlay-tab-dataset-labeler"
+              className="flex-1 min-h-0 flex flex-col overflow-hidden"
+            >
+              <PanelErrorBoundary key="tab-ds-labeler" title="AI Dataset Labeler">
+                <React.Suspense
+                  fallback={
+                    <div className="p-6 text-xs font-mono text-zinc-400">
+                      Memuatkan AI Dataset Labeler…
+                    </div>
+                  }
+                >
+                  <DatasetLabelerTab />
+                </React.Suspense>
+              </PanelErrorBoundary>
+            </div>
+          )}
+
+          {/* FEATURE 5F: ONNX ENGINE, ROSTER & REPLAY (Phase 6) */}
+          {activeTab === 'engine-roster' && (
+            <div
+              role="tabpanel"
+              aria-labelledby="scrim-overlay-tab-engine-roster"
+              className="flex-1 min-h-0 flex flex-col overflow-hidden"
+            >
+              <PanelErrorBoundary key="tab-engine-roster" title="ONNX Engine & Roster">
+                <React.Suspense
+                  fallback={
+                    <div className="p-6 text-xs font-mono text-zinc-400">
+                      Memuatkan ONNX Engine &amp; Roster…
+                    </div>
+                  }
+                >
+                  <MatchRosterAndEngineTab />
+                </React.Suspense>
+              </PanelErrorBoundary>
+            </div>
+          )}
+
+          {/* FEATURE 5G: AI VISION REVIEW & MODEL MANAGER (Phase 8) */}
+          {activeTab === 'vision-manager' && (
+            <div
+              role="tabpanel"
+              aria-labelledby="scrim-overlay-tab-vision-manager"
+              className="flex-1 min-h-0 flex flex-col overflow-hidden"
+            >
+              <PanelErrorBoundary key="tab-vision-manager" title="AI Vision & Model Manager">
+                <React.Suspense
+                  fallback={
+                    <div className="p-6 text-xs font-mono text-zinc-400">
+                      Memuatkan AI Vision &amp; Model Manager…
+                    </div>
+                  }
+                >
+                  <AiVisionModelManagerTab />
+                </React.Suspense>
+              </PanelErrorBoundary>
+            </div>
+          )}
+
+          {/* FEATURE 5H: BROADCAST ENGINE SELF-TEST */}
+          {activeTab === 'self-test' && (
+            <div
+              role="tabpanel"
+              aria-labelledby="scrim-overlay-tab-self-test"
+              className="flex-1 min-h-0 flex flex-col overflow-hidden"
+            >
+              <PanelErrorBoundary key="tab-self-test" title="Engine Self-Test">
+                <React.Suspense
+                  fallback={
+                    <div className="p-6 text-xs font-mono text-zinc-400">
+                      Memuatkan Engine Self-Test…
+                    </div>
+                  }
+                >
+                  <DiagnosticsPanel />
+                </React.Suspense>
+              </PanelErrorBoundary>
             </div>
           )}
 

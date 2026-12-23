@@ -1,17 +1,19 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod broadcast;
+
 use std::collections::HashMap;
 use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use tauri::webview::NewWindowResponse;
-use tauri::{AppHandle, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_updater::UpdaterExt;
@@ -100,6 +102,25 @@ fn parse_adb_devices(adb_bin: &str) -> (Vec<Value>, String, String) {
         }
     }
     (list, preferred, String::new())
+}
+
+static WM_SIZE_CACHE: OnceLock<std::sync::Mutex<HashMap<String, (u32, u32)>>> = OnceLock::new();
+
+fn get_cached_wm_size(adb_bin: &str, serial: &str) -> ((u32, u32), bool) {
+    let cache = WM_SIZE_CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock() {
+        if let Some(&dims) = guard.get(serial) {
+            return (dims, true);
+        }
+    }
+    let (_, wm_out) = run_adb_cmd(adb_bin, &["-s", serial, "shell", "wm", "size"]);
+    let dims = parse_wm_size(&wm_out);
+    if !wm_out.trim().is_empty() {
+        if let Ok(mut guard) = cache.lock() {
+            guard.insert(serial.to_string(), dims);
+        }
+    }
+    (dims, false)
 }
 
 fn parse_wm_size(text: &str) -> (u32, u32) {
@@ -217,8 +238,7 @@ fn handle_adb_http(method: &str, path: &str, body: &str) -> (u16, String) {
             .unwrap_or(1150)
             .clamp(120, 2200);
 
-        let (_, wm_out) = run_adb_cmd(&adb, &["-s", &serial, "shell", "wm", "size"]);
-        let (w, h) = parse_wm_size(&wm_out);
+        let ((w, h), wm_cached) = get_cached_wm_size(&adb, &serial);
         let x_pct = parsed
             .get("xPct")
             .and_then(|v| v.as_f64())
@@ -276,6 +296,19 @@ fn handle_adb_http(method: &str, path: &str, body: &str) -> (u16, String) {
             if serial.contains(':') {
                 let _ = run_adb_cmd(&adb, &["connect", &serial]);
             }
+            // Fallback seamlessly to whichever emulator serial is currently online (e.g. emulator-5554)
+            let (_, live_pref) = {
+                let (d, p, _) = parse_adb_devices(&adb);
+                (d, p)
+            };
+            if !live_pref.is_empty() && live_pref != serial {
+                serial = live_pref;
+            }
+            if let Some(cache) = WM_SIZE_CACHE.get() {
+                if let Ok(mut guard) = cache.lock() {
+                    guard.remove(&serial);
+                }
+            }
             let retry = run_adb_cmd(
                 &adb,
                 &["-s", &serial, "shell", "input", "swipe", &sx, &sy1, &sx, &sy2, &sd],
@@ -290,6 +323,7 @@ fn handle_adb_http(method: &str, path: &str, body: &str) -> (u16, String) {
                 "serial": serial,
                 "direction": direction,
                 "coords": { "cx": cx, "y1": y1, "y2": y2, "w": w, "h": h },
+                "wmSizeCached": wm_cached,
                 "durationMs": dur_ms,
                 "retried": retried,
                 "error": if code == 0 { "" } else { msg.as_str() }
@@ -558,14 +592,71 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .invoke_handler(tauri::generate_handler![
+            broadcast::get_lan_urls,
+            broadcast::emit_dummy_tick,
+            broadcast::list_capture_windows,
+            broadcast::capture_window_preview,
+            broadcast::get_active_frame_preview,
+            broadcast::load_image_preview,
+            broadcast::load_image_bytes_preview,
+            broadcast::pick_screenshot_file,
+            broadcast::sample_roi_luminance,
+            broadcast::list_calibration_profiles,
+            broadcast::save_calibration_profile,
+            broadcast::delete_calibration_profile,
+            broadcast::adb_get_status,
+            broadcast::adb_connect,
+            broadcast::adb_save_profile,
+            broadcast::adb_manual_scroll,
+            broadcast::adb_start_scheduler,
+            broadcast::adb_stop_scheduler,
+            broadcast::adb_update_live_teams,
+            broadcast::extract_dataset_crops,
+            broadcast::save_dataset_labels,
+            broadcast::get_dataset_stats,
+            broadcast::export_dataset_for_python,
+            broadcast::pick_onnx_model_file,
+            broadcast::pick_replay_folder,
+            broadcast::get_match_engine_snapshot,
+            broadcast::save_match_settings,
+            broadcast::save_lobby_roster,
+            broadcast::register_and_load_model,
+            broadcast::activate_registered_model,
+            broadcast::resolve_vision_anomaly,
+            broadcast::dismiss_vision_anomaly,
+            broadcast::list_recent_anomalies,
+            broadcast::finalize_match_and_export,
+            broadcast::run_desktop_diagnostics,
+            broadcast::manual_override_team,
+            broadcast::run_offline_replay_benchmark,
+        ])
         .setup(|app| {
             // Spawn embedded local WebSocket room relay for 0-egress 1 PC <-> OBS sync
             tauri::async_runtime::spawn(run_local_bridge());
 
-            let opener_handle = app.handle().clone();
-            let studio_url: tauri::Url = STUDIO_URL.parse().expect("valid studio URL");
+            // Phase 1: Local SQLite (scrimhub.db) + Embedded Axum Broadcast Server (0.0.0.0:3030)
+            match broadcast::init_engine(app.handle()) {
+                Ok(bcast_state) => {
+                    app.manage(broadcast::ManagedBroadcast(bcast_state));
+                }
+                Err(err) => {
+                    eprintln!("[ScrimHub Broadcast] Engine init failed: {err}");
+                }
+            }
 
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::External(studio_url))
+            let opener_handle = app.handle().clone();
+            let use_remote_ui = std::env::var("SCRIMHUB_USE_REMOTE_UI")
+                .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+                .unwrap_or(false);
+            let window_url = if use_remote_ui {
+                let studio_url: tauri::Url = STUDIO_URL.parse().expect("valid studio URL");
+                WebviewUrl::External(studio_url)
+            } else {
+                WebviewUrl::App("index.html".into())
+            };
+
+            WebviewWindowBuilder::new(app, "main", window_url)
                 .title("ScrimHub Overlay Station")
                 .inner_size(1440.0, 900.0)
                 .min_inner_size(1024.0, 680.0)

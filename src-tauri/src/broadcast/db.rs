@@ -1,0 +1,1434 @@
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use rusqlite::{params, Connection};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+const EXPECTED_TABLES: [&str; 10] = [
+    "calibration_profiles",
+    "adb_scroll_profiles",
+    "match_settings",
+    "lobby_roster",
+    "live_team_state",
+    "match_events",
+    "match_integrity_state",
+    "vision_anomaly_queue",
+    "ai_training_dataset",
+    "model_registry",
+];
+
+#[derive(Clone)]
+pub struct BroadcastDb {
+    conn: Arc<Mutex<Connection>>,
+    db_path: PathBuf,
+}
+
+impl BroadcastDb {
+    pub fn open_in_dir(app_data_dir: &Path) -> Result<Self, String> {
+        std::fs::create_dir_all(app_data_dir)
+            .map_err(|e| format!("Failed creating app_data_dir {}: {e}", app_data_dir.display()))?;
+        let db_path = app_data_dir.join("scrimhub.db");
+        let conn = Connection::open(&db_path)
+            .map_err(|e| format!("Failed opening {}: {e}", db_path.display()))?;
+
+        conn.execute_batch(
+            "
+            PRAGMA journal_mode = WAL;
+            PRAGMA synchronous = NORMAL;
+            PRAGMA foreign_keys = ON;
+            PRAGMA busy_timeout = 5000;
+            ",
+        )
+        .map_err(|e| format!("SQLite pragma error: {e}"))?;
+
+        run_migrations(&conn)?;
+
+        Ok(Self {
+            conn: Arc::new(Mutex::new(conn)),
+            db_path,
+        })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.db_path
+    }
+
+    pub fn table_count(&self) -> usize {
+        let Ok(guard) = self.conn.lock() else {
+            return 0;
+        };
+        guard
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",
+                [],
+                |row| row.get::<_, usize>(0),
+            )
+            .unwrap_or(0)
+    }
+
+    pub fn with_conn<F, T>(&self, f: F) -> Result<T, String>
+    where
+        F: FnOnce(&Connection) -> Result<T, rusqlite::Error>,
+    {
+        let guard = self
+            .conn
+            .lock()
+            .map_err(|_| "SQLite connection mutex poisoned".to_string())?;
+        f(&guard).map_err(|e| format!("SQLite query error: {e}"))
+    }
+
+    pub fn list_calibration_profiles(&self) -> Result<Vec<CalibrationProfileRow>, String> {
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id, profile_name, roi_config_json, updated_at
+                 FROM calibration_profiles
+                 ORDER BY updated_at DESC, profile_name ASC",
+            )?;
+            let rows = stmt.query_map([], |r| {
+                Ok(CalibrationProfileRow {
+                    id: r.get(0)?,
+                    profile_name: r.get(1)?,
+                    roi_config_json: r.get(2)?,
+                    updated_at: r.get(3)?,
+                })
+            })?;
+            let mut out = Vec::new();
+            for item in rows {
+                out.push(item?);
+            }
+            Ok(out)
+        })
+    }
+
+    pub fn save_calibration_profile(
+        &self,
+        profile_name: &str,
+        roi_config_json: &str,
+    ) -> Result<CalibrationProfileRow, String> {
+        let clean_name = profile_name.trim();
+        if clean_name.is_empty() {
+            return Err("Nama profil kalibrasi tidak boleh kosong.".to_string());
+        }
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO calibration_profiles (profile_name, roi_config_json, updated_at)
+                 VALUES (?1, ?2, CURRENT_TIMESTAMP)
+                 ON CONFLICT(profile_name) DO UPDATE SET
+                   roi_config_json = excluded.roi_config_json,
+                   updated_at = CURRENT_TIMESTAMP",
+                params![clean_name, roi_config_json],
+            )?;
+            conn.query_row(
+                "SELECT id, profile_name, roi_config_json, updated_at
+                 FROM calibration_profiles WHERE profile_name = ?1",
+                [clean_name],
+                |r| {
+                    Ok(CalibrationProfileRow {
+                        id: r.get(0)?,
+                        profile_name: r.get(1)?,
+                        roi_config_json: r.get(2)?,
+                        updated_at: r.get(3)?,
+                    })
+                },
+            )
+        })
+    }
+
+    pub fn delete_calibration_profile(&self, profile_name: &str) -> Result<bool, String> {
+        let clean_name = profile_name.trim();
+        if clean_name.is_empty() {
+            return Ok(false);
+        }
+        self.with_conn(|conn| {
+            let changed = conn.execute(
+                "DELETE FROM calibration_profiles WHERE profile_name = ?1",
+                [clean_name],
+            )?;
+            Ok(changed > 0)
+        })
+    }
+
+    pub fn load_adb_scroll_profile(&self, profile_name: Option<&str>) -> Result<AdbScrollProfileRow, String> {
+        self.with_conn(|conn| {
+            let map_row = |r: &rusqlite::Row<'_>| {
+                Ok(AdbScrollProfileRow {
+                    id: r.get(0)?,
+                    profile_name: r.get(1)?,
+                    adb_serial: r.get(2)?,
+                    swipe_x: r.get(3)?,
+                    top_fling_y_start: r.get(4)?,
+                    top_fling_y_end: r.get(5)?,
+                    mid_drag_y_start: r.get(6)?,
+                    mid_drag_y_end: r.get(7)?,
+                    mid_drag_duration_ms: r.get(8)?,
+                    bottom_fling_y_start: r.get(9)?,
+                    bottom_fling_y_end: r.get(10)?,
+                    settle_wait_ms: r.get(11)?,
+                    enable_y_autosnap: r.get::<_, i64>(12)? != 0,
+                    updated_at: r.get(13)?,
+                })
+            };
+            if let Some(name) = profile_name.map(str::trim).filter(|s| !s.is_empty()) {
+                let mut stmt = conn.prepare(
+                    "SELECT id, profile_name, adb_serial, swipe_x, top_fling_y_start, top_fling_y_end,
+                            mid_drag_y_start, mid_drag_y_end, mid_drag_duration_ms,
+                            bottom_fling_y_start, bottom_fling_y_end, settle_wait_ms, enable_y_autosnap, updated_at
+                     FROM adb_scroll_profiles WHERE profile_name = ?1 LIMIT 1",
+                )?;
+                let mut rows = stmt.query_map([name], map_row)?;
+                if let Some(res) = rows.next() {
+                    return res;
+                }
+            }
+            let mut stmt = conn.prepare(
+                "SELECT id, profile_name, adb_serial, swipe_x, top_fling_y_start, top_fling_y_end,
+                        mid_drag_y_start, mid_drag_y_end, mid_drag_duration_ms,
+                        bottom_fling_y_start, bottom_fling_y_end, settle_wait_ms, enable_y_autosnap, updated_at
+                 FROM adb_scroll_profiles ORDER BY updated_at DESC, id ASC LIMIT 1",
+            )?;
+            let mut rows = stmt.query_map([], map_row)?;
+            if let Some(res) = rows.next() {
+                return res;
+            }
+            Ok(AdbScrollProfileRow::default())
+        })
+    }
+
+    pub fn save_adb_scroll_profile(
+        &self,
+        prof: &AdbScrollProfileRow,
+    ) -> Result<AdbScrollProfileRow, String> {
+        let name = if prof.profile_name.trim().is_empty() {
+            "GameLoop Default"
+        } else {
+            prof.profile_name.trim()
+        };
+        let serial = if prof.adb_serial.trim().is_empty() {
+            "127.0.0.1:5555"
+        } else {
+            prof.adb_serial.trim()
+        };
+        self.with_conn(|conn| -> Result<(), rusqlite::Error> {
+            conn.execute(
+                "INSERT INTO adb_scroll_profiles (
+                    profile_name, adb_serial, swipe_x,
+                    top_fling_y_start, top_fling_y_end,
+                    mid_drag_y_start, mid_drag_y_end, mid_drag_duration_ms,
+                    bottom_fling_y_start, bottom_fling_y_end,
+                    settle_wait_ms, enable_y_autosnap, updated_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, CURRENT_TIMESTAMP)
+                 ON CONFLICT(profile_name) DO UPDATE SET
+                    adb_serial = excluded.adb_serial,
+                    swipe_x = excluded.swipe_x,
+                    top_fling_y_start = excluded.top_fling_y_start,
+                    top_fling_y_end = excluded.top_fling_y_end,
+                    mid_drag_y_start = excluded.mid_drag_y_start,
+                    mid_drag_y_end = excluded.mid_drag_y_end,
+                    mid_drag_duration_ms = excluded.mid_drag_duration_ms,
+                    bottom_fling_y_start = excluded.bottom_fling_y_start,
+                    bottom_fling_y_end = excluded.bottom_fling_y_end,
+                    settle_wait_ms = excluded.settle_wait_ms,
+                    enable_y_autosnap = excluded.enable_y_autosnap,
+                    updated_at = CURRENT_TIMESTAMP",
+                params![
+                    name,
+                    serial,
+                    prof.swipe_x.clamp(50, 3840),
+                    prof.top_fling_y_start.clamp(20, 2160),
+                    prof.top_fling_y_end.clamp(20, 2160),
+                    prof.mid_drag_y_start.clamp(20, 2160),
+                    prof.mid_drag_y_end.clamp(20, 2160),
+                    prof.mid_drag_duration_ms.clamp(250, 1800),
+                    prof.bottom_fling_y_start.clamp(20, 2160),
+                    prof.bottom_fling_y_end.clamp(20, 2160),
+                    prof.settle_wait_ms.clamp(50, 1500),
+                    if prof.enable_y_autosnap { 1i64 } else { 0i64 }
+                ],
+            )?;
+            Ok(())
+        })?;
+        self.load_adb_scroll_profile(Some(name))
+    }
+
+    pub fn insert_training_samples(
+        &self,
+        samples: &[NewTrainingSample],
+    ) -> Result<usize, String> {
+        self.with_conn(|conn| {
+            let tx = conn.unchecked_transaction()?;
+            let mut inserted = 0usize;
+            {
+                let mut stmt = tx.prepare(
+                    "INSERT INTO ai_training_dataset
+                     (region_type, true_label, is_dimmed_row, raw_crop_png, source, exported_for_train)
+                     VALUES (?1, ?2, ?3, ?4, ?5, 0)",
+                )?;
+                for s in samples {
+                    let clean_label = normalize_dataset_label(&s.true_label);
+                    if clean_label.is_empty() || s.raw_crop_png.is_empty() {
+                        continue;
+                    }
+                    let clean_region = if s.region_type.trim().is_empty() {
+                        "KILL_HEADER"
+                    } else {
+                        s.region_type.trim()
+                    };
+                    let clean_source = if s.source.trim().is_empty() {
+                        "MANUAL_TRAINER"
+                    } else {
+                        s.source.trim()
+                    };
+                    stmt.execute(params![
+                        clean_region,
+                        clean_label,
+                        if s.is_dimmed_row { 1i64 } else { 0i64 },
+                        &s.raw_crop_png,
+                        clean_source
+                    ])?;
+                    inserted += 1;
+                }
+            }
+            tx.commit()?;
+            Ok(inserted)
+        })
+    }
+
+    pub fn get_dataset_stats(&self) -> Result<DatasetStats, String> {
+        self.with_conn(|conn| {
+            let mut by_label: BTreeMap<String, i64> = BTreeMap::new();
+            for d in 0..=9 {
+                by_label.insert(d.to_string(), 0);
+            }
+            by_label.insert("10_noise".to_string(), 0);
+
+            let mut stmt = conn.prepare(
+                "SELECT true_label, COUNT(*), SUM(CASE WHEN exported_for_train != 0 THEN 1 ELSE 0 END)
+                 FROM ai_training_dataset
+                 GROUP BY true_label",
+            )?;
+            let mut total = 0i64;
+            let mut exported_count = 0i64;
+            let rows = stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, Option<i64>>(2)?.unwrap_or(0),
+                ))
+            })?;
+            for item in rows {
+                let (lbl, cnt, exp) = item?;
+                let key = normalize_dataset_label(&lbl);
+                if !key.is_empty() {
+                    *by_label.entry(key).or_insert(0) += cnt;
+                }
+                total += cnt;
+                exported_count += exp;
+            }
+            Ok(DatasetStats {
+                total,
+                exported_count,
+                by_label,
+            })
+        })
+    }
+
+    pub fn export_dataset_to_dir(&self, export_root: &Path) -> Result<DatasetExportSummary, String> {
+        std::fs::create_dir_all(export_root)
+            .map_err(|e| format!("Gagal cipta folder {}: {e}", export_root.display()))?;
+        for d in 0..=9 {
+            let sub = export_root.join(d.to_string());
+            std::fs::create_dir_all(&sub)
+                .map_err(|e| format!("Gagal cipta sub-folder {}: {e}", sub.display()))?;
+        }
+        let noise_dir = export_root.join("10_noise");
+        std::fs::create_dir_all(&noise_dir)
+            .map_err(|e| format!("Gagal cipta sub-folder {}: {e}", noise_dir.display()))?;
+
+        #[derive(Clone)]
+        struct ExportRow {
+            id: i64,
+            region_type: String,
+            true_label: String,
+            is_dimmed_row: bool,
+            raw_crop_png: Vec<u8>,
+            source: String,
+            created_at: String,
+        }
+
+        let rows = self.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id, region_type, true_label, is_dimmed_row, raw_crop_png, source, created_at
+                 FROM ai_training_dataset
+                 ORDER BY id ASC",
+            )?;
+            let mapped = stmt.query_map([], |r| {
+                Ok(ExportRow {
+                    id: r.get(0)?,
+                    region_type: r.get(1)?,
+                    true_label: r.get(2)?,
+                    is_dimmed_row: r.get::<_, i64>(3)? != 0,
+                    raw_crop_png: r.get(4)?,
+                    source: r.get(5)?,
+                    created_at: r.get(6)?,
+                })
+            })?;
+            let mut out = Vec::new();
+            for item in mapped {
+                out.push(item?);
+            }
+            Ok(out)
+        })?;
+
+        let mut class_counts: BTreeMap<String, usize> = BTreeMap::new();
+        for d in 0..=9 {
+            class_counts.insert(d.to_string(), 0);
+        }
+        class_counts.insert("10_noise".to_string(), 0);
+
+        let mut meta_samples = Vec::with_capacity(rows.len());
+        for row in &rows {
+            let folder_label = normalize_dataset_label(&row.true_label);
+            if folder_label.is_empty() {
+                continue;
+            }
+            let rel_path = format!("{}/crop_{:06}.png", folder_label, row.id);
+            let dest_path = export_root.join(&rel_path);
+            std::fs::write(&dest_path, &row.raw_crop_png)
+                .map_err(|e| format!("Gagal tulis crop {}: {e}", dest_path.display()))?;
+            *class_counts.entry(folder_label.clone()).or_insert(0) += 1;
+            meta_samples.push(json!({
+                "id": row.id,
+                "file": rel_path,
+                "regionType": row.region_type,
+                "trueLabel": folder_label,
+                "isDimmedRow": row.is_dimmed_row,
+                "source": row.source,
+                "createdAt": row.created_at,
+            }));
+        }
+
+        let metadata_json = json!({
+            "schemaVersion": 1,
+            "tensorContract": "NCHW [1, 1, 24, 16] f32 0.0..1.0",
+            "totalExported": meta_samples.len(),
+            "classCounts": class_counts,
+            "samples": meta_samples,
+        });
+        let meta_path = export_root.join("metadata.json");
+        let meta_pretty = serde_json::to_string_pretty(&metadata_json)
+            .map_err(|e| format!("Gagal serialisasi metadata.json: {e}"))?;
+        std::fs::write(&meta_path, meta_pretty)
+            .map_err(|e| format!("Gagal tulis metadata.json: {e}"))?;
+
+        self.with_conn(|conn| {
+            conn.execute("UPDATE ai_training_dataset SET exported_for_train = 1", [])?;
+            Ok(())
+        })?;
+
+        Ok(DatasetExportSummary {
+            export_dir: export_root.display().to_string(),
+            metadata_path: meta_path.display().to_string(),
+            total_exported: meta_samples.len(),
+            class_counts,
+        })
+    }
+
+    // --- Phase 6: match_settings, lobby_roster, live_team_state, match_events,
+    // match_integrity_state, vision_anomaly_queue, model_registry ---
+
+    pub fn load_match_settings(&self, match_id: &str) -> Result<MatchSettingsRow, String> {
+        let mid = if match_id.trim().is_empty() {
+            "active-match"
+        } else {
+            match_id.trim()
+        };
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT match_id, total_teams, valid_slot_min, valid_slot_max, recall_enabled,
+                        placement_pts_json, kill_point_value, debounce_frames, min_confidence, min_margin
+                 FROM match_settings WHERE match_id = ?1 LIMIT 1",
+            )?;
+            let mut rows = stmt.query_map([mid], |r| {
+                Ok(MatchSettingsRow {
+                    match_id: r.get(0)?,
+                    total_teams: r.get(1)?,
+                    valid_slot_min: r.get(2)?,
+                    valid_slot_max: r.get(3)?,
+                    recall_enabled: r.get::<_, i64>(4)? != 0,
+                    placement_pts_json: r
+                        .get::<_, Option<String>>(5)?
+                        .unwrap_or_else(|| default_pmgc_placement_json()),
+                    kill_point_value: r.get(6)?,
+                    debounce_frames: r.get(7)?,
+                    min_confidence: r.get(8)?,
+                    min_margin: r.get(9)?,
+                })
+            })?;
+            if let Some(item) = rows.next() {
+                return item;
+            }
+            Ok(MatchSettingsRow::default_for(mid))
+        })
+    }
+
+    pub fn save_match_settings(&self, s: &MatchSettingsRow) -> Result<MatchSettingsRow, String> {
+        let mid = if s.match_id.trim().is_empty() {
+            "active-match"
+        } else {
+            s.match_id.trim()
+        };
+        let pts_json = if s.placement_pts_json.trim().is_empty() {
+            default_pmgc_placement_json()
+        } else {
+            s.placement_pts_json.clone()
+        };
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO match_settings (
+                    match_id, total_teams, valid_slot_min, valid_slot_max, recall_enabled,
+                    placement_pts_json, kill_point_value, debounce_frames, min_confidence, min_margin
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                 ON CONFLICT(match_id) DO UPDATE SET
+                    total_teams = excluded.total_teams,
+                    valid_slot_min = excluded.valid_slot_min,
+                    valid_slot_max = excluded.valid_slot_max,
+                    recall_enabled = excluded.recall_enabled,
+                    placement_pts_json = excluded.placement_pts_json,
+                    kill_point_value = excluded.kill_point_value,
+                    debounce_frames = excluded.debounce_frames,
+                    min_confidence = excluded.min_confidence,
+                    min_margin = excluded.min_margin",
+                params![
+                    mid,
+                    s.total_teams.clamp(1, 32),
+                    s.valid_slot_min.clamp(1, 30),
+                    s.valid_slot_max.clamp(s.valid_slot_min.max(1), 32),
+                    if s.recall_enabled { 1i64 } else { 0i64 },
+                    pts_json,
+                    s.kill_point_value.clamp(0, 10),
+                    s.debounce_frames.clamp(1, 10),
+                    s.min_confidence.clamp(0.30, 0.999),
+                    s.min_margin.clamp(0.01, 0.90),
+                ],
+            )?;
+            Ok(())
+        })?;
+        self.load_match_settings(mid)
+    }
+
+    pub fn list_lobby_roster(&self, match_id: &str) -> Result<Vec<LobbyRosterEntry>, String> {
+        let mid = match_id.trim();
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT match_id, slot_number, row_index, team_tag, team_name, team_logo_path,
+                        player_ign, prior_overall_points
+                 FROM lobby_roster
+                 WHERE match_id = ?1
+                 ORDER BY slot_number ASC, row_index ASC",
+            )?;
+            let rows = stmt.query_map([mid], |r| {
+                Ok(LobbyRosterEntry {
+                    match_id: r.get(0)?,
+                    slot_number: r.get(1)?,
+                    row_index: r.get(2)?,
+                    team_tag: r.get::<_, Option<String>>(3)?.unwrap_or_default(),
+                    team_name: r.get::<_, Option<String>>(4)?.unwrap_or_default(),
+                    team_logo_path: r.get::<_, Option<String>>(5)?.unwrap_or_default(),
+                    player_ign: r.get::<_, Option<String>>(6)?.unwrap_or_default(),
+                    prior_overall_points: r.get(7)?,
+                })
+            })?;
+            let mut out = Vec::new();
+            for r in rows {
+                out.push(r?);
+            }
+            Ok(out)
+        })
+    }
+
+    pub fn upsert_lobby_roster(
+        &self,
+        match_id: &str,
+        entries: &[LobbyRosterEntry],
+    ) -> Result<usize, String> {
+        let mid = if match_id.trim().is_empty() {
+            "active-match"
+        } else {
+            match_id.trim()
+        };
+        self.with_conn(|conn| {
+            let tx = conn.unchecked_transaction()?;
+            let mut count = 0usize;
+            {
+                let mut stmt = tx.prepare(
+                    "INSERT INTO lobby_roster (
+                        match_id, slot_number, row_index, team_tag, team_name,
+                        team_logo_path, player_ign, prior_overall_points
+                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                     ON CONFLICT(match_id, slot_number, row_index) DO UPDATE SET
+                        team_tag = excluded.team_tag,
+                        team_name = excluded.team_name,
+                        team_logo_path = excluded.team_logo_path,
+                        player_ign = excluded.player_ign,
+                        prior_overall_points = excluded.prior_overall_points",
+                )?;
+                for e in entries {
+                    stmt.execute(params![
+                        mid,
+                        e.slot_number,
+                        e.row_index.clamp(0, 3),
+                        e.team_tag.trim(),
+                        e.team_name.trim(),
+                        e.team_logo_path.trim(),
+                        e.player_ign.trim(),
+                        e.prior_overall_points,
+                    ])?;
+                    count += 1;
+                }
+            }
+            tx.commit()?;
+            Ok(count)
+        })
+    }
+
+    pub fn save_live_team_state(&self, row: &LiveTeamStateDbRow) -> Result<(), String> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO live_team_state (
+                    match_id, slot_number, alive_mask, alive_count, player_kills_json,
+                    team_kills, elim_queue_index, placement_rank, placement_points,
+                    is_eliminated, updated_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, CURRENT_TIMESTAMP)
+                 ON CONFLICT(match_id, slot_number) DO UPDATE SET
+                    alive_mask = excluded.alive_mask,
+                    alive_count = excluded.alive_count,
+                    player_kills_json = excluded.player_kills_json,
+                    team_kills = excluded.team_kills,
+                    elim_queue_index = excluded.elim_queue_index,
+                    placement_rank = excluded.placement_rank,
+                    placement_points = excluded.placement_points,
+                    is_eliminated = excluded.is_eliminated,
+                    updated_at = CURRENT_TIMESTAMP",
+                params![
+                    row.match_id,
+                    row.slot_number,
+                    row.alive_mask,
+                    row.alive_count,
+                    row.player_kills_json,
+                    row.team_kills,
+                    row.elim_queue_index,
+                    row.placement_rank,
+                    row.placement_points,
+                    if row.is_eliminated { 1i64 } else { 0i64 },
+                ],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn insert_match_event(
+        &self,
+        match_id: &str,
+        event_type: &str,
+        slot_number: Option<i32>,
+        row_index: Option<i32>,
+        payload_json: &str,
+    ) -> Result<i64, String> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO match_events (match_id, event_type, slot_number, row_index, payload_json)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![match_id, event_type, slot_number, row_index, payload_json],
+            )?;
+            Ok(conn.last_insert_rowid())
+        })
+    }
+
+    pub fn save_integrity_state(
+        &self,
+        match_id: &str,
+        initial_players: i32,
+        last_verified_remaining: i32,
+        total_confirmed_kills: i32,
+        non_kill_deaths: i32,
+    ) -> Result<(), String> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO match_integrity_state (
+                    match_id, initial_players, last_verified_remaining,
+                    total_confirmed_kills, non_kill_deaths, updated_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, CURRENT_TIMESTAMP)
+                 ON CONFLICT(match_id) DO UPDATE SET
+                    initial_players = excluded.initial_players,
+                    last_verified_remaining = excluded.last_verified_remaining,
+                    total_confirmed_kills = excluded.total_confirmed_kills,
+                    non_kill_deaths = excluded.non_kill_deaths,
+                    updated_at = CURRENT_TIMESTAMP",
+                params![
+                    match_id,
+                    initial_players,
+                    last_verified_remaining,
+                    total_confirmed_kills,
+                    non_kill_deaths,
+                ],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn enqueue_vision_anomaly(&self, item: &NewVisionAnomaly) -> Result<i64, String> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO vision_anomaly_queue (
+                    match_id, slot_number, row_index, previous_value,
+                    candidate_1_val, candidate_1_score, candidate_2_val, candidate_2_score,
+                    rejection_reason, cropped_roi_png
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                params![
+                    item.match_id,
+                    item.slot_number,
+                    item.row_index,
+                    item.previous_value,
+                    item.candidate_1_val,
+                    item.candidate_1_score,
+                    item.candidate_2_val,
+                    item.candidate_2_score,
+                    item.rejection_reason,
+                    &item.cropped_roi_png,
+                ],
+            )?;
+            Ok(conn.last_insert_rowid())
+        })
+    }
+
+    pub fn list_pending_anomalies(&self, match_id: &str) -> Result<Vec<VisionAnomalyRow>, String> {
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id, match_id, slot_number, row_index, previous_value,
+                        candidate_1_val, candidate_1_score, candidate_2_val, candidate_2_score,
+                        rejection_reason, cropped_roi_png, resolved_value, promoted_to_dataset, created_at
+                 FROM vision_anomaly_queue
+                 WHERE match_id = ?1 AND resolved_value IS NULL
+                 ORDER BY id DESC LIMIT 50",
+            )?;
+            let rows = stmt.query_map([match_id], |r| {
+                Ok(VisionAnomalyRow {
+                    id: r.get(0)?,
+                    match_id: r.get(1)?,
+                    slot_number: r.get(2)?,
+                    row_index: r.get(3)?,
+                    previous_value: r.get(4)?,
+                    candidate_1_val: r.get(5)?,
+                    candidate_1_score: r.get(6)?,
+                    candidate_2_val: r.get(7)?,
+                    candidate_2_score: r.get(8)?,
+                    rejection_reason: r.get::<_, Option<String>>(9)?.unwrap_or_default(),
+                    cropped_roi_png: r.get::<_, Option<Vec<u8>>>(10)?.unwrap_or_default(),
+                    resolved_value: r.get(11)?,
+                    promoted_to_dataset: r.get::<_, i64>(12)? != 0,
+                    created_at: r.get(13)?,
+                })
+            })?;
+            let mut out = Vec::new();
+            for row in rows {
+                out.push(row?);
+            }
+            Ok(out)
+        })
+    }
+
+    pub fn list_recent_anomalies(&self, match_id: &str, limit: usize) -> Result<Vec<VisionAnomalyRow>, String> {
+        let cap = limit.clamp(1, 200) as i64;
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id, match_id, slot_number, row_index, previous_value,
+                        candidate_1_val, candidate_1_score, candidate_2_val, candidate_2_score,
+                        rejection_reason, cropped_roi_png, resolved_value, promoted_to_dataset, created_at
+                 FROM vision_anomaly_queue
+                 WHERE match_id = ?1
+                 ORDER BY CASE WHEN resolved_value IS NULL THEN 0 ELSE 1 END, id DESC
+                 LIMIT ?2",
+            )?;
+            let rows = stmt.query_map(params![match_id, cap], |r| {
+                Ok(VisionAnomalyRow {
+                    id: r.get(0)?,
+                    match_id: r.get(1)?,
+                    slot_number: r.get(2)?,
+                    row_index: r.get(3)?,
+                    previous_value: r.get(4)?,
+                    candidate_1_val: r.get(5)?,
+                    candidate_1_score: r.get(6)?,
+                    candidate_2_val: r.get(7)?,
+                    candidate_2_score: r.get(8)?,
+                    rejection_reason: r.get::<_, Option<String>>(9)?.unwrap_or_default(),
+                    cropped_roi_png: r.get::<_, Option<Vec<u8>>>(10)?.unwrap_or_default(),
+                    resolved_value: r.get(11)?,
+                    promoted_to_dataset: r.get::<_, i64>(12)? != 0,
+                    created_at: r.get(13)?,
+                })
+            })?;
+            let mut out = Vec::new();
+            for row in rows {
+                out.push(row?);
+            }
+            Ok(out)
+        })
+    }
+
+    pub fn resolve_vision_anomaly_with_source(
+        &self,
+        anomaly_id: i64,
+        resolved_value: i32,
+        promote_to_dataset: bool,
+        source: &str,
+    ) -> Result<(), String> {
+        let should_promote = promote_to_dataset && (0..=10).contains(&resolved_value);
+        self.with_conn(|conn| {
+            conn.execute(
+                "UPDATE vision_anomaly_queue
+                 SET resolved_value = ?2, promoted_to_dataset = ?3
+                 WHERE id = ?1",
+                params![anomaly_id, resolved_value, if should_promote { 1i64 } else { 0i64 }],
+            )?;
+            Ok(())
+        })?;
+        if should_promote {
+            let blob_opt: Option<Vec<u8>> = self.with_conn(|conn| {
+                let mut stmt = conn.prepare(
+                    "SELECT cropped_roi_png FROM vision_anomaly_queue WHERE id = ?1 LIMIT 1",
+                )?;
+                let mut rows = stmt.query_map([anomaly_id], |r| r.get::<_, Option<Vec<u8>>>(0))?;
+                if let Some(res) = rows.next() {
+                    return res;
+                }
+                Ok(None)
+            })?;
+            if let Some(png) = blob_opt.filter(|b| !b.is_empty()) {
+                let label = if resolved_value == 10 {
+                    "10_noise".to_string()
+                } else {
+                    resolved_value.to_string()
+                };
+                let _ = self.insert_training_samples(&[NewTrainingSample {
+                    region_type: "KILL_HEADER".to_string(),
+                    true_label: label,
+                    is_dimmed_row: false,
+                    raw_crop_png: png,
+                    source: if source.trim().is_empty() {
+                        "ANOMALY_RESOLVER".to_string()
+                    } else {
+                        source.trim().to_string()
+                    },
+                }]);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn dismiss_vision_anomaly(&self, anomaly_id: i64) -> Result<(), String> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "UPDATE vision_anomaly_queue
+                 SET resolved_value = -1, promoted_to_dataset = 0
+                 WHERE id = ?1",
+                params![anomaly_id],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn list_models(&self) -> Result<Vec<ModelRegistryRow>, String> {
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id, version_tag, onnx_file_path, validation_accuracy, training_samples_count, is_active, created_at
+                 FROM model_registry
+                 ORDER BY is_active DESC, id DESC",
+            )?;
+            let rows = stmt.query_map([], |r| {
+                Ok(ModelRegistryRow {
+                    id: r.get(0)?,
+                    version_tag: r.get(1)?,
+                    onnx_file_path: r.get(2)?,
+                    validation_accuracy: r.get(3)?,
+                    training_samples_count: r.get(4)?,
+                    is_active: r.get::<_, i64>(5)? != 0,
+                    created_at: r.get(6)?,
+                })
+            })?;
+            let mut out = Vec::new();
+            for item in rows {
+                out.push(item?);
+            }
+            Ok(out)
+        })
+    }
+
+    pub fn register_and_activate_model(
+        &self,
+        version_tag: &str,
+        onnx_file_path: &str,
+        validation_accuracy: Option<f64>,
+        training_samples_count: Option<i64>,
+        set_active: bool,
+    ) -> Result<ModelRegistryRow, String> {
+        let tag = version_tag.trim();
+        let path = onnx_file_path.trim();
+        if tag.is_empty() || path.is_empty() {
+            return Err("version_tag dan onnx_file_path wajib diisi.".to_string());
+        }
+        self.with_conn(|conn| {
+            let tx = conn.unchecked_transaction()?;
+            if set_active {
+                tx.execute("UPDATE model_registry SET is_active = 0", [])?;
+            }
+            tx.execute(
+                "INSERT INTO model_registry (
+                    version_tag, onnx_file_path, validation_accuracy, training_samples_count, is_active
+                 ) VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(version_tag) DO UPDATE SET
+                    onnx_file_path = excluded.onnx_file_path,
+                    validation_accuracy = COALESCE(excluded.validation_accuracy, model_registry.validation_accuracy),
+                    training_samples_count = COALESCE(excluded.training_samples_count, model_registry.training_samples_count),
+                    is_active = excluded.is_active",
+                params![
+                    tag,
+                    path,
+                    validation_accuracy,
+                    training_samples_count,
+                    if set_active { 1i64 } else { 0i64 },
+                ],
+            )?;
+            let row = tx.query_row(
+                "SELECT id, version_tag, onnx_file_path, validation_accuracy, training_samples_count, is_active, created_at
+                 FROM model_registry WHERE version_tag = ?1 LIMIT 1",
+                [tag],
+                |r| {
+                    Ok(ModelRegistryRow {
+                        id: r.get(0)?,
+                        version_tag: r.get(1)?,
+                        onnx_file_path: r.get(2)?,
+                        validation_accuracy: r.get(3)?,
+                        training_samples_count: r.get(4)?,
+                        is_active: r.get::<_, i64>(5)? != 0,
+                        created_at: r.get(6)?,
+                    })
+                },
+            )?;
+            tx.commit()?;
+            Ok(row)
+        })
+    }
+
+    pub fn get_active_model(&self) -> Result<Option<ModelRegistryRow>, String> {
+        let models = self.list_models()?;
+        Ok(models.into_iter().find(|m| m.is_active))
+    }
+
+    pub fn cleanup_match_rows(&self, match_id: &str) -> Result<(), String> {
+        let mid = match_id.trim();
+        if mid.is_empty() {
+            return Ok(());
+        }
+        self.with_conn(|conn| {
+            let tx = conn.unchecked_transaction()?;
+            tx.execute("DELETE FROM live_team_state WHERE match_id = ?1", [mid])?;
+            tx.execute("DELETE FROM match_events WHERE match_id = ?1", [mid])?;
+            tx.execute("DELETE FROM match_integrity_state WHERE match_id = ?1", [mid])?;
+            tx.execute("DELETE FROM vision_anomaly_queue WHERE match_id = ?1", [mid])?;
+            tx.execute("DELETE FROM lobby_roster WHERE match_id = ?1", [mid])?;
+            tx.execute("DELETE FROM match_settings WHERE match_id = ?1", [mid])?;
+            tx.commit()?;
+            Ok(())
+        })
+    }
+
+    pub fn count_match_rows(&self, table: &str, match_id: &str) -> Result<i64, String> {
+        let sql = match table {
+            "live_team_state" => "SELECT COUNT(*) FROM live_team_state WHERE match_id = ?1",
+            "match_events" => "SELECT COUNT(*) FROM match_events WHERE match_id = ?1",
+            "match_integrity_state" => "SELECT COUNT(*) FROM match_integrity_state WHERE match_id = ?1",
+            _ => return Err(format!("Unsupported table count check: {table}")),
+        };
+        self.with_conn(|conn| conn.query_row(sql, [match_id], |r| r.get::<_, i64>(0)))
+    }
+
+    pub fn set_active_model(&self, version_tag: &str) -> Result<ModelRegistryRow, String> {
+        let tag = version_tag.trim();
+        if tag.is_empty() {
+            return Err("version_tag tidak boleh kosong.".to_string());
+        }
+        self.with_conn(|conn| {
+            let tx = conn.unchecked_transaction()?;
+            let exists: i64 = tx.query_row(
+                "SELECT COUNT(*) FROM model_registry WHERE version_tag = ?1",
+                [tag],
+                |r| r.get(0),
+            )?;
+            if exists == 0 {
+                return Err(rusqlite::Error::QueryReturnedNoRows);
+            }
+            tx.execute("UPDATE model_registry SET is_active = 0", [])?;
+            tx.execute(
+                "UPDATE model_registry SET is_active = 1 WHERE version_tag = ?1",
+                [tag],
+            )?;
+            let row = tx.query_row(
+                "SELECT id, version_tag, onnx_file_path, validation_accuracy, training_samples_count, is_active, created_at
+                 FROM model_registry WHERE version_tag = ?1 LIMIT 1",
+                [tag],
+                |r| {
+                    Ok(ModelRegistryRow {
+                        id: r.get(0)?,
+                        version_tag: r.get(1)?,
+                        onnx_file_path: r.get(2)?,
+                        validation_accuracy: r.get(3)?,
+                        training_samples_count: r.get(4)?,
+                        is_active: r.get::<_, i64>(5)? != 0,
+                        created_at: r.get(6)?,
+                    })
+                },
+            )?;
+            tx.commit()?;
+            Ok(row)
+        })
+    }
+}
+
+pub fn default_pmgc_placement_json() -> String {
+    "[10,6,5,4,3,2,1,1,0,0,0,0,0,0,0,0,0,0,0,0]".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MatchSettingsRow {
+    pub match_id: String,
+    pub total_teams: i32,
+    pub valid_slot_min: i32,
+    pub valid_slot_max: i32,
+    pub recall_enabled: bool,
+    pub placement_pts_json: String,
+    pub kill_point_value: i32,
+    pub debounce_frames: i32,
+    pub min_confidence: f32,
+    pub min_margin: f32,
+}
+
+impl MatchSettingsRow {
+    pub fn default_for(match_id: &str) -> Self {
+        Self {
+            match_id: match_id.to_string(),
+            total_teams: 20,
+            valid_slot_min: 3,
+            valid_slot_max: 22,
+            recall_enabled: false,
+            placement_pts_json: default_pmgc_placement_json(),
+            kill_point_value: 1,
+            debounce_frames: 3,
+            min_confidence: 0.85,
+            min_margin: 0.15,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LobbyRosterEntry {
+    pub match_id: String,
+    pub slot_number: i32,
+    pub row_index: i32,
+    pub team_tag: String,
+    pub team_name: String,
+    pub team_logo_path: String,
+    pub player_ign: String,
+    pub prior_overall_points: i32,
+}
+
+#[derive(Debug, Clone)]
+pub struct LiveTeamStateDbRow {
+    pub match_id: String,
+    pub slot_number: i32,
+    pub alive_mask: String,
+    pub alive_count: i32,
+    pub player_kills_json: String,
+    pub team_kills: i32,
+    pub elim_queue_index: Option<i32>,
+    pub placement_rank: Option<i32>,
+    pub placement_points: i32,
+    pub is_eliminated: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct NewVisionAnomaly {
+    pub match_id: String,
+    pub slot_number: Option<i32>,
+    pub row_index: Option<i32>,
+    pub previous_value: Option<i32>,
+    pub candidate_1_val: Option<i32>,
+    pub candidate_1_score: Option<f32>,
+    pub candidate_2_val: Option<i32>,
+    pub candidate_2_score: Option<f32>,
+    pub rejection_reason: String,
+    pub cropped_roi_png: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VisionAnomalyRow {
+    pub id: i64,
+    pub match_id: String,
+    pub slot_number: Option<i32>,
+    pub row_index: Option<i32>,
+    pub previous_value: Option<i32>,
+    pub candidate_1_val: Option<i32>,
+    pub candidate_1_score: Option<f32>,
+    pub candidate_2_val: Option<i32>,
+    pub candidate_2_score: Option<f32>,
+    pub rejection_reason: String,
+    pub cropped_roi_png: Vec<u8>,
+    pub resolved_value: Option<i32>,
+    pub promoted_to_dataset: bool,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelRegistryRow {
+    pub id: i64,
+    pub version_tag: String,
+    pub onnx_file_path: String,
+    pub validation_accuracy: Option<f64>,
+    pub training_samples_count: Option<i64>,
+    pub is_active: bool,
+    pub created_at: String,
+}
+
+pub fn normalize_dataset_label(raw: &str) -> String {
+    let trimmed = raw.trim().to_ascii_lowercase();
+    if trimmed.len() == 1 && trimmed.chars().all(|c| c.is_ascii_digit()) {
+        return trimmed;
+    }
+    if trimmed == "x" || trimmed == "10" || trimmed == "noise" || trimmed == "10_noise" {
+        return "10_noise".to_string();
+    }
+    String::new()
+}
+
+pub struct NewTrainingSample {
+    pub region_type: String,
+    pub true_label: String,
+    pub is_dimmed_row: bool,
+    pub raw_crop_png: Vec<u8>,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DatasetStats {
+    pub total: i64,
+    pub exported_count: i64,
+    pub by_label: BTreeMap<String, i64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DatasetExportSummary {
+    pub export_dir: String,
+    pub metadata_path: String,
+    pub total_exported: usize,
+    pub class_counts: BTreeMap<String, usize>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CalibrationProfileRow {
+    pub id: i64,
+    pub profile_name: String,
+    pub roi_config_json: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdbScrollProfileRow {
+    pub id: i64,
+    pub profile_name: String,
+    pub adb_serial: String,
+    pub swipe_x: i32,
+    pub top_fling_y_start: i32,
+    pub top_fling_y_end: i32,
+    pub mid_drag_y_start: i32,
+    pub mid_drag_y_end: i32,
+    pub mid_drag_duration_ms: i32,
+    pub bottom_fling_y_start: i32,
+    pub bottom_fling_y_end: i32,
+    pub settle_wait_ms: i32,
+    pub enable_y_autosnap: bool,
+    pub updated_at: String,
+}
+
+impl Default for AdbScrollProfileRow {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            profile_name: "GameLoop Default".to_string(),
+            adb_serial: "127.0.0.1:5555".to_string(),
+            swipe_x: 960,
+            top_fling_y_start: 300,
+            top_fling_y_end: 950,
+            mid_drag_y_start: 820,
+            mid_drag_y_end: 240,
+            mid_drag_duration_ms: 700,
+            bottom_fling_y_start: 900,
+            bottom_fling_y_end: 200,
+            settle_wait_ms: 250,
+            enable_y_autosnap: true,
+            updated_at: String::new(),
+        }
+    }
+}
+
+fn run_migrations(conn: &Connection) -> Result<(), String> {
+    conn.execute_batch(
+        "
+        CREATE TABLE IF NOT EXISTS calibration_profiles (
+            id INTEGER PRIMARY KEY,
+            profile_name TEXT UNIQUE,
+            roi_config_json TEXT,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        );
+
+        CREATE TABLE IF NOT EXISTS adb_scroll_profiles (
+            id INTEGER PRIMARY KEY,
+            profile_name TEXT UNIQUE,
+            adb_serial TEXT DEFAULT '127.0.0.1:5555',
+            swipe_x INTEGER DEFAULT 960,
+            top_fling_y_start INTEGER DEFAULT 300,
+            top_fling_y_end INTEGER DEFAULT 950,
+            mid_drag_y_start INTEGER DEFAULT 820,
+            mid_drag_y_end INTEGER DEFAULT 240,
+            mid_drag_duration_ms INTEGER DEFAULT 700,
+            bottom_fling_y_start INTEGER DEFAULT 900,
+            bottom_fling_y_end INTEGER DEFAULT 200,
+            settle_wait_ms INTEGER DEFAULT 250,
+            enable_y_autosnap INTEGER DEFAULT 1,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        );
+
+        CREATE TABLE IF NOT EXISTS match_settings (
+            match_id TEXT PRIMARY KEY,
+            total_teams INTEGER DEFAULT 20,
+            valid_slot_min INTEGER DEFAULT 3,
+            valid_slot_max INTEGER DEFAULT 22,
+            recall_enabled INTEGER DEFAULT 0,
+            placement_pts_json TEXT,
+            kill_point_value INTEGER DEFAULT 1,
+            debounce_frames INTEGER DEFAULT 3,
+            min_confidence REAL DEFAULT 0.85,
+            min_margin REAL DEFAULT 0.15
+        );
+
+        CREATE TABLE IF NOT EXISTS lobby_roster (
+            match_id TEXT,
+            slot_number INTEGER,
+            row_index INTEGER,
+            team_tag TEXT,
+            team_name TEXT,
+            team_logo_path TEXT,
+            player_ign TEXT,
+            prior_overall_points INTEGER DEFAULT 0,
+            PRIMARY KEY (match_id, slot_number, row_index)
+        );
+
+        CREATE TABLE IF NOT EXISTS live_team_state (
+            match_id TEXT,
+            slot_number INTEGER,
+            alive_mask TEXT DEFAULT '1111',
+            alive_count INTEGER DEFAULT 4,
+            player_kills_json TEXT DEFAULT '[0,0,0,0]',
+            team_kills INTEGER DEFAULT 0,
+            elim_queue_index INTEGER,
+            placement_rank INTEGER,
+            placement_points INTEGER DEFAULT 0,
+            is_eliminated INTEGER DEFAULT 0,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (match_id, slot_number)
+        );
+
+        CREATE TABLE IF NOT EXISTS match_events (
+            id INTEGER PRIMARY KEY,
+            match_id TEXT,
+            event_type TEXT,
+            slot_number INTEGER,
+            row_index INTEGER,
+            payload_json TEXT,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_match_events_match_created
+            ON match_events (match_id, created_at);
+
+        CREATE TABLE IF NOT EXISTS match_integrity_state (
+            match_id TEXT PRIMARY KEY,
+            initial_players INTEGER,
+            last_verified_remaining INTEGER,
+            total_confirmed_kills INTEGER DEFAULT 0,
+            non_kill_deaths INTEGER DEFAULT 0,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        );
+
+        CREATE TABLE IF NOT EXISTS vision_anomaly_queue (
+            id INTEGER PRIMARY KEY,
+            match_id TEXT,
+            slot_number INTEGER,
+            row_index INTEGER,
+            previous_value INTEGER,
+            candidate_1_val INTEGER,
+            candidate_1_score REAL,
+            candidate_2_val INTEGER,
+            candidate_2_score REAL,
+            rejection_reason TEXT,
+            cropped_roi_png BLOB,
+            resolved_value INTEGER,
+            promoted_to_dataset INTEGER DEFAULT 0,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_anomaly_queue_pending
+            ON vision_anomaly_queue (match_id, promoted_to_dataset, resolved_value);
+
+        CREATE TABLE IF NOT EXISTS ai_training_dataset (
+            id INTEGER PRIMARY KEY,
+            region_type TEXT,
+            true_label TEXT,
+            is_dimmed_row INTEGER DEFAULT 0,
+            raw_crop_png BLOB,
+            source TEXT,
+            exported_for_train INTEGER DEFAULT 0,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        );
+
+        CREATE TABLE IF NOT EXISTS model_registry (
+            id INTEGER PRIMARY KEY,
+            version_tag TEXT UNIQUE,
+            onnx_file_path TEXT,
+            validation_accuracy REAL,
+            training_samples_count INTEGER,
+            is_active INTEGER DEFAULT 0,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        );
+        ",
+    )
+    .map_err(|e| format!("Failed creating broadcast SQLite schema: {e}"))?;
+
+    for table in EXPECTED_TABLES {
+        let exists: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?1",
+                [table],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        if exists == 0 {
+            return Err(format!("Expected SQLite table missing after migration: {table}"));
+        }
+    }
+
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opens_and_migrates_all_ten_tables_idempotently() {
+        let tmp = std::env::temp_dir().join(format!(
+            "scrimhub_db_test_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let db1 = BroadcastDb::open_in_dir(&tmp).expect("first migration succeeds");
+        assert_eq!(db1.table_count(), 10);
+        let db2 = BroadcastDb::open_in_dir(&tmp).expect("second idempotent open succeeds");
+        assert_eq!(db2.table_count(), 10);
+        let row_count: i64 = db2
+            .with_conn(|conn| {
+                conn.query_row("SELECT COUNT(*) FROM live_team_state", [], |r| r.get(0))
+            })
+            .expect("with_conn query succeeds");
+        assert_eq!(row_count, 0);
+
+        let saved = db2
+            .save_calibration_profile("GameLoop 1080p", r#"{"cardW":0.28}"#)
+            .expect("save profile succeeds");
+        assert_eq!(saved.profile_name, "GameLoop 1080p");
+        assert_eq!(db2.list_calibration_profiles().unwrap().len(), 1);
+        assert!(db2.delete_calibration_profile("GameLoop 1080p").unwrap());
+        assert_eq!(db2.list_calibration_profiles().unwrap().len(), 0);
+
+        let mut adb_prof = AdbScrollProfileRow::default();
+        adb_prof.mid_drag_duration_ms = 720;
+        let saved_adb = db2.save_adb_scroll_profile(&adb_prof).expect("save adb profile");
+        assert_eq!(saved_adb.mid_drag_duration_ms, 720);
+        assert!(saved_adb.enable_y_autosnap);
+
+        let inserted = db2
+            .insert_training_samples(&[
+                NewTrainingSample {
+                    region_type: "SLOT".to_string(),
+                    true_label: "4".to_string(),
+                    is_dimmed_row: false,
+                    raw_crop_png: vec![137, 80, 78, 71],
+                    source: "MANUAL_TRAINER".to_string(),
+                },
+                NewTrainingSample {
+                    region_type: "KILL_HEADER".to_string(),
+                    true_label: "X".to_string(),
+                    is_dimmed_row: true,
+                    raw_crop_png: vec![137, 80, 78, 71],
+                    source: "MANUAL_TRAINER".to_string(),
+                },
+            ])
+            .expect("insert samples");
+        assert_eq!(inserted, 2);
+        let export_dir = tmp.join("raw_dataset");
+        let summary = db2.export_dataset_to_dir(&export_dir).expect("export dataset");
+        assert_eq!(summary.total_exported, 2);
+        assert!(export_dir.join("metadata.json").is_file());
+        assert!(export_dir.join("10_noise").join("crop_000002.png").is_file());
+
+        // Phase 8: Anomaly resolution promotes with TABLET_CONFIRMED + model registry switching
+        let anom_id = db2
+            .enqueue_vision_anomaly(&NewVisionAnomaly {
+                match_id: "m1".to_string(),
+                slot_number: Some(3),
+                row_index: Some(0),
+                previous_value: Some(1),
+                candidate_1_val: Some(5),
+                candidate_1_score: Some(0.72),
+                candidate_2_val: Some(6),
+                candidate_2_score: Some(0.24),
+                rejection_reason: "LOW_CONFIDENCE".to_string(),
+                cropped_roi_png: vec![137, 80, 78, 71],
+            })
+            .expect("enqueue anomaly");
+        db2.resolve_vision_anomaly_with_source(anom_id, 5, true, "TABLET_CONFIRMED")
+            .expect("resolve tablet");
+        let stats_after = db2.get_dataset_stats().unwrap();
+        assert_eq!(stats_after.by_label.get("5").copied().unwrap_or(0), 1);
+
+        db2.register_and_activate_model("v1", "v1.onnx", Some(98.2), Some(2000), true).unwrap();
+        db2.register_and_activate_model("v2", "v2.onnx", Some(99.4), Some(6000), false).unwrap();
+        let activated = db2.set_active_model("v2").unwrap();
+        assert!(activated.is_active && activated.version_tag == "v2");
+        assert_eq!(db2.get_active_model().unwrap().unwrap().version_tag, "v2");
+
+        drop(db2);
+        drop(db1);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+}

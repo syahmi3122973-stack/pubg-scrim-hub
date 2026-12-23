@@ -70,6 +70,14 @@ const OcrCaptchaModal = React.lazy(() => import('./components/OcrCaptchaModal'))
 const TeamLogoCropper = React.lazy(() => import('./components/TeamLogoCropper'));
 const PortalTournamentView = React.lazy(() => import('./components/PortalTournamentView'));
 const OverlayMotionStudioView = React.lazy(() => import('./components/overlay/OverlayMotionStudioView'));
+const RoiCalibratorPage = React.lazy(() => import('./broadcast/components/RoiCalibratorPage'));
+const AdbScrollCalibratorPanel = React.lazy(() => import('./broadcast/components/AdbScrollCalibratorPanel'));
+const DatasetLabelerTab = React.lazy(() => import('./broadcast/components/DatasetLabelerTab'));
+const MatchRosterAndEngineTab = React.lazy(() => import('./broadcast/components/MatchRosterAndEngineTab'));
+const ObsOverlayCanvas = React.lazy(() => import('./broadcast/components/ObsOverlayCanvas'));
+const ProducerDeckPage = React.lazy(() => import('./broadcast/components/ProducerDeckPage'));
+const AiVisionModelManagerTab = React.lazy(() => import('./broadcast/components/AiVisionModelManagerTab'));
+const DiagnosticsPanel = React.lazy(() => import('./broadcast/components/DiagnosticsPanel'));
 import { BackButtonHandler } from './hooks/useMobileBackButton';
 import {
   safeExternalUrl,
@@ -691,13 +699,22 @@ export default function App() {
       if (path === '/overlay-studio') return 'overlay-studio';
       if (path === '/overlay-standings') return 'overlay-standings';
       if (path === '/overlay-caster') return 'overlay-caster';
+      if (path === '/calibrator') return 'calibrator';
+      if (path === '/adb-calibrator') return 'adb-calibrator';
+      if (path === '/overlay') return 'overlay';
+      if (path === '/deck') return 'deck';
+      if (path === '/vision-manager') return 'vision-manager';
+      if (path === '/self-test') return 'self-test';
+      if (path === '/dataset-labeler') return 'dataset-labeler';
+      if (path === '/engine') return 'engine';
       const hash = window.location.hash.replace('#', '').toLowerCase();
-      if (['playground', 'home', 'standings', 'leaderboard', 'history', 'teams', 'database', 'hosts', 'showcase', 'about', 'privacy', 'terms', 'admin', 'scrim-data', 'register', 'status', 'portal-tournament', 'overlay-studio', 'overlay-standings', 'overlay-caster'].includes(hash)) {
+      if (['playground', 'home', 'standings', 'leaderboard', 'history', 'teams', 'database', 'hosts', 'showcase', 'about', 'privacy', 'terms', 'admin', 'scrim-data', 'register', 'status', 'portal-tournament', 'overlay', 'deck', 'vision-manager', 'self-test', 'overlay-studio', 'overlay-standings', 'overlay-caster', 'calibrator', 'adb-calibrator', 'dataset-labeler', 'engine'].includes(hash)) {
         if (hash === 'standings' || hash === 'leaderboard') return 'history';
         if (hash === 'database') return 'teams';
         if (hash === 'home') return 'playground';
         return hash;
       }
+      if (window.__SCRIMHUB_DESKTOP__) return 'overlay-studio';
     } catch {
       // ignore
     }
@@ -1767,7 +1784,7 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
-    if (activeTab === 'overlay-studio' || activeTab === 'overlay-standings' || activeTab === 'overlay-caster' || !currentUser || isMasterAdmin) {
+    if (activeTab === 'overlay' || activeTab === 'deck' || activeTab === 'overlay-studio' || activeTab === 'overlay-standings' || activeTab === 'overlay-caster' || !currentUser || isMasterAdmin) {
       setPortalApprovalRecord(null);
       return undefined;
     }
@@ -1894,6 +1911,7 @@ export default function App() {
   const handleApplyAppUpdate = async () => {
     setIsRefreshingApp(true);
     try {
+      await refreshProfilesFromCloud(true);
       if ('caches' in window) {
         const keys = await window.caches.keys();
         await Promise.all(keys.filter((k) => k.startsWith('scrimhub-')).map((k) => window.caches.delete(k)));
@@ -2076,7 +2094,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (activeTab === 'overlay-studio' || activeTab === 'overlay-standings' || activeTab === 'overlay-caster') return undefined;
+    if (activeTab === 'overlay' || activeTab === 'deck' || activeTab === 'overlay-studio' || activeTab === 'overlay-standings' || activeTab === 'overlay-caster') return undefined;
     const channel = supabase
       .channel('public-scrims-live')
       .on(
@@ -2167,8 +2185,8 @@ export default function App() {
           const pendingOverlayUrl = window.localStorage.getItem('scrimhub:post-auth-overlay-url');
           if (pendingOverlayUrl) {
             window.localStorage.removeItem('scrimhub:post-auth-overlay-url');
-            if (pendingOverlayUrl.startsWith('/overlay-studio')) {
-              window.history.replaceState({ tab: 'overlay-studio' }, '', pendingOverlayUrl);
+            if (pendingOverlayUrl.startsWith('/overlay-studio') || pendingOverlayUrl === '/') {
+              window.history.replaceState({ tab: 'overlay-studio' }, '', '/overlay-studio');
               setActiveTab('overlay-studio');
               restoredOverlayReturn = true;
             }
@@ -2176,6 +2194,8 @@ export default function App() {
         } catch {}
         if (
           !restoredOverlayReturn &&
+          window.location.pathname !== '/overlay' &&
+          window.location.pathname !== '/deck' &&
           window.location.pathname.startsWith('/overlay-studio') === false &&
           window.location.pathname.startsWith('/overlay-standings') === false &&
           window.location.pathname.startsWith('/overlay-caster') === false
@@ -2255,7 +2275,7 @@ export default function App() {
   }, [refreshProfilesFromCloud]);
 
   useEffect(() => {
-    if (activeTab === 'overlay-studio' || activeTab === 'overlay-standings' || activeTab === 'overlay-caster' || hasBootedScrimHubCloudRef.current) return undefined;
+    if (activeTab === 'overlay' || activeTab === 'deck' || activeTab === 'overlay-studio' || activeTab === 'overlay-standings' || activeTab === 'overlay-caster' || hasBootedScrimHubCloudRef.current) return undefined;
     hasBootedScrimHubCloudRef.current = true;
 
     let isMounted = true;
@@ -6825,9 +6845,25 @@ export default function App() {
           window.history.pushState({ tab: 'overlay-standings' }, '', '/overlay-standings');
         } else if (normalizedNext === 'overlay-caster' && currentPath !== '/overlay-caster') {
           window.history.pushState({ tab: 'overlay-caster' }, '', '/overlay-caster');
+        } else if (normalizedNext === 'calibrator' && currentPath !== '/calibrator') {
+          window.history.pushState({ tab: 'calibrator' }, '', '/calibrator');
+        } else if (normalizedNext === 'adb-calibrator' && currentPath !== '/adb-calibrator') {
+          window.history.pushState({ tab: 'adb-calibrator' }, '', '/adb-calibrator');
+        } else if (normalizedNext === 'overlay' && currentPath !== '/overlay') {
+          window.history.pushState({ tab: 'overlay' }, '', '/overlay');
+        } else if (normalizedNext === 'deck' && currentPath !== '/deck') {
+          window.history.pushState({ tab: 'deck' }, '', '/deck');
+        } else if (normalizedNext === 'vision-manager' && currentPath !== '/vision-manager') {
+          window.history.pushState({ tab: 'vision-manager' }, '', '/vision-manager');
+        } else if (normalizedNext === 'self-test' && currentPath !== '/self-test') {
+          window.history.pushState({ tab: 'self-test' }, '', '/self-test');
+        } else if (normalizedNext === 'dataset-labeler' && currentPath !== '/dataset-labeler') {
+          window.history.pushState({ tab: 'dataset-labeler' }, '', '/dataset-labeler');
+        } else if (normalizedNext === 'engine' && currentPath !== '/engine') {
+          window.history.pushState({ tab: 'engine' }, '', '/engine');
         } else if (
-          !['register', 'status', 'portal-tournament', 'overlay-studio', 'overlay-standings', 'overlay-caster'].includes(normalizedNext) &&
-          ['/register', '/status', '/portal-tournament', '/overlay-studio', '/overlay-standings', '/overlay-caster'].includes(currentPath)
+          !['register', 'status', 'portal-tournament', 'overlay', 'deck', 'vision-manager', 'self-test', 'overlay-studio', 'overlay-standings', 'overlay-caster', 'calibrator', 'adb-calibrator', 'dataset-labeler', 'engine'].includes(normalizedNext) &&
+          ['/register', '/status', '/portal-tournament', '/overlay', '/deck', '/vision-manager', '/self-test', '/overlay-studio', '/overlay-standings', '/overlay-caster', '/calibrator', '/adb-calibrator', '/dataset-labeler', '/engine'].includes(currentPath)
         ) {
           window.history.pushState({ tab: normalizedNext }, '', '/');
         }
@@ -7188,7 +7224,15 @@ export default function App() {
       'portal-tournament': 'Portal Tournament — SCRIMHUB',
       'overlay-studio': 'Overlay Motion Studio — SCRIMHUB',
       'overlay-standings': 'Standings Live Admin — SCRIMHUB',
-      'overlay-caster': 'Caster Live Monitor — SCRIMHUB'
+      'overlay-caster': 'Caster Live Monitor — SCRIMHUB',
+      calibrator: 'Visual ROI Calibrator — SCRIMHUB',
+      'adb-calibrator': 'ADB Scroll Calibrator — SCRIMHUB',
+      overlay: 'OBS Broadcast Overlay — SCRIMHUB',
+      deck: 'Producer Deck — SCRIMHUB',
+      'vision-manager': 'AI Vision & Model Manager — SCRIMHUB',
+      'self-test': 'Engine Self-Test — SCRIMHUB',
+      'dataset-labeler': 'AI Dataset Labeler — SCRIMHUB',
+      engine: 'ONNX Engine & Roster — SCRIMHUB'
     };
     document.title = titleMap[activeTab] || 'SCRIMHUB (SCRIM HUB) — by ry.khor';
   }, [activeTab, selectedTeamProfile]);
@@ -7211,7 +7255,23 @@ export default function App() {
         setActiveTab('overlay-standings');
       } else if (path === '/overlay-caster') {
         setActiveTab('overlay-caster');
-      } else if (['register', 'status', 'portal-tournament', 'overlay-studio', 'overlay-standings', 'overlay-caster'].includes(activeTabRef.current)) {
+      } else if (path === '/calibrator') {
+        setActiveTab('calibrator');
+      } else if (path === '/adb-calibrator') {
+        setActiveTab('adb-calibrator');
+      } else if (path === '/overlay') {
+        setActiveTab('overlay');
+      } else if (path === '/deck') {
+        setActiveTab('deck');
+      } else if (path === '/vision-manager') {
+        setActiveTab('vision-manager');
+      } else if (path === '/self-test') {
+        setActiveTab('self-test');
+      } else if (path === '/dataset-labeler') {
+        setActiveTab('dataset-labeler');
+      } else if (path === '/engine') {
+        setActiveTab('engine');
+      } else if (['register', 'status', 'portal-tournament', 'overlay', 'deck', 'vision-manager', 'self-test', 'overlay-studio', 'overlay-standings', 'overlay-caster', 'calibrator', 'adb-calibrator', 'dataset-labeler', 'engine'].includes(activeTabRef.current)) {
         setActiveTab('playground');
       }
     };
@@ -8327,6 +8387,44 @@ export default function App() {
     </div>
   ) : null;
 
+  if (activeTab === 'overlay') {
+    return (
+      <React.Suspense fallback={null}>
+        <ObsOverlayCanvas />
+      </React.Suspense>
+    );
+  }
+
+  if (activeTab === 'deck') {
+    return (
+      <React.Suspense fallback={<div className="min-h-screen bg-[#08090C]" />}>
+        <ProducerDeckPage />
+      </React.Suspense>
+    );
+  }
+
+  if (activeTab === 'calibrator' || activeTab === 'adb-calibrator' || activeTab === 'dataset-labeler' || activeTab === 'engine' || activeTab === 'vision-manager' || activeTab === 'self-test') {
+    return (
+      <div className="min-h-screen h-screen flex flex-col bg-[#08090D]">
+        <React.Suspense fallback={<div className="min-h-screen bg-black" />}>
+          {activeTab === 'adb-calibrator' ? (
+            <AdbScrollCalibratorPanel />
+          ) : activeTab === 'dataset-labeler' ? (
+            <DatasetLabelerTab />
+          ) : activeTab === 'engine' ? (
+            <MatchRosterAndEngineTab />
+          ) : activeTab === 'vision-manager' ? (
+            <AiVisionModelManagerTab />
+          ) : activeTab === 'self-test' ? (
+            <DiagnosticsPanel />
+          ) : (
+            <RoiCalibratorPage />
+          )}
+        </React.Suspense>
+      </div>
+    );
+  }
+
   if (activeTab === 'overlay-standings' || activeTab === 'overlay-caster') {
     return (
       <React.Suspense fallback={<div className="min-h-screen bg-black" />}>
@@ -8372,10 +8470,11 @@ export default function App() {
             onRefreshApp={handleApplyAppUpdate}
             onOpenAuth={() => {
               try {
-                window.localStorage.setItem(
-                  'scrimhub:post-auth-overlay-url',
-                  window.location.pathname + window.location.search
-                );
+                const targetReturn =
+                  window.location.pathname.startsWith('/overlay-studio')
+                    ? window.location.pathname + window.location.search
+                    : '/overlay-studio';
+                window.localStorage.setItem('scrimhub:post-auth-overlay-url', targetReturn);
               } catch {}
               window.history.pushState({ tab: 'home' }, '', '/');
               setActiveTab('home');

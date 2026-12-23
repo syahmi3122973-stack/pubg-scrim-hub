@@ -322,6 +322,7 @@ export default function LiveCapturePanel({
   const adbPageStepRef = useRef(0);
   const adbLastScrollAtRef = useRef(0);
   const adbSettlingUntilRef = useRef(0);
+  const adbFailStreakRef = useRef(0);
   const trackedSlotsRef = useRef({});
   const runSingleCaptureCycleRef = useRef(null);
   const roomIdRef = useRef(roomId);
@@ -1545,13 +1546,36 @@ export default function LiveCapturePanel({
               highPct: swipeCfg.highPct,
             });
             if (!swipeRes.ok) {
+              adbFailStreakRef.current += 1;
+              const streak = adbFailStreakRef.current;
               const errMsg = swipeRes.error || 'ADB Swipe gagal';
-              setAdbConfig((p) => ({ ...p, lastError: errMsg }));
-              setSensorAlertBanner(`ADB Auto-Scroll gagal mid-game: ${errMsg}`);
-              appendLog('error', `ADB SWIPE GAGAL: ${errMsg}`);
-              if (audioAlerts) playSensorTone('error');
-              if (autoPauseOnError) setIsRunning(false);
+              // Tolerate up to 2 transient hiccups with silent re-probe before halting mid-game
+              if (streak < 3) {
+                appendLog('warn', `ADB hiccup #${streak}/3 (${errMsg}) — menyambung semula automatik...`);
+                probeAdbBridge().then((info) => {
+                  if (info.bridgeOnline) {
+                    setAdbConfig((p) => ({
+                      ...p,
+                      bridgeOnline: true,
+                      devices: info.devices,
+                      serial: info.preferredSerial || p.serial,
+                      lastError: '',
+                    }));
+                  }
+                }).catch(() => {});
+                adbLastScrollAtRef.current = Date.now();
+              } else {
+                setAdbConfig((p) => ({ ...p, lastError: errMsg }));
+                setSensorAlertBanner(`ADB Auto-Scroll gagal mid-game: ${errMsg}`);
+                appendLog('error', `ADB SWIPE GAGAL (${streak}× berturut-turut): ${errMsg}`);
+                if (audioAlerts) playSensorTone('error');
+                if (autoPauseOnError) setIsRunning(false);
+              }
             } else {
+              adbFailStreakRef.current = 0;
+              if (swipeRes.serial && swipeRes.serial !== adb.serial) {
+                setAdbConfig((p) => ({ ...p, serial: swipeRes.serial, lastError: '' }));
+              }
               adbZoneRef.current = swipeCfg.toZone;
               slotCacheRefs.current.A.clear();
               const settleMs = turbo ? 850 : 1150;
