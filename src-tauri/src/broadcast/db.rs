@@ -1422,13 +1422,40 @@ mod tests {
         assert_eq!(stats_after.by_label.get("5").copied().unwrap_or(0), 1);
 
         db2.register_and_activate_model("v1", "v1.onnx", Some(98.2), Some(2000), true).unwrap();
-        db2.register_and_activate_model("v2", "v2.onnx", Some(99.4), Some(6000), false).unwrap();
+        db2.register_and_activate_model("v2", "C:\\models\\v2.onnx", Some(99.4), Some(6000), false).unwrap();
         let activated = db2.set_active_model("v2").unwrap();
         assert!(activated.is_active && activated.version_tag == "v2");
         assert_eq!(db2.get_active_model().unwrap().unwrap().version_tag, "v2");
 
+        // Verify re-running migrations preserves calibration, ADB, roster, and active model path
+        db2.save_calibration_profile("KeepMe", r#"{"cardW":0.29}"#).unwrap();
+        db2.upsert_lobby_roster(
+            "keep-match",
+            &[LobbyRosterEntry {
+                match_id: "keep-match".to_string(),
+                slot_number: 3,
+                row_index: 0,
+                team_tag: "RYK".to_string(),
+                team_name: "RYKHOR".to_string(),
+                team_logo_path: String::new(),
+                player_ign: "Alpha".to_string(),
+                prior_overall_points: 12,
+            }],
+        )
+        .unwrap();
         drop(db2);
         drop(db1);
+
+        let db3 = BroadcastDb::open_in_dir(&tmp).expect("third idempotent open preserves data");
+        assert_eq!(db3.list_calibration_profiles().unwrap().len(), 1);
+        assert_eq!(db3.list_calibration_profiles().unwrap()[0].profile_name, "KeepMe");
+        assert_eq!(db3.load_adb_scroll_profile(None).unwrap().mid_drag_duration_ms, 720);
+        assert_eq!(db3.list_lobby_roster("keep-match").unwrap().len(), 1);
+        let active_after = db3.get_active_model().unwrap().unwrap();
+        assert_eq!(active_after.version_tag, "v2");
+        assert_eq!(active_after.onnx_file_path, "C:\\models\\v2.onnx");
+
+        drop(db3);
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }

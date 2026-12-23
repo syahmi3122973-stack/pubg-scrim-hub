@@ -39,6 +39,7 @@ import {
   sendAdbScrollSwipe,
 } from './liveSpectatorCapture';
 import { computeOverallPlayerMvpList, computeStandingsSorted, getActiveSheetRows } from './overlayEngine';
+import RustOnnxEnginePanel from './RustOnnxEnginePanel';
 import {
   auditResultCompleteness,
   computePostMatchRightSignature,
@@ -51,6 +52,7 @@ import {
 } from './pubgOcrEngine';
 
 const CROP_STORAGE_KEY = 'scrimhub_live_capture_crops_v3';
+const ENGINE_SOURCE_STORAGE_KEY = 'scrimhub_capture_engine_source_v1';
 const DEBUG_HISTORY_KEY = 'scrimhub_live_debug_history_v1';
 const MATCH_STORE_PREFIX = 'scrimhub_live_match_store_v1:';
 
@@ -334,6 +336,15 @@ export default function LiveCapturePanel({
 }) {
   const [crops, setCrops] = useState(loadSavedCrops);
   const [showFineCrop, setShowFineCrop] = useState({ A: false, B: false });
+  const [engineSource, setEngineSource] = useState(() => {
+    try {
+      const saved = window.localStorage.getItem(ENGINE_SOURCE_STORAGE_KEY);
+      if (saved === 'legacy_ocr' || saved === 'rust_onnx') return saved;
+    } catch {
+      // ignore storage read error
+    }
+    return 'rust_onnx';
+  });
   const [captureMode, setCaptureMode] = useState('dual'); // 'dual' | 'single'
   const [syncMode, setSyncMode] = useState('live'); // 'preview' | 'live'
   const [isRunning, setIsRunning] = useState(false);
@@ -577,6 +588,15 @@ export default function LiveCapturePanel({
   }, []);
 
   useEffect(() => {
+    try {
+      window.localStorage.setItem(ENGINE_SOURCE_STORAGE_KEY, engineSource);
+    } catch {
+      // ignore storage write error
+    }
+  }, [engineSource]);
+
+  useEffect(() => {
+    if (engineSource !== 'legacy_ocr') return undefined;
     if (captureMode !== 'single' || !adbConfig.enabled) return undefined;
     const t = window.setTimeout(() => {
       refreshAdbStatus(true);
@@ -591,19 +611,21 @@ export default function LiveCapturePanel({
       window.clearTimeout(t);
       window.clearInterval(poll);
     };
-  }, [captureMode, adbConfig.enabled, adbConfig.bridgeOnline, adbConfig.serial, refreshAdbStatus]);
+  }, [engineSource, captureMode, adbConfig.enabled, adbConfig.bridgeOnline, adbConfig.serial, refreshAdbStatus]);
 
   useEffect(() => {
+    if (engineSource !== 'legacy_ocr') return;
     onSensorSummaryChange?.({
       isRunning,
       overall: health.overall,
       canRun: health.canRun,
       activeStreams: (sourceMeta.A.streamActive ? 1 : 0) + (sourceMeta.B.streamActive ? 1 : 0),
     });
-  }, [isRunning, health.overall, health.canRun, sourceMeta.A.streamActive, sourceMeta.B.streamActive, onSensorSummaryChange]);
+  }, [engineSource, isRunning, health.overall, health.canRun, sourceMeta.A.streamActive, sourceMeta.B.streamActive, onSensorSummaryChange]);
 
   // Mid-game failure detector: if health drops from ok -> blocked while running, alert admin cleanly
   useEffect(() => {
+    if (engineSource !== 'legacy_ocr') return;
     const prev = prevHealthRef.current;
     prevHealthRef.current = health.overall;
     if (isRunning && health.overall === 'blocked' && prev !== 'blocked') {
@@ -616,7 +638,7 @@ export default function LiveCapturePanel({
         appendLog('warn', 'Auto-Pause diaktifkan untuk elak data salah masuk ke OBS.');
       }
     }
-  }, [health, isRunning, autoPauseOnError, audioAlerts, appendLog]);
+  }, [engineSource, health, isRunning, autoPauseOnError, audioAlerts, appendLog]);
 
   const stopSourceStream = useCallback((slotKey, reasonMsg = '') => {
     const stream = streamsRef.current[slotKey];
@@ -1708,13 +1730,129 @@ export default function LiveCapturePanel({
 
   const effectiveTimerMs = endgameTurbo ? 500 : Math.max(600, intervalMs);
   useEffect(() => {
-    if (!isRunning) return undefined;
+    if (engineSource !== 'legacy_ocr' || !isRunning) return undefined;
     const timer = window.setInterval(() => {
       runSingleCaptureCycleRef.current?.();
     }, effectiveTimerMs);
     runSingleCaptureCycleRef.current?.();
     return () => window.clearInterval(timer);
-  }, [isRunning, effectiveTimerMs]);
+  }, [engineSource, isRunning, effectiveTimerMs]);
+
+  const handleRustEngineTick = useCallback(
+    (tick) => {
+      const lb = Array.isArray(tick?.leaderboard) ? tick.leaderboard : [];
+      if (lb.length === 0) return;
+      const { rows: activeRows } = getActiveSheetRows(rowsRef.current || []);
+      const rowBySlot = new Map(activeRows.map((r, idx) => [Number(r?.slot) || idx + 1, r]));
+      const nextTracked = {};
+      const batchUpdates = [];
+      for (const team of lb) {
+        const slotNum = Number(team?.slotNumber);
+        if (!Number.isFinite(slotNum) || slotNum < 1) continue;
+        const sheetRow = rowBySlot.get(slotNum) || null;
+        const pKills = Array.isArray(team.playerKills) ? team.playerKills : [0, 0, 0, 0];
+        const pIgns = Array.isArray(team.playerIgns) ? team.playerIgns : [];
+        const aliveMask = Array.isArray(team.aliveMask) ? team.aliveMask : [true, true, true, true];
+        const players = [0, 1, 2, 3].map((i) => ({
+          ign: String(pIgns[i] || '').trim(),
+          kills: Math.max(0, Number(pKills[i]) || 0),
+          alive: Boolean(aliveMask[i]),
+        }));
+        const teamKills = Math.max(0, Number(team.teamKills) || players.reduce((s, p) => s + p.kills, 0));
+        const isElim = Boolean(team.isEliminated);
+        const rankNum = Number(team.placementRank) || null;
+        nextTracked[slotNum] = {
+          slot: slotNum,
+          teamName: sheetRow?.teamName || team.teamName || team.teamTag || `SLOT #${String(slotNum).padStart(2, '0')}`,
+          players,
+          aliveMask,
+          source: 'ONNX',
+          kills: teamKills,
+          eliminated: isElim,
+          elimRank: rankNum,
+          matchedSheet: Boolean(sheetRow),
+        };
+        if (sheetRow && !sheetRow.locked) {
+          batchUpdates.push({
+            slot: slotNum,
+            rowId: sheetRow.id,
+            kills: teamKills,
+            newlyEliminated: isElim && !sheetRow.eliminated,
+            eliminated: isElim,
+            reviveAlive: !isElim && Boolean(sheetRow.eliminated),
+            elimRank: isElim && rankNum ? rankNum : undefined,
+            wwcdRank: !isElim && rankNum === 1 ? 1 : undefined,
+            players: players.map((p) => p.ign).filter(Boolean).join(', '),
+            playerStats: players.filter((p) => p.ign).map((p) => ({ ign: p.ign, kills: p.kills })),
+          });
+        }
+      }
+      trackedSlotsRef.current = nextTracked;
+      setTrackedSlots(nextTracked);
+      if (syncModeRef.current === 'live' && batchUpdates.length > 0) {
+        onApplyLiveCaptureUpdate?.(
+          batchUpdates,
+          activeMatchIdxRef.current,
+          computeMatchMvpFromTracked(nextTracked)
+        );
+      }
+    },
+    [onApplyLiveCaptureUpdate]
+  );
+
+  const handleRustEngineAnomaly = useCallback(
+    (alert) => {
+      const slot = alert?.slotNumber ?? alert?.slot ?? '?';
+      const reason = alert?.rejectionReason || alert?.reason || 'Keyakinan rendah';
+      appendLog('warn', `ANOMALI ONNX Slot #${slot}: ${reason} (sahkan di /deck atau AI Vision Manager)`);
+    },
+    [appendLog]
+  );
+
+  const handleRustManualOverride = useCallback(
+    async (item, { deltaKills = 0, toggleEliminated = false } = {}) => {
+      const curKills = Array.isArray(item.players) && item.players.length === 4
+        ? item.players.map((p) => Math.max(0, Number(p.kills) || 0))
+        : [Math.max(0, Number(item.kills) || 0), 0, 0, 0];
+      const nextKills = [...curKills];
+      if (deltaKills > 0) {
+        nextKills[0] = nextKills[0] + deltaKills;
+      } else if (deltaKills < 0) {
+        const idx = nextKills.findIndex((k) => k > 0);
+        if (idx >= 0) nextKills[idx] = Math.max(0, nextKills[idx] - 1);
+      }
+      const nextElim = toggleEliminated ? !item.eliminated : Boolean(item.eliminated);
+      const nextAliveMask = toggleEliminated
+        ? nextElim
+          ? [false, false, false, false]
+          : [true, true, true, true]
+        : Array.isArray(item.aliveMask) && item.aliveMask.length === 4
+        ? item.aliveMask
+        : undefined;
+      try {
+        const payload = { slotNumber: Number(item.slot) };
+        if (deltaKills !== 0) payload.playerKills = nextKills;
+        if (Array.isArray(nextAliveMask) && nextAliveMask.length === 4) payload.aliveMask = nextAliveMask;
+        if (toggleEliminated) payload.isEliminated = nextElim;
+        const res = await fetch('http://127.0.0.1:3030/api/engine/override', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        }).then((r) => r.json());
+        if (!res?.ok) {
+          appendLog('error', `Override Slot #${item.slot} gagal: ${res?.error || 'Ralat'}`);
+        } else {
+          appendLog(
+            'info',
+            `Override Rust Slot #${String(item.slot).padStart(2, '0')}: ${nextKills.reduce((a, b) => a + b, 0)}K • ${nextElim ? 'OUT' : 'ALIVE'}`
+          );
+        }
+      } catch (err) {
+        appendLog('error', `Override Rust gagal: ${err?.message || err}`);
+      }
+    },
+    [appendLog]
+  );
 
   const handlePickScreen = async (slotKey) => {
     if (!navigator.mediaDevices?.getDisplayMedia) {
@@ -2100,6 +2238,11 @@ export default function LiveCapturePanel({
             t.teamTag ||
             (t.teamName && !/^(TEAM|SQUAD|SLOT)\s*\d*$/i.test(t.teamName))
         ).length;
+        // Real lobby player ceiling from IGN count (handles 3-man squads & absent slots strictly!)
+        const expectedTotalPlayers = effectiveRoster.reduce(
+          (sum, t) => sum + (Array.isArray(t.players) ? t.players.filter(Boolean).length : 0),
+          0
+        );
 
         const first = captureFrame();
         const geo = detectPostMatchResultScreen(first.ctx, first.canvas.width, first.canvas.height);
@@ -2171,7 +2314,7 @@ export default function LiveCapturePanel({
             appendLog('info', 'Imbasan Result 1–22 dibatalkan oleh pengguna.');
             break;
           }
-          if (expectedTeams >= 2 && auditResultCompleteness(blocksByRank, expectedTeams).complete) break;
+          if (expectedTeams >= 2 && auditResultCompleteness(blocksByRank, expectedTeams, expectedTotalPlayers).complete) break;
 
           setFinalizingResultMsg(
             `Pass 1 (1→N) • Scroll ${step}/${MAX_SWIPES} • ${blocksByRank.size}${expectedTeams >= 2 ? `/${expectedTeams}` : ''} rank…`
@@ -2214,7 +2357,7 @@ export default function LiveCapturePanel({
         }
 
         // Step 2: Completeness Audit + Pass 2 (N -> 1 reverse verification) when ANY rank is missing or incomplete
-        let audit = auditResultCompleteness(blocksByRank, expectedTeams);
+        let audit = auditResultCompleteness(blocksByRank, expectedTeams, expectedTotalPlayers);
         if (
           !postResultSweepRef.current.cancel &&
           (audit.missingRanks.length > 0 || audit.incompleteRanks.length > 0)
@@ -2226,7 +2369,7 @@ export default function LiveCapturePanel({
           );
           for (let back = 1; back <= MAX_SWIPES; back += 1) {
             if (postResultSweepRef.current.cancel) break;
-            audit = auditResultCompleteness(blocksByRank, expectedTeams);
+            audit = auditResultCompleteness(blocksByRank, expectedTeams, expectedTotalPlayers);
             if (audit.missingRanks.length === 0 && audit.incompleteRanks.length === 0) break;
 
             setFinalizingResultMsg(
@@ -2264,9 +2407,9 @@ export default function LiveCapturePanel({
           return false;
         }
 
-        const finalAudit = auditResultCompleteness(blocksByRank, expectedTeams);
+        const finalAudit = auditResultCompleteness(blocksByRank, expectedTeams, expectedTotalPlayers);
         if (!finalAudit.conservationOk) {
-          const msg = `Amaran Matematik PUBG: Jumlah kill dikesan (${finalAudit.totalKills}) melebihi had maksimum (${finalAudit.maxPossibleKills}) — semak semula kad dengan bacaan tinggi.`;
+          const msg = `Amaran Matematik PUBG: Jumlah kill dikesan (${finalAudit.totalKills}) melebihi siling pemain sebenar (${finalAudit.maxPossibleKills} daripada ${finalAudit.initialPlayers} IGN) — semak semula kad bacaan tinggi.`;
           setSensorAlertBanner(msg);
           appendLog('warn', msg);
         } else if (finalAudit.missingRanks.length > 0) {
@@ -2277,7 +2420,7 @@ export default function LiveCapturePanel({
         } else {
           appendLog(
             'info',
-            `Semakan Matematik OK: ${blocksByRank.size}/${finalAudit.checkUpTo} rank lengkap • Jumlah ${finalAudit.totalKills}/${finalAudit.maxPossibleKills} kill.`
+            `Semakan Matematik OK: ${blocksByRank.size}/${finalAudit.checkUpTo} rank lengkap • Jumlah ${finalAudit.totalKills}/${finalAudit.maxPossibleKills} kill (${finalAudit.initialPlayers} IGN).`
           );
         }
 
@@ -2582,11 +2725,38 @@ export default function LiveCapturePanel({
             </h2>
           </div>
           <p className="text-xs text-zinc-400 mt-1">
-            Tangkap skrin <strong className="text-zinc-200">GameLoop + BlueStacks</strong> serentak dalam Match {activeMatchIdx + 1}. Sensor kesihatan menyemak skrin &amp; memberi amaran serta-merta jika ada kegagalan mid-game.
+            {engineSource === 'rust_onnx' ? (
+              <>Sumber utama: <strong className="text-[#D7FF00]">Rust `tract-onnx` + Persistent ADB Shell</strong> (`scrimhub.db` &amp; `:3030` WS). Semua perubahan sync terus ke Stage, Sheets, `/deck` &amp; OBS.</>
+            ) : (
+              <>Mod fallback: <strong className="text-zinc-200">Legacy Browser OCR (Tesseract.js)</strong> — dibekukan sebagai sandaran sahaja.</>
+            )}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex p-0.5 rounded-lg bg-black border border-[#D7FF00]/35">
+            <button
+              type="button"
+              onClick={() => {
+                setIsRunning(false);
+                setEngineSource('rust_onnx');
+              }}
+              className={`px-2.5 py-1 rounded-md text-xs font-extrabold transition cursor-pointer ${
+                engineSource === 'rust_onnx' ? 'bg-[#D7FF00] text-zinc-950' : 'text-zinc-400 hover:text-white'
+              }`}
+            >
+              Rust ONNX Engine
+            </button>
+            <button
+              type="button"
+              onClick={() => setEngineSource('legacy_ocr')}
+              className={`px-2.5 py-1 rounded-md text-xs font-bold transition cursor-pointer ${
+                engineSource === 'legacy_ocr' ? 'bg-amber-400/90 text-zinc-950' : 'text-zinc-400 hover:text-white'
+              }`}
+            >
+              Legacy OCR (Fallback)
+            </button>
+          </div>
           {Array.isArray(matches) && matches.length > 0 && onSelectMatch && (
             <div className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-black border border-white/10">
               {matches.map((m, idx) => {
@@ -2619,35 +2789,39 @@ export default function LiveCapturePanel({
               })}
             </div>
           )}
-          <div className="inline-flex p-0.5 rounded-lg bg-black border border-white/10">
-            <button
-              type="button"
-              onClick={() => setCaptureMode('dual')}
-              className={`px-2.5 py-1 rounded-md text-xs font-bold transition cursor-pointer ${
-                captureMode === 'dual' ? 'bg-[#D7FF00] text-zinc-950' : 'text-zinc-400 hover:text-white'
-              }`}
-            >
-              Dual Emulator (A+B)
-            </button>
-            <button
-              type="button"
-              onClick={() => setCaptureMode('single')}
-              className={`px-2.5 py-1 rounded-md text-xs font-bold transition cursor-pointer ${
-                captureMode === 'single' ? 'bg-[#D7FF00] text-zinc-950' : 'text-zinc-400 hover:text-white'
-              }`}
-            >
-              1 Emulator
-            </button>
-          </div>
-          {captureMode === 'dual' && (
-            <button
-              type="button"
-              onClick={handleSwapSources}
-              className="h-8 px-2.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 text-xs font-semibold text-zinc-200 inline-flex items-center gap-1.5 transition cursor-pointer"
-            >
-              <ArrowLeftRight className="w-3.5 h-3.5" />
-              <span>Tukar A↔B</span>
-            </button>
+          {engineSource === 'legacy_ocr' && (
+            <>
+              <div className="inline-flex p-0.5 rounded-lg bg-black border border-white/10">
+                <button
+                  type="button"
+                  onClick={() => setCaptureMode('dual')}
+                  className={`px-2.5 py-1 rounded-md text-xs font-bold transition cursor-pointer ${
+                    captureMode === 'dual' ? 'bg-[#D7FF00] text-zinc-950' : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  Dual Emulator (A+B)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCaptureMode('single')}
+                  className={`px-2.5 py-1 rounded-md text-xs font-bold transition cursor-pointer ${
+                    captureMode === 'single' ? 'bg-[#D7FF00] text-zinc-950' : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  1 Emulator
+                </button>
+              </div>
+              {captureMode === 'dual' && (
+                <button
+                  type="button"
+                  onClick={handleSwapSources}
+                  className="h-8 px-2.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 text-xs font-semibold text-zinc-200 inline-flex items-center gap-1.5 transition cursor-pointer"
+                >
+                  <ArrowLeftRight className="w-3.5 h-3.5" />
+                  <span>Tukar A↔B</span>
+                </button>
+              )}
+            </>
           )}
         </div>
       </div>
@@ -2677,6 +2851,16 @@ export default function LiveCapturePanel({
         </div>
       )}
 
+      {engineSource === 'rust_onnx' ? (
+        <RustOnnxEnginePanel
+          onTick={handleRustEngineTick}
+          onAnomaly={handleRustEngineAnomaly}
+          onLog={appendLog}
+          onStatusChange={onSensorSummaryChange}
+          onErrorBanner={setSensorAlertBanner}
+        />
+      ) : (
+        <>
       {/* Pre-Flight & Live Health Sensor Card */}
       <div
         className={`rounded-xl border p-4 space-y-3 ${
@@ -2937,6 +3121,8 @@ export default function LiveCapturePanel({
         {captureMode === 'dual' &&
           renderSourceCard('B', 'Sumber B — Skrin Bawah (Emulator 2)', 'Contoh: BlueStacks memaparkan Slot #14 – #22')}
       </div>
+        </>
+      )}
 
       {/* Execution Control Bar */}
       <div className="bg-[#0F0F13] border border-white/[0.08] rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3">
@@ -2967,27 +3153,29 @@ export default function LiveCapturePanel({
             </button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 text-xs text-zinc-400 pl-2">
-            <span>Kadar Imbas:</span>
-            <select
-              value={intervalMs}
-              onChange={(e) => setIntervalMs(Number(e.target.value) || 1500)}
-              className="bg-[#141418] border border-white/10 rounded-lg px-2 py-1 text-xs text-white"
-            >
-              <option value={650}>0.65s (Ultra Pantas)</option>
-              <option value={1000}>1.0s (Laju)</option>
-              <option value={1500}>1.5s (Disyorkan)</option>
-              <option value={2500}>2.5s (Jimat CPU)</option>
-            </select>
-            {endgameTurbo && (
-              <span
-                className="px-2 py-0.5 rounded-full bg-amber-400/20 border border-amber-400/50 text-[10px] font-black text-amber-200 animate-pulse"
-                title="<= 4 pasukan hidup: imbasan automatik 0.5s & halaman pasukan mati dilangkau"
+          {engineSource === 'legacy_ocr' && (
+            <div className="flex flex-wrap items-center gap-1.5 text-xs text-zinc-400 pl-2">
+              <span>Kadar Imbas:</span>
+              <select
+                value={intervalMs}
+                onChange={(e) => setIntervalMs(Number(e.target.value) || 1500)}
+                className="bg-[#141418] border border-white/10 rounded-lg px-2 py-1 text-xs text-white"
               >
-                ⚡ TURBO ENDGAME 0.5s
-              </span>
-            )}
-          </div>
+                <option value={650}>0.65s (Ultra Pantas)</option>
+                <option value={1000}>1.0s (Laju)</option>
+                <option value={1500}>1.5s (Disyorkan)</option>
+                <option value={2500}>2.5s (Jimat CPU)</option>
+              </select>
+              {endgameTurbo && (
+                <span
+                  className="px-2 py-0.5 rounded-full bg-amber-400/20 border border-amber-400/50 text-[10px] font-black text-amber-200 animate-pulse"
+                  title="<= 4 pasukan hidup: imbasan automatik 0.5s & halaman pasukan mati dilangkau"
+                >
+                  ⚡ TURBO ENDGAME 0.5s
+                </span>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -2999,29 +3187,31 @@ export default function LiveCapturePanel({
             onChange={handleUploadFinalResultScreenshots}
             className="hidden"
           />
-          <button
-            type="button"
-            onClick={() => {
-              if (isSweepingResult) {
-                postResultSweepRef.current.cancel = true;
-                return;
-              }
-              runPostMatchFullResultSweep(false);
-            }}
-            className="h-9 px-3 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 text-xs font-extrabold text-emerald-200 inline-flex items-center gap-1.5 transition cursor-pointer"
-            title="Scroll & imbas page Result Akhir PUBG (#1 WWCD → #22) secara automatik melalui ADB"
-          >
-            {isSweepingResult ? (
-              <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <Camera className="w-3.5 h-3.5" />
-            )}
-            <span>
-              {isSweepingResult
-                ? `${finalizingResultMsg || 'Mengimbas Result…'} (Batal)`
-                : 'Imbas Result 1–22 (ADB)'}
-            </span>
-          </button>
+          {engineSource === 'legacy_ocr' && (
+            <button
+              type="button"
+              onClick={() => {
+                if (isSweepingResult) {
+                  postResultSweepRef.current.cancel = true;
+                  return;
+                }
+                runPostMatchFullResultSweep(false);
+              }}
+              className="h-9 px-3 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 text-xs font-extrabold text-emerald-200 inline-flex items-center gap-1.5 transition cursor-pointer"
+              title="Scroll & imbas page Result Akhir PUBG (#1 WWCD → #22) secara automatik melalui ADB"
+            >
+              {isSweepingResult ? (
+                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Camera className="w-3.5 h-3.5" />
+              )}
+              <span>
+                {isSweepingResult
+                  ? `${finalizingResultMsg || 'Mengimbas Result…'} (Batal)`
+                  : 'Imbas Result 1–22 (ADB)'}
+              </span>
+            </button>
+          )}
           <button
             type="button"
             disabled={Boolean(finalizingResultMsg)}
@@ -3040,29 +3230,31 @@ export default function LiveCapturePanel({
             <RotateCcw className="w-3.5 h-3.5" />
             <span>Reset Tracker</span>
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              if (!isRunning && !health.canRun) {
-                const blocker = health.issues.find((i) => i.level === 'error')?.message || 'Sila sambung tingkap emulator dahulu.';
-                setSensorAlertBanner(blocker);
-                if (audioAlerts) playSensorTone('error');
-                return;
-              }
-              setIsRunning((v) => !v);
-              appendLog('info', !isRunning ? `Live Capture DIMULAKAN (${syncMode === 'live' ? 'AUTO-SYNC OBS' : 'PREVIEW'})` : 'Live Capture DIJEDA.');
-            }}
-            className={`h-9 px-4 rounded-lg text-xs font-black inline-flex items-center gap-1.5 transition cursor-pointer ${
-              isRunning
-                ? 'bg-rose-500 hover:bg-rose-400 text-white'
-                : health.canRun
-                ? 'bg-[#D7FF00] hover:bg-[#e5ff47] text-zinc-950'
-                : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-rose-500/40'
-            }`}
-          >
-            {isRunning ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-            <span>{isRunning ? 'Henti / Jeda Capture' : 'Mula Live Capture'}</span>
-          </button>
+          {engineSource === 'legacy_ocr' && (
+            <button
+              type="button"
+              onClick={() => {
+                if (!isRunning && !health.canRun) {
+                  const blocker = health.issues.find((i) => i.level === 'error')?.message || 'Sila sambung tingkap emulator dahulu.';
+                  setSensorAlertBanner(blocker);
+                  if (audioAlerts) playSensorTone('error');
+                  return;
+                }
+                setIsRunning((v) => !v);
+                appendLog('info', !isRunning ? `Live Capture DIMULAKAN (${syncMode === 'live' ? 'AUTO-SYNC OBS' : 'PREVIEW'})` : 'Live Capture DIJEDA.');
+              }}
+              className={`h-9 px-4 rounded-lg text-xs font-black inline-flex items-center gap-1.5 transition cursor-pointer ${
+                isRunning
+                  ? 'bg-rose-500 hover:bg-rose-400 text-white'
+                  : health.canRun
+                  ? 'bg-[#D7FF00] hover:bg-[#e5ff47] text-zinc-950'
+                  : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-rose-500/40'
+              }`}
+            >
+              {isRunning ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+              <span>{isRunning ? 'Henti / Jeda Capture' : 'Mula Live Capture'}</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -3163,9 +3355,46 @@ export default function LiveCapturePanel({
                         )}
                       </td>
                       <td className="px-3 py-2 font-mono text-zinc-400">Skrin {item.source}</td>
-                      <td className="px-3 py-2 font-mono font-bold text-center text-white">{item.kills}</td>
+                      <td className="px-3 py-2 font-mono font-bold text-center text-white">
+                        {engineSource === 'rust_onnx' ? (
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => handleRustManualOverride(item, { deltaKills: -1 })}
+                              className="w-6 h-6 rounded bg-white/[0.06] hover:bg-rose-500/25 border border-white/10 text-xs font-black text-zinc-200 cursor-pointer"
+                              aria-label={`Tolak 1 kill Slot ${item.slot}`}
+                            >
+                              −
+                            </button>
+                            <span className="min-w-[20px] inline-block text-center">{item.kills}</span>
+                            <button
+                              type="button"
+                              onClick={() => handleRustManualOverride(item, { deltaKills: 1 })}
+                              className="w-6 h-6 rounded bg-white/[0.06] hover:bg-emerald-500/25 border border-white/10 text-xs font-black text-zinc-200 cursor-pointer"
+                              aria-label={`Tambah 1 kill Slot ${item.slot}`}
+                            >
+                              +
+                            </button>
+                          </div>
+                        ) : (
+                          item.kills
+                        )}
+                      </td>
                       <td className="px-3 py-2 text-right">
-                        {item.eliminated ? (
+                        {engineSource === 'rust_onnx' ? (
+                          <button
+                            type="button"
+                            onClick={() => handleRustManualOverride(item, { toggleEliminated: true })}
+                            className={`px-2 py-0.5 rounded font-mono text-[10px] font-bold border transition cursor-pointer ${
+                              item.eliminated
+                                ? 'bg-rose-500/20 hover:bg-rose-500/35 border-rose-500/40 text-rose-300'
+                                : 'bg-emerald-500/15 hover:bg-emerald-500/30 border-emerald-500/35 text-emerald-300'
+                            }`}
+                            title="Klik untuk tukar ALIVE / OUT terus di Rust Engine & OBS"
+                          >
+                            {item.eliminated ? `OUT • #${item.elimRank || '?'}` : 'ALIVE'}
+                          </button>
+                        ) : item.eliminated ? (
                           <span className="px-2 py-0.5 rounded bg-rose-500/20 border border-rose-500/40 text-rose-300 font-mono text-[10px] font-bold">
                             OUT • #{item.elimRank || '?'}
                           </span>

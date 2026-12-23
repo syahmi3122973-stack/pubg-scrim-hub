@@ -1578,8 +1578,10 @@ export async function extractPostMatchPageBlocksFromCanvas(
 
 /**
  * Audits Result screen completeness (missing ranks 1..N, incomplete squads, PUBG Kill Conservation Law).
+ * When `expectedTotalPlayers` (real IGN count from lobby roster) is supplied, it uses that exact ceiling
+ * instead of assuming every squad has 4 players.
  */
-export function auditResultCompleteness(blocksByRank, expectedTeams = 0) {
+export function auditResultCompleteness(blocksByRank, expectedTeams = 0, expectedTotalPlayers = 0) {
   const target = Math.max(0, Number(expectedTeams) || 0);
   const presentRanks = Array.from(blocksByRank.keys()).sort((a, b) => a - b);
   const maxSeen = presentRanks.length ? presentRanks[presentRanks.length - 1] : 0;
@@ -1600,11 +1602,16 @@ export function auditResultCompleteness(blocksByRank, expectedTeams = 0) {
     }
   }
 
-  // PUBG Physics: total eliminations cannot exceed total lobby players minus 1 (at least 1 WWCD survivor)
-  const maxPossibleKills = Math.max(4, checkUpTo * 4 - 1);
+  // PUBG Physics: total eliminations cannot exceed real lobby IGN count minus 1 (at least 1 WWCD survivor)
+  const initialPlayers =
+    expectedTotalPlayers >= checkUpTo && expectedTotalPlayers >= 4
+      ? Math.trunc(expectedTotalPlayers)
+      : Math.max(4, checkUpTo * 4);
+  const maxPossibleKills = Math.max(1, initialPlayers - 1);
   const conservationOk = totalKills <= maxPossibleKills;
   return {
     checkUpTo,
+    initialPlayers,
     missingRanks,
     incompleteRanks,
     totalKills,
