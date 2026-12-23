@@ -17,6 +17,7 @@ use futures_util::{SinkExt, StreamExt};
 use image::RgbaImage;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use tauri::AppHandle;
 use tokio::net::TcpListener;
 use tokio::sync::{broadcast, RwLock};
 use tower_http::cors::CorsLayer;
@@ -44,6 +45,7 @@ pub struct BroadcastServerState {
     pub db: BroadcastDb,
     pub assets_dir: PathBuf,
     pub dist_dir: Option<PathBuf>,
+    pub app_handle: Option<AppHandle>,
     pub adb: AdbController,
     pub onnx: OnnxDigitEngine,
     pub match_state: Arc<RwLock<MatchState>>,
@@ -100,6 +102,7 @@ impl BroadcastServerState {
             db,
             assets_dir,
             dist_dir: resolve_dist_dir(),
+            app_handle: None,
             adb: AdbController::new_with_roi(initial_serial, initial_roi),
             onnx: OnnxDigitEngine::new(),
             match_state: Arc::new(RwLock::new(m_state)),
@@ -110,6 +113,20 @@ impl BroadcastServerState {
             listening: Arc::new(AtomicBool::new(false)),
             bind_error: Arc::new(RwLock::new(None)),
         }
+    }
+
+    pub fn with_app_handle(mut self, app_handle: AppHandle) -> Self {
+        self.app_handle = Some(app_handle);
+        self
+    }
+
+    pub fn resolve_embedded_asset(&self, path: &str) -> Option<Vec<u8>> {
+        let app = self.app_handle.as_ref()?;
+        let normalized = path.trim_start_matches('/');
+        app.asset_resolver()
+            .get(normalized.to_string())
+            .or_else(|| app.asset_resolver().get(format!("/{normalized}")))
+            .map(|a| a.bytes.to_vec())
     }
 
     pub async fn try_autoload_active_model(&self) {
@@ -1449,8 +1466,18 @@ async fn serve_asset_file(
         }
     }
 
-    // 2. Fallback to built Vite bundle <dist_dir>/assets/{path} so /overlay & /deck load React + GSAP cleanly
+    // 2. Prefer embedded Vite bundle inside the running executable so stale <exe_dir>/dist/ never overrides updates
+    let mut found_bytes: Option<(Vec<u8>, String)> = None;
+    let mut found_canon: Option<PathBuf> = None;
     if found_canon.is_none() {
+        let embedded_key = format!("assets/{}", rel.to_string_lossy().replace('\\', "/"));
+        if let Some(bytes) = state.resolve_embedded_asset(&embedded_key) {
+            found_bytes = Some((bytes, embedded_key));
+        }
+    }
+
+    // 3. Fallback to <dist_dir>/assets/{path} for dev builds & unit tests
+    if found_canon.is_none() && found_bytes.is_none() {
         if let Some(dist_dir) = &state.dist_dir {
             let dist_assets = dist_dir.join("assets");
             if let Ok(dist_canon) = std::fs::canonicalize(&dist_assets) {
@@ -1464,16 +1491,19 @@ async fn serve_asset_file(
         }
     }
 
-    let Some(canon) = found_canon else {
+    let (bytes, ext_source) = if let Some((b, name)) = found_bytes {
+        (b, name)
+    } else if let Some(canon) = found_canon {
+        let b = match tokio::fs::read(&canon).await {
+            Ok(b) => b,
+            Err(_) => return (StatusCode::NOT_FOUND, "Asset unreadable").into_response(),
+        };
+        (b, canon.to_string_lossy().to_string())
+    } else {
         return (StatusCode::NOT_FOUND, "Asset not found").into_response();
     };
 
-    let bytes = match tokio::fs::read(&canon).await {
-        Ok(b) => b,
-        Err(_) => return (StatusCode::NOT_FOUND, "Asset unreadable").into_response(),
-    };
-
-    let content_type = match canon
+    let content_type = match StdPath::new(&ext_source)
         .extension()
         .and_then(|e| e.to_str())
         .map(|s| s.to_ascii_lowercase())
@@ -1505,6 +1535,16 @@ async fn serve_asset_file(
 }
 
 async fn serve_overlay_page(State(state): State<BroadcastServerState>) -> Response {
+    if let Some(bytes) = state.resolve_embedded_asset("index.html") {
+        if let Ok(html) = String::from_utf8(bytes) {
+            return Response::builder()
+                .status(StatusCode::OK)
+                .header(header::CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8"))
+                .header(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))
+                .body(Body::from(html))
+                .unwrap_or_else(|_| Html(OVERLAY_TEST_HTML).into_response());
+        }
+    }
     if let Some(dist_dir) = &state.dist_dir {
         let index_path = dist_dir.join("index.html");
         if let Ok(html) = tokio::fs::read_to_string(&index_path).await {
@@ -1520,6 +1560,16 @@ async fn serve_overlay_page(State(state): State<BroadcastServerState>) -> Respon
 }
 
 async fn serve_deck_page(State(state): State<BroadcastServerState>) -> Response {
+    if let Some(bytes) = state.resolve_embedded_asset("index.html") {
+        if let Ok(html) = String::from_utf8(bytes) {
+            return Response::builder()
+                .status(StatusCode::OK)
+                .header(header::CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8"))
+                .header(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))
+                .body(Body::from(html))
+                .unwrap_or_else(|_| Html(DECK_TEST_HTML).into_response());
+        }
+    }
     if let Some(dist_dir) = &state.dist_dir {
         let index_path = dist_dir.join("index.html");
         if let Ok(html) = tokio::fs::read_to_string(&index_path).await {

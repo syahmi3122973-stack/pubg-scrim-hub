@@ -965,6 +965,132 @@ async function recognizeCardRankNumber(worker, canvas, { x, y, w, h }) {
   return 0;
 }
 
+/**
+ * Shared structural classifier for condensed PUBG kill digits (used by both Live Capture & OCR Scanner).
+ * Disambiguates 5 vs 3, 9 vs 6 (with strict 6 guard so OCR '9' is never overwritten by weak bleed), and twin '11'.
+ */
+export function analyzeKillDigitStructure(
+  data,
+  width,
+  height,
+  dStart,
+  sliceW,
+  yMin,
+  inkH,
+  darkThreshold = 152,
+  colInk = null
+) {
+  const dEnd = Math.min(width - 1, dStart + sliceW - 1);
+  const subRuns = [];
+  let inSub = false;
+  let subStart = dStart;
+  let subGap = 0;
+  const colDarkCount = (x) => {
+    if (colInk) return colInk[x];
+    let c = 0;
+    for (let y = 0; y < height; y += 1) {
+      if (data[(y * width + x) * 4] < darkThreshold) c += 1;
+    }
+    return c;
+  };
+  for (let x = dStart; x <= dEnd; x += 1) {
+    if (colDarkCount(x) >= 2) {
+      if (!inSub) {
+        inSub = true;
+        subStart = x;
+      }
+      subGap = 0;
+    } else if (inSub) {
+      subGap += 1;
+      if (subGap >= 2) {
+        subRuns.push({ start: subStart, end: x - subGap, w: x - subGap - subStart + 1 });
+        inSub = false;
+        subGap = 0;
+      }
+    }
+  }
+  if (inSub) {
+    const endX = dEnd - subGap;
+    subRuns.push({ start: subStart, end: endX, w: Math.max(1, endX - subStart + 1) });
+  }
+
+  const twoDigitLikely = subRuns.length >= 2;
+  const singleDigitLikely = !twoDigitLikely && sliceW <= Math.round(inkH * 0.72);
+  const looksLikeEleven =
+    subRuns.length === 2 &&
+    subRuns.every((r) => r.w <= Math.round(inkH * 0.44)) &&
+    sliceW <= Math.round(inkH * 1.15);
+
+  const boxRatio = (yf0, yf1, xf0, xf1) => {
+    const ya = Math.max(0, Math.round(yMin + inkH * yf0));
+    const yb = Math.min(height, Math.max(ya + 1, Math.round(yMin + inkH * yf1)));
+    const xa = Math.max(0, Math.round(dStart + sliceW * xf0));
+    const xb = Math.min(width, Math.max(xa + 1, Math.round(dStart + sliceW * xf1)));
+    let dark = 0;
+    let tot = 0;
+    for (let y = ya; y < yb; y += 1) {
+      for (let x = xa; x < xb; x += 1) {
+        tot += 1;
+        if (data[(y * width + x) * 4] < darkThreshold) dark += 1;
+      }
+    }
+    return tot > 0 ? dark / tot : 0;
+  };
+
+  const tlUpper = boxRatio(0.16, 0.36, 0.0, 0.4);
+  const trUpper = boxRatio(0.16, 0.36, 0.6, 1.0);
+  const mlBay = boxRatio(0.5, 0.68, 0.0, 0.32);
+  const midBar = boxRatio(0.38, 0.56, 0.15, 0.85);
+  const mrBot = boxRatio(0.58, 0.84, 0.6, 1.0);
+  const topBar = boxRatio(0.0, 0.18, 0.1, 0.9);
+  const botBar = boxRatio(0.8, 1.0, 0.1, 0.9);
+
+  const looksLikeFive =
+    singleDigitLikely &&
+    topBar >= 0.34 &&
+    tlUpper >= 0.45 &&
+    tlUpper - trUpper >= 0.35 &&
+    mlBay <= 0.34 &&
+    botBar >= 0.3;
+
+  const looksLikeNine =
+    singleDigitLikely &&
+    !looksLikeFive &&
+    trUpper >= 0.4 &&
+    mlBay <= 0.28 &&
+    trUpper - mlBay >= 0.2 &&
+    mrBot >= 0.34 &&
+    midBar >= 0.28 &&
+    topBar >= 0.28 &&
+    botBar >= 0.24;
+
+  const looksLikeSix =
+    singleDigitLikely &&
+    !looksLikeFive &&
+    !looksLikeNine &&
+    tlUpper >= 0.42 &&
+    trUpper <= 0.24 &&
+    tlUpper - trUpper >= 0.26 &&
+    mlBay >= 0.42 &&
+    mlBay - trUpper >= 0.22 &&
+    mrBot >= 0.36 &&
+    midBar >= 0.3 &&
+    botBar >= 0.3;
+  const sixStrict = looksLikeSix && trUpper <= 0.18 && mlBay >= 0.46;
+
+  return {
+    singleDigitLikely,
+    twoDigitLikely,
+    looksLikeFive,
+    looksLikeSix,
+    sixStrict,
+    looksLikeNine,
+    looksLikeEleven,
+    topLeftRatio: tlUpper,
+    topRightRatio: trUpper,
+  };
+}
+
 function isolateLeadingDigitCanvas(lineCanvas) {
   const ctx = lineCanvas.getContext('2d', { willReadFrequently: true });
   const { width, height } = lineCanvas;
@@ -1006,30 +1132,7 @@ function isolateLeadingDigitCanvas(lineCanvas) {
   }
   if (!inDigit || dEnd <= dStart) return null;
   const sliceW = Math.min(Math.round(inkHeight * 1.28), dEnd - dStart + 1);
-  const singleDigitLikely = sliceW <= Math.round(inkHeight * 0.82);
-
-  // Measure upper-left vs upper-right stroke density for disambiguating 5 vs 3 on low-res crops
-  const yTopA = Math.max(0, Math.round(yMin + inkHeight * 0.14));
-  const yTopB = Math.min(height, Math.round(yMin + inkHeight * 0.45));
-  const xLeftEnd = dStart + Math.max(1, Math.round(sliceW * 0.36));
-  const xRightStart = dStart + Math.round(sliceW * 0.64);
-  const xRightEnd = Math.min(width, dStart + sliceW);
-  let tlDark = 0;
-  let tlTot = 0;
-  let trDark = 0;
-  let trTot = 0;
-  for (let y = yTopA; y < yTopB; y += 1) {
-    for (let x = dStart; x < xLeftEnd; x += 1) {
-      tlTot += 1;
-      if (data[(y * width + x) * 4] < 175) tlDark += 1;
-    }
-    for (let x = xRightStart; x < xRightEnd; x += 1) {
-      trTot += 1;
-      if (data[(y * width + x) * 4] < 175) trDark += 1;
-    }
-  }
-  const topLeftRatio = tlTot ? tlDark / tlTot : 0;
-  const topRightRatio = trTot ? trDark / trTot : 0;
+  const struct = analyzeKillDigitStructure(data, width, height, dStart, sliceW, yMin, inkHeight, 175, colInk);
 
   const out = document.createElement('canvas');
   out.width = Math.max(24, sliceW + 32);
@@ -1038,12 +1141,17 @@ function isolateLeadingDigitCanvas(lineCanvas) {
   octx.fillStyle = '#FFFFFF';
   octx.fillRect(0, 0, out.width, out.height);
   octx.drawImage(lineCanvas, dStart, 0, sliceW, height, 16, 0, sliceW, height);
-  return { canvas: out, singleDigitLikely, topLeftRatio, topRightRatio };
+  return { canvas: out, ...struct };
 }
 
-async function readIsolatedDigitCandidate(worker, lineCanvas) {
+async function readIsolatedDigitCandidate(worker, lineCanvas, lineHint = null) {
   const iso = isolateLeadingDigitCanvas(lineCanvas);
   if (!iso) return null;
+  if (iso.looksLikeEleven) return 11;
+  if (iso.looksLikeFive) return 5;
+  if (iso.looksLikeNine) return 9;
+  if (iso.looksLikeSix && (lineHint !== 9 || iso.sixStrict)) return 6;
+
   const psmList = iso.singleDigitLikely ? ['10', '8', '7'] : ['7', '8'];
   for (const psm of psmList) {
     await worker.setParameters({
@@ -1063,13 +1171,16 @@ async function readIsolatedDigitCandidate(worker, lineCanvas) {
     ) {
       val = 5;
     }
+    if (val === 6 && lineHint === 9 && !iso.sixStrict) {
+      val = 9;
+    }
     return val;
   }
   return null;
 }
 
 /**
- * Reads "X elimination(s)" using auto-stretched multi-pass crops, isolated digit verification,
+ * Reads "X elimination(s)" using auto-stretched multi-pass crops, Live Capture structural digit classifier,
  * and PUBG Mobile singular/plural grammar checks ("1 elimination" vs "X eliminations").
  */
 async function recognizeKillsInRow(worker, canvas, band, x, w, isGoldBg) {
@@ -1102,8 +1213,8 @@ async function recognizeKillsInRow(worker, canvas, band, x, w, isGoldBg) {
     return 1;
   }
 
-  // Verify leading digit on dedicated isolated numeric crop so '5'->'3', '2'->'7', '3'->'31' get caught
-  const d1 = await readIsolatedDigitCandidate(worker, lineCropA);
+  // Verify leading digit on dedicated isolated numeric crop using Live Capture's structural classifier
+  const d1 = await readIsolatedDigitCandidate(worker, lineCropA, meta1.kills);
   if (meta1.kills !== null && d1 !== null && meta1.kills === d1 && !(meta1.isPlural && d1 === 1)) {
     return meta1.kills;
   }
@@ -1128,7 +1239,7 @@ async function recognizeKillsInRow(worker, canvas, band, x, w, isGoldBg) {
     return 1;
   }
 
-  const d2 = await readIsolatedDigitCandidate(worker, lineCropB);
+  const d2 = await readIsolatedDigitCandidate(worker, lineCropB, meta2.kills ?? meta1.kills);
 
   // 3rd pass: luma pass on gold cards, or ultra-gentle shadow-preserving pass on dark cards (protects '5' vs '3')
   const lineCropC = prepareOcrCropCanvas(canvas, kx, band.y - padY, kw, cropH, {
@@ -1148,7 +1259,7 @@ async function recognizeKillsInRow(worker, canvas, band, x, w, isGoldBg) {
   if (meta3.isSingular && (meta3.kills === null || meta3.kills <= 1)) {
     return 1;
   }
-  const d3 = await readIsolatedDigitCandidate(worker, lineCropC);
+  const d3 = await readIsolatedDigitCandidate(worker, lineCropC, meta3.kills ?? meta2.kills ?? meta1.kills);
 
   const pluralSeen = meta1.isPlural || meta2.isPlural || meta3.isPlural;
   const votes = new Map();
@@ -1273,102 +1384,122 @@ function repairConsecutiveRightRanks(blocks) {
   return repaired;
 }
 
-/**
- * Extracts Match Placement + Player Eliminations + MVP from SS1..SS7 PUBG End-of-Match screenshots,
- * deduplicates overlapping ranks, and maps each rank to the Attendance Roster.
- */
-export async function extractMatchResultsFromFiles(files, attendanceRoster = [], onProgress) {
-  const fileList = Array.from(files || []).filter(
-    (f) => f && String(f.type || '').startsWith('image/')
-  );
-  if (fileList.length === 0) {
-    throw new Error('Pilih sekurang-kurangnya 1 screenshot Result (SS1-SS7).');
-  }
-
-  const worker = await createWorker('eng');
-  const blocksByRank = new Map();
-
+export function computePostMatchRightSignature(ctx, geo) {
+  if (!ctx || !geo || geo.rightPanelW < 40 || geo.leftCardH < 30) return null;
+  const cols = 12;
+  const rows = 24;
+  const x0 = geo.rightPanelX + Math.round(geo.rightPanelW * 0.08);
+  const w = Math.max(12, Math.round(geo.rightPanelW * 0.84));
+  const y0 = geo.leftTop;
+  const h = Math.max(24, Math.round(geo.leftCardH * 2.15));
+  const out = new Float32Array(cols * rows);
   try {
-    for (let fIdx = 0; fIdx < fileList.length; fIdx += 1) {
-      onProgress?.({
-        phase: 'result',
-        current: fIdx + 1,
-        total: fileList.length,
-        pct: Math.round(((fIdx + 0.2) / fileList.length) * 100),
-        label: `Memproses Result ${fIdx + 1}/${fileList.length}…`,
-      });
+    const img = ctx.getImageData(x0, y0, w, h).data;
+    for (let ry = 0; ry < rows; ry += 1) {
+      const py = Math.min(h - 1, Math.round(((ry + 0.5) * h) / rows));
+      for (let cx = 0; cx < cols; cx += 1) {
+        const px = Math.min(w - 1, Math.round(((cx + 0.5) * w) / cols));
+        const idx = (py * w + px) * 4;
+        out[ry * cols + cx] = 0.3 * img[idx] + 0.59 * img[idx + 1] + 0.11 * img[idx + 2];
+      }
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
 
-      const { canvas, ctx, width, height } = await loadImageToCanvas(fileList[fIdx], 710);
-      const geo = detectResultTableGeometry(ctx, width, height);
-      const candidates = [];
+export function diffPostMatchSignatures(sigA, sigB) {
+  if (!sigA || !sigB || sigA.length !== sigB.length || sigA.length === 0) return 999;
+  let sum = 0;
+  for (let i = 0; i < sigA.length; i += 1) sum += Math.abs(sigA[i] - sigB[i]);
+  return sum / sigA.length;
+}
 
-      // Expand left card margin slightly so 16:9 full IGNs & 2nd-place players never clip on left edge
-      const leftPad = Math.round(geo.leftPanelW * 0.14);
-      const scanLeftX = Math.max(8, geo.leftPanelX - leftPad);
-      const scanLeftW = geo.leftPanelW + (geo.leftPanelX - scanLeftX);
+/**
+ * Extracts #1 (WWCD), #2 (2ND), and all visible right-column rank cards (#3..#22)
+ * from a single Post-Match Result screen frame using a worker or worker pool.
+ */
+export async function extractPostMatchPageBlocksFromCanvas(
+  canvas,
+  ctx,
+  workerOrPool,
+  preGeo = null,
+  { includeTopTwo = true, includeRight = true } = {}
+) {
+  const geo = preGeo || detectPostMatchResultScreen(ctx, canvas.width, canvas.height);
+  if (!geo) return { ok: false, reason: 'NOT_RESULT_SCREEN', geo: null, blocks: [], rightBlocks: [] };
 
-      if (!blocksByRank.has(1)) {
-        const b1 = await readRankBlockFromRegion(worker, canvas, ctx, {
+  const exec =
+    workerOrPool && typeof workerOrPool.withWorker === 'function'
+      ? workerOrPool
+      : { withWorker: (fn) => fn(workerOrPool) };
+
+  const leftPad = Math.round(geo.leftPanelW * 0.14);
+  const scanLeftX = Math.max(8, geo.leftPanelX - leftPad);
+  const scanLeftW = geo.leftPanelW + (geo.leftPanelX - scanLeftX);
+
+  const tasks = [];
+  if (includeTopTwo) {
+    tasks.push(
+      exec.withWorker((w) =>
+        readRankBlockFromRegion(w, canvas, ctx, {
           x: scanLeftX,
           y: geo.leftTop,
           w: scanLeftW,
           h: geo.leftCardH,
           fixedRank: 1,
           isGoldBg: false,
-        });
-        if (b1) candidates.push(b1);
-      }
-      if (!blocksByRank.has(2)) {
-        const b2 = await readRankBlockFromRegion(worker, canvas, ctx, {
+        })
+      ),
+      exec.withWorker((w) =>
+        readRankBlockFromRegion(w, canvas, ctx, {
           x: scanLeftX,
           y: geo.leftTop + geo.leftCardH + 4,
           w: scanLeftW,
           h: Math.round(geo.leftCardH * 1.05),
           fixedRank: 2,
           isGoldBg: false,
-        });
-        if (b2) candidates.push(b2);
-      }
-
-      const rightRaw = [];
-      for (const blk of geo.rightBlocks) {
-        const parsed = await readRankBlockFromRegion(worker, canvas, ctx, {
-          x: geo.rightPanelX,
-          y: blk.top,
-          w: geo.rightPanelW,
-          h: blk.height,
-          isGoldBg: true,
-          allowZeroRank: true,
-        });
-        rightRaw.push(parsed);
-      }
-      for (const item of repairConsecutiveRightRanks(rightRaw)) {
-        candidates.push(item);
-      }
-
-      for (const cand of candidates) {
-        const prev = blocksByRank.get(cand.rank);
-        if (
-          !prev ||
-          cand.players.length > prev.players.length ||
-          (cand.players.length === prev.players.length && cand.totalKills > prev.totalKills)
-        ) {
-          blocksByRank.set(cand.rank, cand);
-        }
-      }
-
-      onProgress?.({
-        phase: 'result',
-        current: fIdx + 1,
-        total: fileList.length,
-        pct: Math.round(((fIdx + 1) / fileList.length) * 100),
-        label: `Result ${fIdx + 1}/${fileList.length} siap (${blocksByRank.size} rank dikesan)`,
-      });
+        })
+      )
+    );
+  }
+  const rightTaskStart = tasks.length;
+  if (includeRight) {
+    for (const blk of geo.rightBlocks || []) {
+      tasks.push(
+        exec.withWorker((w) =>
+          readRankBlockFromRegion(w, canvas, ctx, {
+            x: geo.rightPanelX,
+            y: blk.top,
+            w: geo.rightPanelW,
+            h: blk.height,
+            isGoldBg: true,
+            allowZeroRank: true,
+          })
+        )
+      );
     }
-  } finally {
-    await worker.terminate().catch(() => {});
   }
 
+  const settled = await Promise.all(tasks);
+  const blocks = [];
+  if (includeTopTwo) {
+    if (settled[0]) blocks.push(settled[0]);
+    if (settled[1]) blocks.push(settled[1]);
+  }
+  const rightRaw = includeRight ? settled.slice(rightTaskStart) : [];
+  const rightBlocks = includeRight ? repairConsecutiveRightRanks(rightRaw) : [];
+  for (const rb of rightBlocks) blocks.push(rb);
+
+  return { ok: true, reason: 'OK', geo, blocks, rightBlocks };
+}
+
+/**
+ * Matches collected rank blocks (#1..#N) uniquely against the Attendance Roster,
+ * computes match MVP, and infers the final missing 0-kill team when only 1 remains.
+ */
+export function finalizeMatchResultBlocks(blocksByRank, attendanceRoster = []) {
   const sortedBlocks = Array.from(blocksByRank.values()).sort((a, b) => a.rank - b.rank);
   const activeRoster = (Array.isArray(attendanceRoster) ? attendanceRoster : []).filter((t) => {
     if (!t) return false;
@@ -1478,6 +1609,105 @@ export async function extractMatchResultsFromFiles(files, attendanceRoster = [],
     results: matchedResults,
     mvp: topMvp.kills >= 0 ? topMvp : null,
   };
+}
+
+/**
+ * Extracts Match Placement + Player Eliminations + MVP from SS1..SS7 PUBG End-of-Match screenshots,
+ * deduplicates overlapping ranks, and maps each rank to the Attendance Roster.
+ */
+export async function extractMatchResultsFromFiles(files, attendanceRoster = [], onProgress) {
+  const fileList = Array.from(files || []).filter(
+    (f) => f && String(f.type || '').startsWith('image/')
+  );
+  if (fileList.length === 0) {
+    throw new Error('Pilih sekurang-kurangnya 1 screenshot Result (SS1-SS7).');
+  }
+
+  const worker = await createWorker('eng');
+  const blocksByRank = new Map();
+
+  try {
+    for (let fIdx = 0; fIdx < fileList.length; fIdx += 1) {
+      onProgress?.({
+        phase: 'result',
+        current: fIdx + 1,
+        total: fileList.length,
+        pct: Math.round(((fIdx + 0.2) / fileList.length) * 100),
+        label: `Memproses Result ${fIdx + 1}/${fileList.length}…`,
+      });
+
+      const { canvas, ctx, width, height } = await loadImageToCanvas(fileList[fIdx], 710);
+      const geo = detectResultTableGeometry(ctx, width, height);
+      const candidates = [];
+
+      // Expand left card margin slightly so 16:9 full IGNs & 2nd-place players never clip on left edge
+      const leftPad = Math.round(geo.leftPanelW * 0.14);
+      const scanLeftX = Math.max(8, geo.leftPanelX - leftPad);
+      const scanLeftW = geo.leftPanelW + (geo.leftPanelX - scanLeftX);
+
+      if (!blocksByRank.has(1)) {
+        const b1 = await readRankBlockFromRegion(worker, canvas, ctx, {
+          x: scanLeftX,
+          y: geo.leftTop,
+          w: scanLeftW,
+          h: geo.leftCardH,
+          fixedRank: 1,
+          isGoldBg: false,
+        });
+        if (b1) candidates.push(b1);
+      }
+      if (!blocksByRank.has(2)) {
+        const b2 = await readRankBlockFromRegion(worker, canvas, ctx, {
+          x: scanLeftX,
+          y: geo.leftTop + geo.leftCardH + 4,
+          w: scanLeftW,
+          h: Math.round(geo.leftCardH * 1.05),
+          fixedRank: 2,
+          isGoldBg: false,
+        });
+        if (b2) candidates.push(b2);
+      }
+
+      const rightRaw = [];
+      for (const blk of geo.rightBlocks) {
+        const parsed = await readRankBlockFromRegion(worker, canvas, ctx, {
+          x: geo.rightPanelX,
+          y: blk.top,
+          w: geo.rightPanelW,
+          h: blk.height,
+          isGoldBg: true,
+          allowZeroRank: true,
+        });
+        rightRaw.push(parsed);
+      }
+      for (const item of repairConsecutiveRightRanks(rightRaw)) {
+        candidates.push(item);
+      }
+
+      for (const cand of candidates) {
+        const prev = blocksByRank.get(cand.rank);
+        if (
+          !prev ||
+          cand.players.length > prev.players.length ||
+          (cand.players.length === prev.players.length && cand.totalKills > prev.totalKills)
+        ) {
+          blocksByRank.set(cand.rank, cand);
+        }
+      }
+
+      onProgress?.({
+        phase: 'result',
+        current: fIdx + 1,
+        total: fileList.length,
+        pct: Math.round(((fIdx + 1) / fileList.length) * 100),
+        label: `Result ${fIdx + 1}/${fileList.length} siap (${blocksByRank.size} rank dikesan)`,
+      });
+    }
+  } finally {
+    await worker.terminate().catch(() => {});
+  }
+
+  return finalizeMatchResultBlocks(blocksByRank, attendanceRoster);
 }
 
 /**

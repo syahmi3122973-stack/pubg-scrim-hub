@@ -1,5 +1,6 @@
 import { createWorker } from 'tesseract.js';
 import {
+  analyzeKillDigitStructure,
   clampInt,
   detectActiveRowBands,
   detectPostMatchResultScreen,
@@ -1009,99 +1010,7 @@ function isolateKillDigitCrop(cropCanvas) {
   const sliceW = dEnd - dStart + 1;
   if (sliceW < 2) return null;
 
-  // Count distinct horizontal dark runs inside [dStart..dEnd] so 2-digit numbers like '11' are NEVER sent to single-char PSM 10
-  const subRuns = [];
-  let inSub = false;
-  let subStart = dStart;
-  let subGap = 0;
-  for (let x = dStart; x <= dEnd; x += 1) {
-    if (colInk[x] >= 2) {
-      if (!inSub) {
-        inSub = true;
-        subStart = x;
-      }
-      subGap = 0;
-    } else if (inSub) {
-      subGap += 1;
-      if (subGap >= 2) {
-        subRuns.push({ start: subStart, end: x - subGap, w: x - subGap - subStart + 1 });
-        inSub = false;
-        subGap = 0;
-      }
-    }
-  }
-  if (inSub) {
-    const endX = dEnd - subGap;
-    subRuns.push({ start: subStart, end: endX, w: Math.max(1, endX - subStart + 1) });
-  }
-
-  const twoDigitLikely = subRuns.length >= 2;
-  const singleDigitLikely = !twoDigitLikely && sliceW <= Math.round(inkH * 0.72);
-  // Structural check for double vertical '11' strokes (two narrow tall '1' glyphs side-by-side)
-  const looksLikeEleven =
-    subRuns.length === 2 &&
-    subRuns.every((r) => r.w <= Math.round(inkH * 0.44)) &&
-    sliceW <= Math.round(inkH * 1.15);
-
-  const boxRatio = (yf0, yf1, xf0, xf1) => {
-    const ya = Math.max(0, Math.round(yMin + inkH * yf0));
-    const yb = Math.min(height, Math.max(ya + 1, Math.round(yMin + inkH * yf1)));
-    const xa = Math.max(0, Math.round(dStart + sliceW * xf0));
-    const xb = Math.min(width, Math.max(xa + 1, Math.round(dStart + sliceW * xf1)));
-    let dark = 0;
-    let tot = 0;
-    for (let y = ya; y < yb; y += 1) {
-      for (let x = xa; x < xb; x += 1) {
-        tot += 1;
-        if (data[(y * width + x) * 4] < 152) dark += 1;
-      }
-    }
-    return tot > 0 ? dark / tot : 0;
-  };
-
-  // Structural check for condensed PUBG '5' (solid top & bottom bars, strong upper-left stem vs open upper-right, open middle-left bay)
-  const tlUpper = boxRatio(0.16, 0.36, 0.0, 0.4);
-  const trUpper = boxRatio(0.16, 0.36, 0.6, 1.0);
-  const mlBay = boxRatio(0.5, 0.68, 0.0, 0.32);
-  const looksLikeFive =
-    singleDigitLikely &&
-    boxRatio(0.0, 0.18, 0.1, 0.9) >= 0.34 &&
-    tlUpper >= 0.45 &&
-    tlUpper - trUpper >= 0.35 &&
-    mlBay <= 0.34 &&
-    boxRatio(0.8, 1.0, 0.1, 0.9) >= 0.3;
-
-  // Structural check for condensed PUBG '9' (solid top & upper-right loop, open lower-left bay, right-heavy vs '6')
-  const midBar = boxRatio(0.38, 0.56, 0.15, 0.85);
-  const mrBot = boxRatio(0.58, 0.84, 0.6, 1.0);
-  const topBar = boxRatio(0.0, 0.18, 0.1, 0.9);
-  const botBar = boxRatio(0.8, 1.0, 0.1, 0.9);
-  const looksLikeNine =
-    singleDigitLikely &&
-    !looksLikeFive &&
-    trUpper >= 0.4 &&
-    mlBay <= 0.28 &&
-    trUpper - mlBay >= 0.2 &&
-    mrBot >= 0.34 &&
-    midBar >= 0.28 &&
-    topBar >= 0.28 &&
-    botBar >= 0.24;
-
-  // Structural check for condensed PUBG '6' (strong left stem + strictly open upper-right bay + full lower-left loop)
-  const looksLikeSix =
-    singleDigitLikely &&
-    !looksLikeFive &&
-    !looksLikeNine &&
-    tlUpper >= 0.42 &&
-    trUpper <= 0.24 &&
-    tlUpper - trUpper >= 0.26 &&
-    mlBay >= 0.42 &&
-    mlBay - trUpper >= 0.22 &&
-    mrBot >= 0.36 &&
-    midBar >= 0.3 &&
-    botBar >= 0.3;
-  // Indisputable '6' required before overriding a full-line OCR '9'
-  const sixStrict = looksLikeSix && trUpper <= 0.18 && mlBay >= 0.46;
+  const struct = analyzeKillDigitStructure(data, width, height, dStart, sliceW, yMin, inkH, 152, colInk);
 
   const numCanvas = document.createElement('canvas');
   numCanvas.width = sliceW + 32;
@@ -1113,13 +1022,13 @@ function isolateKillDigitCrop(cropCanvas) {
 
   return {
     canvas: numCanvas,
-    singleDigitLikely,
-    twoDigitLikely,
-    looksLikeFive,
-    looksLikeSix,
-    sixStrict,
-    looksLikeNine,
-    looksLikeEleven,
+    singleDigitLikely: struct.singleDigitLikely,
+    twoDigitLikely: struct.twoDigitLikely,
+    looksLikeFive: struct.looksLikeFive,
+    looksLikeSix: struct.looksLikeSix,
+    sixStrict: struct.sixStrict,
+    looksLikeNine: struct.looksLikeNine,
+    looksLikeEleven: struct.looksLikeEleven,
   };
 }
 

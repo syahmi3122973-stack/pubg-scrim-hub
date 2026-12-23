@@ -492,10 +492,94 @@ export function ScrimOcrAutoPanel({
                 .map((p) => p.trim())
                 .filter(Boolean),
             }));
-      const scanOut = await extractMatchResultsFromFiles(files, effectiveRoster, (p) => {
+      let scanOut = await extractMatchResultsFromFiles(files, effectiveRoster, (p) => {
         setBusyPct(p?.pct || 0);
         setBusyMsg(p?.label || `Mengimbas Match ${activeMatchIdx + 1}…`);
       });
+
+      // Fallback to Live Capture's Spectator Grid engine when uploaded images are 3x3 scoreboard screenshots
+      if ((scanOut?.results || []).length === 0) {
+        setBusyMsg(`Fallback ke enjin Live Capture (Spectator Grid) Match ${activeMatchIdx + 1}…`);
+        const { createSpectatorWorkerPool, EMULATOR_CROP_PRESETS, scanSpectatorCanvas } = await import(
+          './liveSpectatorCapture'
+        );
+        const pool = await createSpectatorWorkerPool(2);
+        const bySlot = new Map();
+        try {
+          for (let i = 0; i < files.length; i += 1) {
+            setBusyPct(Math.round(((i + 0.5) / files.length) * 100));
+            const url = URL.createObjectURL(files[i]);
+            try {
+              const img = await new Promise((resolve, reject) => {
+                const el = new Image();
+                el.onload = () => resolve(el);
+                el.onerror = reject;
+                el.src = url;
+              });
+              const c = document.createElement('canvas');
+              const s = img.naturalWidth > 1280 ? 1280 / img.naturalWidth : 1;
+              c.width = Math.round(img.naturalWidth * s);
+              c.height = Math.round(img.naturalHeight * s);
+              c.getContext('2d', { willReadFrequently: true }).drawImage(img, 0, 0, c.width, c.height);
+              const res = await scanSpectatorCanvas(c, EMULATOR_CROP_PRESETS.auto, pool, {
+                sheetRows: effectiveRoster,
+                extractIgns: true,
+              });
+              if (res?.ok && Array.isArray(res.cards)) {
+                for (const card of res.cards) {
+                  if (!card.isOccupied || !card.slot) continue;
+                  const prev = bySlot.get(card.slot);
+                  const cardKills = Math.max(0, Number(card.totalKills) || 0);
+                  if (!prev || cardKills > prev.totalKills || (card.players?.length || 0) > (prev.players?.length || 0)) {
+                    bySlot.set(card.slot, {
+                      slot: card.slot,
+                      totalKills: cardKills,
+                      players: (card.players || []).map((p) => ({
+                        ign: p.ign || '',
+                        rawIgn: p.ign || '',
+                        kills: Math.max(0, Number(p.kills) || 0),
+                      })),
+                      eliminated: Boolean(card.isEliminated),
+                    });
+                  }
+                }
+              }
+            } finally {
+              URL.revokeObjectURL(url);
+            }
+          }
+        } finally {
+          await pool.terminate().catch(() => {});
+        }
+        if (bySlot.size > 0) {
+          const rosterMap = new Map(effectiveRoster.map((t) => [Number(t.slot), t]));
+          let topMvp = null;
+          const entries = Array.from(bySlot.values()).sort((a, b) => {
+            if (a.eliminated !== b.eliminated) return a.eliminated ? 1 : -1;
+            return b.totalKills - a.totalKills;
+          });
+          const fallbackResults = entries.map((e, idx) => {
+            const rt = rosterMap.get(Number(e.slot));
+            for (const p of e.players) {
+              if (!topMvp || p.kills > topMvp.kills) {
+                topMvp = { ign: p.ign, kills: p.kills, teamName: rt?.teamName || `SLOT #${e.slot}`, slot: e.slot };
+              }
+            }
+            return {
+              rank: idx + 1,
+              slot: e.slot,
+              teamName: rt?.teamName || `SLOT #${String(e.slot).padStart(2, '0')}`,
+              teamTag: rt?.teamTag || '',
+              logoUrl: rt?.logoUrl || '',
+              confidence: 100,
+              totalKills: e.totalKills,
+              players: e.players,
+            };
+          });
+          scanOut = { results: fallbackResults, mvp: topMvp };
+        }
+      }
+
       setScannedByMatch((prev) => ({ ...prev, [activeMatchIdx]: scanOut }));
     } catch (err) {
       setErrorMsg(err?.message || 'Ralat semasa scan screenshot Result.');

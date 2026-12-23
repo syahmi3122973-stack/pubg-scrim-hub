@@ -39,7 +39,7 @@ pub fn init_engine(app: &AppHandle) -> Result<BroadcastServerState, String> {
     std::fs::create_dir_all(&assets_dir)
         .map_err(|e| format!("Failed creating assets dir {}: {e}", assets_dir.display()))?;
 
-    let state = BroadcastServerState::new(db, assets_dir);
+    let state = BroadcastServerState::new(db, assets_dir).with_app_handle(app.clone());
     let autoload_state = state.clone();
     tauri::async_runtime::spawn(async move {
         autoload_state.try_autoload_active_model().await;

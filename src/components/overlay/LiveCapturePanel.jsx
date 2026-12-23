@@ -39,7 +39,15 @@ import {
   sendAdbScrollSwipe,
 } from './liveSpectatorCapture';
 import { computeOverallPlayerMvpList, computeStandingsSorted, getActiveSheetRows } from './overlayEngine';
-import { extractMatchResultsFromFiles, ignSimilarity } from './pubgOcrEngine';
+import {
+  computePostMatchRightSignature,
+  detectPostMatchResultScreen,
+  diffPostMatchSignatures,
+  extractMatchResultsFromFiles,
+  extractPostMatchPageBlocksFromCanvas,
+  finalizeMatchResultBlocks,
+  ignSimilarity,
+} from './pubgOcrEngine';
 
 const CROP_STORAGE_KEY = 'scrimhub_live_capture_crops_v3';
 const DEBUG_HISTORY_KEY = 'scrimhub_live_debug_history_v1';
@@ -208,6 +216,8 @@ function drawCalibrationOverlay(overlayCanvas, crop, lastScan) {
       ctx.strokeRect(pg.leftPanelX, y, pg.leftPanelW, pg.leftCardH);
       const label = summary?.slot
         ? `#${String(summary.slot).padStart(2, '0')} • ${summary.totalKills}K • ${rankLabel}`
+        : summary?.totalKills != null
+        ? `${rankLabel} • ${summary.totalKills}K`
         : `MENGESAN ${rankLabel}...`;
       ctx.font = 'bold 12px ui-monospace, SFMono-Regular, monospace';
       const tw = ctx.measureText(label).width + 14;
@@ -224,6 +234,24 @@ function drawCalibrationOverlay(overlayCanvas, crop, lastScan) {
       'rgba(226, 232, 240, 0.95)',
       'rgba(51, 65, 85, 0.94)'
     );
+    const rightSummaryList = Array.isArray(lastScan.postMatch?.rightBlocks)
+      ? lastScan.postMatch.rightBlocks
+      : [];
+    (pg.rightBlocks || []).forEach((blk, idx) => {
+      const rb = rightSummaryList[idx];
+      ctx.strokeStyle = rb?.rank ? 'rgba(215, 255, 0, 0.85)' : 'rgba(250, 204, 21, 0.45)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(pg.rightPanelX, blk.top, pg.rightPanelW, blk.height);
+      const rLabel = rb?.rank
+        ? `RANK #${rb.rank} • ${rb.totalKills ?? 0}K`
+        : 'SCANNING...';
+      ctx.font = 'bold 11px ui-monospace, SFMono-Regular, monospace';
+      const tw = ctx.measureText(rLabel).width + 12;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+      ctx.fillRect(pg.rightPanelX + 6, blk.top + 6, tw, 20);
+      ctx.fillStyle = rb?.rank ? '#D7FF00' : '#FDE68A';
+      ctx.fillText(rLabel, pg.rightPanelX + 12, blk.top + 19);
+    });
     return;
   }
 
@@ -303,6 +331,7 @@ export default function LiveCapturePanel({
   const [debugCopied, setDebugCopied] = useState(false);
   const [matchSlotCounts, setMatchSlotCounts] = useState({});
   const [finalizingResultMsg, setFinalizingResultMsg] = useState('');
+  const [isSweepingResult, setIsSweepingResult] = useState(false);
   const [endgameTurbo, setEndgameTurbo] = useState(false);
   const finalResultInputRef = useRef(null);
   const forensicStatsRef = useRef({ motionSkipped: 0, partialSkipped: 0, lastMotionPct: 0, lastScanMs: 0 });
@@ -377,6 +406,8 @@ export default function LiveCapturePanel({
   const remConsensusRef = useRef({ candidate: null, count: 0, committed: null });
   const lobbyTeamsRef = useRef(null);
   const postMatchConsensusRef = useRef({ key: '', count: 0, committedMatchIdx: null });
+  const postResultSweepRef = useRef({ active: false, cancel: false });
+  const runPostMatchFullResultSweepRef = useRef(null);
   const prevHealthRef = useRef('ready');
   const scanningLockRef = useRef(false);
 
@@ -436,6 +467,7 @@ export default function LiveCapturePanel({
     remConsensusRef.current = { candidate: null, count: 0, committed: null };
     lobbyTeamsRef.current = null;
     postMatchConsensusRef.current = { key: '', count: 0, committedMatchIdx: null };
+    postResultSweepRef.current.cancel = true;
     trackedSlotsRef.current = targetSnap?.trackedSlots ? { ...targetSnap.trackedSlots } : {};
     setTrackedSlots(trackedSlotsRef.current);
 
@@ -614,6 +646,7 @@ export default function LiveCapturePanel({
   useEffect(() => {
     const streamsSnap = streamsRef.current;
     return () => {
+      postResultSweepRef.current.cancel = true;
       streamsSnap.A?.getTracks().forEach((t) => t.stop());
       streamsSnap.B?.getTracks().forEach((t) => t.stop());
       workerRef.current?.terminate?.().catch(() => {});
@@ -762,9 +795,37 @@ export default function LiveCapturePanel({
         activeRows.map((r, idx) => [Number(r?.slot) || idx + 1, r])
       );
 
-      // Post-Match Result screen auto-finish: lock ONLY #1 (WWCD) & #2 Place with 2-frame settled consensus
+      // Post-Match Result screen auto-finish: if ADB is connected in 1-emulator mode, sweep full #1–#22
+      // Otherwise fall back cleanly to locking #1 (WWCD) & #2 Place with 2-frame consensus
       const postResult = validResults.find((r) => r.scan?.isPostMatchResult);
       if (postResult) {
+        if (postResultSweepRef.current.active) return;
+        const adbNow = adbConfigRef.current;
+        const canFullSweepAdb =
+          captureModeRef.current === 'single' &&
+          adbNow.enabled &&
+          adbNow.bridgeOnline &&
+          Boolean(adbNow.serial) &&
+          postMatchConsensusRef.current.committedMatchIdx !== targetMatchIdx;
+        if (
+          canFullSweepAdb &&
+          isRunningRef.current &&
+          syncModeRef.current === 'live' &&
+          runPostMatchFullResultSweepRef.current
+        ) {
+          const cur = postMatchConsensusRef.current;
+          const nextCount = cur.key === 'POST_SWEEP_READY' ? cur.count + 1 : 1;
+          postMatchConsensusRef.current = {
+            key: 'POST_SWEEP_READY',
+            count: nextCount,
+            committedMatchIdx: cur.committedMatchIdx,
+          };
+          if (nextCount >= 2) {
+            postMatchConsensusRef.current.committedMatchIdx = targetMatchIdx;
+            runPostMatchFullResultSweepRef.current(true);
+          }
+          return;
+        }
         const pm = postResult.scan?.postMatch;
         if (
           pm?.ok &&
@@ -1798,40 +1859,32 @@ export default function LiveCapturePanel({
     [onApplyLiveCaptureUpdate, appendLog]
   );
 
-  const handleUploadFinalResultScreenshots = async (e) => {
-    const files = Array.from(e.target.files || []);
-    e.target.value = '';
-    if (files.length === 0) return;
-    const matchTargetIdx = activeMatchIdxRef.current;
-    setSensorAlertBanner('');
-    setFinalizingResultMsg(`Mengimbas Result Akhir Match ${matchTargetIdx + 1} (${files.length} gambar)…`);
-    try {
-      const { rows: activeRows } = getActiveSheetRows(rowsRef.current || []);
-      const liveTracked = trackedSlotsRef.current || {};
-      const effectiveRoster = activeRows.map((r, idx) => {
-        const slotNum = Number(r?.slot) || idx + 1;
-        const sheetPlayers = String(r?.players || '')
-          .split(',')
-          .map((p) => p.trim())
-          .filter(Boolean);
-        const livePlayers = (liveTracked[slotNum]?.players || [])
-          .map((p) => String(p?.ign || '').trim())
-          .filter(Boolean);
-        return {
-          slot: slotNum,
-          teamName: String(r?.teamName || liveTracked[slotNum]?.teamName || '').toUpperCase(),
-          teamTag: String(r?.teamTag || '').toUpperCase(),
-          logoUrl: String(r?.logoUrl || ''),
-          players: sheetPlayers.length > 0 ? sheetPlayers : livePlayers,
-        };
-      });
+  const buildEffectiveResultRoster = useCallback(() => {
+    const { rows: activeRows } = getActiveSheetRows(rowsRef.current || []);
+    const liveTracked = trackedSlotsRef.current || {};
+    return activeRows.map((r, idx) => {
+      const slotNum = Number(r?.slot) || idx + 1;
+      const sheetPlayers = String(r?.players || '')
+        .split(',')
+        .map((p) => p.trim())
+        .filter(Boolean);
+      const livePlayers = (liveTracked[slotNum]?.players || [])
+        .map((p) => String(p?.ign || '').trim())
+        .filter(Boolean);
+      return {
+        slot: slotNum,
+        teamName: String(r?.teamName || liveTracked[slotNum]?.teamName || '').toUpperCase(),
+        teamTag: String(r?.teamTag || '').toUpperCase(),
+        logoUrl: String(r?.logoUrl || ''),
+        players: sheetPlayers.length > 0 ? sheetPlayers : livePlayers,
+      };
+    });
+  }, []);
 
-      const scanOut = await extractMatchResultsFromFiles(files, effectiveRoster, (p) => {
-        if (p?.label) setFinalizingResultMsg(p.label);
-      });
-
-      const nextTracked = { ...liveTracked };
-      const nextStability = { ...stabilityRef.current };
+  const commitFinalMatchResults = useCallback(
+    (scanOut, matchTargetIdx, { labelPrefix = 'FINAL RESULT', stopAfter = false } = {}) => {
+      const nextTracked = { ...(trackedSlotsRef.current || {}) };
+      const nextStability = { ...(stabilityRef.current || {}) };
       let matchedCount = 0;
       for (const res of scanOut.results || []) {
         if (!res.slot) continue;
@@ -1840,7 +1893,8 @@ export default function LiveCapturePanel({
         nextTracked[slotNum] = {
           ...(nextTracked[slotNum] || {}),
           slot: slotNum,
-          teamName: res.teamName || nextTracked[slotNum]?.teamName || `SLOT #${String(slotNum).padStart(2, '0')}`,
+          teamName:
+            res.teamName || nextTracked[slotNum]?.teamName || `SLOT #${String(slotNum).padStart(2, '0')}`,
           players: res.players || nextTracked[slotNum]?.players || [],
           source: nextTracked[slotNum]?.source || 'OCR',
           kills: res.totalKills,
@@ -1863,18 +1917,301 @@ export default function LiveCapturePanel({
       stabilityRef.current = nextStability;
       trackedSlotsRef.current = nextTracked;
       setTrackedSlots(nextTracked);
+      const updatedStore = {
+        ...perMatchStoreRef.current,
+        [String(matchTargetIdx)]: {
+          stability: nextStability,
+          elimCount: elimCountRef.current,
+          trackedSlots: nextTracked,
+          eventLog: eventLogRef.current.slice(0, 35),
+        },
+      };
+      perMatchStoreRef.current = updatedStore;
+      savePerMatchStore(roomIdRef.current, updatedStore);
       onApplyMatchResultsToSheets?.(matchTargetIdx, scanOut);
 
+      const totalFound = (scanOut.results || []).length;
       const mvpLabel = scanOut.mvp ? ` • MVP: ${scanOut.mvp.ign} (${scanOut.mvp.kills}K)` : '';
       appendLog(
-        'info',
-        `FINAL RESULT MATCH ${matchTargetIdx + 1}: ${matchedCount}/${(scanOut.results || []).length} Rank disahkan & disync ke Sheets${mvpLabel}`
+        matchedCount > 0 ? 'elim' : 'warn',
+        `${labelPrefix} MATCH ${matchTargetIdx + 1}: ${matchedCount}/${totalFound} Rank disahkan & disync ke Sheets${mvpLabel}`
       );
-      if (matchedCount < (scanOut.results || []).length) {
+      if (matchedCount < totalFound) {
         setSensorAlertBanner(
-          `${matchedCount}/${scanOut.results.length} pasukan dipadankan dari Result Akhir. Semak IGN di Sheets/OCR Scanner untuk baki slot yang belum penuh.`
+          `${matchedCount}/${totalFound} pasukan dipadankan dari Result Akhir. Semak IGN di Sheets/OCR Scanner untuk baki slot yang belum penuh.`
         );
       }
+      if (audioAlerts && matchedCount > 0) playSensorTone('elim');
+      if (stopAfter) setIsRunning(false);
+    },
+    [onApplyMatchResultsToSheets, appendLog, audioAlerts]
+  );
+
+  const runPostMatchFullResultSweep = useCallback(
+    async (autoTriggered = false) => {
+      if (postResultSweepRef.current.active) return false;
+      const video = videoRefs.current.A;
+      const stream = streamsRef.current.A;
+      if (!video || !stream || video.readyState < 2 || !video.videoWidth) {
+        const msg = 'Sambung tingkap GameLoop (Sumber A) dahulu untuk imbas Result 1–22.';
+        setSensorAlertBanner(msg);
+        appendLog('warn', msg);
+        return false;
+      }
+      const adb = adbConfigRef.current;
+      if (!adb.enabled || !adb.bridgeOnline || !adb.serial) {
+        const msg = 'ADB Auto-Scroll belum aktif/bersambung — sambung ADB 5555 atau guna Upload Result Akhir.';
+        setSensorAlertBanner(msg);
+        appendLog('warn', msg);
+        return false;
+      }
+
+      const matchTargetIdx = activeMatchIdxRef.current;
+      postResultSweepRef.current = { active: true, cancel: false };
+      setIsSweepingResult(true);
+      setSensorAlertBanner('');
+      setFinalizingResultMsg('Menyedia imbasan Result 1–22 (ADB)…');
+      appendLog('info', `Memulakan imbasan Result Akhir 1–22 via ADB (${adb.serial})…`);
+
+      const captureFrame = () => {
+        let wCanvas = workCanvasRefs.current.A;
+        if (!wCanvas) {
+          wCanvas = document.createElement('canvas');
+          workCanvasRefs.current.A = wCanvas;
+        }
+        const scale = video.videoWidth > 1280 ? 1280 / video.videoWidth : 1;
+        wCanvas.width = Math.round(video.videoWidth * scale);
+        wCanvas.height = Math.round(video.videoHeight * scale);
+        const wCtx = wCanvas.getContext('2d', { willReadFrequently: true });
+        wCtx.drawImage(video, 0, 0, wCanvas.width, wCanvas.height);
+        return { canvas: wCanvas, ctx: wCtx };
+      };
+
+      const mergeBlocks = (targetMap, list) => {
+        let added = 0;
+        for (const cand of list || []) {
+          if (!cand || !cand.rank || cand.rank < 1 || cand.rank > 25) continue;
+          const prev = targetMap.get(cand.rank);
+          if (!prev) {
+            targetMap.set(cand.rank, cand);
+            added += 1;
+          } else if (
+            cand.players.length > prev.players.length ||
+            (cand.players.length === prev.players.length && cand.totalKills > prev.totalKills)
+          ) {
+            targetMap.set(cand.rank, cand);
+          }
+        }
+        return added;
+      };
+
+      const drawSweepOverlay = (geo, wwcdBlk, secondBlk, rightBlocks = []) => {
+        const oCanvas = overlayRefs.current.A;
+        const wCanvas = workCanvasRefs.current.A;
+        if (!oCanvas || !wCanvas || !geo) return;
+        oCanvas.width = wCanvas.width;
+        oCanvas.height = wCanvas.height;
+        drawCalibrationOverlay(oCanvas, cropsRef.current.A, {
+          isPostMatchResult: true,
+          postGeo: geo,
+          postMatch: {
+            wwcd: wwcdBlk ? { totalKills: wwcdBlk.totalKills } : null,
+            second: secondBlk ? { totalKills: secondBlk.totalKills } : null,
+            rightBlocks,
+          },
+        });
+      };
+
+      const sleep = (ms) => new Promise((resolve) => window.setTimeout(resolve, ms));
+
+      try {
+        const effectiveRoster = buildEffectiveResultRoster();
+        const expectedTeams = effectiveRoster.filter(
+          (t) =>
+            (t.players && t.players.length > 0) ||
+            t.teamTag ||
+            (t.teamName && !/^(TEAM|SQUAD|SLOT)\s*\d*$/i.test(t.teamName))
+        ).length;
+
+        const first = captureFrame();
+        const geo = detectPostMatchResultScreen(first.ctx, first.canvas.width, first.canvas.height);
+        if (!geo) {
+          const msg = 'Skrin Result Akhir PUBG (#1/#2 & kolum kanan emas) tidak dikesan — pastikan GameLoop berada di page Result.';
+          setSensorAlertBanner(msg);
+          appendLog('warn', msg);
+          return false;
+        }
+
+        const workerPool = await ensureWorker();
+        const blocksByRank = new Map();
+
+        // Page 0: #1 WWCD, #2 2ND & visible right-column cards
+        const p0 = await extractPostMatchPageBlocksFromCanvas(first.canvas, first.ctx, workerPool, geo, {
+          includeTopTwo: true,
+          includeRight: true,
+        });
+        mergeBlocks(blocksByRank, p0.blocks);
+        let wwcdBlk = blocksByRank.get(1) || null;
+        let secondBlk = blocksByRank.get(2) || null;
+        let lastSig = computePostMatchRightSignature(first.ctx, geo);
+        drawSweepOverlay(geo, wwcdBlk, secondBlk, p0.rightBlocks);
+        setFinalizingResultMsg(`Imbas Result (${blocksByRank.size}${expectedTeams >= 2 ? `/${expectedTeams}` : ''} rank)…`);
+
+        // If user already scrolled down past Rank #3, jump back up to top of right column first
+        const minInitialRight = (p0.rightBlocks || []).reduce(
+          (m, b) => (b.rank >= 3 && b.rank < m ? b.rank : m),
+          999
+        );
+        if (minInitialRight > 3 && minInitialRight < 999 && !postResultSweepRef.current.cancel) {
+          for (let up = 0; up < 3; up += 1) {
+            if (postResultSweepRef.current.cancel) break;
+            setFinalizingResultMsg(`Kembali ke atas senarai (#3)…`);
+            const upRes = await sendAdbScrollSwipe({
+              serial: adb.serial,
+              direction: 'up',
+              durationMs: 360,
+              xPct: 72,
+              lowPct: 78,
+              highPct: 24,
+            });
+            if (!upRes.ok) break;
+            await sleep(700);
+            const fUp = captureFrame();
+            const gUp = detectPostMatchResultScreen(fUp.ctx, fUp.canvas.width, fUp.canvas.height) || geo;
+            const sUp = computePostMatchRightSignature(fUp.ctx, gUp);
+            const prUp = await extractPostMatchPageBlocksFromCanvas(fUp.canvas, fUp.ctx, workerPool, gUp, {
+              includeTopTwo: false,
+              includeRight: true,
+            });
+            mergeBlocks(blocksByRank, prUp.rightBlocks);
+            drawSweepOverlay(gUp, wwcdBlk, secondBlk, prUp.rightBlocks);
+            const minNow = (prUp.rightBlocks || []).reduce(
+              (m, b) => (b.rank >= 3 && b.rank < m ? b.rank : m),
+              999
+            );
+            const movedDiff = diffPostMatchSignatures(lastSig, sUp);
+            lastSig = sUp;
+            if (minNow <= 3 || movedDiff < 1.8) break;
+          }
+        }
+
+        // Main ADB sweep down the RIGHT column (xPct=72%, ~2.1 cards/swipe for safe overlap)
+        const MAX_SWIPES = 14;
+        let noNewCount = 0;
+        for (let step = 1; step <= MAX_SWIPES; step += 1) {
+          if (postResultSweepRef.current.cancel) {
+            appendLog('info', 'Imbasan Result 1–22 dibatalkan oleh pengguna.');
+            break;
+          }
+          if (expectedTeams >= 2 && blocksByRank.size >= expectedTeams) break;
+
+          setFinalizingResultMsg(
+            `Scroll Result (${step}/${MAX_SWIPES}) • ${blocksByRank.size}${expectedTeams >= 2 ? `/${expectedTeams}` : ''} rank…`
+          );
+          const swipeRes = await sendAdbScrollSwipe({
+            serial: adb.serial,
+            direction: 'down',
+            durationMs: 700,
+            xPct: 72,
+            lowPct: 78,
+            highPct: 28,
+          });
+          if (!swipeRes.ok) {
+            appendLog('error', `ADB scroll Result gagal pada langkah #${step}: ${swipeRes.error || 'Terputus'}`);
+            break;
+          }
+
+          await sleep(780);
+          let curFrame = captureFrame();
+          const curGeo = detectPostMatchResultScreen(curFrame.ctx, curFrame.canvas.width, curFrame.canvas.height) || geo;
+          let curSig = computePostMatchRightSignature(curFrame.ctx, curGeo);
+
+          // Wait one extra beat if the list is still gliding
+          await sleep(260);
+          const settleFrame = captureFrame();
+          const settleGeo =
+            detectPostMatchResultScreen(settleFrame.ctx, settleFrame.canvas.width, settleFrame.canvas.height) || curGeo;
+          const settleSig = computePostMatchRightSignature(settleFrame.ctx, settleGeo);
+          if (diffPostMatchSignatures(curSig, settleSig) > 2.2) {
+            await sleep(320);
+            curFrame = captureFrame();
+            curSig = computePostMatchRightSignature(curFrame.ctx, settleGeo);
+          } else {
+            curFrame = settleFrame;
+            curSig = settleSig;
+          }
+
+          if (diffPostMatchSignatures(lastSig, curSig) < 1.8) {
+            appendLog('info', `Tamat senarai Result dikesan selepas ${step} scroll.`);
+            break;
+          }
+          lastSig = curSig;
+
+          const page = await extractPostMatchPageBlocksFromCanvas(
+            curFrame.canvas,
+            curFrame.ctx,
+            workerPool,
+            settleGeo,
+            { includeTopTwo: !wwcdBlk || !secondBlk, includeRight: true }
+          );
+          const added = mergeBlocks(blocksByRank, page.blocks);
+          if (!wwcdBlk) wwcdBlk = blocksByRank.get(1) || null;
+          if (!secondBlk) secondBlk = blocksByRank.get(2) || null;
+          drawSweepOverlay(settleGeo, wwcdBlk, secondBlk, page.rightBlocks);
+          setFinalizingResultMsg(
+            `Imbas Result (${blocksByRank.size}${expectedTeams >= 2 ? `/${expectedTeams}` : ''} rank)…`
+          );
+
+          if (added === 0) {
+            noNewCount += 1;
+            if (noNewCount >= 2) break;
+          } else {
+            noNewCount = 0;
+          }
+        }
+
+        if (blocksByRank.size === 0) {
+          appendLog('warn', 'Tiada rank berjaya dibaca daripada page Result.');
+          return false;
+        }
+
+        const scanOut = finalizeMatchResultBlocks(blocksByRank, effectiveRoster);
+        commitFinalMatchResults(scanOut, matchTargetIdx, {
+          labelPrefix: 'AUTO RESULT 1–22 (ADB)',
+          stopAfter: autoTriggered,
+        });
+        return true;
+      } catch (err) {
+        const msg = `Gagal imbas Result 1–22: ${err?.message || 'Ralat tidak diketahui'}`;
+        setSensorAlertBanner(msg);
+        appendLog('error', msg);
+        return false;
+      } finally {
+        postResultSweepRef.current = { active: false, cancel: false };
+        setIsSweepingResult(false);
+        setFinalizingResultMsg('');
+      }
+    },
+    [buildEffectiveResultRoster, ensureWorker, commitFinalMatchResults, appendLog]
+  );
+
+  useEffect(() => {
+    runPostMatchFullResultSweepRef.current = runPostMatchFullResultSweep;
+  }, [runPostMatchFullResultSweep]);
+
+  const handleUploadFinalResultScreenshots = async (e) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (files.length === 0) return;
+    const matchTargetIdx = activeMatchIdxRef.current;
+    setSensorAlertBanner('');
+    setFinalizingResultMsg(`Mengimbas Result Akhir Match ${matchTargetIdx + 1} (${files.length} gambar)…`);
+    try {
+      const effectiveRoster = buildEffectiveResultRoster();
+      const scanOut = await extractMatchResultsFromFiles(files, effectiveRoster, (p) => {
+        if (p?.label) setFinalizingResultMsg(p.label);
+      });
+      commitFinalMatchResults(scanOut, matchTargetIdx, { labelPrefix: 'FINAL RESULT' });
     } catch (err) {
       const msg = `Gagal imbas Result Akhir: ${err?.message || 'Ralat tidak diketahui'}`;
       setSensorAlertBanner(msg);
@@ -2558,13 +2895,36 @@ export default function LiveCapturePanel({
           />
           <button
             type="button"
+            onClick={() => {
+              if (isSweepingResult) {
+                postResultSweepRef.current.cancel = true;
+                return;
+              }
+              runPostMatchFullResultSweep(false);
+            }}
+            className="h-9 px-3 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 text-xs font-extrabold text-emerald-200 inline-flex items-center gap-1.5 transition cursor-pointer"
+            title="Scroll & imbas page Result Akhir PUBG (#1 WWCD → #22) secara automatik melalui ADB"
+          >
+            {isSweepingResult ? (
+              <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Camera className="w-3.5 h-3.5" />
+            )}
+            <span>
+              {isSweepingResult
+                ? `${finalizingResultMsg || 'Mengimbas Result…'} (Batal)`
+                : 'Imbas Result 1–22 (ADB)'}
+            </span>
+          </button>
+          <button
+            type="button"
             disabled={Boolean(finalizingResultMsg)}
             onClick={() => finalResultInputRef.current?.click()}
             className="h-9 px-3 rounded-lg bg-amber-400/15 hover:bg-amber-400/25 disabled:opacity-50 border border-amber-400/40 text-xs font-extrabold text-amber-200 inline-flex items-center gap-1.5 transition cursor-pointer"
             title="Muat naik 5–7 screenshot Result akhir (Continue) untuk sahkan #1 (WWCD), #2, Kill tepat & Rank penuh Match ini"
           >
-            {finalizingResultMsg ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
-            <span>{finalizingResultMsg || 'Upload Result Akhir'}</span>
+            {finalizingResultMsg && !isSweepingResult ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+            <span>{finalizingResultMsg && !isSweepingResult ? finalizingResultMsg : 'Upload Result Akhir'}</span>
           </button>
           <button
             type="button"

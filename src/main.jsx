@@ -1,7 +1,106 @@
-import { StrictMode } from 'react'
+import { Component, StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App.jsx'
+
+const isDesktopShell =
+  typeof window !== 'undefined' &&
+  Boolean(
+    window.__SCRIMHUB_DESKTOP__ ||
+      window.__TAURI__ ||
+      window.__TAURI_INTERNALS__ ||
+      window.location.hostname === 'tauri.localhost'
+  );
+
+class RootErrorBoundary extends Component {
+  constructor(props) {
+    super(props);
+    this.state = { error: null };
+  }
+
+  static getDerivedStateFromError(error) {
+    return { error };
+  }
+
+  handleRecover = async () => {
+    try {
+      if ('caches' in window) {
+        const keys = await window.caches.keys();
+        await Promise.all(keys.map((k) => window.caches.delete(k)));
+      }
+      if ('serviceWorker' in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map((r) => r.unregister()));
+      }
+    } catch {
+      // ignore cleanup errors
+    }
+    window.location.reload();
+  };
+
+  render() {
+    if (this.state.error) {
+      return (
+        <div
+          style={{
+            minHeight: '100vh',
+            background: '#08090D',
+            color: '#F4F4F5',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '24px',
+            fontFamily: "'Geist', system-ui, sans-serif",
+          }}
+        >
+          <div
+            style={{
+              maxWidth: '460px',
+              width: '100%',
+              background: '#11131A',
+              border: '1px solid rgba(255,255,255,0.12)',
+              borderRadius: '14px',
+              padding: '20px',
+            }}
+          >
+            <h1 style={{ fontSize: '15px', fontWeight: 700, margin: '0 0 8px' }}>
+              Ralat Paparan Aplikasi
+            </h1>
+            <p
+              style={{
+                fontSize: '12px',
+                color: '#A1A1AA',
+                fontFamily: 'ui-monospace, SFMono-Regular, monospace',
+                wordBreak: 'break-word',
+                margin: '0 0 16px',
+              }}
+            >
+              {String(this.state.error?.message || this.state.error)}
+            </p>
+            <button
+              type="button"
+              onClick={this.handleRecover}
+              style={{
+                height: '38px',
+                padding: '0 16px',
+                borderRadius: '8px',
+                border: 'none',
+                background: '#D7FF00',
+                color: '#09090B',
+                fontSize: '12px',
+                fontWeight: 800,
+                cursor: 'pointer',
+              }}
+            >
+              Bersihkan Cache &amp; Muat Semula
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 if (typeof window !== 'undefined') {
   window.__pwaInstallPrompt = null;
@@ -15,7 +114,23 @@ if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('scrimhub-pwa-installed'));
   });
 
-  if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  if (isDesktopShell) {
+    // Desktop shell loads bundled local assets; never let a cached SW serve stale chunk hashes across updates
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker
+        .getRegistrations()
+        .then((regs) => Promise.all(regs.map((r) => r.unregister())))
+        .catch(() => {});
+    }
+    if ('caches' in window) {
+      window.caches
+        .keys()
+        .then((keys) =>
+          Promise.all(keys.filter((k) => k.startsWith('scrimhub-')).map((k) => window.caches.delete(k)))
+        )
+        .catch(() => {});
+    }
+  } else if (import.meta.env.PROD && 'serviceWorker' in navigator) {
     window.addEventListener('load', () => {
       navigator.serviceWorker.register('/sw.js').then((reg) => {
         reg.addEventListener('updatefound', () => {
@@ -34,6 +149,8 @@ if (typeof window !== 'undefined') {
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>
-    <App />
+    <RootErrorBoundary>
+      <App />
+    </RootErrorBoundary>
   </StrictMode>,
 )
