@@ -879,53 +879,102 @@ function detectResultTableGeometry(ctx, width, height) {
   const leftPanelX = Math.max(hudLeft, Math.round(bestSplitX - hudW * 0.435));
   const leftPanelW = Math.max(80, bestSplitX - leftPanelX - 4);
   const rightPanelX = bestSplitX + 2;
-  const rightPanelW = Math.min(width - rightPanelX - 4, Math.round(hudW * 0.4));
+  // Widen right edge so "eliminations" never clips on 16:9 / 1368x812 GameLoop captures
+  const rightPanelW = Math.min(width - rightPanelX - 4, Math.round(hudW * 0.445));
 
   const rightTop = Math.max(0, splitTop - 4);
   const rightBottom = Math.min(height, splitBottom + 4);
   const rightScanH = rightBottom - rightTop;
   const rowMean = new Float32Array(rightScanH);
+  const rowWarmth = new Float32Array(rightScanH);
+  const rowBrightGold = new Float32Array(rightScanH);
   for (let y = 0; y < rightScanH; y += 1) {
     let sum = 0;
+    let warmSum = 0;
+    let goldEdges = 0;
     let cnt = 0;
     const absY = rightTop + y;
     for (
-      let x = rightPanelX + Math.round(rightPanelW * 0.06);
-      x < rightPanelX + Math.round(rightPanelW * 0.94);
+      let x = rightPanelX + Math.round(rightPanelW * 0.05);
+      x < rightPanelX + Math.round(rightPanelW * 0.9);
       x += 3
     ) {
       const idx = (absY * width + x) * 4;
-      sum += (imgData[idx] + imgData[idx + 1] + imgData[idx + 2]) / 3;
+      const r = imgData[idx];
+      const g = imgData[idx + 1];
+      const b = imgData[idx + 2];
+      sum += (r + g + b) / 3;
+      warmSum += r - b;
+      if (r > 135 && g > 95 && b < 85 && r - b > 68) goldEdges += 1;
       cnt += 1;
     }
     rowMean[y] = cnt ? sum / cnt : 0;
+    rowWarmth[y] = cnt ? warmSum / cnt : 0;
+    rowBrightGold[y] = cnt ? goldEdges / cnt : 0;
   }
 
-  const rawSegments = [];
-  let inSeg = false;
-  let segStart = 0;
+  // Detect true inter-card dark gaps OR bright gold horizontal card divider lines (prevents cutting scrolled cards in half!)
+  const dividerRows = [];
+  let inSep = false;
+  let sepStart = 0;
   for (let y = 0; y < rightScanH; y += 1) {
-    const isCard = rowMean[y] > 26;
-    if (isCard && !inSeg) {
-      inSeg = true;
-      segStart = y;
-    } else if (!isCard && inSeg) {
-      if (y - segStart >= rightScanH * 0.22) {
-        rawSegments.push({ top: rightTop + segStart, height: y - segStart });
-      }
-      inSeg = false;
+    const isDarkGap = rowMean[y] < 24 || rowWarmth[y] < 12;
+    const isGoldBorderLine = rowBrightGold[y] > 0.34;
+    const isSep = isDarkGap || isGoldBorderLine;
+    if (isSep && !inSep) {
+      inSep = true;
+      sepStart = y;
+    } else if (!isSep && inSep) {
+      dividerRows.push(Math.round((sepStart + y - 1) / 2));
+      inSep = false;
     }
   }
-  if (inSeg && rightScanH - segStart >= rightScanH * 0.22) {
-    rawSegments.push({ top: rightTop + segStart, height: rightScanH - segStart });
+  if (inSep) dividerRows.push(Math.round((sepStart + rightScanH - 1) / 2));
+
+  // Build segments between consecutive separators (ignore tiny noise bands < 10% panelH)
+  const rawSegments = [];
+  const bounds = [0, ...dividerRows.filter((y) => y > 8 && y < rightScanH - 8), rightScanH - 1];
+  for (let i = 0; i < bounds.length - 1; i += 1) {
+    const sTop = bounds[i];
+    const sBot = bounds[i + 1];
+    const segH = sBot - sTop;
+    if (segH < rightScanH * 0.08) continue;
+    // Verify interior has warm gold card body (skip empty top/bottom margins)
+    let interiorWarm = 0;
+    let interiorCnt = 0;
+    for (let y = sTop + 4; y < sBot - 4; y += 3) {
+      interiorWarm += rowWarmth[y];
+      interiorCnt += 1;
+    }
+    if (interiorCnt > 0 && interiorWarm / interiorCnt > 14) {
+      rawSegments.push({ top: rightTop + sTop, height: segH });
+    }
   }
 
+  // Estimate full card height from median of realistic full-card segments (typically ~28–36% of panelH)
+  const fullHeightCands = rawSegments
+    .map((s) => s.height)
+    .filter((h) => h >= rightScanH * 0.24 && h <= rightScanH * 0.4)
+    .sort((a, b) => a - b);
+  const expectedCardH =
+    fullHeightCands.length > 0
+      ? fullHeightCands[Math.floor(fullHeightCands.length / 2)]
+      : Math.round(panelH / 3);
+
   const rightBlocks =
-    rawSegments.length >= 2 && rawSegments.length <= 4
-      ? rawSegments
+    rawSegments.length >= 1 && rawSegments.length <= 5
+      ? rawSegments.map((s) => {
+          const touchesTop = s.top <= rightTop + 10;
+          const touchesBot = s.top + s.height >= rightBottom - 10;
+          const isClipped =
+            s.height < expectedCardH * 0.8 ||
+            ((touchesTop || touchesBot) && s.height < expectedCardH * 0.92);
+          return { ...s, isClipped };
+        })
       : [0, 1, 2].map((i) => ({
           top: Math.round(splitTop + (i * panelH) / 3),
           height: Math.round(panelH / 3),
+          isClipped: false,
         }));
 
   return {
@@ -935,6 +984,7 @@ function detectResultTableGeometry(ctx, width, height) {
     leftCardH: Math.round(panelH * 0.435),
     rightPanelX,
     rightPanelW,
+    expectedCardH,
     rightBlocks,
   };
 }
@@ -1056,12 +1106,14 @@ export function analyzeKillDigitStructure(
   const looksLikeNine =
     singleDigitLikely &&
     !looksLikeFive &&
+    tlUpper >= 0.38 &&
+    tlUpper - mlBay >= 0.18 &&
     trUpper >= 0.4 &&
     mlBay <= 0.28 &&
     trUpper - mlBay >= 0.2 &&
     mrBot >= 0.34 &&
     midBar >= 0.28 &&
-    topBar >= 0.28 &&
+    topBar >= 0.34 &&
     botBar >= 0.24;
 
   const looksLikeSix =
@@ -1149,7 +1201,7 @@ async function readIsolatedDigitCandidate(worker, lineCanvas, lineHint = null) {
   if (!iso) return null;
   if (iso.looksLikeEleven) return 11;
   if (iso.looksLikeFive) return 5;
-  if (iso.looksLikeNine) return 9;
+  if (iso.looksLikeNine && (lineHint === null || lineHint === 6 || lineHint === 9 || lineHint === 8)) return 9;
   if (iso.looksLikeSix && (lineHint !== 9 || iso.sixStrict)) return 6;
 
   const psmList = iso.singleDigitLikely ? ['10', '8', '7'] : ['7', '8'];
@@ -1425,10 +1477,19 @@ export async function extractPostMatchPageBlocksFromCanvas(
   ctx,
   workerOrPool,
   preGeo = null,
-  { includeTopTwo = true, includeRight = true } = {}
+  { includeTopTwo = true, includeRight = true, skipClipped = true } = {}
 ) {
   const geo = preGeo || detectPostMatchResultScreen(ctx, canvas.width, canvas.height);
-  if (!geo) return { ok: false, reason: 'NOT_RESULT_SCREEN', geo: null, blocks: [], rightBlocks: [] };
+  if (!geo) {
+    return {
+      ok: false,
+      reason: 'NOT_RESULT_SCREEN',
+      geo: null,
+      blocks: [],
+      rightBlocks: [],
+      rightOverlayMeta: [],
+    };
+  }
 
   const exec =
     workerOrPool && typeof workerOrPool.withWorker === 'function'
@@ -1464,35 +1525,93 @@ export async function extractPostMatchPageBlocksFromCanvas(
       )
     );
   }
-  const rightTaskStart = tasks.length;
+  const rightTaskSlots = [];
+  const rightList = geo.rightBlocks || [];
   if (includeRight) {
-    for (const blk of geo.rightBlocks || []) {
-      tasks.push(
-        exec.withWorker((w) =>
-          readRankBlockFromRegion(w, canvas, ctx, {
-            x: geo.rightPanelX,
-            y: blk.top,
-            w: geo.rightPanelW,
-            h: blk.height,
-            isGoldBg: true,
-            allowZeroRank: true,
-          })
-        )
-      );
+    for (const blk of rightList) {
+      if (skipClipped && blk.isClipped) {
+        rightTaskSlots.push(null);
+      } else {
+        rightTaskSlots.push(
+          exec.withWorker((w) =>
+            readRankBlockFromRegion(w, canvas, ctx, {
+              x: geo.rightPanelX,
+              y: blk.top,
+              w: geo.rightPanelW,
+              h: blk.height,
+              isGoldBg: true,
+              allowZeroRank: true,
+            })
+          )
+        );
+      }
     }
   }
 
-  const settled = await Promise.all(tasks);
+  const [settledTop, settledRight] = await Promise.all([
+    Promise.all(tasks),
+    Promise.all(rightTaskSlots.map((p) => (p ? p : Promise.resolve(null)))),
+  ]);
   const blocks = [];
   if (includeTopTwo) {
-    if (settled[0]) blocks.push(settled[0]);
-    if (settled[1]) blocks.push(settled[1]);
+    if (settledTop[0]) blocks.push(settledTop[0]);
+    if (settledTop[1]) blocks.push(settledTop[1]);
   }
-  const rightRaw = includeRight ? settled.slice(rightTaskStart) : [];
-  const rightBlocks = includeRight ? repairConsecutiveRightRanks(rightRaw) : [];
+  const rightBlocks = includeRight ? repairConsecutiveRightRanks(settledRight) : [];
   for (const rb of rightBlocks) blocks.push(rb);
 
-  return { ok: true, reason: 'OK', geo, blocks, rightBlocks };
+  // Align overlay labels cleanly to geo.rightBlocks indices
+  const rightOverlayMeta = rightList.map((blk, idx) => {
+    if (skipClipped && blk.isClipped) return { isClipped: true };
+    const raw = settledRight[idx];
+    if (!raw) return { isClipped: false };
+    const repaired = rightBlocks.find((rb) => rb.totalKills === raw.totalKills && rb.players?.length === raw.players?.length);
+    return {
+      isClipped: false,
+      rank: repaired?.rank || raw.rank || null,
+      totalKills: raw.totalKills ?? 0,
+    };
+  });
+
+  return { ok: true, reason: 'OK', geo, blocks, rightBlocks, rightOverlayMeta };
+}
+
+/**
+ * Audits Result screen completeness (missing ranks 1..N, incomplete squads, PUBG Kill Conservation Law).
+ */
+export function auditResultCompleteness(blocksByRank, expectedTeams = 0) {
+  const target = Math.max(0, Number(expectedTeams) || 0);
+  const presentRanks = Array.from(blocksByRank.keys()).sort((a, b) => a - b);
+  const maxSeen = presentRanks.length ? presentRanks[presentRanks.length - 1] : 0;
+  const checkUpTo = target >= 2 ? target : maxSeen;
+  const missingRanks = [];
+  const incompleteRanks = [];
+  let totalKills = 0;
+
+  for (let rk = 1; rk <= checkUpTo; rk += 1) {
+    const blk = blocksByRank.get(rk);
+    if (!blk) {
+      missingRanks.push(rk);
+      continue;
+    }
+    totalKills += Math.max(0, Number(blk.totalKills) || 0);
+    if ((blk.players?.length || 0) < 2) {
+      incompleteRanks.push(rk);
+    }
+  }
+
+  // PUBG Physics: total eliminations cannot exceed total lobby players minus 1 (at least 1 WWCD survivor)
+  const maxPossibleKills = Math.max(4, checkUpTo * 4 - 1);
+  const conservationOk = totalKills <= maxPossibleKills;
+  return {
+    checkUpTo,
+    missingRanks,
+    incompleteRanks,
+    totalKills,
+    maxPossibleKills,
+    conservationOk,
+    complete: missingRanks.length === 0 && incompleteRanks.length === 0 && conservationOk,
+  };
 }
 
 /**

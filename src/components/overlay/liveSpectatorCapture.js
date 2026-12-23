@@ -1105,7 +1105,7 @@ export async function readSpectatorCardKills(worker, canvas, ctx, rect, isDimmed
         if (iso.looksLikeFive) {
           resolvedDigit = 5;
           digitRaw = 'struct:5';
-        } else if (iso.looksLikeNine) {
+        } else if (iso.looksLikeNine && (kills === null || kills === 6 || kills === 9 || kills === 8)) {
           resolvedDigit = 9;
           digitRaw = 'struct:9';
         } else if (iso.looksLikeSix && (kills !== 9 || iso.sixStrict)) {
@@ -1151,7 +1151,7 @@ export async function readSpectatorCardKills(worker, canvas, ctx, rect, isDimmed
           if (softIso.looksLikeFive) {
             resolvedDigit = 5;
             digitRaw = digitRaw ? `${digitRaw}/struct:5` : 'struct:5';
-          } else if (softIso.looksLikeNine) {
+          } else if (softIso.looksLikeNine && (kills === null || kills === 6 || kills === 9 || kills === 8)) {
             resolvedDigit = 9;
             digitRaw = digitRaw ? `${digitRaw}/struct:9` : 'struct:9';
           } else if (softIso.looksLikeSix && (kills !== 9 || softIso.sixStrict)) {

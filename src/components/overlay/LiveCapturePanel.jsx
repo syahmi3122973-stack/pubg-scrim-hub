@@ -40,6 +40,7 @@ import {
 } from './liveSpectatorCapture';
 import { computeOverallPlayerMvpList, computeStandingsSorted, getActiveSheetRows } from './overlayEngine';
 import {
+  auditResultCompleteness,
   computePostMatchRightSignature,
   detectPostMatchResultScreen,
   diffPostMatchSignatures,
@@ -234,22 +235,36 @@ function drawCalibrationOverlay(overlayCanvas, crop, lastScan) {
       'rgba(226, 232, 240, 0.95)',
       'rgba(51, 65, 85, 0.94)'
     );
+    const rightOverlayMeta = Array.isArray(lastScan.postMatch?.rightOverlayMeta)
+      ? lastScan.postMatch.rightOverlayMeta
+      : [];
     const rightSummaryList = Array.isArray(lastScan.postMatch?.rightBlocks)
       ? lastScan.postMatch.rightBlocks
       : [];
     (pg.rightBlocks || []).forEach((blk, idx) => {
-      const rb = rightSummaryList[idx];
-      ctx.strokeStyle = rb?.rank ? 'rgba(215, 255, 0, 0.85)' : 'rgba(250, 204, 21, 0.45)';
+      const meta = rightOverlayMeta[idx];
+      const isClipped = Boolean(meta?.isClipped ?? blk?.isClipped);
+      const rb = meta || rightSummaryList[idx];
+      ctx.save();
+      if (isClipped) {
+        ctx.setLineDash([6, 4]);
+        ctx.strokeStyle = 'rgba(251, 191, 36, 0.72)';
+      } else {
+        ctx.strokeStyle = rb?.rank ? 'rgba(215, 255, 0, 0.9)' : 'rgba(250, 204, 21, 0.5)';
+      }
       ctx.lineWidth = 2;
       ctx.strokeRect(pg.rightPanelX, blk.top, pg.rightPanelW, blk.height);
-      const rLabel = rb?.rank
+      ctx.restore();
+      const rLabel = isClipped
+        ? 'TERPOTONG (LANGKAU)'
+        : rb?.rank
         ? `RANK #${rb.rank} • ${rb.totalKills ?? 0}K`
         : 'SCANNING...';
       ctx.font = 'bold 11px ui-monospace, SFMono-Regular, monospace';
       const tw = ctx.measureText(rLabel).width + 12;
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+      ctx.fillStyle = isClipped ? 'rgba(120, 53, 15, 0.88)' : 'rgba(15, 23, 42, 0.88)';
       ctx.fillRect(pg.rightPanelX + 6, blk.top + 6, tw, 20);
-      ctx.fillStyle = rb?.rank ? '#D7FF00' : '#FDE68A';
+      ctx.fillStyle = isClipped ? '#FDE68A' : rb?.rank ? '#D7FF00' : '#FDE68A';
       ctx.fillText(rLabel, pg.rightPanelX + 12, blk.top + 19);
     });
     return;
@@ -712,7 +727,7 @@ export default function LiveCapturePanel({
     const settledOutMap = new Map();
     for (const [sKey, stVal] of Object.entries(stabilityRef.current || {})) {
       const sNum = Number(sKey);
-      if (stVal?.eliminated && (stVal.settledElimScans || 0) >= 3 && !(stVal.aliveHealFrames > 0) && trackedSlotsRef.current?.[sNum]) {
+      if (stVal?.eliminated && (stVal.settledElimScans || 0) >= 4 && !(stVal.aliveHealFrames > 0) && trackedSlotsRef.current?.[sNum]) {
         settledOutMap.set(sNum, {
           kills: stVal.kills,
           players: trackedSlotsRef.current[sNum].players || [],
@@ -975,8 +990,19 @@ export default function LiveCapturePanel({
 
       const curElimSquadCount = Object.values(stabilityRef.current || {}).filter((s) => s?.eliminated).length;
       const maxRealisticRem = Math.max(1, totalSquads - Math.max(0, curElimSquadCount - 2));
+      // PUBG Physics floor: header "Team Y" cannot be lower than visible glowing alive cards on screen
+      const visibleAliveCards = validResults.reduce(
+        (maxC, r) =>
+          Math.max(
+            maxC,
+            (r.scan?.cards || []).filter(
+              (c) => c.isOccupied && c.slot && !c.isEliminated && !c.isDimmed && !c.hasElimsBadge
+            ).length
+          ),
+        0
+      );
 
-      // Compute consensus remainingTeams: reject impossible spikes > maxRealisticRem and upward jumps in late game
+      // Compute consensus remainingTeams: reject impossible spikes > maxRealisticRem, < visibleAliveCards, and upward jumps
       let stableRemainingTeams = null;
       const rawRemList = validResults.map((r) => r.scan?.remainingTeams).filter((n) => Number.isFinite(n) && n >= 1);
       if (rawRemList.length > 0) {
@@ -992,7 +1018,11 @@ export default function LiveCapturePanel({
           lobbyTeamsRef.current = rawRem;
         }
         const rc = remConsensusRef.current;
-        const plausibleRem = curElimSquadCount >= 4 && rawRem > maxRealisticRem + 2 ? null : rawRem;
+        const plausibleRem =
+          (curElimSquadCount >= 4 && rawRem > maxRealisticRem + 2) ||
+          (visibleAliveCards >= 2 && rawRem < visibleAliveCards)
+            ? null
+            : rawRem;
         if (plausibleRem !== null) {
           if (rc.committed === null) {
             rc.committed = plausibleRem;
@@ -1109,11 +1139,13 @@ export default function LiveCapturePanel({
           let nextKills = sheetRow && sheetKills < prevSt.kills && card.totalKills <= sheetKills ? sheetKills : prevSt.kills;
           let killChanged = false;
           const isSubSecond = intervalMsRef.current < 950 || endgameTurboRef.current;
-          // Always require >= 2 settled frames (3 frames at sub-1s Turbo) before committing upward so 1 glitch frame never enters livestream
-          const neededKillFrames =
+          // Always require >= 2 settled frames (3 at sub-1s Turbo), plus +1 extra frame for big >=+4 jumps so OCR spikes never slip live
+          const baseNeededKillFrames =
             isRunningRef.current && syncModeRef.current === 'live'
               ? isSubSecond ? 3 : 2
               : 1;
+          const jumpDelta = card.totalKills - nextKills;
+          const neededKillFrames = jumpDelta >= 4 ? Math.max(3, baseNeededKillFrames + 1) : baseNeededKillFrames;
           const lowerDrop = nextKills - card.totalKills;
           // Self-correct downward when OCR consistently proves a lower value: 2 frames for big spikes (>=4), 3-4 frames for +1/+2 noise (never wipe >=3 down to 0)
           const neededLowerFrames = lowerDrop >= 4 ? 2 : isSubSecond ? 4 : 3;
@@ -2005,7 +2037,7 @@ export default function LiveCapturePanel({
         return added;
       };
 
-      const drawSweepOverlay = (geo, wwcdBlk, secondBlk, rightBlocks = []) => {
+      const drawSweepOverlay = (geo, wwcdBlk, secondBlk, rightBlocks = [], rightOverlayMeta = []) => {
         const oCanvas = overlayRefs.current.A;
         const wCanvas = workCanvasRefs.current.A;
         if (!oCanvas || !wCanvas || !geo) return;
@@ -2018,11 +2050,47 @@ export default function LiveCapturePanel({
             wwcd: wwcdBlk ? { totalKills: wwcdBlk.totalKills } : null,
             second: secondBlk ? { totalKills: secondBlk.totalKills } : null,
             rightBlocks,
+            rightOverlayMeta,
           },
         });
       };
 
       const sleep = (ms) => new Promise((resolve) => window.setTimeout(resolve, ms));
+
+      // Multi-frame majority vote accumulator for pinned #1 WWCD & #2 2ND (read on every single scroll frame!)
+      const topTwoVotes = { 1: new Map(), 2: new Map() };
+      const voteTopTwo = (blk) => {
+        if (!blk || (blk.rank !== 1 && blk.rank !== 2) || !blk.players?.length) return blk;
+        const sig = `${blk.totalKills}|${blk.players.map((p) => p.kills).join(',')}`;
+        const bucket = topTwoVotes[blk.rank];
+        const prev = bucket.get(sig) || { count: 0, blk };
+        prev.count += 1;
+        if (blk.players.length >= (prev.blk.players?.length || 0)) prev.blk = blk;
+        bucket.set(sig, prev);
+        let best = prev;
+        for (const entry of bucket.values()) {
+          if (entry.count > best.count) best = entry;
+        }
+        return best.blk;
+      };
+
+      const waitSettledFrame = async (initialWaitMs = 700) => {
+        await sleep(initialWaitMs);
+        let f1 = captureFrame();
+        const g1 = detectPostMatchResultScreen(f1.ctx, f1.canvas.width, f1.canvas.height);
+        const s1 = g1 ? computePostMatchRightSignature(f1.ctx, g1) : null;
+        await sleep(220);
+        let f2 = captureFrame();
+        let g2 = detectPostMatchResultScreen(f2.ctx, f2.canvas.width, f2.canvas.height) || g1;
+        let s2 = g2 ? computePostMatchRightSignature(f2.ctx, g2) : s1;
+        if (s1 && s2 && diffPostMatchSignatures(s1, s2) > 1.5) {
+          await sleep(340);
+          f2 = captureFrame();
+          g2 = detectPostMatchResultScreen(f2.ctx, f2.canvas.width, f2.canvas.height) || g2;
+          s2 = g2 ? computePostMatchRightSignature(f2.ctx, g2) : s2;
+        }
+        return { frame: f2, geo: g2, sig: s2 };
+      };
 
       try {
         const effectiveRoster = buildEffectiveResultRoster();
@@ -2044,129 +2112,150 @@ export default function LiveCapturePanel({
 
         const workerPool = await ensureWorker();
         const blocksByRank = new Map();
+        let wwcdBlk = null;
+        let secondBlk = null;
 
-        // Page 0: #1 WWCD, #2 2ND & visible right-column cards
-        const p0 = await extractPostMatchPageBlocksFromCanvas(first.canvas, first.ctx, workerPool, geo, {
-          includeTopTwo: true,
-          includeRight: true,
-        });
-        mergeBlocks(blocksByRank, p0.blocks);
-        let wwcdBlk = blocksByRank.get(1) || null;
-        let secondBlk = blocksByRank.get(2) || null;
-        let lastSig = computePostMatchRightSignature(first.ctx, geo);
-        drawSweepOverlay(geo, wwcdBlk, secondBlk, p0.rightBlocks);
-        setFinalizingResultMsg(`Imbas Result (${blocksByRank.size}${expectedTeams >= 2 ? `/${expectedTeams}` : ''} rank)…`);
-
-        // If user already scrolled down past Rank #3, jump back up to top of right column first
-        const minInitialRight = (p0.rightBlocks || []).reduce(
-          (m, b) => (b.rank >= 3 && b.rank < m ? b.rank : m),
-          999
-        );
-        if (minInitialRight > 3 && minInitialRight < 999 && !postResultSweepRef.current.cancel) {
-          for (let up = 0; up < 3; up += 1) {
-            if (postResultSweepRef.current.cancel) break;
-            setFinalizingResultMsg(`Kembali ke atas senarai (#3)…`);
-            const upRes = await sendAdbScrollSwipe({
-              serial: adb.serial,
-              direction: 'up',
-              durationMs: 360,
-              xPct: 72,
-              lowPct: 78,
-              highPct: 24,
-            });
-            if (!upRes.ok) break;
-            await sleep(700);
-            const fUp = captureFrame();
-            const gUp = detectPostMatchResultScreen(fUp.ctx, fUp.canvas.width, fUp.canvas.height) || geo;
-            const sUp = computePostMatchRightSignature(fUp.ctx, gUp);
-            const prUp = await extractPostMatchPageBlocksFromCanvas(fUp.canvas, fUp.ctx, workerPool, gUp, {
-              includeTopTwo: false,
-              includeRight: true,
-            });
-            mergeBlocks(blocksByRank, prUp.rightBlocks);
-            drawSweepOverlay(gUp, wwcdBlk, secondBlk, prUp.rightBlocks);
-            const minNow = (prUp.rightBlocks || []).reduce(
-              (m, b) => (b.rank >= 3 && b.rank < m ? b.rank : m),
-              999
-            );
-            const movedDiff = diffPostMatchSignatures(lastSig, sUp);
-            lastSig = sUp;
-            if (minNow <= 3 || movedDiff < 1.8) break;
+        const absorbPage = (page, activeGeo) => {
+          for (const b of page.blocks || []) {
+            if (b?.rank === 1) {
+              wwcdBlk = voteTopTwo(b);
+              blocksByRank.set(1, wwcdBlk);
+            } else if (b?.rank === 2) {
+              secondBlk = voteTopTwo(b);
+              blocksByRank.set(2, secondBlk);
+            }
           }
+          const added = mergeBlocks(blocksByRank, page.rightBlocks);
+          drawSweepOverlay(activeGeo, wwcdBlk, secondBlk, page.rightBlocks, page.rightOverlayMeta);
+          setFinalizingResultMsg(
+            `Imbas Result (${blocksByRank.size}${expectedTeams >= 2 ? `/${expectedTeams}` : ''} rank)…`
+          );
+          return added;
+        };
+
+        // Step 0: Anchor cleanly at TOP (#3) so Pass 1 always sweeps 1 -> N without starting halfway
+        let lastSig = computePostMatchRightSignature(first.ctx, geo);
+        for (let up = 0; up < 5; up += 1) {
+          if (postResultSweepRef.current.cancel) break;
+          setFinalizingResultMsg(`Kembali ke atas senarai (#3)…`);
+          const upRes = await sendAdbScrollSwipe({
+            serial: adb.serial,
+            direction: 'up',
+            durationMs: 360,
+            xPct: 72,
+            lowPct: 78,
+            highPct: 24,
+          });
+          if (!upRes.ok) break;
+          const settled = await waitSettledFrame(560);
+          if (settled.sig && lastSig && diffPostMatchSignatures(lastSig, settled.sig) < 1.8) break;
+          lastSig = settled.sig || lastSig;
         }
 
-        // Main ADB sweep down the RIGHT column (xPct=72%, ~2.1 cards/swipe for safe overlap)
-        const MAX_SWIPES = 14;
+        // Capture top page (#1 WWCD, #2 2ND & first unclipped right cards)
+        const topStart = captureFrame();
+        const topGeo = detectPostMatchResultScreen(topStart.ctx, topStart.canvas.width, topStart.canvas.height) || geo;
+        const p0 = await extractPostMatchPageBlocksFromCanvas(topStart.canvas, topStart.ctx, workerPool, topGeo, {
+          includeTopTwo: true,
+          includeRight: true,
+          skipClipped: true,
+        });
+        absorbPage(p0, topGeo);
+        lastSig = computePostMatchRightSignature(topStart.ctx, topGeo);
+
+        // Step 1: Pass 1 (1 -> N) using smaller safe micro-steps (~1.3 cards/step so full cards stay unclipped!)
+        const MAX_SWIPES = 18;
         let noNewCount = 0;
         for (let step = 1; step <= MAX_SWIPES; step += 1) {
           if (postResultSweepRef.current.cancel) {
             appendLog('info', 'Imbasan Result 1–22 dibatalkan oleh pengguna.');
             break;
           }
-          if (expectedTeams >= 2 && blocksByRank.size >= expectedTeams) break;
+          if (expectedTeams >= 2 && auditResultCompleteness(blocksByRank, expectedTeams).complete) break;
 
           setFinalizingResultMsg(
-            `Scroll Result (${step}/${MAX_SWIPES}) • ${blocksByRank.size}${expectedTeams >= 2 ? `/${expectedTeams}` : ''} rank…`
+            `Pass 1 (1→N) • Scroll ${step}/${MAX_SWIPES} • ${blocksByRank.size}${expectedTeams >= 2 ? `/${expectedTeams}` : ''} rank…`
           );
           const swipeRes = await sendAdbScrollSwipe({
             serial: adb.serial,
             direction: 'down',
-            durationMs: 700,
+            durationMs: 650,
             xPct: 72,
-            lowPct: 78,
-            highPct: 28,
+            lowPct: 72,
+            highPct: 38,
           });
           if (!swipeRes.ok) {
             appendLog('error', `ADB scroll Result gagal pada langkah #${step}: ${swipeRes.error || 'Terputus'}`);
             break;
           }
 
-          await sleep(780);
-          let curFrame = captureFrame();
-          const curGeo = detectPostMatchResultScreen(curFrame.ctx, curFrame.canvas.width, curFrame.canvas.height) || geo;
-          let curSig = computePostMatchRightSignature(curFrame.ctx, curGeo);
-
-          // Wait one extra beat if the list is still gliding
-          await sleep(260);
-          const settleFrame = captureFrame();
-          const settleGeo =
-            detectPostMatchResultScreen(settleFrame.ctx, settleFrame.canvas.width, settleFrame.canvas.height) || curGeo;
-          const settleSig = computePostMatchRightSignature(settleFrame.ctx, settleGeo);
-          if (diffPostMatchSignatures(curSig, settleSig) > 2.2) {
-            await sleep(320);
-            curFrame = captureFrame();
-            curSig = computePostMatchRightSignature(curFrame.ctx, settleGeo);
-          } else {
-            curFrame = settleFrame;
-            curSig = settleSig;
-          }
-
-          if (diffPostMatchSignatures(lastSig, curSig) < 1.8) {
-            appendLog('info', `Tamat senarai Result dikesan selepas ${step} scroll.`);
+          const settled = await waitSettledFrame(680);
+          const activeGeo = settled.geo || geo;
+          if (settled.sig && lastSig && diffPostMatchSignatures(lastSig, settled.sig) < 1.8) {
+            appendLog('info', `Pass 1 tamat di hujung bawah selepas ${step} scroll.`);
             break;
           }
-          lastSig = curSig;
+          lastSig = settled.sig || lastSig;
 
           const page = await extractPostMatchPageBlocksFromCanvas(
-            curFrame.canvas,
-            curFrame.ctx,
+            settled.frame.canvas,
+            settled.frame.ctx,
             workerPool,
-            settleGeo,
-            { includeTopTwo: !wwcdBlk || !secondBlk, includeRight: true }
+            activeGeo,
+            { includeTopTwo: true, includeRight: true, skipClipped: true }
           );
-          const added = mergeBlocks(blocksByRank, page.blocks);
-          if (!wwcdBlk) wwcdBlk = blocksByRank.get(1) || null;
-          if (!secondBlk) secondBlk = blocksByRank.get(2) || null;
-          drawSweepOverlay(settleGeo, wwcdBlk, secondBlk, page.rightBlocks);
-          setFinalizingResultMsg(
-            `Imbas Result (${blocksByRank.size}${expectedTeams >= 2 ? `/${expectedTeams}` : ''} rank)…`
-          );
-
+          const added = absorbPage(page, activeGeo);
           if (added === 0) {
             noNewCount += 1;
-            if (noNewCount >= 2) break;
+            if (noNewCount >= 3) break;
           } else {
             noNewCount = 0;
+          }
+        }
+
+        // Step 2: Completeness Audit + Pass 2 (N -> 1 reverse verification) when ANY rank is missing or incomplete
+        let audit = auditResultCompleteness(blocksByRank, expectedTeams);
+        if (
+          !postResultSweepRef.current.cancel &&
+          (audit.missingRanks.length > 0 || audit.incompleteRanks.length > 0)
+        ) {
+          const needList = Array.from(new Set([...audit.missingRanks, ...audit.incompleteRanks])).sort((a, b) => a - b);
+          appendLog(
+            'warn',
+            `Semakan tidak lengkap (${needList.map((r) => `#${r}`).join(', ')}) — memulakan Pass 2 (N→1) via ADB…`
+          );
+          for (let back = 1; back <= MAX_SWIPES; back += 1) {
+            if (postResultSweepRef.current.cancel) break;
+            audit = auditResultCompleteness(blocksByRank, expectedTeams);
+            if (audit.missingRanks.length === 0 && audit.incompleteRanks.length === 0) break;
+
+            setFinalizingResultMsg(
+              `Pass 2 (N→1) • Cari ${audit.missingRanks.concat(audit.incompleteRanks).slice(0, 4).map((r) => `#${r}`).join(',')}…`
+            );
+            const upRes = await sendAdbScrollSwipe({
+              serial: adb.serial,
+              direction: 'up',
+              durationMs: 650,
+              xPct: 72,
+              lowPct: 72,
+              highPct: 38,
+            });
+            if (!upRes.ok) break;
+            const settled = await waitSettledFrame(680);
+            const activeGeo = settled.geo || geo;
+            if (settled.sig && lastSig && diffPostMatchSignatures(lastSig, settled.sig) < 1.8) {
+              appendLog('info', `Pass 2 sampai semula di hujung atas selepas ${back} scroll.`);
+              break;
+            }
+            lastSig = settled.sig || lastSig;
+            const page = await extractPostMatchPageBlocksFromCanvas(
+              settled.frame.canvas,
+              settled.frame.ctx,
+              workerPool,
+              activeGeo,
+              { includeTopTwo: true, includeRight: true, skipClipped: true }
+            );
+            absorbPage(page, activeGeo);
           }
         }
 
@@ -2175,9 +2264,26 @@ export default function LiveCapturePanel({
           return false;
         }
 
+        const finalAudit = auditResultCompleteness(blocksByRank, expectedTeams);
+        if (!finalAudit.conservationOk) {
+          const msg = `Amaran Matematik PUBG: Jumlah kill dikesan (${finalAudit.totalKills}) melebihi had maksimum (${finalAudit.maxPossibleKills}) — semak semula kad dengan bacaan tinggi.`;
+          setSensorAlertBanner(msg);
+          appendLog('warn', msg);
+        } else if (finalAudit.missingRanks.length > 0) {
+          appendLog(
+            'warn',
+            `Baki rank belum penuh selepas 2 pusingan (1→N & N→1): ${finalAudit.missingRanks.map((r) => `#${r}`).join(', ')}`
+          );
+        } else {
+          appendLog(
+            'info',
+            `Semakan Matematik OK: ${blocksByRank.size}/${finalAudit.checkUpTo} rank lengkap • Jumlah ${finalAudit.totalKills}/${finalAudit.maxPossibleKills} kill.`
+          );
+        }
+
         const scanOut = finalizeMatchResultBlocks(blocksByRank, effectiveRoster);
         commitFinalMatchResults(scanOut, matchTargetIdx, {
-          labelPrefix: 'AUTO RESULT 1–22 (ADB)',
+          labelPrefix: 'AUTO RESULT 1–22 (ADB 2-HALA)',
           stopAfter: autoTriggered,
         });
         return true;
