@@ -1911,6 +1911,21 @@ export default function App() {
   const handleApplyAppUpdate = async () => {
     setIsRefreshingApp(true);
     try {
+      const tauriInvoke = window.__TAURI__?.core?.invoke || window.__TAURI_INTERNALS__?.invoke;
+      if (tauriInvoke) {
+        try {
+          const updStatus = await tauriInvoke('check_and_install_desktop_update');
+          if (updStatus === 'CANCELLED') {
+            setIsRefreshingApp(false);
+            return;
+          }
+          if (updStatus === 'UP_TO_DATE') {
+            showToast('Versi desktop sudah terkini — menyegarkan profil & UI...');
+          }
+        } catch (err) {
+          console.warn('Desktop updater check note:', err);
+        }
+      }
       await refreshProfilesFromCloud(true);
       if ('caches' in window) {
         const keys = await window.caches.keys();

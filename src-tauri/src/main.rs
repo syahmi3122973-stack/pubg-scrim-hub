@@ -587,12 +587,49 @@ async fn check_for_desktop_updates(app: AppHandle) {
     app.restart();
 }
 
+#[tauri::command]
+async fn check_and_install_desktop_update(app: AppHandle) -> Result<String, String> {
+    let updater = app
+        .updater()
+        .map_err(|e| format!("Updater tidak tersedia: {e}"))?;
+    let Some(update) = updater
+        .check()
+        .await
+        .map_err(|e| format!("Gagal menyemak kemaskini: {e}"))?
+    else {
+        return Ok("UP_TO_DATE".to_string());
+    };
+
+    let version = update.version.clone();
+    let confirm = app
+        .dialog()
+        .message(format!(
+            "Kemaskini ScrimHub Overlay Station v{version} tersedia!\n\nTekan Yes untuk muat turun & pasang automatik sekarang (app akan restart sendiri)."
+        ))
+        .title("Kemaskini ScrimHub Overlay Station")
+        .kind(MessageDialogKind::Info)
+        .buttons(MessageDialogButtons::YesNo)
+        .blocking_show();
+
+    if !confirm {
+        return Ok("CANCELLED".to_string());
+    }
+
+    update
+        .download_and_install(|_, _| {}, || {})
+        .await
+        .map_err(|e| format!("Gagal memasang kemaskini automatik: {e}"))?;
+
+    app.restart();
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
+            check_and_install_desktop_update,
             broadcast::get_lan_urls,
             broadcast::emit_dummy_tick,
             broadcast::list_capture_windows,
