@@ -613,7 +613,7 @@ export function inspectSpectatorCardState(ctx, rect) {
 
   // Eliminated squads show circular "Elims" stamp at bottom-left AND dimmed IGN column (p98 < ~185 vs ~215-255 alive)
   const isDimmed = p98IgnLuma < 185;
-  const hasElimsBadge = badgeDensity >= 0.055 && badgePeak - bgMedian >= 35;
+  const hasElimsBadge = badgeDensity >= 0.055 && badgeDensity < 0.45 && badgePeak - bgMedian >= 35;
   const isEliminated = Boolean(hasElimsBadge && isDimmed && activeTextRows >= 2);
 
   const isOccupied =
@@ -1300,18 +1300,19 @@ export async function readSpectatorCardKills(
         kills = hasElimWord && isShortBG ? 6 : 0;
       }
     }
+    const isBareElimWord = /^[A-Za-z]{4,}$/.test(rawLine);
     let rowFailed = false;
-    if (kills === null || (kills >= 15 && !hasElimWord)) {
+    if (kills === null || isBareElimWord || (kills >= 15 && !hasElimWord)) {
       kills = 0;
       rowFailed = true;
       hasFailedKillRow = true;
     }
     const hasBracketNoise = /^[§?{}[\]()]/.test(rawLeadToken) || /[§?{}[\]]/.test(rawLeadToken);
-    const cleanRow = Boolean(hasElimWord && !rowFailed && !hasBracketNoise);
+    const cleanRow = Boolean(hasElimWord && !isBareElimWord && !rowFailed && !hasBracketNoise);
     if (!cleanRow) allRowsHaveElimWord = false;
     const finalConf = rowFailed ? 35 : rowConf > 0 ? Math.min(100, Math.round(rowConf)) : 50;
-    // Never poison px-cache with empty, clipped, unanchored, or low-confidence reads
-    if (cacheKey && rawLine && hasElimWord && !rowFailed && finalConf >= 72) {
+    // Never poison px-cache with empty, bare-word, clipped, unanchored, or low-confidence reads
+    if (cacheKey && rawLine && hasElimWord && !isBareElimWord && !rowFailed && finalConf >= 72) {
       if (rowKillHashCache.size > 256) rowKillHashCache.clear();
       rowKillHashCache.set(cacheKey, { sig: rowSig, kills, conf: finalConf, rawLine, hasElimWord: true, cleanRow });
     }
@@ -1658,7 +1659,32 @@ export async function scanSpectatorCanvas(
             const alreadyUsedOnScreen = rosterSlot && pixelCards.some((c) => c !== card && c.slot === rosterSlot);
             if (rosterSlot && !alreadyUsedOnScreen) resolvedSlot = rosterSlot;
           }
-          if (resolvedSlot && ignCacheBySlot && Array.isArray(ignList) && ignList.some(Boolean)) {
+          const isPlausibleIgn = (s) => {
+            const t = String(s || '').trim();
+            // Unicode-safe: keep Mandarin/Japanese/Korean/symbol IGNs while rejecting pure digits ("38","8","37") & 1-char noise
+            return t.length >= 2 && /\p{L}/u.test(t) && !/^player\s*\d+$/i.test(t);
+          };
+          const plausibleIgns = Array.isArray(ignList) ? ignList.filter(isPlausibleIgn) : [];
+          let belongsToOtherSlot = false;
+          if (resolvedSlot && sheetRows && sheetRows.length > 0 && plausibleIgns.length >= 2) {
+            for (const sr of sheetRows) {
+              const sNum = Number(sr?.slot);
+              if (!sNum || sNum === resolvedSlot) continue;
+              const srIgns = String(sr?.players || '')
+                .split(',')
+                .map((p) => p.trim())
+                .filter(isPlausibleIgn);
+              if (srIgns.length < 2) continue;
+              const hits = plausibleIgns.filter((pi) => srIgns.some((si) => ignSimilarity(pi, si) >= 0.58)).length;
+              if (hits >= 2) {
+                belongsToOtherSlot = true;
+                break;
+              }
+            }
+          }
+          if (belongsToOtherSlot) {
+            card.shiftedFrameSuspect = true;
+          } else if (resolvedSlot && ignCacheBySlot && plausibleIgns.length >= 2) {
             ignCacheBySlot.set(resolvedSlot, ignList);
           }
           card.slot = resolvedSlot;

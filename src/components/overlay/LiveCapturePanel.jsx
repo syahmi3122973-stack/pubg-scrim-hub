@@ -1143,7 +1143,7 @@ export default function LiveCapturePanel({
           continue;
         }
         for (const card of scan.cards) {
-          if (!card.isOccupied || !card.slot) continue;
+          if (!card.isOccupied || !card.slot || card.shiftedFrameSuspect || (card.badgeDensity ?? 0) >= 0.45) continue;
           const slotNum = Number(card.slot);
           if (hasConfiguredRoster && !rowBySlot.has(slotNum)) continue;
           const sheetRow = rowBySlot.get(slotNum);
@@ -2089,8 +2089,19 @@ export default function LiveCapturePanel({
             sheetPlayers.some((sp) => ignSimilarity(lp, sp) >= 0.46)
           );
           if (!overlap) {
-            // Sheet IGNs disagree completely with fresh emulator live capture -> stale from earlier match
-            players = livePlayers;
+            // Cross-Slot Sheet Steal Guard: only override stale Sheet IGNs if livePlayers doesn't belong to ANOTHER slot in Sheets
+            const belongsToOtherSheetSlot = activeRows.some((other, otherIdx) => {
+              const otherSlot = Number(other?.slot) || otherIdx + 1;
+              if (otherSlot === slotNum) return false;
+              const otherIgns = String(other?.players || '')
+                .split(',')
+                .map((p) => p.trim())
+                .filter(isRealIgn);
+              if (otherIgns.length < 2) return false;
+              const hits = livePlayers.filter((lp) => otherIgns.some((op) => ignSimilarity(lp, op) >= 0.55)).length;
+              return hits >= 2;
+            });
+            players = belongsToOtherSheetSlot ? sheetPlayers : livePlayers;
           } else {
             const extraLive = livePlayers.filter(
               (lp) => !sheetPlayers.some((sp) => ignSimilarity(lp, sp) >= 0.46)

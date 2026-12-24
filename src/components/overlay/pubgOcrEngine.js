@@ -14,7 +14,7 @@ function normalizeIgnCore(raw) {
     .replace(/[Ø]/g, 'O')
     .replace(/[ÉÈÊË]/g, 'E')
     .replace(/[ÁÀÂÃ]/g, 'A')
-    .replace(/[^A-Z0-9]/g, '');
+    .replace(/[^\p{L}\p{N}]/gu, '');
 }
 
 function levenshtein(a, b) {

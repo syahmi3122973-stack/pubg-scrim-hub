@@ -3740,6 +3740,10 @@ export default function OverlayMotionStudioView({
               }
             }
           }
+          if ('kills' in rowPatch) {
+            rowPatch.killsSet =
+              rowPatch.kills !== '' && rowPatch.kills !== null && rowPatch.kills !== undefined;
+          }
           const updated = { ...row, ...rowPatch };
           if (
             ('teamName' in rowPatch || 'teamTag' in rowPatch || 'logoUrl' in rowPatch || 'players' in rowPatch) &&
@@ -3760,7 +3764,11 @@ export default function OverlayMotionStudioView({
                 ...(m.scores || {}),
                 [rowId]: {
                   rank: updatedRow.rank ?? '',
-                  kills: Math.max(0, Number(updatedRow.kills) || 0),
+                  kills:
+                    updatedRow.kills === '' || updatedRow.kills === null || updatedRow.kills === undefined
+                      ? ''
+                      : Math.max(0, Number(updatedRow.kills) || 0),
+                  killsSet: Boolean(updatedRow.killsSet),
                   bonusPts: Number(updatedRow.bonusPts) || 0,
                   eliminated: Boolean(updatedRow.eliminated),
                 },
@@ -3840,7 +3848,18 @@ export default function OverlayMotionStudioView({
           prevScores[rowId] = {
             ...curSc,
             rank: nextRank,
-            kills: 'kills' in patch ? Math.max(0, Number(patch.kills) || 0) : Math.max(0, Number(curSc.kills) || 0),
+            kills:
+              'kills' in patch
+                ? patch.kills === '' || patch.kills === null || patch.kills === undefined
+                  ? ''
+                  : Math.max(0, Number(patch.kills) || 0)
+                : curSc.kills === '' || curSc.kills === null || curSc.kills === undefined
+                ? ''
+                : Math.max(0, Number(curSc.kills) || 0),
+            killsSet:
+              'kills' in patch
+                ? patch.kills !== '' && patch.kills !== null && patch.kills !== undefined
+                : Boolean(curSc.killsSet),
             bonusPts: 'bonusPts' in patch ? Number(patch.bonusPts) || 0 : Number(curSc.bonusPts) || 0,
           };
           return { ...m, scores: prevScores };
@@ -7260,7 +7279,7 @@ export default function OverlayMotionStudioView({
               if (spec.field === 'rank') return sc.rank === '' || sc.rank == null ? '' : String(sc.rank);
               if (spec.field === 'kills') {
                 if (sc.kills === '' || sc.kills == null) return '';
-                if ((sc.rank === '' || sc.rank == null) && Number(sc.kills) === 0) return '';
+                if ((sc.rank === '' || sc.rank == null) && Number(sc.kills) === 0 && !sc.killsSet) return '';
                 return String(Math.max(0, Number(sc.kills) || 0));
               }
               if (spec.field === 'bonusPts') {
@@ -7311,6 +7330,7 @@ export default function OverlayMotionStudioView({
                           const clean = raw.replace(/[^0-9]/g, '');
                           const n = Number(clean);
                           rowObj.kills = clean === '' || !Number.isFinite(n) ? '' : Math.min(999, Math.max(0, Math.trunc(n)));
+                          rowObj.killsSet = rowObj.kills !== '';
                         } else if (spec.field === 'bonusPts') {
                           const n = Number(raw);
                           rowObj.bonusPts = raw === '' || !Number.isFinite(n) ? 0 : Math.max(-999, Math.min(999, Math.trunc(n)));
@@ -7321,6 +7341,7 @@ export default function OverlayMotionStudioView({
                             ...prevSc,
                             rank: rowObj.rank,
                             kills: rowObj.kills,
+                            killsSet: Boolean(rowObj.killsSet),
                             bonusPts: rowObj.bonusPts,
                           };
                         }
@@ -7336,6 +7357,7 @@ export default function OverlayMotionStudioView({
                           const clean = raw.replace(/[^0-9]/g, '');
                           const n = Number(clean);
                           upd.kills = clean === '' || !Number.isFinite(n) ? '' : Math.min(999, Math.max(0, Math.trunc(n)));
+                          upd.killsSet = upd.kills !== '';
                         } else if (spec.field === 'bonusPts') {
                           const n = Number(raw);
                           upd.bonusPts = raw === '' || !Number.isFinite(n) ? 0 : Math.max(-999, Math.min(999, Math.trunc(n)));
@@ -7935,7 +7957,7 @@ export default function OverlayMotionStudioView({
                                               value={
                                                 sc.kills === '' || sc.kills === null || sc.kills === undefined
                                                   ? ''
-                                                  : (sc.rank === '' || sc.rank == null) && Number(sc.kills) === 0
+                                                  : (sc.rank === '' || sc.rank == null) && Number(sc.kills) === 0 && !sc.killsSet
                                                   ? ''
                                                   : Math.max(0, Number(sc.kills) || 0)
                                               }
@@ -8216,7 +8238,7 @@ export default function OverlayMotionStudioView({
                                   value={
                                     row.kills === '' || row.kills === null || row.kills === undefined
                                       ? ''
-                                      : (row.rank === '' || row.rank == null) && Number(row.kills) === 0
+                                      : (row.rank === '' || row.rank == null) && Number(row.kills) === 0 && !row.killsSet
                                       ? ''
                                       : kills
                                   }
