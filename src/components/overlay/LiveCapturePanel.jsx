@@ -40,6 +40,7 @@ import {
 } from './liveSpectatorCapture';
 import { computeOverallPlayerMvpList, computeStandingsSorted, getActiveSheetRows } from './overlayEngine';
 import RustOnnxEnginePanel from './RustOnnxEnginePanel';
+import { extractImagesFromDropEvent } from '../../utils/extractDroppedImages';
 import {
   auditResultCompleteness,
   computePostMatchRightSignature,
@@ -357,6 +358,7 @@ export default function LiveCapturePanel({
   const [debugCopied, setDebugCopied] = useState(false);
   const [matchSlotCounts, setMatchSlotCounts] = useState({});
   const [finalizingResultMsg, setFinalizingResultMsg] = useState('');
+  const [resultDropActive, setResultDropActive] = useState(false);
   const [isSweepingResult, setIsSweepingResult] = useState(false);
   const [endgameTurbo, setEndgameTurbo] = useState(false);
   const finalResultInputRef = useRef(null);
@@ -2448,10 +2450,8 @@ export default function LiveCapturePanel({
     runPostMatchFullResultSweepRef.current = runPostMatchFullResultSweep;
   }, [runPostMatchFullResultSweep]);
 
-  const handleUploadFinalResultScreenshots = async (e) => {
-    const files = Array.from(e.target.files || []);
-    e.target.value = '';
-    if (files.length === 0) return;
+  const processFinalResultFiles = async (files) => {
+    if (!files || files.length === 0) return;
     const matchTargetIdx = activeMatchIdxRef.current;
     setSensorAlertBanner('');
     setFinalizingResultMsg(`Mengimbas Result Akhir Match ${matchTargetIdx + 1} (${files.length} gambar)…`);
@@ -2468,6 +2468,26 @@ export default function LiveCapturePanel({
     } finally {
       setFinalizingResultMsg('');
     }
+  };
+
+  const handleUploadFinalResultScreenshots = async (e) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    await processFinalResultFiles(files);
+  };
+
+  const handleDropFinalResultScreenshots = async (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setResultDropActive(false);
+    if (finalizingResultMsg) return;
+    const { files, error } = await extractImagesFromDropEvent(e.dataTransfer);
+    if (error && files.length === 0) {
+      setSensorAlertBanner(error);
+      appendLog('warn', error);
+      return;
+    }
+    await processFinalResultFiles(files);
   };
 
   const buildForensicDebugPayload = useCallback(() => {
@@ -3216,11 +3236,27 @@ export default function LiveCapturePanel({
             type="button"
             disabled={Boolean(finalizingResultMsg)}
             onClick={() => finalResultInputRef.current?.click()}
-            className="h-9 px-3 rounded-lg bg-amber-400/15 hover:bg-amber-400/25 disabled:opacity-50 border border-amber-400/40 text-xs font-extrabold text-amber-200 inline-flex items-center gap-1.5 transition cursor-pointer"
-            title="Muat naik 5–7 screenshot Result akhir (Continue) untuk sahkan #1 (WWCD), #2, Kill tepat & Rank penuh Match ini"
+            onDragOver={(e) => {
+              e.preventDefault();
+              if (!resultDropActive) setResultDropActive(true);
+            }}
+            onDragLeave={() => setResultDropActive(false)}
+            onDrop={handleDropFinalResultScreenshots}
+            className={`h-9 px-3 rounded-lg disabled:opacity-50 border text-xs font-extrabold inline-flex items-center gap-1.5 transition cursor-pointer ${
+              resultDropActive
+                ? 'border-dashed border-[#D7FF00] bg-[#D7FF00]/20 text-[#D7FF00] ring-2 ring-[#D7FF00]/40'
+                : 'bg-amber-400/15 hover:bg-amber-400/25 border-amber-400/40 text-amber-200'
+            }`}
+            title="Klik atau seret & lepas 5–7 screenshot Result akhir (PC / Discord / WhatsApp / Website)"
           >
             {finalizingResultMsg && !isSweepingResult ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
-            <span>{finalizingResultMsg && !isSweepingResult ? finalizingResultMsg : 'Upload Result Akhir'}</span>
+            <span>
+              {resultDropActive
+                ? 'Lepas SS di sini!'
+                : finalizingResultMsg && !isSweepingResult
+                ? finalizingResultMsg
+                : 'Upload / Drop Result Akhir'}
+            </span>
           </button>
           <button
             type="button"

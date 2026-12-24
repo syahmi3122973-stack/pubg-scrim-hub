@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import TeamLogoCropper from '../TeamLogoCropper';
+import { extractImagesFromDropEvent } from '../../utils/extractDroppedImages';
 import {
   computeScrimMvpLeaderboard,
   extractAttendanceFromFiles,
@@ -412,6 +413,7 @@ export function ScrimOcrAutoPanel({
   const [busyPct, setBusyPct] = useState(0);
   const [errorMsg, setErrorMsg] = useState('');
   const [appliedFlash, setAppliedFlash] = useState('');
+  const [dragZone, setDragZone] = useState(''); // '' | 'attendance' | 'results'
   const attInputRef = useRef(null);
   const resInputRef = useRef(null);
 
@@ -421,10 +423,8 @@ export function ScrimOcrAutoPanel({
     [scannedByMatch]
   );
 
-  const handleAttendanceUpload = async (e) => {
-    const files = Array.from(e.target.files || []);
-    e.target.value = '';
-    if (files.length === 0) return;
+  const processAttendanceFiles = async (files) => {
+    if (!files || files.length === 0) return;
     setErrorMsg('');
     setBusyPct(5);
     setBusyMsg('Memulakan OCR Attendance (Percuma / Offline Engine)…');
@@ -450,6 +450,12 @@ export function ScrimOcrAutoPanel({
     }
   };
 
+  const handleAttendanceUpload = async (e) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    await processAttendanceFiles(files);
+  };
+
   const handleLoadRosterFromSheets = () => {
     const fromSheets = (currentRows || [])
       .map((r, idx) => ({
@@ -471,10 +477,8 @@ export function ScrimOcrAutoPanel({
     setRoster(fromSheets);
   };
 
-  const handleMatchResultsUpload = async (e) => {
-    const files = Array.from(e.target.files || []);
-    e.target.value = '';
-    if (files.length === 0) return;
+  const processMatchResultFiles = async (files) => {
+    if (!files || files.length === 0) return;
     setErrorMsg('');
     setBusyPct(5);
     setBusyMsg(`Mengimbas Result Match ${activeMatchIdx + 1}…`);
@@ -589,6 +593,29 @@ export function ScrimOcrAutoPanel({
     }
   };
 
+  const handleMatchResultsUpload = async (e) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    await processMatchResultFiles(files);
+  };
+
+  const handleZoneDrop = async (e, zone) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragZone('');
+    if (busyMsg) return;
+    const { files, error } = await extractImagesFromDropEvent(e.dataTransfer);
+    if (error && files.length === 0) {
+      setErrorMsg(error);
+      return;
+    }
+    if (zone === 'attendance') {
+      await processAttendanceFiles(files);
+    } else {
+      await processMatchResultFiles(files);
+    }
+  };
+
   const updateRosterRow = (slotNum, patch) => {
     setRoster((prev) =>
       prev.map((item) => {
@@ -693,7 +720,21 @@ export function ScrimOcrAutoPanel({
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start">
       {/* STEP 1: ATTENDANCE SCANNER */}
-      <div className="rounded-xl bg-[#0A0A0E] border border-white/[0.08] p-3 space-y-3">
+      <div
+        onDragOver={(e) => {
+          e.preventDefault();
+          if (dragZone !== 'attendance') setDragZone('attendance');
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget)) setDragZone('');
+        }}
+        onDrop={(e) => handleZoneDrop(e, 'attendance')}
+        className={`rounded-xl bg-[#0A0A0E] border p-3 space-y-3 transition ${
+          dragZone === 'attendance'
+            ? 'border-dashed border-cyan-400 bg-cyan-500/[0.06] ring-2 ring-cyan-400/40'
+            : 'border-white/[0.08]'
+        }`}
+      >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <div className="text-xs font-black text-white">
@@ -735,6 +776,12 @@ export function ScrimOcrAutoPanel({
             </button>
           </div>
         </div>
+
+        {roster.length === 0 && (
+          <div className="rounded-lg border border-dashed border-white/15 bg-white/[0.02] px-3 py-3 text-center text-[11px] text-zinc-400">
+            Seret &amp; lepas gambar Attendance di sini (dari PC / Discord / WhatsApp / Website) atau klik butang di atas.
+          </div>
+        )}
 
         {roster.length > 0 && (
           <div className="space-y-2">
@@ -799,7 +846,21 @@ export function ScrimOcrAutoPanel({
       </div>
 
       {/* STEP 2: MATCH RESULT SS1-SS7 SCANNER */}
-      <div className="rounded-xl bg-[#0A0A0E] border border-white/[0.08] p-3 space-y-3">
+      <div
+        onDragOver={(e) => {
+          e.preventDefault();
+          if (dragZone !== 'results') setDragZone('results');
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget)) setDragZone('');
+        }}
+        onDrop={(e) => handleZoneDrop(e, 'results')}
+        className={`rounded-xl bg-[#0A0A0E] border p-3 space-y-3 transition ${
+          dragZone === 'results'
+            ? 'border-dashed border-[#D7FF00] bg-[#D7FF00]/[0.06] ring-2 ring-[#D7FF00]/40'
+            : 'border-white/[0.08]'
+        }`}
+      >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <div className="text-xs font-black text-white">
@@ -840,6 +901,12 @@ export function ScrimOcrAutoPanel({
             </button>
           </div>
         </div>
+
+        {!activeScan && (
+          <div className="rounded-lg border border-dashed border-white/15 bg-white/[0.02] px-3 py-3 text-center text-[11px] text-zinc-400">
+            Seret &amp; lepas gambar Result SS1–SS7 di sini (dari PC / Discord / WhatsApp / Website) atau klik butang di atas.
+          </div>
+        )}
 
         {activeScan && (
           <div className="space-y-2.5">

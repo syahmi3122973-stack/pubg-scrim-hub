@@ -730,9 +730,11 @@ function SheetCellInput({
   const [focused, setFocused] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [draft, setDraft] = useState(() => formatEditable(value));
+  const dirtyRef = useRef(false);
 
   const commitIfDirty = () => {
-    if (!dirty) return;
+    if (!dirty && !dirtyRef.current) return;
+    dirtyRef.current = false;
     setDirty(false);
     if (kind === 'rank') {
       const clean = String(draft).replace(/[^0-9]/g, '');
@@ -798,20 +800,23 @@ function SheetCellInput({
         onCellMouseEnter?.(e);
       }}
       onFocus={(e) => {
+        dirtyRef.current = false;
         setDirty(false);
         setFocused(true);
         setDraft(formatEditable(value));
-        const inputEl = e.currentTarget;
-        requestAnimationFrame(() => {
-          try {
-            inputEl.select();
-          } catch {
-            // Ignore selection errors on unmounted inputs
+        // Select synchronously (NEVER in requestAnimationFrame!) so typing "15"
+        // never gets interrupted by a delayed select() turning "15" into "5".
+        try {
+          if (e.currentTarget.value.length > 0) {
+            e.currentTarget.select();
           }
-        });
+        } catch {
+          // Ignore selection errors on unmounted inputs
+        }
       }}
       onChange={(e) => {
         const raw = e.target.value;
+        dirtyRef.current = true;
         setDirty(true);
         if (kind === 'rank') {
           const clean = raw.replace(/[^0-9]/g, '').slice(0, 2);
@@ -829,6 +834,7 @@ function SheetCellInput({
               const ok = onCommit(n);
               if (ok === false) {
                 setDraft(formatEditable(value));
+                dirtyRef.current = false;
                 setDirty(false);
               }
             }
@@ -895,6 +901,7 @@ function SheetCellInput({
           onNavigate?.('right');
         } else if (e.key === 'Escape') {
           e.preventDefault();
+          dirtyRef.current = false;
           setDirty(false);
           setDraft(formatEditable(value));
           el.blur();
@@ -7201,12 +7208,16 @@ export default function OverlayMotionStudioView({
             };
             const handleCellMouseEnter = (_e, r, c) => {
               if (!sheetDraggingRef.current) return;
-              setSheetRange((prev) => (prev ? { ...prev, r2: r, c2: c } : { r1: r, c1: c, r2: r, c2: c }));
-              try {
-                window.getSelection?.()?.removeAllRanges?.();
-              } catch {
-                // ignore
-              }
+              setSheetRange((prev) => {
+                if (prev && (prev.r1 !== r || prev.c1 !== c)) {
+                  try {
+                    window.getSelection?.()?.removeAllRanges?.();
+                  } catch {
+                    // ignore
+                  }
+                }
+                return prev ? { ...prev, r2: r, c2: c } : { r1: r, c1: c, r2: r, c2: c };
+              });
             };
             const getCellSpec = (cIdx) => {
               if (cIdx === 0) return { field: 'teamTag', matchIdx: null };
@@ -7233,7 +7244,11 @@ export default function OverlayMotionStudioView({
                   ? rowObj
                   : standingsMatches[spec.matchIdx]?.scores?.[rowObj.id] || {};
               if (spec.field === 'rank') return sc.rank === '' || sc.rank == null ? '' : String(sc.rank);
-              if (spec.field === 'kills') return String(Math.max(0, Number(sc.kills) || 0));
+              if (spec.field === 'kills') {
+                if (sc.kills === '' || sc.kills == null) return '';
+                if ((sc.rank === '' || sc.rank == null) && Number(sc.kills) === 0) return '';
+                return String(Math.max(0, Number(sc.kills) || 0));
+              }
               if (spec.field === 'bonusPts') {
                 const bv = Number(sc.bonusPts) || 0;
                 return bv === 0 ? '' : String(bv);
@@ -7798,6 +7813,9 @@ export default function OverlayMotionStudioView({
                                         value={row.teamTag || ''}
                                         placeholder="TAG"
                                         aria-label={`Tag slot ${slotNum}`}
+                                        selected={isCellSelected(rowIdx, 0)}
+                                        onCellMouseDown={(e) => handleCellMouseDown(e, rowIdx, 0)}
+                                        onCellMouseEnter={(e) => handleCellMouseEnter(e, rowIdx, 0)}
                                         onCommit={(val) =>
                                           updateStandingsRow(row.id, { teamTag: val }, { immediateRemote: false })
                                         }
@@ -7819,6 +7837,9 @@ export default function OverlayMotionStudioView({
                                         value={row.teamName || ''}
                                         placeholder={`Team ${slotNum}`}
                                         aria-label={`Nama team slot ${slotNum}`}
+                                        selected={isCellSelected(rowIdx, 1)}
+                                        onCellMouseDown={(e) => handleCellMouseDown(e, rowIdx, 1)}
+                                        onCellMouseEnter={(e) => handleCellMouseEnter(e, rowIdx, 1)}
                                         onCommit={(val) =>
                                           updateStandingsRow(row.id, { teamName: val }, { immediateRemote: false })
                                         }
@@ -7831,8 +7852,8 @@ export default function OverlayMotionStudioView({
                                     {standingsMatches.map((m, mIdx) => {
                                       const sc =
                                         mIdx === activeMatchIdx
-                                          ? { rank: row.rank ?? '', kills: row.kills ?? 0 }
-                                          : m?.scores?.[row.id] || { rank: '', kills: 0 };
+                                          ? { rank: row.rank ?? '', kills: row.kills ?? '' }
+                                          : m?.scores?.[row.id] || { rank: '', kills: '' };
                                       const rCol = 2 + mIdx * 2;
                                       const kCol = rCol + 1;
                                       const isActiveM = mIdx === activeMatchIdx;
@@ -7871,7 +7892,7 @@ export default function OverlayMotionStudioView({
                                               takenValues={takenInMatch}
                                               disabled={isLocked}
                                               value={sc.rank ?? ''}
-                                              placeholder="--"
+                                              placeholder=""
                                               aria-label={`Rank M${mIdx + 1} ${row.teamName || `Slot ${slotNum}`}`}
                                               selected={isCellSelected(rowIdx, rCol)}
                                               onCellMouseDown={(e) => handleCellMouseDown(e, rowIdx, rCol)}
@@ -8074,6 +8095,9 @@ export default function OverlayMotionStudioView({
                                   value={row.teamTag || ''}
                                   placeholder="TAG"
                                   aria-label={`Tag slot ${slotNum}`}
+                                  selected={isCellSelected(rowIdx, 0)}
+                                  onCellMouseDown={(e) => handleCellMouseDown(e, rowIdx, 0)}
+                                  onCellMouseEnter={(e) => handleCellMouseEnter(e, rowIdx, 0)}
                                   onCommit={(val) =>
                                     updateStandingsRow(row.id, { teamTag: val }, { immediateRemote: false })
                                   }
@@ -8102,6 +8126,9 @@ export default function OverlayMotionStudioView({
                                   value={row.teamName || ''}
                                   placeholder={`Team ${slotNum}`}
                                   aria-label={`Nama team slot ${slotNum}`}
+                                  selected={isCellSelected(rowIdx, 1)}
+                                  onCellMouseDown={(e) => handleCellMouseDown(e, rowIdx, 1)}
+                                  onCellMouseEnter={(e) => handleCellMouseEnter(e, rowIdx, 1)}
                                   onCommit={(val) =>
                                     updateStandingsRow(row.id, { teamName: val }, { immediateRemote: false })
                                   }
@@ -8124,6 +8151,9 @@ export default function OverlayMotionStudioView({
                                     value={row.players || ''}
                                     placeholder="player1, player2..."
                                     aria-label={`IGN slot ${slotNum}`}
+                                    selected={isCellSelected(rowIdx, 2)}
+                                    onCellMouseDown={(e) => handleCellMouseDown(e, rowIdx, 2)}
+                                    onCellMouseEnter={(e) => handleCellMouseEnter(e, rowIdx, 2)}
                                     onCommit={(val) =>
                                       updateStandingsRow(row.id, { players: val }, { immediateRemote: false })
                                     }
@@ -8149,7 +8179,7 @@ export default function OverlayMotionStudioView({
                                       takenValues={takenForOther}
                                       disabled={isLocked}
                                       value={row.rank ?? ''}
-                                      placeholder="--"
+                                      placeholder=""
                                       aria-label={`Rank Match ${activeMatchIdx + 1} ${row.teamName}`}
                                       selected={isCellSelected(rowIdx, rankColIdx)}
                                       onCellMouseDown={(e) => handleCellMouseDown(e, rowIdx, rankColIdx)}
