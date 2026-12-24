@@ -741,7 +741,7 @@ async function readSpectatorTeamCounter(worker, canvas, rect) {
  * second ink component (the digit itself) immediately follows before "Eliminations",
  * so a bare "1" is never erased as a slash.
  */
-function eraseLeadingSlashFromCrop(cropCanvas) {
+function eraseLeadingSlashFromCrop(cropCanvas, isDimmed = false) {
   const ctx = cropCanvas.getContext('2d', { willReadFrequently: true });
   const { width, height } = cropCanvas;
   const data = ctx.getImageData(0, 0, width, height).data;
@@ -753,8 +753,8 @@ function eraseLeadingSlashFromCrop(cropCanvas) {
     }
     colInk[x] = dark;
   }
-  // Keep threshold high enough (~7% height) to avoid bridging '/' and '0' noise, yet low enough to keep '4' crossbars intact
-  const minRunPx = Math.max(3, Math.round(height * 0.07));
+  // Slightly lower ink threshold on dimmed OUT cards so a faint leading '/' slash is still detected & erased
+  const minRunPx = Math.max(isDimmed ? 2 : 3, Math.round(height * (isDimmed ? 0.055 : 0.07)));
   // Collect connected horizontal ink runs in left 58% of crop
   const runs = [];
   let inRun = false;
@@ -797,7 +797,8 @@ function parseKillLineString(raw) {
   const mPair = cleaned.match(/^([^\s]+)\s+[A-Za-z]{4,}/);
   const rawPrefix = (mPair ? mPair[1] : cleaned).replace(/\(\)|\[\]|\{\}/g, '0');
   if (mPair && /^[{[]$/.test(rawPrefix)) {
-    return 1;
+    // Ambiguous dimmed bracket can be a broken '0' or '1' — force isolated digit verification instead of assuming 1
+    return null;
   }
   const noBrackets = rawPrefix.replace(/[()[\]{}?]+/g, '');
   const hasSplitLoopSuffix = /[)\]}]$/.test(rawPrefix);
@@ -1179,7 +1180,7 @@ export async function readSpectatorCardKills(
       bgMargin: rowBgMargin,
       pad: 14,
     });
-    eraseLeadingSlashFromCrop(crop);
+    eraseLeadingSlashFromCrop(crop, isDimmedCard);
     await setWorkerParamsCached(worker, { whitelist: '', psm: '7', noDawg: false });
     const res = await worker.recognize(crop);
     let rowConf = Number(res?.data?.confidence) || 0;
@@ -1190,7 +1191,7 @@ export async function readSpectatorCardKills(
     let digitRaw = '';
 
     // Isolate the digit token strictly before "Eliminations" when OCR missed it, read ambiguous 5/9/6/3/1-slash, or hit brackets
-    // Guard dimmed OUT cards: skip pure short noise like "|", "I f", "omen}" unless "Eliminations" text was actually seen
+    // Guard dimmed OUT cards: always re-verify kills === 1 on dimmed cards so a faint '/0' never slips in as '1'
     const suspiciousDigit =
       (hasElimWord || !isDimmedCard) &&
       (kills === null ||
@@ -1198,7 +1199,7 @@ export async function readSpectatorCardKills(
         kills === 6 ||
         kills === 3 ||
         kills >= 15 ||
-        (kills === 1 && /[|\]!lI]/.test(rawLeadToken)) ||
+        (kills === 1 && (isDimmedCard || /[|\]!lI]/.test(rawLeadToken))) ||
         /^[|!lI]+$/.test(rawLeadToken) ||
         /^[§?{}[\]()]/.test(rawLeadToken) ||
         /[§?{}[\]]/.test(rawLeadToken));
@@ -1251,7 +1252,7 @@ export async function readSpectatorCardKills(
           bgMargin: 4,
           pad: 14,
         });
-        eraseLeadingSlashFromCrop(softCrop);
+        eraseLeadingSlashFromCrop(softCrop, isDimmedCard);
         const softIso = isolateKillDigitCrop(softCrop);
         if (softIso) {
           if (softIso.looksLikeFive) {
@@ -1291,7 +1292,7 @@ export async function readSpectatorCardKills(
       if (resolvedDigit !== null) {
         // PUBG condensed '6' often reads as 'B' on full-line OCR and '0' on isolated digits — never wipe 'B'/'G' down to 0
         kills = resolvedDigit === 0 && hasElimWord && isShortBG ? 6 : resolvedDigit;
-      } else if (kills === null) {
+      } else if (kills === null || (isDimmedCard && kills === 1 && /^[|!lI[\]{}]+$/.test(rawLeadToken))) {
         kills = hasElimWord && isShortBG ? 6 : 0;
       }
     }

@@ -888,12 +888,24 @@ function detectResultTableGeometry(ctx, width, height) {
   const rowMean = new Float32Array(rightScanH);
   const rowWarmth = new Float32Array(rightScanH);
   const rowBrightGold = new Float32Array(rightScanH);
+  const rowLeftYellowBar = new Float32Array(rightScanH);
+  const barXEnd = rightPanelX + Math.max(10, Math.round(rightPanelW * 0.032));
   for (let y = 0; y < rightScanH; y += 1) {
     let sum = 0;
     let warmSum = 0;
     let goldEdges = 0;
     let cnt = 0;
+    let barGold = 0;
+    let barCnt = 0;
     const absY = rightTop + y;
+    for (let x = rightPanelX; x < barXEnd && x < width; x += 2) {
+      const idx = (absY * width + x) * 4;
+      const r = imgData[idx];
+      const g = imgData[idx + 1];
+      const b = imgData[idx + 2];
+      if (r > 130 && g > 105 && b < 110 && r - b > 55) barGold += 1;
+      barCnt += 1;
+    }
     for (
       let x = rightPanelX + Math.round(rightPanelW * 0.05);
       x < rightPanelX + Math.round(rightPanelW * 0.9);
@@ -911,16 +923,18 @@ function detectResultTableGeometry(ctx, width, height) {
     rowMean[y] = cnt ? sum / cnt : 0;
     rowWarmth[y] = cnt ? warmSum / cnt : 0;
     rowBrightGold[y] = cnt ? goldEdges / cnt : 0;
+    rowLeftYellowBar[y] = barCnt ? barGold / barCnt : 0;
   }
 
-  // Detect true inter-card dark gaps OR bright gold horizontal card divider lines (prevents cutting scrolled cards in half!)
+  // Detect true inter-card dark gaps, breaks in the left yellow vertical bar, OR bright gold divider lines
   const dividerRows = [];
   let inSep = false;
   let sepStart = 0;
   for (let y = 0; y < rightScanH; y += 1) {
-    const isDarkGap = rowMean[y] < 24 || rowWarmth[y] < 12;
-    const isGoldBorderLine = rowBrightGold[y] > 0.34;
-    const isSep = isDarkGap || isGoldBorderLine;
+    const isDarkGap = rowMean[y] < 30 || rowWarmth[y] < 14;
+    const isLeftBarGap = rowLeftYellowBar[y] < 0.22 && rowMean[y] < 72;
+    const isGoldBorderLine = rowBrightGold[y] > 0.32;
+    const isSep = isDarkGap || isLeftBarGap || isGoldBorderLine;
     if (isSep && !inSep) {
       inSep = true;
       sepStart = y;
@@ -971,10 +985,11 @@ function detectResultTableGeometry(ctx, width, height) {
             ((touchesTop || touchesBot) && s.height < expectedCardH * 0.92);
           return { ...s, isClipped };
         })
-      : [0, 1, 2].map((i) => ({
+      : // Never slice blindly into equal thirds as "unclipped" — mark fallback clipped so half-cards never corrupt ranks
+        [0, 1, 2].map((i) => ({
           top: Math.round(splitTop + (i * panelH) / 3),
           height: Math.round(panelH / 3),
-          isClipped: false,
+          isClipped: true,
         }));
 
   return {
@@ -1400,7 +1415,7 @@ async function readRankBlockFromRegion(
  */
 function repairConsecutiveRightRanks(blocks) {
   if (!Array.isArray(blocks) || blocks.length === 0) return [];
-  const list = blocks.map((b) => (b ? { ...b } : null));
+  const list = blocks.map((b, origIdx) => (b ? { ...b, _origIdx: origIdx } : null));
   let bestAnchorIdx = -1;
   let bestMatches = 0;
 
@@ -1419,16 +1434,23 @@ function repairConsecutiveRightRanks(blocks) {
   }
 
   if (bestAnchorIdx < 0) {
-    return list.filter((b) => b && b.rank >= 2 && b.rank <= 25);
+    const seen = new Set();
+    return list.filter((b) => {
+      if (!b || b.rank < 2 || b.rank > 25 || seen.has(b.rank)) return false;
+      seen.add(b.rank);
+      return true;
+    });
   }
 
   const baseRank = list[bestAnchorIdx].rank;
   const repaired = [];
+  const seen = new Set();
   for (let j = 0; j < list.length; j += 1) {
     const blk = list[j];
     if (!blk) continue;
     const expected = baseRank + (j - bestAnchorIdx);
-    if (expected >= 3 && expected <= 25) {
+    if (expected >= 3 && expected <= 25 && !seen.has(expected)) {
+      seen.add(expected);
       blk.rank = expected;
       repaired.push(blk);
     }
@@ -1560,15 +1582,16 @@ export async function extractPostMatchPageBlocksFromCanvas(
   const rightBlocks = includeRight ? repairConsecutiveRightRanks(settledRight) : [];
   for (const rb of rightBlocks) blocks.push(rb);
 
-  // Align overlay labels cleanly to geo.rightBlocks indices
+  // Align overlay labels strictly 1-to-1 by original block index so two cards NEVER show the same rank label
+  const repairedByIdx = new Map(rightBlocks.map((rb) => [rb._origIdx, rb]));
   const rightOverlayMeta = rightList.map((blk, idx) => {
     if (skipClipped && blk.isClipped) return { isClipped: true };
     const raw = settledRight[idx];
     if (!raw) return { isClipped: false };
-    const repaired = rightBlocks.find((rb) => rb.totalKills === raw.totalKills && rb.players?.length === raw.players?.length);
+    const repaired = repairedByIdx.get(idx);
     return {
       isClipped: false,
-      rank: repaired?.rank || raw.rank || null,
+      rank: repaired?.rank || null,
       totalKills: raw.totalKills ?? 0,
     };
   });

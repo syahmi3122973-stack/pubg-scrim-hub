@@ -752,7 +752,10 @@ export default function LiveCapturePanel({
     const settledOutMap = new Map();
     for (const [sKey, stVal] of Object.entries(stabilityRef.current || {})) {
       const sNum = Number(sKey);
-      if (stVal?.eliminated && (stVal.settledElimScans || 0) >= 4 && !(stVal.aliveHealFrames > 0) && trackedSlotsRef.current?.[sNum]) {
+      const elimScans = stVal?.settledElimScans || 0;
+      // Periodically re-check OUT cards (every 6th scan) so an early noise spike (e.g. 4K->3K or 2K->0K) never freezes forever
+      const dueForRecheck = elimScans > 0 && elimScans % 6 === 0;
+      if (stVal?.eliminated && elimScans >= 4 && !dueForRecheck && !(stVal.aliveHealFrames > 0) && trackedSlotsRef.current?.[sNum]) {
         settledOutMap.set(sNum, {
           kills: stVal.kills,
           players: trackedSlotsRef.current[sNum].players || [],
@@ -1201,8 +1204,7 @@ export default function LiveCapturePanel({
           } else if (
             allowKillVote &&
             card.totalKills < nextKills &&
-            !card.isEliminated &&
-            !card.isDimmed &&
+            ((!card.isEliminated && !card.isDimmed) || readConf >= 78) &&
             (card.totalKills >= 1 || nextKills <= 2)
           ) {
             prevSt.pendingKills = null;
@@ -2191,6 +2193,28 @@ export default function LiveCapturePanel({
         let added = 0;
         for (const cand of list || []) {
           if (!cand || !cand.rank || cand.rank < 1 || cand.rank > 25) continue;
+          // Cross-Rank Duplicate Team Guard: never store a half-sliced/shifted team under two different ranks
+          const candNames = (cand.players || [])
+            .map((p) => String(p?.ign || '').trim().toLowerCase())
+            .filter((s) => s.length >= 4);
+          let dupOfOtherRank = false;
+          if (candNames.length >= 2) {
+            for (const [existingRank, existingBlk] of targetMap.entries()) {
+              if (existingRank === cand.rank) continue;
+              const exNames = (existingBlk?.players || [])
+                .map((p) => String(p?.ign || '').trim().toLowerCase())
+                .filter((s) => s.length >= 4);
+              let shared = 0;
+              for (const cn of candNames) {
+                if (exNames.includes(cn)) shared += 1;
+              }
+              if (shared >= 2) {
+                dupOfOtherRank = true;
+                break;
+              }
+            }
+          }
+          if (dupOfOtherRank) continue;
           const prev = targetMap.get(cand.rank);
           if (!prev) {
             targetMap.set(cand.rank, cand);
