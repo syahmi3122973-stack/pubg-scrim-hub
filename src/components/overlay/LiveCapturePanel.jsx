@@ -2061,15 +2061,36 @@ export default function LiveCapturePanel({
         .split(',')
         .map((p) => p.trim())
         .filter(isRealIgn);
-      const livePlayers = (liveTracked[slotNum]?.players || [])
+      const liveEntry = liveTracked[slotNum];
+      const livePlayers = (liveEntry?.players || [])
         .map((p) => String(p?.ign || '').trim())
         .filter(isRealIgn);
+      const isFreshLive = liveEntry?.source === 'A' || liveEntry?.source === 'B';
+      let players = sheetPlayers.length > 0 ? sheetPlayers : livePlayers;
+      if (isFreshLive && livePlayers.length >= 2) {
+        if (sheetPlayers.length === 0) {
+          players = livePlayers;
+        } else {
+          const overlap = livePlayers.some((lp) =>
+            sheetPlayers.some((sp) => ignSimilarity(lp, sp) >= 0.46)
+          );
+          if (!overlap) {
+            // Sheet IGNs disagree completely with fresh emulator live capture -> stale from earlier match
+            players = livePlayers;
+          } else {
+            const extraLive = livePlayers.filter(
+              (lp) => !sheetPlayers.some((sp) => ignSimilarity(lp, sp) >= 0.46)
+            );
+            players = extraLive.length > 0 ? [...sheetPlayers, ...extraLive] : sheetPlayers;
+          }
+        }
+      }
       return {
         slot: slotNum,
-        teamName: String(r?.teamName || liveTracked[slotNum]?.teamName || '').toUpperCase(),
+        teamName: String(r?.teamName || liveEntry?.teamName || '').toUpperCase(),
         teamTag: String(r?.teamTag || '').toUpperCase(),
         logoUrl: String(r?.logoUrl || ''),
-        players: sheetPlayers.length > 0 ? sheetPlayers : livePlayers,
+        players,
       };
     });
   }, []);

@@ -1601,10 +1601,9 @@ export async function extractPostMatchPageBlocksFromCanvas(
 
 /**
  * Audits Result screen completeness (missing ranks 1..N, incomplete squads, PUBG Kill Conservation Law).
- * When `expectedTotalPlayers` (real IGN count from lobby roster) is supplied, it uses that exact ceiling
- * instead of assuming every squad has 4 players.
+ * Uses the actual scanned player count and team count × 4 ceiling so incomplete Sheets don't false-alarm.
  */
-export function auditResultCompleteness(blocksByRank, expectedTeams = 0, expectedTotalPlayers = 0) {
+export function auditResultCompleteness(blocksByRank, expectedTeams = 0, _expectedTotalPlayers = 0) {
   const target = Math.max(0, Number(expectedTeams) || 0);
   const presentRanks = Array.from(blocksByRank.keys()).sort((a, b) => a - b);
   const maxSeen = presentRanks.length ? presentRanks[presentRanks.length - 1] : 0;
@@ -1612,6 +1611,7 @@ export function auditResultCompleteness(blocksByRank, expectedTeams = 0, expecte
   const missingRanks = [];
   const incompleteRanks = [];
   let totalKills = 0;
+  let scannedPlayers = 0;
 
   for (let rk = 1; rk <= checkUpTo; rk += 1) {
     const blk = blocksByRank.get(rk);
@@ -1620,16 +1620,14 @@ export function auditResultCompleteness(blocksByRank, expectedTeams = 0, expecte
       continue;
     }
     totalKills += Math.max(0, Number(blk.totalKills) || 0);
+    scannedPlayers += blk.players?.length || 0;
     if ((blk.players?.length || 0) < 2) {
       incompleteRanks.push(rk);
     }
   }
 
-  // PUBG Physics: total eliminations cannot exceed real lobby IGN count minus 1 (at least 1 WWCD survivor)
-  const initialPlayers =
-    expectedTotalPlayers >= checkUpTo && expectedTotalPlayers >= 4
-      ? Math.trunc(expectedTotalPlayers)
-      : Math.max(4, checkUpTo * 4);
+  // PUBG Physics: total eliminations cannot exceed actual lobby players minus 1 (never undercount incomplete Sheets)
+  const initialPlayers = Math.max(4, checkUpTo * 4, scannedPlayers);
   const maxPossibleKills = Math.max(1, initialPlayers - 1);
   const conservationOk = totalKills <= maxPossibleKills;
   return {
