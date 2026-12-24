@@ -6,7 +6,7 @@ use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-const EXPECTED_TABLES: [&str; 11] = [
+const EXPECTED_TABLES: [&str; 14] = [
     "calibration_profiles",
     "adb_scroll_profiles",
     "match_settings",
@@ -18,7 +18,32 @@ const EXPECTED_TABLES: [&str; 11] = [
     "ai_training_dataset",
     "model_registry",
     "kill_vote_window",
+    "app_ota_state",
+    "player_visual_identities",
+    "player_kill_vote_window",
 ];
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayerVisualIdentityRow {
+    pub match_id: String,
+    pub slot_number: i32,
+    pub player_uid: String,
+    pub canonical_ign: String,
+    pub sobel_template_64x16: Vec<u8>,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppOtaStateRow {
+    pub id: i64,
+    pub active_bundle_version: String,
+    pub active_bundle_path: Option<String>,
+    pub last_known_good_path: Option<String>,
+    pub last_checked_at: Option<String>,
+    pub updated_at: Option<String>,
+}
 
 #[derive(Clone)]
 pub struct BroadcastDb {
@@ -54,6 +79,107 @@ impl BroadcastDb {
 
     pub fn path(&self) -> &Path {
         &self.db_path
+    }
+
+    pub fn get_app_ota_state(&self) -> Result<AppOtaStateRow, String> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT OR IGNORE INTO app_ota_state (id, active_bundle_version) VALUES (1, 'embedded')",
+                [],
+            )?;
+            conn.query_row(
+                "SELECT id, active_bundle_version, active_bundle_path, last_known_good_path, last_checked_at, updated_at
+                 FROM app_ota_state WHERE id = 1",
+                [],
+                |r| {
+                    Ok(AppOtaStateRow {
+                        id: r.get(0)?,
+                        active_bundle_version: r.get(1)?,
+                        active_bundle_path: r.get(2)?,
+                        last_known_good_path: r.get(3)?,
+                        last_checked_at: r.get(4)?,
+                        updated_at: r.get(5)?,
+                    })
+                },
+            )
+        })
+    }
+
+    pub fn touch_app_ota_checked(&self) -> Result<(), String> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT OR IGNORE INTO app_ota_state (id, active_bundle_version) VALUES (1, 'embedded')",
+                [],
+            )?;
+            conn.execute(
+                "UPDATE app_ota_state SET last_checked_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = 1",
+                [],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn set_app_ota_active(&self, version: &str, bundle_path: Option<&str>) -> Result<AppOtaStateRow, String> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT OR IGNORE INTO app_ota_state (id, active_bundle_version) VALUES (1, 'embedded')",
+                [],
+            )?;
+            conn.execute(
+                "UPDATE app_ota_state
+                 SET active_bundle_version = ?1,
+                     active_bundle_path = ?2,
+                     updated_at = CURRENT_TIMESTAMP
+                 WHERE id = 1",
+                params![version, bundle_path],
+            )?;
+            Ok(())
+        })?;
+        self.get_app_ota_state()
+    }
+
+    pub fn confirm_app_ota_healthy(&self) -> Result<AppOtaStateRow, String> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT OR IGNORE INTO app_ota_state (id, active_bundle_version) VALUES (1, 'embedded')",
+                [],
+            )?;
+            conn.execute(
+                "UPDATE app_ota_state
+                 SET last_known_good_path = active_bundle_path,
+                     updated_at = CURRENT_TIMESTAMP
+                 WHERE id = 1",
+                [],
+            )?;
+            Ok(())
+        })?;
+        self.get_app_ota_state()
+    }
+
+    pub fn rollback_app_ota_state(&self) -> Result<AppOtaStateRow, String> {
+        let cur = self.get_app_ota_state()?;
+        let fallback_path = cur
+            .last_known_good_path
+            .as_deref()
+            .filter(|p| !p.trim().is_empty() && Path::new(p).join("index.html").is_file() && Some(*p) != cur.active_bundle_path.as_deref())
+            .map(|s| s.to_string());
+        let fallback_version = fallback_path
+            .as_deref()
+            .and_then(|p| Path::new(p).file_name().and_then(|n| n.to_str()))
+            .unwrap_or("embedded")
+            .to_string();
+        self.with_conn(|conn| {
+            conn.execute(
+                "UPDATE app_ota_state
+                 SET active_bundle_version = ?1,
+                     active_bundle_path = ?2,
+                     updated_at = CURRENT_TIMESTAMP
+                 WHERE id = 1",
+                params![fallback_version, fallback_path],
+            )?;
+            Ok(())
+        })?;
+        self.get_app_ota_state()
     }
 
     pub fn table_count(&self) -> usize {
@@ -659,6 +785,96 @@ impl BroadcastDb {
         })
     }
 
+    pub fn record_player_kill_vote(
+        &self,
+        match_id: &str,
+        slot_number: i32,
+        player_uid: &str,
+        sweep_seq: i64,
+        tess_kills: Option<i32>,
+        onnx_kills: Option<i32>,
+        onnx_conf: Option<f64>,
+        agreed: bool,
+        row_max_luma: f64,
+    ) -> Result<(), String> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO player_kill_vote_window (
+                    match_id, slot_number, player_uid, sweep_seq,
+                    tess_kills, onnx_kills, onnx_conf, agreed, row_max_luma, created_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, CURRENT_TIMESTAMP)
+                 ON CONFLICT(match_id, slot_number, player_uid, sweep_seq) DO UPDATE SET
+                    tess_kills = excluded.tess_kills,
+                    onnx_kills = excluded.onnx_kills,
+                    onnx_conf = excluded.onnx_conf,
+                    agreed = excluded.agreed,
+                    row_max_luma = excluded.row_max_luma,
+                    created_at = CURRENT_TIMESTAMP",
+                params![
+                    match_id,
+                    slot_number,
+                    player_uid,
+                    sweep_seq,
+                    tess_kills,
+                    onnx_kills,
+                    onnx_conf,
+                    if agreed { 1 } else { 0 },
+                    row_max_luma,
+                ],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn save_integrity_state_ext(
+        &self,
+        match_id: &str,
+        initial_players: i32,
+        last_verified_remaining: i32,
+        total_confirmed_kills: i32,
+        non_kill_deaths: i32,
+        unattributed_deaths: i32,
+        pending_unattributed_deaths: i32,
+        confirmed_non_kill_deaths: i32,
+        last_full_sweep_seq: i64,
+        afterlife_watch_json: &str,
+    ) -> Result<(), String> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO match_integrity_state (
+                    match_id, initial_players, last_verified_remaining,
+                    total_confirmed_kills, non_kill_deaths, unattributed_deaths,
+                    pending_unattributed_deaths, confirmed_non_kill_deaths,
+                    last_full_sweep_seq, afterlife_watch_json, updated_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, CURRENT_TIMESTAMP)
+                 ON CONFLICT(match_id) DO UPDATE SET
+                    initial_players = excluded.initial_players,
+                    last_verified_remaining = excluded.last_verified_remaining,
+                    total_confirmed_kills = excluded.total_confirmed_kills,
+                    non_kill_deaths = excluded.non_kill_deaths,
+                    unattributed_deaths = excluded.unattributed_deaths,
+                    pending_unattributed_deaths = excluded.pending_unattributed_deaths,
+                    confirmed_non_kill_deaths = excluded.confirmed_non_kill_deaths,
+                    last_full_sweep_seq = excluded.last_full_sweep_seq,
+                    afterlife_watch_json = excluded.afterlife_watch_json,
+                    updated_at = CURRENT_TIMESTAMP",
+                params![
+                    match_id,
+                    initial_players,
+                    last_verified_remaining,
+                    total_confirmed_kills,
+                    non_kill_deaths,
+                    unattributed_deaths,
+                    pending_unattributed_deaths,
+                    confirmed_non_kill_deaths,
+                    last_full_sweep_seq,
+                    afterlife_watch_json,
+                ],
+            )?;
+            Ok(())
+        })
+    }
+
     pub fn save_integrity_state(
         &self,
         match_id: &str,
@@ -1056,6 +1272,104 @@ impl BroadcastDb {
             .find(|m| m.is_active && normalize_model_domain(Some(&m.domain)) == dom))
     }
 
+    pub fn upsert_player_visual_identities(
+        &self,
+        match_id: &str,
+        entries: &[PlayerVisualIdentityRow],
+    ) -> Result<usize, String> {
+        let mid = match_id.trim();
+        if mid.is_empty() || entries.is_empty() {
+            return Ok(0);
+        }
+        self.with_conn(|conn| {
+            let tx = conn.unchecked_transaction()?;
+            let mut saved = 0usize;
+            for item in entries {
+                if item.sobel_template_64x16.len() != 1024 {
+                    continue;
+                }
+                let uid = item.player_uid.trim();
+                let ign = item.canonical_ign.trim();
+                if uid.is_empty() || ign.is_empty() {
+                    continue;
+                }
+                tx.execute(
+                    "INSERT INTO player_visual_identities
+                       (match_id, slot_number, player_uid, canonical_ign, sobel_template_64x16, source, created_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, CURRENT_TIMESTAMP)
+                     ON CONFLICT(match_id, slot_number, player_uid) DO UPDATE SET
+                       canonical_ign = excluded.canonical_ign,
+                       sobel_template_64x16 = excluded.sobel_template_64x16,
+                       source = excluded.source",
+                    params![
+                        mid,
+                        item.slot_number,
+                        uid,
+                        ign,
+                        item.sobel_template_64x16,
+                        item.source
+                    ],
+                )?;
+                saved += 1;
+            }
+            tx.commit()?;
+            Ok(saved)
+        })
+    }
+
+    pub fn list_player_visual_identities(
+        &self,
+        match_id: &str,
+        slot_filter: Option<i32>,
+    ) -> Result<Vec<PlayerVisualIdentityRow>, String> {
+        let mid = match_id.trim();
+        self.with_conn(|conn| {
+            let mut out = Vec::new();
+            if let Some(slot) = slot_filter {
+                let mut stmt = conn.prepare(
+                    "SELECT match_id, slot_number, player_uid, canonical_ign, sobel_template_64x16, source
+                     FROM player_visual_identities
+                     WHERE match_id = ?1 AND slot_number = ?2
+                     ORDER BY player_uid ASC",
+                )?;
+                let rows = stmt.query_map(params![mid, slot], |r| {
+                    Ok(PlayerVisualIdentityRow {
+                        match_id: r.get(0)?,
+                        slot_number: r.get(1)?,
+                        player_uid: r.get(2)?,
+                        canonical_ign: r.get(3)?,
+                        sobel_template_64x16: r.get(4)?,
+                        source: r.get(5)?,
+                    })
+                })?;
+                for row in rows {
+                    out.push(row?);
+                }
+            } else {
+                let mut stmt = conn.prepare(
+                    "SELECT match_id, slot_number, player_uid, canonical_ign, sobel_template_64x16, source
+                     FROM player_visual_identities
+                     WHERE match_id = ?1
+                     ORDER BY slot_number ASC, player_uid ASC",
+                )?;
+                let rows = stmt.query_map(params![mid], |r| {
+                    Ok(PlayerVisualIdentityRow {
+                        match_id: r.get(0)?,
+                        slot_number: r.get(1)?,
+                        player_uid: r.get(2)?,
+                        canonical_ign: r.get(3)?,
+                        sobel_template_64x16: r.get(4)?,
+                        source: r.get(5)?,
+                    })
+                })?;
+                for row in rows {
+                    out.push(row?);
+                }
+            }
+            Ok(out)
+        })
+    }
+
     pub fn cleanup_match_rows(&self, match_id: &str) -> Result<(), String> {
         let mid = match_id.trim();
         if mid.is_empty() {
@@ -1067,6 +1381,8 @@ impl BroadcastDb {
             tx.execute("DELETE FROM match_events WHERE match_id = ?1", [mid])?;
             tx.execute("DELETE FROM match_integrity_state WHERE match_id = ?1", [mid])?;
             tx.execute("DELETE FROM kill_vote_window WHERE match_id = ?1", [mid])?;
+            tx.execute("DELETE FROM player_kill_vote_window WHERE match_id = ?1", [mid])?;
+            tx.execute("DELETE FROM player_visual_identities WHERE match_id = ?1", [mid])?;
             tx.execute("DELETE FROM vision_anomaly_queue WHERE match_id = ?1", [mid])?;
             tx.execute("DELETE FROM lobby_roster WHERE match_id = ?1", [mid])?;
             tx.execute("DELETE FROM match_settings WHERE match_id = ?1", [mid])?;
@@ -1461,6 +1777,10 @@ fn run_migrations(conn: &Connection) -> Result<(), String> {
             total_confirmed_kills INTEGER DEFAULT 0,
             non_kill_deaths INTEGER DEFAULT 0,
             unattributed_deaths INTEGER DEFAULT 0,
+            pending_unattributed_deaths INTEGER DEFAULT 0,
+            confirmed_non_kill_deaths INTEGER DEFAULT 0,
+            last_full_sweep_seq INTEGER DEFAULT 0,
+            afterlife_watch_json TEXT DEFAULT '[]',
             updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
         );
 
@@ -1507,6 +1827,42 @@ fn run_migrations(conn: &Connection) -> Result<(), String> {
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP
         );
 
+        CREATE TABLE IF NOT EXISTS player_visual_identities (
+            match_id TEXT NOT NULL,
+            slot_number INTEGER NOT NULL,
+            player_uid TEXT NOT NULL,
+            canonical_ign TEXT NOT NULL,
+            sobel_template_64x16 BLOB NOT NULL,
+            source TEXT NOT NULL,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (match_id, slot_number, player_uid)
+        );
+
+        CREATE TABLE IF NOT EXISTS player_kill_vote_window (
+            match_id TEXT NOT NULL,
+            slot_number INTEGER NOT NULL,
+            player_uid TEXT NOT NULL,
+            sweep_seq INTEGER NOT NULL,
+            tess_kills INTEGER,
+            onnx_kills INTEGER,
+            onnx_conf REAL,
+            agreed INTEGER NOT NULL DEFAULT 0,
+            row_max_luma REAL NOT NULL,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (match_id, slot_number, player_uid, sweep_seq)
+        );
+
+        CREATE TABLE IF NOT EXISTS app_ota_state (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            active_bundle_version TEXT NOT NULL DEFAULT 'embedded',
+            active_bundle_path TEXT,
+            last_known_good_path TEXT,
+            last_checked_at DATETIME,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        );
+
+        INSERT OR IGNORE INTO app_ota_state (id, active_bundle_version) VALUES (1, 'embedded');
+
         CREATE TABLE IF NOT EXISTS model_registry (
             id INTEGER PRIMARY KEY,
             version_tag TEXT UNIQUE,
@@ -1521,8 +1877,8 @@ fn run_migrations(conn: &Connection) -> Result<(), String> {
     )
     .map_err(|e| format!("Failed creating broadcast SQLite schema: {e}"))?;
 
-    // Idempotent column migration for existing scrimhub.db files lacking unattributed_deaths
-    let has_unattrib: bool = {
+    // Idempotent column migrations for existing scrimhub.db files
+    let existing_integrity_cols: Vec<String> = {
         let mut stmt = conn
             .prepare("PRAGMA table_info(match_integrity_state)")
             .map_err(|e| format!("Failed inspecting match_integrity_state: {e}"))?;
@@ -1531,14 +1887,20 @@ fn run_migrations(conn: &Connection) -> Result<(), String> {
             .map_err(|e| format!("Failed reading match_integrity_state columns: {e}"))?
             .filter_map(Result::ok)
             .collect();
-        cols.iter().any(|c| c == "unattributed_deaths")
+        cols
     };
-    if !has_unattrib {
-        conn.execute(
-            "ALTER TABLE match_integrity_state ADD COLUMN unattributed_deaths INTEGER DEFAULT 0",
-            [],
-        )
-        .map_err(|e| format!("Failed adding unattributed_deaths column: {e}"))?;
+    let integrity_migrations = [
+        ("unattributed_deaths", "ALTER TABLE match_integrity_state ADD COLUMN unattributed_deaths INTEGER DEFAULT 0"),
+        ("pending_unattributed_deaths", "ALTER TABLE match_integrity_state ADD COLUMN pending_unattributed_deaths INTEGER DEFAULT 0"),
+        ("confirmed_non_kill_deaths", "ALTER TABLE match_integrity_state ADD COLUMN confirmed_non_kill_deaths INTEGER DEFAULT 0"),
+        ("last_full_sweep_seq", "ALTER TABLE match_integrity_state ADD COLUMN last_full_sweep_seq INTEGER DEFAULT 0"),
+        ("afterlife_watch_json", "ALTER TABLE match_integrity_state ADD COLUMN afterlife_watch_json TEXT DEFAULT '[]'"),
+    ];
+    for (col_name, alter_sql) in integrity_migrations {
+        if !existing_integrity_cols.iter().any(|c| c == col_name) {
+            conn.execute(alter_sql, [])
+                .map_err(|e| format!("Failed adding {col_name} column: {e}"))?;
+        }
     }
 
     // Idempotent column migration for existing scrimhub.db files lacking model_registry.domain
@@ -1611,9 +1973,27 @@ mod tests {
                 .as_nanos()
         ));
         let db1 = BroadcastDb::open_in_dir(&tmp).expect("first migration succeeds");
-        assert_eq!(db1.table_count(), 11);
+        assert_eq!(db1.table_count(), 14);
         let db2 = BroadcastDb::open_in_dir(&tmp).expect("second idempotent open succeeds");
-        assert_eq!(db2.table_count(), 11);
+        assert_eq!(db2.table_count(), 14);
+        let saved_ids = db2
+            .upsert_player_visual_identities(
+                "m1",
+                &[PlayerVisualIdentityRow {
+                    match_id: "m1".to_string(),
+                    slot_number: 10,
+                    player_uid: "S10_P1".to_string(),
+                    canonical_ign: "H2K路飞".to_string(),
+                    sobel_template_64x16: vec![42u8; 1024],
+                    source: "RAPIDOCR_BOOTSTRAP".to_string(),
+                }],
+            )
+            .expect("upsert player visual identity");
+        assert_eq!(saved_ids, 1);
+        let loaded_ids = db2.list_player_visual_identities("m1", Some(10)).unwrap();
+        assert_eq!(loaded_ids.len(), 1);
+        assert_eq!(loaded_ids[0].canonical_ign, "H2K路飞");
+        assert_eq!(loaded_ids[0].sobel_template_64x16.len(), 1024);
         let row_count: i64 = db2
             .with_conn(|conn| {
                 conn.query_row("SELECT COUNT(*) FROM live_team_state", [], |r| r.get(0))

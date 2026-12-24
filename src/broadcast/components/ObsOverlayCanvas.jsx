@@ -238,6 +238,10 @@ export default function ObsOverlayCanvas() {
         }
         if (!msg || !msg.type) return;
 
+        if (msg.type === 'FORCE_RELOAD') {
+          window.location.reload();
+          return;
+        }
         if (msg.type === 'BROADCAST_TICK') {
           if (sidebarListRef.current) {
             const items = sidebarListRef.current.querySelectorAll('[data-slot-key]');

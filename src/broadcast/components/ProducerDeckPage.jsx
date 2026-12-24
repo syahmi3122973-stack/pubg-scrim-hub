@@ -133,6 +133,10 @@ export default function ProducerDeckPage() {
         }
         if (!msg?.type) return;
 
+        if (msg.type === 'FORCE_RELOAD') {
+          window.location.reload();
+          return;
+        }
         if (msg.type === 'BROADCAST_TICK') {
           setTick(msg);
         } else if (msg.type === 'ANOMALY_ALERT') {

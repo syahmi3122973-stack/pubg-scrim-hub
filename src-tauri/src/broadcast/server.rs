@@ -29,9 +29,12 @@ use crate::broadcast::capture::{
 };
 use crate::broadcast::db::{
     AdbScrollProfileRow, BroadcastDb, DatasetExportSummary, LobbyRosterEntry, MatchSettingsRow,
-    NewTrainingSample,
+    NewTrainingSample, PlayerVisualIdentityRow,
 };
 use crate::broadcast::inference::OnnxDigitEngine;
+use crate::broadcast::ota::OtaManager;
+use crate::broadcast::physics::{ObserveBatchRequest, PubgPhysicsBrain};
+use crate::broadcast::sidecar::SidecarManager;
 use crate::broadcast::state::{now_epoch_ms, run_offline_replay_dir, MatchState, OfflineReplayReport};
 use crate::broadcast::vision::{
     sample_36_row_luminance, LuminanceSampleResult, ScoreboardRoiConfig,
@@ -43,11 +46,15 @@ pub const BROADCAST_PORT: u16 = 3030;
 #[derive(Clone)]
 pub struct BroadcastServerState {
     pub db: BroadcastDb,
+    pub app_data_dir: PathBuf,
     pub assets_dir: PathBuf,
     pub dist_dir: Option<PathBuf>,
     pub app_handle: Option<AppHandle>,
     pub adb: AdbController,
     pub onnx: OnnxDigitEngine,
+    pub ota: OtaManager,
+    pub physics: Arc<RwLock<PubgPhysicsBrain>>,
+    pub sidecar: SidecarManager,
     pub match_state: Arc<RwLock<MatchState>>,
     pub tx: broadcast::Sender<String>,
     pub latest_tick: Arc<RwLock<Option<Value>>>,
@@ -102,14 +109,26 @@ impl BroadcastServerState {
             .unwrap_or_default();
         let m_state = MatchState::new(init_settings, &init_roster);
 
+        let app_data_dir = db
+            .path()
+            .parent()
+            .map(PathBuf::from)
+            .unwrap_or_else(|| assets_dir.parent().map(PathBuf::from).unwrap_or_else(|| PathBuf::from(".")));
         let (tx, _) = broadcast::channel(128);
+        let ota = OtaManager::new(db.clone(), &app_data_dir, tx.clone());
+        let physics = Arc::new(RwLock::new(PubgPhysicsBrain::new("active-match")));
+        let sidecar = SidecarManager::new();
         Self {
             db,
+            app_data_dir,
             assets_dir,
             dist_dir: resolve_dist_dir(),
             app_handle: None,
             adb: AdbController::new_with_roi(initial_serial, initial_roi),
             onnx: OnnxDigitEngine::new(),
+            ota,
+            physics,
+            sidecar,
             match_state: Arc::new(RwLock::new(m_state)),
             tx,
             latest_tick: Arc::new(RwLock::new(None)),
@@ -710,10 +729,20 @@ pub fn detect_lan_ipv4() -> String {
 
 pub async fn start_server(state: BroadcastServerState) {
     let router = Router::new()
+        .route("/", get(serve_studio_page))
+        .route("/overlay-studio", get(serve_studio_page))
         .route("/overlay", get(serve_overlay_page))
         .route("/deck", get(serve_deck_page))
+        .route("/sw.js", get(|| async { (StatusCode::NOT_FOUND, "SW disabled") }))
         .route("/assets/{*path}", get(serve_asset_file))
         .route("/ws", get(ws_handler))
+        .route("/api/ota/status", get(api_ota_status))
+        .route("/api/ota/check", post(api_ota_check))
+        .route("/api/ota/apply", post(api_ota_apply))
+        .route("/api/ota/confirm", post(api_ota_confirm))
+        .route("/api/ota/rollback", post(api_ota_rollback))
+        .route("/api/sidecar/status", get(api_sidecar_status))
+        .route("/api/sidecar/restart", post(api_sidecar_restart))
         .route("/api/lan-urls", get(api_lan_urls))
         .route("/api/dummy-tick", post(api_dummy_tick))
         .route("/api/capture/windows", get(api_capture_windows))
@@ -748,6 +777,10 @@ pub async fn start_server(state: BroadcastServerState) {
         .route("/api/engine/snapshot", get(api_engine_snapshot))
         .route("/api/engine/settings", post(api_engine_save_settings))
         .route("/api/engine/roster", post(api_engine_save_roster))
+        .route(
+            "/api/engine/visual-identities",
+            get(api_engine_list_visual_identities).post(api_engine_save_visual_identities),
+        )
         .route("/api/engine/model", post(api_engine_register_model))
         .route("/api/engine/model/activate", post(api_engine_activate_model))
         .route("/api/engine/infer-result-crop", post(api_engine_infer_result_crop))
@@ -755,9 +788,11 @@ pub async fn start_server(state: BroadcastServerState) {
         .route("/api/engine/anomaly/resolve", post(api_engine_resolve_anomaly))
         .route("/api/engine/anomaly/dismiss", post(api_engine_dismiss_anomaly))
         .route("/api/engine/override", post(api_engine_manual_override))
+        .route("/api/engine/observe", post(api_engine_observe))
         .route("/api/engine/finalize", post(api_engine_finalize_match))
         .route("/api/engine/diagnostics", post(api_engine_diagnostics))
         .route("/api/engine/replay", post(api_engine_replay))
+        .fallback(serve_static_fallback)
         .layer(CorsLayer::permissive())
         .with_state(state.clone());
 
@@ -1264,6 +1299,62 @@ async fn api_engine_save_roster(
     }
 }
 
+async fn api_engine_save_visual_identities(
+    State(state): State<BroadcastServerState>,
+    Json(body): Json<SaveVisualIdentitiesReq>,
+) -> Response {
+    let mid = body.match_id.unwrap_or_else(|| "active-match".to_string());
+    let rows: Vec<PlayerVisualIdentityRow> = body
+        .entries
+        .into_iter()
+        .filter(|e| e.sobel_template_64x16.len() == 1024)
+        .map(|e| PlayerVisualIdentityRow {
+            match_id: mid.clone(),
+            slot_number: e.slot_number,
+            player_uid: e.player_uid,
+            canonical_ign: e.canonical_ign,
+            sobel_template_64x16: e.sobel_template_64x16,
+            source: e.source.unwrap_or_else(|| "RAPIDOCR_BOOTSTRAP".to_string()),
+        })
+        .collect();
+    match state.db.upsert_player_visual_identities(&mid, &rows) {
+        Ok(saved) => Json(json!({ "ok": true, "saved": saved })).into_response(),
+        Err(err) => (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "error": err }))).into_response(),
+    }
+}
+
+async fn api_engine_list_visual_identities(
+    axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
+    State(state): State<BroadcastServerState>,
+) -> Response {
+    let mid = params
+        .get("matchId")
+        .map(|s| s.as_str())
+        .unwrap_or("active-match");
+    let slot = params.get("slot").and_then(|s| s.parse::<i32>().ok());
+    match state.db.list_player_visual_identities(mid, slot) {
+        Ok(entries) => Json(json!({ "ok": true, "entries": entries })).into_response(),
+        Err(err) => (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "error": err }))).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SaveVisualIdentityItem {
+    slot_number: i32,
+    player_uid: String,
+    canonical_ign: String,
+    sobel_template_64x16: Vec<u8>,
+    source: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SaveVisualIdentitiesReq {
+    match_id: Option<String>,
+    entries: Vec<SaveVisualIdentityItem>,
+}
+
 async fn api_engine_register_model(
     State(state): State<BroadcastServerState>,
     Json(body): Json<RegisterModelReq>,
@@ -1403,6 +1494,42 @@ async fn api_engine_dismiss_anomaly(
         Ok(res) => Json(res).into_response(),
         Err(err) => (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "error": err }))).into_response(),
     }
+}
+
+async fn api_engine_observe(
+    State(state): State<BroadcastServerState>,
+    Json(body): Json<ObserveBatchRequest>,
+) -> Json<Value> {
+    let mut brain = state.physics.write().await;
+    let resp = brain.process_observe(&body, now_epoch_ms(), Some(&state.db));
+    let watch_count = resp.afterlife_watch.len();
+    drop(brain);
+    if !resp.anomalies.is_empty() {
+        for a in &resp.anomalies {
+            let _ = state.tx.send(
+                json!({
+                    "type": "ANOMALY_ALERT",
+                    "slot": a.slot,
+                    "playerUid": a.player_uid,
+                    "candidateKills": a.candidate_kills,
+                    "rejectionReason": a.reason,
+                })
+                .to_string(),
+            );
+        }
+    }
+    let _ = state.tx.send(
+        json!({
+            "type": "PHYSICS_STATUS",
+            "directive": resp.directive,
+            "pendingUnattributedDeaths": resp.pending_unattributed_deaths,
+            "confirmedNonKillDeaths": resp.confirmed_non_kill_deaths,
+            "strictCeiling": resp.strict_ceiling,
+            "afterlifeWatchCount": watch_count,
+        })
+        .to_string(),
+    );
+    Json(json!(resp))
 }
 
 async fn api_engine_finalize_match(State(state): State<BroadcastServerState>) -> Response {
@@ -1607,9 +1734,23 @@ async fn serve_asset_file(
         }
     }
 
-    // 2. Prefer embedded Vite bundle inside the running executable so stale <exe_dir>/dist/ never overrides updates
+    // 2. Check validated active hot web-bundle in %APPDATA%/.../web-bundles/<version>/assets/
+    if found_canon.is_none() {
+        if let Some(ota_dir) = state.ota.active_bundle_dir().await {
+            let ota_assets = ota_dir.join("assets");
+            if let Ok(ota_canon) = std::fs::canonicalize(&ota_assets) {
+                let candidate = ota_canon.join(rel);
+                if let Ok(p) = std::fs::canonicalize(&candidate) {
+                    if p.starts_with(&ota_canon) && p.is_file() {
+                        found_canon = Some(p);
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Fallback to embedded Vite bundle inside the running executable
     let mut found_bytes: Option<(Vec<u8>, String)> = None;
-    let mut found_canon: Option<PathBuf> = None;
     if found_canon.is_none() {
         let embedded_key = format!("assets/{}", rel.to_string_lossy().replace('\\', "/"));
         if let Some(bytes) = state.resolve_embedded_asset(&embedded_key) {
@@ -1617,7 +1758,7 @@ async fn serve_asset_file(
         }
     }
 
-    // 3. Fallback to <dist_dir>/assets/{path} for dev builds & unit tests
+    // 4. Fallback to <dist_dir>/assets/{path} for dev builds & unit tests
     if found_canon.is_none() && found_bytes.is_none() {
         if let Some(dist_dir) = &state.dist_dir {
             let dist_assets = dist_dir.join("assets");
@@ -1675,52 +1816,183 @@ async fn serve_asset_file(
         .unwrap_or_else(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Asset response error").into_response())
 }
 
-async fn serve_overlay_page(State(state): State<BroadcastServerState>) -> Response {
-    if let Some(bytes) = state.resolve_embedded_asset("index.html") {
-        if let Ok(html) = String::from_utf8(bytes) {
-            return Response::builder()
-                .status(StatusCode::OK)
-                .header(header::CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8"))
-                .header(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))
-                .body(Body::from(html))
-                .unwrap_or_else(|_| Html(OVERLAY_TEST_HTML).into_response());
+async fn resolve_spa_index_html(state: &BroadcastServerState) -> Option<String> {
+    // 1. Validated active hot web-bundle in %APPDATA%/.../web-bundles/<version>/index.html
+    if let Some(ota_dir) = state.ota.active_bundle_dir().await {
+        let index_path = ota_dir.join("index.html");
+        if let Ok(html) = tokio::fs::read_to_string(&index_path).await {
+            return Some(html);
         }
     }
+    // 2. Embedded executable assets
+    if let Some(bytes) = state.resolve_embedded_asset("index.html") {
+        if let Ok(html) = String::from_utf8(bytes) {
+            return Some(html);
+        }
+    }
+    // 3. Dev / unit-test dist_dir fallback
     if let Some(dist_dir) = &state.dist_dir {
         let index_path = dist_dir.join("index.html");
         if let Ok(html) = tokio::fs::read_to_string(&index_path).await {
-            return Response::builder()
-                .status(StatusCode::OK)
-                .header(header::CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8"))
-                .header(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))
-                .body(Body::from(html))
-                .unwrap_or_else(|_| Html(OVERLAY_TEST_HTML).into_response());
+            return Some(html);
         }
+    }
+    None
+}
+
+async fn serve_studio_page(State(state): State<BroadcastServerState>) -> Response {
+    if let Some(html) = resolve_spa_index_html(&state).await {
+        return Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8"))
+            .header(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))
+            .body(Body::from(html))
+            .unwrap_or_else(|_| Html(OVERLAY_TEST_HTML).into_response());
+    }
+    Html(OVERLAY_TEST_HTML).into_response()
+}
+
+async fn serve_static_fallback(
+    uri: axum::http::Uri,
+    State(state): State<BroadcastServerState>,
+) -> Response {
+    let raw = uri.path().trim_start_matches(['/', '\\']);
+    if raw.starts_with("api/") || raw == "ws" || raw == "sw.js" {
+        return (StatusCode::NOT_FOUND, "Not found").into_response();
+    }
+    if !raw.is_empty() && raw.contains('.') {
+        let rel = StdPath::new(raw);
+        let safe = !rel.components().any(|c| {
+            matches!(c, Component::ParentDir | Component::RootDir | Component::Prefix(_))
+        });
+        if safe {
+            // 1. Active OTA bundle
+            if let Some(ota_dir) = state.ota.active_bundle_dir().await {
+                if let Ok(base) = std::fs::canonicalize(&ota_dir) {
+                    if let Ok(p) = std::fs::canonicalize(base.join(rel)) {
+                        if p.starts_with(&base) && p.is_file() {
+                            if let Ok(bytes) = tokio::fs::read(&p).await {
+                                return static_bytes_response(bytes, raw);
+                            }
+                        }
+                    }
+                }
+            }
+            // 2. Embedded assets
+            if let Some(bytes) = state.resolve_embedded_asset(raw) {
+                return static_bytes_response(bytes, raw);
+            }
+            // 3. Dev dist_dir
+            if let Some(dist_dir) = &state.dist_dir {
+                if let Ok(base) = std::fs::canonicalize(dist_dir) {
+                    if let Ok(p) = std::fs::canonicalize(base.join(rel)) {
+                        if p.starts_with(&base) && p.is_file() {
+                            if let Ok(bytes) = tokio::fs::read(&p).await {
+                                return static_bytes_response(bytes, raw);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return (StatusCode::NOT_FOUND, "Not found").into_response();
+    }
+    serve_studio_page(State(state)).await
+}
+
+fn static_bytes_response(bytes: Vec<u8>, path_hint: &str) -> Response {
+    let ct = match StdPath::new(path_hint)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("js") | Some("mjs") => "application/javascript; charset=utf-8",
+        Some("css") => "text/css; charset=utf-8",
+        Some("png") => "image/png",
+        Some("jpg") | Some("jpeg") => "image/jpeg",
+        Some("webp") => "image/webp",
+        Some("svg") => "image/svg+xml",
+        Some("ico") => "image/x-icon",
+        Some("woff2") => "font/woff2",
+        Some("json") | Some("webmanifest") => "application/json",
+        _ => "application/octet-stream",
+    };
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, HeaderValue::from_static(ct))
+        .header(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"))
+        .body(Body::from(bytes))
+        .unwrap_or_else(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Response error").into_response())
+}
+
+async fn api_ota_status(State(state): State<BroadcastServerState>) -> Json<Value> {
+    match state.ota.current_state() {
+        Ok(st) => Json(json!({ "ok": true, "state": st, "currentExeVersion": env!("CARGO_PKG_VERSION") })),
+        Err(e) => Json(json!({ "ok": false, "error": e })),
+    }
+}
+
+async fn api_ota_check(State(state): State<BroadcastServerState>) -> Json<Value> {
+    match state.ota.check_update().await {
+        Ok(res) => Json(json!(res)),
+        Err(e) => Json(json!({ "updateAvailable": false, "error": e, "message": e })),
+    }
+}
+
+async fn api_ota_apply(State(state): State<BroadcastServerState>) -> (StatusCode, Json<Value>) {
+    match state.ota.apply_update().await {
+        Ok(res) => (StatusCode::OK, Json(json!(res))),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "error": e }))),
+    }
+}
+
+async fn api_ota_confirm(State(state): State<BroadcastServerState>) -> Json<Value> {
+    match state.ota.confirm_healthy().await {
+        Ok(st) => Json(json!({ "ok": true, "state": st })),
+        Err(e) => Json(json!({ "ok": false, "error": e })),
+    }
+}
+
+async fn api_ota_rollback(State(state): State<BroadcastServerState>) -> Json<Value> {
+    match state.ota.rollback("MANUAL_OR_API_ROLLBACK").await {
+        Ok(st) => Json(json!({ "ok": true, "state": st })),
+        Err(e) => Json(json!({ "ok": false, "error": e })),
+    }
+}
+
+async fn api_sidecar_status(State(state): State<BroadcastServerState>) -> Json<Value> {
+    Json(json!(state.sidecar.status().await))
+}
+
+async fn api_sidecar_restart(State(state): State<BroadcastServerState>) -> Json<Value> {
+    let mgr = state.sidecar.clone();
+    let dir = state.app_data_dir.clone();
+    let _ = tokio::task::spawn_blocking(move || mgr.restart(&dir)).await;
+    tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+    Json(json!(state.sidecar.status().await))
+}
+
+async fn serve_overlay_page(State(state): State<BroadcastServerState>) -> Response {
+    if let Some(html) = resolve_spa_index_html(&state).await {
+        return Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8"))
+            .header(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))
+            .body(Body::from(html))
+            .unwrap_or_else(|_| Html(OVERLAY_TEST_HTML).into_response());
     }
     Html(OVERLAY_TEST_HTML).into_response()
 }
 
 async fn serve_deck_page(State(state): State<BroadcastServerState>) -> Response {
-    if let Some(bytes) = state.resolve_embedded_asset("index.html") {
-        if let Ok(html) = String::from_utf8(bytes) {
-            return Response::builder()
-                .status(StatusCode::OK)
-                .header(header::CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8"))
-                .header(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))
-                .body(Body::from(html))
-                .unwrap_or_else(|_| Html(DECK_TEST_HTML).into_response());
-        }
-    }
-    if let Some(dist_dir) = &state.dist_dir {
-        let index_path = dist_dir.join("index.html");
-        if let Ok(html) = tokio::fs::read_to_string(&index_path).await {
-            return Response::builder()
-                .status(StatusCode::OK)
-                .header(header::CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8"))
-                .header(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))
-                .body(Body::from(html))
-                .unwrap_or_else(|_| Html(DECK_TEST_HTML).into_response());
-        }
+    if let Some(html) = resolve_spa_index_html(&state).await {
+        return Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8"))
+            .header(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))
+            .body(Body::from(html))
+            .unwrap_or_else(|_| Html(DECK_TEST_HTML).into_response());
     }
     Html(DECK_TEST_HTML).into_response()
 }
@@ -1915,7 +2187,7 @@ mod tests {
         assert!(msg.contains("\"BROADCAST_TICK\""));
 
         let status = state.status_payload().await;
-        assert_eq!(status.get("dbTables").and_then(|v| v.as_u64()), Some(11));
+        assert_eq!(status.get("dbTables").and_then(|v| v.as_u64()), Some(14));
         assert!(!detect_lan_ipv4().is_empty());
 
         let _ = std::fs::remove_dir_all(&tmp);

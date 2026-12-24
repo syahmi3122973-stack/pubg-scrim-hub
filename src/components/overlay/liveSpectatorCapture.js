@@ -8,6 +8,10 @@ import {
   ignSimilarity,
   prepareOcrCropCanvas,
 } from './pubgOcrEngine';
+import {
+  extractSobelTemplateFromCanvas,
+  matchRowsBipartiteZncc,
+} from './visualRowMatcher';
 
 export async function createSpectatorWorker() {
   return createWorker('eng');
@@ -691,12 +695,17 @@ async function readSpectatorTeamCounter(worker, canvas, rect) {
     });
     const res = await worker.recognize(fullCrop);
     const text = String(res?.data?.text || '');
+    const mRem = text.match(/rem[a-z]{3,8}\s*[:-]?\s*([|!/\\]?\s*[0-9lIoOS]{1,3})/i);
+    const parsedRemPlayers = mRem
+      ? clampInt(mRem[1].replace(/[|!lI]/g, '1').replace(/[Oo]/g, '0').replace(/S/g, '5').replace(/\D/g, '').slice(0, 3), 1, 100, 0)
+      : 0;
+    const remPlayersVal = parsedRemPlayers >= 1 && parsedRemPlayers <= 100 ? parsedRemPlayers : null;
     const mTeam = text.match(/t[ea]{1,2}[mn]s?\s*[:-]?\s*([|!/\\]?\s*[0-9lIoOS]{1,2}(?:\s*[0-9lIoOS])?)/i);
     if (mTeam) {
       const norm = mTeam[1].replace(/[|!lI]/g, '1').replace(/[Oo]/g, '0').replace(/S/g, '5').replace(/\D/g, '').slice(0, 2);
       const val = clampInt(norm, 1, 25, 0);
       if (val >= 1 && val <= 25) {
-        return { raw: text.trim(), remainingTeams: val, remainingPlayers: null };
+        return { raw: text.trim(), remainingTeams: val, remainingPlayers: remPlayersVal };
       }
     }
   }
@@ -1124,7 +1133,8 @@ export async function readSpectatorCardKills(
   rect,
   isDimmedCard = false,
   bgMedian = 25,
-  cacheSlotKey = null
+  cacheSlotKey = null,
+  visualIdentitiesForSlot = null
 ) {
   // Always detect dimmed dead-teammate rows dynamically above card background so faint rows aren't skipped
   const rowThresh = isDimmedCard ? Math.max(40, Math.min(54, Math.round(bgMedian + 24))) : 60;
@@ -1138,10 +1148,31 @@ export async function readSpectatorCardKills(
     false,
     rowThresh
   );
+
+  // Resolve true player_uid per visible row via 64x16 Sobel + 4x4 ZNCC bipartite matching
+  // so row re-ordering inside PUBG cards NEVER replays one player's cached kill onto another.
+  const matchedByRow = new Array(bands.length).fill(null);
+  if (Array.isArray(visualIdentitiesForSlot) && visualIdentitiesForSlot.length > 0 && bands.length > 0) {
+    const ix = rect.x + rect.w * 0.138;
+    const iw = rect.w * 0.557;
+    const visibleTemplates = bands.map((b, rIdx) => {
+      const rx = isDimmedCard && rIdx === 3 ? rect.x + rect.w * 0.22 : ix;
+      const rw = isDimmedCard && rIdx === 3 ? rect.w * 0.475 : iw;
+      return extractSobelTemplateFromCanvas(ctx, rx, b.y - 1, rw, b.h + 2);
+    });
+    const assigns = matchRowsBipartiteZncc(visibleTemplates, visualIdentitiesForSlot);
+    for (const a of assigns) {
+      if (a.zncc >= 0.25) {
+        matchedByRow[a.rowIndex] = a;
+      }
+    }
+  }
+
   let sumKills = 0;
   const playerKills = [];
   const rawKillLines = [];
   const rowConfs = [];
+  const rowDigitConfs = [];
   let hasFailedKillRow = false;
   let allRowsHaveElimWord = bands.length > 0;
   const kx = rect.x + rect.w * 0.708;
@@ -1149,20 +1180,22 @@ export async function readSpectatorCardKills(
 
   for (let bandIdx = 0; bandIdx < bands.length; bandIdx += 1) {
     const band = bands[bandIdx];
-    // Measure per-row peak luma & 80-point digit-focused pixel signature so unchanged rows skip Tesseract safely
+    const rowUid = matchedByRow[bandIdx]?.playerUid || `row_${bandIdx}`;
+    // Measure per-row peak luma & 80-point digit-focused pixel signature keyed by stable player_uid
     const bx = Math.max(0, Math.round(kx));
     const by = Math.max(0, Math.round(band.y));
     const bw = Math.max(4, Math.min(canvas.width - bx, Math.round(kw * 0.45)));
     const bh = Math.max(2, Math.min(canvas.height - by, Math.round(band.h)));
     const bData = ctx.getImageData(bx, by, bw, bh).data;
     const rowSig = computeKillStripSignature(bData, bw, bh);
-    const cacheKey = cacheSlotKey ? `${cacheSlotKey}:${bandIdx}` : null;
+    const cacheKey = cacheSlotKey ? `${cacheSlotKey}:${rowUid}` : null;
     if (cacheKey) {
       const hit = rowKillHashCache.get(cacheKey);
       if (hit && hit.hasElimWord && hit.conf >= 72 && isKillSigMatch(hit.sig, rowSig)) {
         rawKillLines.push(`${hit.rawLine} [px-cache]`);
         playerKills.push(hit.kills);
         rowConfs.push(hit.conf);
+        rowDigitConfs.push(hit.conf);
         if (!hit.cleanRow) allRowsHaveElimWord = false;
         sumKills += hit.kills;
         continue;
@@ -1188,6 +1221,7 @@ export async function readSpectatorCardKills(
     await setWorkerParamsCached(worker, { whitelist: '', psm: '7', noDawg: false });
     const res = await worker.recognize(crop);
     let rowConf = Number(res?.data?.confidence) || 0;
+    let digitConf = rowConf;
     const rawLine = String(res?.data?.text || '').trim();
     const rawLeadToken = rawLine.replace(/^[/?\\+\s]+/, '').split(/\s+/)[0] || '';
     const hasElimWord = /[A-Za-z}]{4,}/.test(rawLine) || /elim|imin|minat|natio|mos|mtr/i.test(rawLine);
@@ -1227,7 +1261,9 @@ export async function readSpectatorCardKills(
             noDawg: true,
           });
           const numRes = await worker.recognize(iso.canvas);
-          rowConf = Math.max(rowConf, Number(numRes?.data?.confidence) || 0);
+          const isoConf = Number(numRes?.data?.confidence) || 0;
+          rowConf = Math.max(rowConf, isoConf);
+          digitConf = isoConf > 0 ? isoConf : digitConf;
           digitRaw = String(numRes?.data?.text || '').trim();
           let dMatch = digitRaw.replace(/\D/g, '').slice(0, 2);
           if (
@@ -1275,7 +1311,9 @@ export async function readSpectatorCardKills(
               noDawg: true,
             });
             const sRes = await worker.recognize(softIso.canvas);
-            rowConf = Math.max(rowConf, Number(sRes?.data?.confidence) || 0);
+            const softConf = Number(sRes?.data?.confidence) || 0;
+            rowConf = Math.max(rowConf, softConf);
+            digitConf = softConf > 0 ? Math.max(digitConf, softConf) : digitConf;
             const sDigits = String(sRes?.data?.text || '').replace(/\D/g, '');
             digitRaw = digitRaw ? `${digitRaw}|${sDigits}` : `s:${sDigits}`;
             if (sDigits) {
@@ -1311,6 +1349,7 @@ export async function readSpectatorCardKills(
     const cleanRow = Boolean(hasElimWord && !isBareElimWord && !rowFailed && !hasBracketNoise);
     if (!cleanRow) allRowsHaveElimWord = false;
     const finalConf = rowFailed ? 35 : rowConf > 0 ? Math.min(100, Math.round(rowConf)) : 50;
+    const finalDigitConf = rowFailed ? 35 : digitConf > 0 ? Math.min(100, Math.round(digitConf)) : finalConf;
     // Never poison px-cache with empty, bare-word, clipped, unanchored, or low-confidence reads
     if (cacheKey && rawLine && hasElimWord && !isBareElimWord && !rowFailed && finalConf >= 72) {
       if (rowKillHashCache.size > 256) rowKillHashCache.clear();
@@ -1319,11 +1358,24 @@ export async function readSpectatorCardKills(
     rawKillLines.push(digitRaw ? `${rawLine} [d:${digitRaw}]` : rawLine);
     playerKills.push(kills);
     rowConfs.push(finalConf);
+    rowDigitConfs.push(finalDigitConf);
     sumKills += kills;
   }
 
   const avgConf = rowConfs.length > 0 ? Math.round(rowConfs.reduce((a, b) => a + b, 0) / rowConfs.length) : 85;
-  return { totalKills: sumKills, playerKills, bands, rawKillLines, avgConf, hasFailedKillRow, allRowsHaveElimWord };
+  const minDigitConf = rowDigitConfs.length > 0 ? Math.min(...rowDigitConfs) : avgConf;
+  return {
+    totalKills: sumKills,
+    playerKills,
+    bands,
+    matchedByRow,
+    rawKillLines,
+    avgConf,
+    minDigitConf,
+    rowBandCount: bands.length,
+    hasFailedKillRow,
+    allRowsHaveElimWord,
+  };
 }
 
 function repairGridAscendingSlots(pixelCards) {
@@ -1442,6 +1494,7 @@ export async function scanSpectatorCanvas(
     skipSlotOcrIfCached = false,
     sheetRows = null,
     ignCacheBySlot = null,
+    visualIdentitiesBySlot = null,
     extractIgns = false,
     settledOutMap = null,
   } = options;
@@ -1622,6 +1675,8 @@ export async function scanSpectatorCanvas(
           }
 
           const { killInfo, ignsRead } = await exec.withWorker(async (w) => {
+            const slotVisualIds =
+              visualIdentitiesBySlot && detected ? visualIdentitiesBySlot.get(detected) || null : null;
             const kInfo = await readSpectatorCardKills(
               w,
               canvas,
@@ -1629,7 +1684,8 @@ export async function scanSpectatorCanvas(
               card,
               card.isDimmed,
               card.bgMedian,
-              detected || null
+              detected || null,
+              slotVisualIds
             );
             const cachedIgns = ignCacheBySlot && detected ? ignCacheBySlot.get(detected) || null : null;
             const hasGoodCachedIgn =
@@ -1643,10 +1699,13 @@ export async function scanSpectatorCanvas(
           });
 
           bandsByCard.set(card.index, killInfo.bands);
+          card.bands = killInfo.bands;
+          card.rowBandCount = killInfo.rowBandCount;
           card.totalKills = killInfo.totalKills;
           card.playerKills = killInfo.playerKills;
           card.rawKillLines = killInfo.rawKillLines;
           card.killConf = killInfo.avgConf;
+          card.digitConf = killInfo.minDigitConf;
           card.hasFailedKillRow = Boolean(killInfo.hasFailedKillRow);
           card.allRowsHaveElimWord = Boolean(killInfo.allRowsHaveElimWord);
 
@@ -1691,12 +1750,20 @@ export async function scanSpectatorCanvas(
           if (card.slot && slotCacheByCell) {
             slotCacheByCell.set(card.index, card.slot);
           }
+          const matchedRows = Array.isArray(killInfo.matchedByRow) ? killInfo.matchedByRow : [];
           card.players = (ignList || []).map((ign, idx) => ({
-            ign,
+            ign: matchedRows[idx]?.canonicalIgn || ign,
+            playerUid: matchedRows[idx]?.playerUid || (card.slot ? `S${String(card.slot).padStart(2, '0')}_P${idx}` : undefined),
+            zncc: matchedRows[idx]?.zncc,
             kills: killInfo.playerKills[idx] ?? 0,
           }));
           if (card.players.length === 0 && killInfo.playerKills.length > 0) {
-            card.players = killInfo.playerKills.map((k) => ({ ign: '', kills: k }));
+            card.players = killInfo.playerKills.map((k, idx) => ({
+              ign: matchedRows[idx]?.canonicalIgn || '',
+              playerUid: matchedRows[idx]?.playerUid || (card.slot ? `S${String(card.slot).padStart(2, '0')}_P${idx}` : undefined),
+              zncc: matchedRows[idx]?.zncc,
+              kills: k,
+            }));
           }
         })
     );

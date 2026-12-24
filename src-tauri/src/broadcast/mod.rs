@@ -3,9 +3,13 @@ pub mod capture;
 pub mod db;
 pub mod diagnostics;
 pub mod inference;
+pub mod ota;
+pub mod physics;
 pub mod server;
+pub mod sidecar;
 pub mod state;
 pub mod vision;
+pub mod vision_identity;
 pub mod vision_preprocess;
 
 use std::path::PathBuf;
@@ -18,9 +22,12 @@ use tauri_plugin_dialog::DialogExt;
 use adb::{AdbSchedulerStatus, ScrollAnchor};
 use capture::{encode_rgba_to_jpeg, list_windows, CaptureWindowInfo};
 use diagnostics::DiagnosticReport;
+use ota::{OtaApplyResult, OtaCheckResult};
+use physics::{ObserveBatchRequest, ObserveBatchResponse};
+use sidecar::SidecarStatus;
 use db::{
-    AdbScrollProfileRow, BroadcastDb, CalibrationProfileRow, DatasetExportSummary, DatasetStats,
-    LobbyRosterEntry, MatchSettingsRow,
+    AdbScrollProfileRow, AppOtaStateRow, BroadcastDb, CalibrationProfileRow, DatasetExportSummary,
+    DatasetStats, LobbyRosterEntry, MatchSettingsRow,
 };
 use server::{decode_training_items, BroadcastServerState, DatasetLabelPayloadItem};
 use state::{now_epoch_ms, OfflineReplayReport};
@@ -40,6 +47,11 @@ pub fn init_engine(app: &AppHandle) -> Result<BroadcastServerState, String> {
         .map_err(|e| format!("Failed creating assets dir {}: {e}", assets_dir.display()))?;
 
     let state = BroadcastServerState::new(db, assets_dir).with_app_handle(app.clone());
+    let sidecar_state = state.sidecar.clone();
+    let sidecar_data_dir = state.app_data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        sidecar_state.start(&sidecar_data_dir);
+    });
     let autoload_state = state.clone();
     tauri::async_runtime::spawn(async move {
         autoload_state.try_autoload_active_model().await;
@@ -517,4 +529,72 @@ pub async fn run_offline_replay_benchmark(
         .0
         .run_replay_benchmark(folder_path, mid, roi_config.unwrap_or_default())
         .await
+}
+
+#[tauri::command]
+pub async fn ota_get_state(state: State<'_, ManagedBroadcast>) -> Result<AppOtaStateRow, String> {
+    state.0.ota.current_state()
+}
+
+#[tauri::command]
+pub async fn ota_check_web_update(
+    state: State<'_, ManagedBroadcast>,
+) -> Result<OtaCheckResult, String> {
+    state.0.ota.check_update().await
+}
+
+#[tauri::command]
+pub async fn ota_apply_web_update(
+    state: State<'_, ManagedBroadcast>,
+) -> Result<OtaApplyResult, String> {
+    state.0.ota.apply_update().await
+}
+
+#[tauri::command]
+pub async fn ota_confirm_healthy(
+    state: State<'_, ManagedBroadcast>,
+) -> Result<AppOtaStateRow, String> {
+    state.0.ota.confirm_healthy().await
+}
+
+#[tauri::command]
+pub async fn ota_rollback_web_update(
+    reason: Option<String>,
+    state: State<'_, ManagedBroadcast>,
+) -> Result<AppOtaStateRow, String> {
+    state
+        .0
+        .ota
+        .rollback(reason.as_deref().unwrap_or("CLIENT_ERROR_BOUNDARY"))
+        .await
+}
+
+#[tauri::command]
+pub async fn get_sidecar_status(
+    state: State<'_, ManagedBroadcast>,
+) -> Result<SidecarStatus, String> {
+    Ok(state.0.sidecar.status().await)
+}
+
+#[tauri::command]
+pub async fn restart_sidecar(
+    state: State<'_, ManagedBroadcast>,
+) -> Result<SidecarStatus, String> {
+    let mgr = state.0.sidecar.clone();
+    let dir = state.0.app_data_dir.clone();
+    tokio::task::spawn_blocking(move || mgr.restart(&dir))
+        .await
+        .map_err(|e| format!("Gagal restart sidecar task: {e}"))?;
+    tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+    Ok(state.0.sidecar.status().await)
+}
+
+#[tauri::command]
+pub async fn observe_engine_batch(
+    req: ObserveBatchRequest,
+    state: State<'_, ManagedBroadcast>,
+) -> Result<ObserveBatchResponse, String> {
+    let mut brain = state.0.physics.write().await;
+    let resp = brain.process_observe(&req, now_epoch_ms(), Some(&state.0.db));
+    Ok(resp)
 }

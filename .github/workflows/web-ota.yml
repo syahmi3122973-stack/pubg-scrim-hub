@@ -1,0 +1,68 @@
+name: Build Fast Web-OTA Bundle
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'src/**'
+      - 'public/**'
+      - 'index.html'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'vite.config.*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish-web-ota:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies and build Vite dist
+        run: npm ci && npm run build
+
+      - name: Package web-dist.zip and web-manifest.json
+        id: pkg
+        env:
+          GITHUB_REPO: ${{ github.repository }}
+          GITHUB_SHA: ${{ github.sha }}
+        run: |
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          VERSION="commit-${SHORT_SHA}"
+          MIN_RUST="$(node -e "const c=require('./src-tauri/tauri.conf.json'); console.log(c.version || '1.0.0');")"
+          (cd dist && zip -r -q ../web-dist.zip .)
+          SHA256="$(sha256sum web-dist.zip | awk '{print $1}')"
+          cat > web-manifest.json <<EOF
+          {
+            "version": "${VERSION}",
+            "commit": "${GITHUB_SHA}",
+            "sha256": "${SHA256}",
+            "zip_url": "https://github.com/${GITHUB_REPO}/releases/download/web-ota-latest/web-dist.zip",
+            "min_rust_version": "${MIN_RUST}"
+          }
+          EOF
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          cat web-manifest.json
+
+      - name: Publish rolling web-ota-latest release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f web-ota-latest "${{ github.sha }}"
+          git push -f origin web-ota-latest
+          gh release delete web-ota-latest --yes 2>/dev/null || true
+          gh release create web-ota-latest web-dist.zip web-manifest.json \
+            --target web-ota-latest \
+            --title "ScrimHub Web OTA (${{ steps.pkg.outputs.version }})" \
+            --notes "Hot Web-Bundle OTA (${{ steps.pkg.outputs.version }}) untuk Desktop Studio, OBS /overlay & Tablet /deck."

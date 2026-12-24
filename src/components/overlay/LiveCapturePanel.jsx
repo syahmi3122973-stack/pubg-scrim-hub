@@ -41,6 +41,11 @@ import {
 } from './liveSpectatorCapture';
 import { computeOverallPlayerMvpList, computeStandingsSorted, getActiveSheetRows } from './overlayEngine';
 import RustOnnxEnginePanel from './RustOnnxEnginePanel';
+import {
+  createBootstrapGate,
+  evaluateBootstrapGate,
+  extractSobelTemplateFromCanvas,
+} from './visualRowMatcher';
 import { extractImagesFromDropEvent } from '../../utils/extractDroppedImages';
 import {
   auditResultCompleteness,
@@ -424,6 +429,12 @@ export default function LiveCapturePanel({
   const workerRef = useRef(null);
   const slotCacheRefs = useRef({ A: new Map(), B: new Map() });
   const ignCacheRef = useRef(new Map());
+  const visualIdentitiesRef = useRef(new Map());
+  const bootstrapGateRef = useRef(null);
+  const bootstrapBusyRef = useRef(false);
+  const runPhase1BootstrapRef = useRef(null);
+  const [bootstrapPhase, setBootstrapPhase] = useState('IDLE');
+  const [bootstrapProgress, setBootstrapProgress] = useState({ done: 0, total: 0 });
   const debugHistoryRef = useRef(loadDebugHistory());
   const sigRefs = useRef({ A: { sig: null, unchangedSince: 0 }, B: { sig: null, unchangedSince: 0 } });
   const lastScanRefs = useRef({ A: null, B: null });
@@ -433,7 +444,10 @@ export default function LiveCapturePanel({
   const stabilityRef = useRef({});
   const elimCountRef = useRef(0);
   const remConsensusRef = useRef({ candidate: null, count: 0, committed: null });
+  const remPlayersConsensusRef = useRef({ candidate: null, count: 0, committed: null });
+  const initialPlayersRef = useRef(null);
   const lobbyTeamsRef = useRef(null);
+  const [isBootstrappingIgns, setIsBootstrappingIgns] = useState(false);
   const postMatchConsensusRef = useRef({ key: '', count: 0, committedMatchIdx: null });
   const postResultSweepRef = useRef({ active: false, cancel: false });
   const runPostMatchFullResultSweepRef = useRef(null);
@@ -772,12 +786,50 @@ export default function LiveCapturePanel({
       skipSlotOcrIfCached: hasCachedAll,
       sheetRows: rowsRef.current,
       ignCacheBySlot: ignCacheRef.current,
+      visualIdentitiesBySlot: visualIdentitiesRef.current,
       extractIgns: !isRunningRef.current,
       settledOutMap,
     });
     const scanMs = Math.round(performance.now() - scanT0);
     forensicStatsRef.current.lastScanMs = scanMs;
     lastScanRefs.current[slotKey] = scan;
+
+    // Auto Phase 1 Bootstrap Gate: initialize on first live scan & stop calling RapidOCR once PHASE_2_LIVE
+    if (isRunningRef.current && slotKey === 'A' && scan?.ok && Array.isArray(scan.cards) && scan.cards.length > 0) {
+      if (!bootstrapGateRef.current && visualIdentitiesRef.current.size === 0) {
+        const expected = Math.max(
+          4,
+          Math.min(
+            20,
+            Number(scan.remainingTeams) || (rowsRef.current || []).filter((r) => !r?.hidden && r?.teamName).length || 20
+          )
+        );
+        bootstrapGateRef.current = createBootstrapGate({
+          expectedTeams: expected,
+          validSlotMin: 3,
+          validSlotMax: 22,
+          maxCycles: 2,
+          timeoutMs: 25000,
+          startedAtMs: Date.now(),
+        });
+        setBootstrapPhase('PHASE_1_BOOTSTRAP');
+        setBootstrapProgress({ done: 0, total: bootstrapGateRef.current.expectedTeams });
+      }
+      const gate = bootstrapGateRef.current;
+      if (gate && gate.phase === 'PHASE_1_BOOTSTRAP') {
+        const occCount = scan.cards.filter((c) => c.isOccupied).length;
+        const maxSlotSeen = Math.max(0, ...scan.cards.map((c) => Number(c.slot) || 0));
+        if (adbZoneRef.current === 'bottom' || (occCount > 0 && occCount < 9 && maxSlotSeen >= 19)) {
+          gate.bottomWallHit = true;
+        }
+        const evalBefore = evaluateBootstrapGate(gate, { nowMs: Date.now() });
+        if (evalBefore.complete) {
+          setBootstrapPhase('PHASE_2_LIVE');
+        } else {
+          runPhase1BootstrapRef.current?.(wCanvas, scan.cards, { silent: true });
+        }
+      }
+    }
 
     // Sync overlay canvas dimensions & draw HUD grid box indicators
     const ov = overlayRefs.current[slotKey];
@@ -1085,6 +1137,48 @@ export default function LiveCapturePanel({
         stableRemainingTeams = rc.committed;
       }
 
+      // Track Remaining Players (header "Remaining XX") for soft global kill ceiling
+      let stableRemainingPlayers = remPlayersConsensusRef.current.committed;
+      const rawRemPlayersList = validResults
+        .map((r) => r.scan?.remainingPlayers)
+        .filter((n) => Number.isFinite(n) && n >= 1 && n <= 100);
+      if (rawRemPlayersList.length > 0) {
+        const rawRP = Math.min(...rawRemPlayersList);
+        const rpc = remPlayersConsensusRef.current;
+        if (!initialPlayersRef.current && curElimSquadCount <= 1 && rawRP >= Math.max(12, totalSquads * 2)) {
+          initialPlayersRef.current = rawRP;
+        }
+        if (rpc.committed === null) {
+          rpc.committed = rawRP;
+          rpc.candidate = rawRP;
+          rpc.count = 1;
+        } else if (rawRP > rpc.committed + 2 && curElimSquadCount >= 2) {
+          // Players alive cannot spike sharply upward mid-match (unless recall event; ignore 1-frame OCR glitch)
+          rpc.candidate = rpc.committed;
+          rpc.count = 0;
+        } else if (Math.abs(rawRP - rpc.committed) >= 8) {
+          if (rpc.candidate !== null && Math.abs(rawRP - rpc.candidate) <= 2) {
+            rpc.count += 1;
+            if (rpc.count >= 2) {
+              rpc.committed = rawRP;
+              rpc.count = 0;
+            }
+          } else {
+            rpc.candidate = rawRP;
+            rpc.count = 1;
+          }
+        } else {
+          rpc.committed = rawRP;
+          rpc.candidate = rawRP;
+          rpc.count = 0;
+        }
+        stableRemainingPlayers = rpc.committed;
+      }
+      const globalKillCeiling =
+        initialPlayersRef.current && stableRemainingPlayers !== null
+          ? Math.max(0, initialPlayersRef.current - stableRemainingPlayers + 4)
+          : null;
+
       // Auto-purge stale cached match detection if Sheets was reset to zero (kills=0, no rank/OUT) and contradicts live screen
       const sheetsAreAllReset =
         hasConfiguredRoster &&
@@ -1115,6 +1209,12 @@ export default function LiveCapturePanel({
           count: 0,
           committed: stableRemainingTeams,
         };
+        remPlayersConsensusRef.current = {
+          candidate: stableRemainingPlayers,
+          count: 0,
+          committed: stableRemainingPlayers,
+        };
+        initialPlayersRef.current = null;
         const cleanStore = { ...perMatchStoreRef.current };
         delete cleanStore[String(targetMatchIdx)];
         perMatchStoreRef.current = cleanStore;
@@ -1168,6 +1268,12 @@ export default function LiveCapturePanel({
           }
 
           const sheetKills = Number(sheetRow?.kills) || 0;
+          const sheetPlayerCount = String(sheetRow?.players || '')
+            .split(',')
+            .map((p) => p.trim())
+            .filter((p) => p.length >= 2).length;
+          const knownRowCount = Math.max(prevSt.knownRowCount || 0, sheetPlayerCount, card.rowBandCount || 0);
+          prevSt.knownRowCount = knownRowCount;
           // If admin manually corrected Sheets kills down and live screen also confirms lower kills, resync down cleanly
           let nextKills = sheetRow && sheetKills < prevSt.kills && card.totalKills <= sheetKills ? sheetKills : prevSt.kills;
           let killChanged = false;
@@ -1178,7 +1284,11 @@ export default function LiveCapturePanel({
               ? isSubSecond ? 3 : 2
               : 1;
           const jumpDelta = card.totalKills - nextKills;
-          const readConf = Number.isFinite(Number(card.killConf)) ? Number(card.killConf) : 85;
+          const avgConf = Number.isFinite(Number(card.killConf)) ? Number(card.killConf) : 85;
+          // Use min(lineConf, digitConf) so bright word "Eliminations" never inflates a wrong kill digit to 91%
+          const readConf = Number.isFinite(Number(card.digitConf))
+            ? Math.min(avgConf, Number(card.digitConf))
+            : avgConf;
           // Fast-confirm clean +1 kills on ALIVE cards (all rows anchored with 'Eliminations', no bracket/empty glitch) so ADB scrolling never drops real kills
           const fastCleanPlusOne =
             jumpDelta === 1 &&
@@ -1194,64 +1304,65 @@ export default function LiveCapturePanel({
                 ? Math.max(3, baseNeededKillFrames + 1)
                 : baseNeededKillFrames;
           const lowerDrop = nextKills - card.totalKills;
-          // Self-correct downward when OCR consistently proves a lower value: 2 frames for big spikes (>=4), 3-4 frames for +1/+2 noise (never wipe >=3 down to 0)
-          const neededLowerFrames = lowerDrop >= 4 ? 2 : isSubSecond ? 4 : 3;
+          const neededLowerFrames = lowerDrop >= 4 ? 3 : isSubSecond ? 4 : 3;
           const voteWeight = readConf >= 82 ? 1.25 : readConf >= 65 ? 1 : 0.75;
-          // Drop very blurry OCR frames (<55% confidence) so one noisy glitch never flips live standings (1 -> 3 -> 1)
           const allowKillVote = readConf >= 55 || nextKills === 0;
-          if (allowKillVote && card.totalKills > nextKills && card.totalKills <= 45) {
-            prevSt.pendingLowerKills = null;
-            prevSt.pendingLowerKillsCount = 0;
-            if (prevSt.pendingKills === card.totalKills) {
-              prevSt.pendingKillsCount += voteWeight;
-            } else {
-              prevSt.pendingKills = card.totalKills;
-              prevSt.pendingKillsCount = voteWeight;
+          const missingBandGuard = (card.rowBandCount || 0) > 0 && (card.rowBandCount || 0) < knownRowCount;
+          const currentLobbyKillsOther = Object.entries(nextStability).reduce(
+            (sum, [sKey, st]) => (Number(sKey) === slotNum ? sum : sum + (Number(st?.kills) || 0)),
+            0
+          );
+          const exceedsGlobalCeiling =
+            globalKillCeiling !== null &&
+            card.totalKills > nextKills &&
+            currentLobbyKillsOther + card.totalKills > globalKillCeiling;
+
+          // 5-sample sliding window vote so 1 blurry OCR frame never erases valid kill consensus
+          const prevWindow = Array.isArray(prevSt.killVoteWindow) ? prevSt.killVoteWindow : [];
+          if (allowKillVote && !card.hasFailedKillRow && card.totalKills <= 45) {
+            const nextWindow = [...prevWindow, { k: card.totalKills, w: voteWeight }].slice(-5);
+            prevSt.killVoteWindow = nextWindow;
+            const candidateWeight = nextWindow.reduce((acc, v) => (v.k === card.totalKills ? acc + v.w : acc), 0);
+
+            if (card.totalKills > nextKills) {
+              if (exceedsGlobalCeiling) {
+                appendLog(
+                  'warn',
+                  `SILING GLOBAL: Slot #${String(slotNum).padStart(2, '0')} (${card.totalKills}K) ditahan — jumlah kill melebihi ${globalKillCeiling} (${initialPlayersRef.current}-${stableRemainingPlayers}+4).`
+                );
+              } else if (candidateWeight >= neededKillFrames) {
+                const prevCommitted = nextKills;
+                nextKills = card.totalKills;
+                prevSt.killVoteWindow = [];
+                prevSt.pendingKills = null;
+                prevSt.pendingKillsCount = 0;
+                killChanged = true;
+                appendLog(
+                  'info',
+                  `Slot #${String(slotNum).padStart(2, '0')} (${sheetRow?.teamName || 'Team'}): ${prevCommitted} → ${nextKills} Kills (${readConf}% conf)`
+                );
+              }
+            } else if (
+              card.totalKills < nextKills &&
+              !missingBandGuard &&
+              Boolean(card.allRowsHaveElimWord) &&
+              readConf >= 75 &&
+              (lowerDrop >= 4 || card.isEliminated) &&
+              (card.totalKills >= 1 || nextKills <= 2 || lowerDrop >= 4)
+            ) {
+              if (candidateWeight >= neededLowerFrames) {
+                const prevCommitted = nextKills;
+                nextKills = card.totalKills;
+                prevSt.killVoteWindow = [];
+                prevSt.pendingLowerKills = null;
+                prevSt.pendingLowerKillsCount = 0;
+                killChanged = true;
+                appendLog(
+                  'warn',
+                  `Pembetulan automatik Slot #${String(slotNum).padStart(2, '0')} (${sheetRow?.teamName || 'Team'}): ${prevCommitted} → ${nextKills} Kills (${readConf}% conf)`
+                );
+              }
             }
-            if (prevSt.pendingKillsCount >= neededKillFrames) {
-              const prevCommitted = nextKills;
-              nextKills = card.totalKills;
-              prevSt.pendingKills = null;
-              prevSt.pendingKillsCount = 0;
-              killChanged = true;
-              appendLog(
-                'info',
-                `Slot #${String(slotNum).padStart(2, '0')} (${sheetRow?.teamName || 'Team'}): ${prevCommitted} → ${nextKills} Kills (${readConf}% conf)`
-              );
-            }
-          } else if (
-            allowKillVote &&
-            !card.hasFailedKillRow &&
-            card.totalKills < nextKills &&
-            (lowerDrop >= 4 || (card.isEliminated && card.allRowsHaveElimWord && readConf >= 85)) &&
-            (card.totalKills >= 1 || nextKills <= 2 || lowerDrop >= 4)
-          ) {
-            prevSt.pendingKills = null;
-            prevSt.pendingKillsCount = 0;
-            if (prevSt.pendingLowerKills === card.totalKills) {
-              prevSt.pendingLowerKillsCount += voteWeight;
-            } else {
-              prevSt.pendingLowerKills = card.totalKills;
-              prevSt.pendingLowerKillsCount = voteWeight;
-            }
-            if (prevSt.pendingLowerKillsCount >= neededLowerFrames) {
-              const prevCommitted = nextKills;
-              nextKills = card.totalKills;
-              prevSt.pendingLowerKills = null;
-              prevSt.pendingLowerKillsCount = 0;
-              killChanged = true;
-              appendLog(
-                'warn',
-                `Pembetulan automatik Slot #${String(slotNum).padStart(2, '0')} (${sheetRow?.teamName || 'Team'}): ${prevCommitted} → ${nextKills} Kills (${readConf}% conf)`
-              );
-            }
-          } else if (!allowKillVote) {
-            // Keep pending state steady during a blurry frame instead of resetting good consensus
-          } else {
-            prevSt.pendingKills = null;
-            prevSt.pendingKillsCount = 0;
-            prevSt.pendingLowerKills = null;
-            prevSt.pendingLowerKillsCount = 0;
           }
 
           let nextEliminated = prevSt.eliminated;
@@ -1593,6 +1704,57 @@ export default function LiveCapturePanel({
       if (didUpdate && isRunningRef.current && syncModeRef.current === 'live' && batchUpdates.length > 0) {
         onApplyLiveCaptureUpdate?.(batchUpdates, targetMatchIdx, liveMatchMvp);
       }
+
+      // Feed structured per-player_uid observations into Unified Rust Physics Brain (/api/engine/observe)
+      if (isRunningRef.current && validResults.length > 0) {
+        const primaryScan = validResults[0].scan;
+        const obsCards = (primaryScan?.cards || [])
+          .filter((c) => c.isOccupied && c.slot)
+          .map((c) => ({
+            slot: Number(c.slot),
+            isDimmed: Boolean(c.isDimmed),
+            hasElimsBadge: Boolean(c.hasElimsBadge),
+            shiftedFrameSuspect: Boolean(c.shiftedFrameSuspect),
+            rows: (c.players || []).map((p, idx) => ({
+              playerUid: p.playerUid || `S${String(c.slot).padStart(2, '0')}_P${idx}`,
+              tessKills: Number.isFinite(Number(p.kills)) ? Number(p.kills) : null,
+              onnxKills: null,
+              onnxConf: null,
+              rowMaxLuma: c.isDimmed ? 90 : Number(c.p98IgnLuma) || 210,
+            })),
+          }));
+        if (obsCards.length > 0 || stableRemainingPlayers !== null || stableRemainingTeams !== null) {
+          fetch('http://127.0.0.1:3030/api/engine/observe', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              matchId: `match-${targetMatchIdx + 1}`,
+              zone: adbZoneRef.current || 'top',
+              sweepSeq: adbPageStepRef.current || 0,
+              fullSweepCompleted: adbZoneRef.current === 'bottom',
+              phase1Complete: !bootstrapGateRef.current || bootstrapGateRef.current.phase === 'PHASE_2_LIVE',
+              isPostMatchResult: Boolean(primaryScan?.isPostMatchResult),
+              remainingPlayers: stableRemainingPlayers,
+              remainingTeams: stableRemainingTeams,
+              cards: obsCards,
+            }),
+          })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((phys) => {
+              if (!phys?.directive) return;
+              if (phys.directive === 'HOLD_ON_DOUBT' && phys.holdMs > 0) {
+                adbSettlingUntilRef.current = Math.max(adbSettlingUntilRef.current, Date.now() + phys.holdMs);
+              } else if (
+                phys.directive === 'URGENT_BOTTOM_DIP' ||
+                phys.directive === 'AFTERLIFE_CHECK_DIP' ||
+                phys.directive === 'REANCHOR_AND_CALIBRATE_MID'
+              ) {
+                adbZoneRef.current = phys.directive === 'REANCHOR_AND_CALIBRATE_MID' ? 'top' : 'bottom';
+              }
+            })
+            .catch(() => {});
+        }
+      }
     },
     [appendLog, audioAlerts, onApplyLiveCaptureUpdate]
   );
@@ -1723,6 +1885,13 @@ export default function LiveCapturePanel({
                 setAdbConfig((p) => ({ ...p, serial: swipeRes.serial, lastError: '' }));
               }
               adbZoneRef.current = swipeCfg.toZone;
+              if (bootstrapGateRef.current && bootstrapGateRef.current.phase === 'PHASE_1_BOOTSTRAP') {
+                if (swipeCfg.toZone === 'bottom') {
+                  bootstrapGateRef.current.bottomWallHit = true;
+                } else if (swipeCfg.toZone === 'top') {
+                  bootstrapGateRef.current.sweepCycles += 1;
+                }
+              }
               slotCacheRefs.current.A.clear();
               const settleMs = turbo ? 850 : 1150;
               const settleDoneAt = Date.now() + settleMs;
@@ -1955,7 +2124,182 @@ export default function LiveCapturePanel({
     }, 250);
   };
 
+  const runPhase1BootstrapForCards = useCallback(async (wCanvas, rawCards, { silent = false } = {}) => {
+    if (!wCanvas || !wCanvas.width || !Array.isArray(rawCards) || bootstrapBusyRef.current) return;
+    const unbootstrapped = rawCards.filter(
+      (c) =>
+        c.isOccupied &&
+        c.slot &&
+        !c.shiftedFrameSuspect &&
+        (!silent || !visualIdentitiesRef.current.has(Number(c.slot)))
+    );
+    if (unbootstrapped.length === 0) return;
+
+    const cardsPayload = unbootstrapped.map((c) => ({
+      slot: Number(c.slot),
+      x: c.x,
+      y: c.y,
+      w: c.w,
+      h: c.h,
+      isDimmed: Boolean(c.isDimmed),
+      bands: (c.bands || []).map((b) => ({ y: b.y, h: b.h })),
+    }));
+    const cardBySlot = new Map(unbootstrapped.map((c) => [Number(c.slot), c]));
+    const ctx = wCanvas.getContext('2d', { willReadFrequently: true });
+
+    bootstrapBusyRef.current = true;
+    setIsBootstrappingIgns(true);
+    try {
+      const imageBase64 = wCanvas.toDataURL('image/jpeg', 0.92);
+      const res = await fetch('http://127.0.0.1:4178/bootstrap-igns', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ imageBase64, cards: cardsPayload }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (!data?.ok || !Array.isArray(data.results)) throw new Error(data?.error || 'Respons sidecar tidak sah');
+
+      const dbEntries = [];
+      let updatedSlots = 0;
+      const nextTracked = { ...(trackedSlotsRef.current || {}) };
+
+      for (const item of data.results) {
+        const sNum = Number(item.slot);
+        const card = cardBySlot.get(sNum);
+        if (!sNum || !card) continue;
+
+        const sheetRow = (rowsRef.current || []).find((r) => Number(r?.slot) === sNum);
+        const sheetRoster = String(sheetRow?.players || '')
+          .split(',')
+          .map((p) => p.trim())
+          .filter((p) => p.length >= 2);
+
+        const rowIdentities = [];
+        const names = [];
+        const bands = Array.isArray(card.bands) && card.bands.length > 0
+          ? card.bands
+          : Array.from({ length: 4 }, (_, i) => ({ y: card.y + (card.h / 4) * i, h: card.h / 4 }));
+
+        for (let i = 0; i < (item.players || []).length; i += 1) {
+          const p = item.players[i];
+          const rIdx = Number.isFinite(Number(p?.rowIndex)) ? Number(p.rowIndex) : i;
+          let ign = String(p?.ign || '').trim();
+          if (ign.length < 2) continue;
+
+          // Row 4 Elims Badge Occlusion Fallback: fuzzy-match suffix against lobby Sheets roster
+          if (p?.row4Occluded && sheetRoster.length > 0) {
+            let bestSim = 0;
+            let bestSheet = '';
+            for (const cand of sheetRoster) {
+              const sim = ignSimilarity(ign, cand);
+              if (sim > bestSim) {
+                bestSim = sim;
+                bestSheet = cand;
+              }
+            }
+            if (bestSim >= 0.45 && bestSheet) {
+              ign = bestSheet;
+            }
+          }
+
+          const band = bands[rIdx] || bands[i] || { y: card.y + (card.h / 4) * rIdx, h: card.h / 4 };
+          const rx = card.isDimmed && rIdx === 3 ? card.x + card.w * 0.22 : card.x + card.w * 0.138;
+          const rw = card.isDimmed && rIdx === 3 ? card.w * 0.475 : card.w * 0.557;
+          const sobelTemplate = extractSobelTemplateFromCanvas(ctx, rx, band.y - 1, rw, band.h + 2);
+          const playerUid = `S${String(sNum).padStart(2, '0')}_P${rIdx}`;
+
+          rowIdentities.push({ playerUid, canonicalIgn: ign, sobelTemplate });
+          names.push(ign);
+          dbEntries.push({
+            slotNumber: sNum,
+            playerUid,
+            canonicalIgn: ign,
+            sobelTemplate64x16: Array.from(sobelTemplate),
+            source: 'RAPIDOCR_BOOTSTRAP',
+          });
+        }
+
+        if (rowIdentities.length > 0) {
+          visualIdentitiesRef.current.set(sNum, rowIdentities);
+          ignCacheRef.current.set(sNum, names);
+          if (bootstrapGateRef.current) {
+            bootstrapGateRef.current.bootstrappedSlots.add(sNum);
+          }
+          const prev = nextTracked[sNum] || { slot: sNum, kills: 0, eliminated: false, elimRank: null, players: [] };
+          nextTracked[sNum] = {
+            ...prev,
+            players: rowIdentities.map((ri, idx) => ({
+              ign: ri.canonicalIgn,
+              playerUid: ri.playerUid,
+              kills: prev.players?.[idx]?.kills ?? 0,
+            })),
+          };
+          updatedSlots += 1;
+        }
+      }
+
+      if (updatedSlots > 0) {
+        trackedSlotsRef.current = nextTracked;
+        setTrackedSlots(nextTracked);
+        fetch('http://127.0.0.1:3030/api/engine/visual-identities', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ matchId: `match-${activeMatchIdxRef.current + 1}`, entries: dbEntries }),
+        }).catch(() => {});
+        if (!silent) {
+          setSensorAlertBanner('');
+          appendLog(
+            'info',
+            `IGN Bootstrap (AI Lokal): ${updatedSlots} slot + Sobel 64×16 disimpan (${data.totalMs} ms).`
+          );
+        }
+      }
+
+      if (bootstrapGateRef.current && bootstrapGateRef.current.phase === 'PHASE_1_BOOTSTRAP') {
+        const evalRes = evaluateBootstrapGate(bootstrapGateRef.current, { nowMs: Date.now() });
+        setBootstrapProgress({
+          done: evalRes.validCount,
+          total: bootstrapGateRef.current.expectedTeams,
+        });
+        if (evalRes.complete) {
+          setBootstrapPhase('PHASE_2_LIVE');
+          appendLog(
+            'info',
+            `PHASE 1 TAMAT (${evalRes.reason}): ${evalRes.validCount}/${bootstrapGateRef.current.expectedTeams} slot dikunci — beralih ke PHASE 2 LIVE (RapidOCR dihentikan).`
+          );
+        }
+      }
+    } catch (err) {
+      if (!silent) {
+        const msg = `Sidecar AI Lokal (:4178) belum aktif (${err?.message || err})`;
+        setSensorAlertBanner(msg);
+        appendLog('warn', msg);
+      }
+    } finally {
+      bootstrapBusyRef.current = false;
+      setIsBootstrappingIgns(false);
+    }
+  }, [appendLog]);
+
+  useEffect(() => {
+    runPhase1BootstrapRef.current = runPhase1BootstrapForCards;
+  }, [runPhase1BootstrapForCards]);
+
+  const handleBootstrapIgnsLocalAi = async () => {
+    const wCanvas = workCanvasRefs.current.A;
+    const lastScan = lastScanRefs.current.A;
+    if (!wCanvas || !wCanvas.width || !lastScan?.cards?.length) {
+      setSensorAlertBanner('Sambung tingkap GameLoop & pastikan kad team kelihatan sebelum Bootstrap IGN.');
+      return;
+    }
+    await runPhase1BootstrapForCards(wCanvas, lastScan.cards, { silent: false });
+  };
+
   const handleResetTracker = () => {
+    remConsensusRef.current = { candidate: null, count: 0, committed: null };
+    remPlayersConsensusRef.current = { candidate: null, count: 0, committed: null };
+    initialPlayersRef.current = null;
     stabilityRef.current = {};
     elimCountRef.current = 0;
     adbPageStepRef.current = 0;
@@ -1964,6 +2308,10 @@ export default function LiveCapturePanel({
     slotCacheRefs.current.A.clear();
     slotCacheRefs.current.B.clear();
     ignCacheRef.current.clear();
+    visualIdentitiesRef.current.clear();
+    bootstrapGateRef.current = null;
+    setBootstrapPhase('IDLE');
+    setBootstrapProgress({ done: 0, total: 0 });
     resetSpectatorKillCache();
     trackedSlotsRef.current = {};
     setTrackedSlots({});
@@ -3412,6 +3760,30 @@ export default function LiveCapturePanel({
                 {isSweepingResult
                   ? `${finalizingResultMsg || 'Mengimbas Result…'} (Batal)`
                   : 'Imbas Result 1–22 (ADB)'}
+              </span>
+            </button>
+          )}
+          {engineSource === 'legacy_ocr' && (
+            <button
+              type="button"
+              disabled={isBootstrappingIgns}
+              onClick={handleBootstrapIgnsLocalAi}
+              className="h-9 px-3 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 disabled:opacity-50 border border-emerald-400/40 text-xs font-extrabold text-emerald-200 inline-flex items-center gap-1.5 transition cursor-pointer"
+              title="Phase 1: Baca semua IGN (CJK/Katakana/Simbol) + Sobel 64×16 ZNCC guna RapidOCR lokal (:4178) tanpa ganggu kiraan kill Tesseract"
+            >
+              {isBootstrappingIgns ? (
+                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Zap className="w-3.5 h-3.5" />
+              )}
+              <span>
+                {isBootstrappingIgns
+                  ? 'Membaca IGN…'
+                  : bootstrapPhase === 'PHASE_1_BOOTSTRAP'
+                  ? `Phase 1 IGN (${bootstrapProgress.done}/${bootstrapProgress.total})`
+                  : bootstrapPhase === 'PHASE_2_LIVE'
+                  ? 'Phase 2 Live ✓'
+                  : 'Bootstrap IGN (AI Lokal)'}
               </span>
             </button>
           )}

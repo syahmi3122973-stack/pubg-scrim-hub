@@ -79,6 +79,7 @@ const AdbScrollCalibratorPanel = React.lazy(() => import('../../broadcast/compon
 const DatasetLabelerTab = React.lazy(() => import('../../broadcast/components/DatasetLabelerTab'));
 const MatchRosterAndEngineTab = React.lazy(() => import('../../broadcast/components/MatchRosterAndEngineTab'));
 const AiVisionModelManagerTab = React.lazy(() => import('../../broadcast/components/AiVisionModelManagerTab'));
+import DesktopOtaSidecarPills from '../../broadcast/components/DesktopOtaSidecarPills';
 const DiagnosticsPanel = React.lazy(() => import('../../broadcast/components/DiagnosticsPanel'));
 import { parseWhatsAppTeamImport } from '../../utils/waImport';
 import {
@@ -10347,6 +10348,7 @@ export default function OverlayMotionStudioView({
               <span className="font-mono text-[10px] text-zinc-400 tabular-nums">{undoCount}</span>
             )}
           </button>
+          <DesktopOtaSidecarPills />
           {onRefreshApp && (
             <button
               type="button"

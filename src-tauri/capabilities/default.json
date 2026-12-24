@@ -5,9 +5,7 @@
   "windows": ["main"],
   "remote": {
     "urls": [
-      "https://scrim.rykhor.my/*",
-      "http://localhost:*/*",
-      "http://127.0.0.1:*/*"
+      "http://127.0.0.1:3030/*"
     ]
   },
   "permissions": ["core:default", "dialog:default", "opener:default", "updater:default"]

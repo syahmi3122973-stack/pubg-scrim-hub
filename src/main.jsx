@@ -22,6 +22,16 @@ class RootErrorBoundary extends Component {
     return { error };
   }
 
+  componentDidCatch() {
+    if (!isDesktopShell) return;
+    const inv = window.__TAURI__?.core?.invoke || window.__TAURI_INTERNALS__?.invoke;
+    if (inv) {
+      inv('ota_rollback_web_update', { reason: 'ROOT_ERROR_BOUNDARY' })
+        .then(() => window.location.reload())
+        .catch(() => {});
+    }
+  }
+
   handleRecover = async () => {
     try {
       if ('caches' in window) {
@@ -115,6 +125,17 @@ if (typeof window !== 'undefined') {
   });
 
   if (isDesktopShell) {
+    // Confirm healthy boot to disarm the 10-second Web-OTA rollback watchdog
+    const tauriInvoke = window.__TAURI__?.core?.invoke || window.__TAURI_INTERNALS__?.invoke;
+    const confirmBoot = () => {
+      if (tauriInvoke) {
+        tauriInvoke('ota_confirm_healthy').catch(() => {});
+      } else {
+        fetch('http://127.0.0.1:3030/api/ota/confirm', { method: 'POST' }).catch(() => {});
+      }
+    };
+    window.setTimeout(confirmBoot, 250);
+
     // Desktop shell loads bundled local assets; never let a cached SW serve stale chunk hashes across updates
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker

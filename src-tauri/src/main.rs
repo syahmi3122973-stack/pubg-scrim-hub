@@ -677,14 +677,30 @@ fn main() {
             broadcast::run_desktop_diagnostics,
             broadcast::manual_override_team,
             broadcast::run_offline_replay_benchmark,
+            broadcast::ota_get_state,
+            broadcast::ota_check_web_update,
+            broadcast::ota_apply_web_update,
+            broadcast::ota_confirm_healthy,
+            broadcast::ota_rollback_web_update,
+            broadcast::get_sidecar_status,
+            broadcast::restart_sidecar,
+            broadcast::observe_engine_batch,
         ])
         .setup(|app| {
             // Spawn embedded local WebSocket room relay for 0-egress 1 PC <-> OBS sync
             tauri::async_runtime::spawn(run_local_bridge());
 
             // Phase 1: Local SQLite (scrimhub.db) + Embedded Axum Broadcast Server (0.0.0.0:3030)
+            let mut server_ready = false;
             match broadcast::init_engine(app.handle()) {
                 Ok(bcast_state) => {
+                    for _ in 0..40 {
+                        if bcast_state.listening.load(std::sync::atomic::Ordering::Relaxed) {
+                            server_ready = true;
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(40));
+                    }
                     app.manage(broadcast::ManagedBroadcast(bcast_state));
                 }
                 Err(err) => {
@@ -699,6 +715,11 @@ fn main() {
             let window_url = if use_remote_ui {
                 let studio_url: tauri::Url = STUDIO_URL.parse().expect("valid studio URL");
                 WebviewUrl::External(studio_url)
+            } else if server_ready {
+                let local_url: tauri::Url = "http://127.0.0.1:3030/overlay-studio"
+                    .parse()
+                    .expect("valid loopback studio URL");
+                WebviewUrl::External(local_url)
             } else {
                 WebviewUrl::App("index.html".into())
             };
@@ -724,6 +745,13 @@ fn main() {
 
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running ScrimHub Overlay Station");
+        .build(tauri::generate_context!())
+        .expect("error while building ScrimHub Overlay Station")
+        .run(|app_handle, event| {
+            if let tauri::RunEvent::Exit = event {
+                if let Some(managed) = app_handle.try_state::<broadcast::ManagedBroadcast>() {
+                    managed.0.sidecar.stop();
+                }
+            }
+        });
 }

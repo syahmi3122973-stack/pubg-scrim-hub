@@ -68,14 +68,14 @@ pub async fn run_desktop_diagnostics(state: &BroadcastServerState) -> Diagnostic
 fn check_sqlite_schema(state: &BroadcastServerState) -> DiagnosticCheckItem {
     let t0 = Instant::now();
     let table_count = state.db.table_count();
-    let mut detail_parts = vec![format!("tables={table_count}/11")];
-    if table_count != 11 {
+    let mut detail_parts = vec![format!("tables={table_count}/14")];
+    if table_count != 14 {
         return DiagnosticCheckItem {
             id: "sqlite_schema".to_string(),
             title: "SQLite Schema (scrimhub.db)".to_string(),
             status: "FAIL".to_string(),
             latency_ms: round_ms(t0.elapsed()),
-            summary: format!("Hanya {table_count}/11 jadual ditemui"),
+            summary: format!("Hanya {table_count}/14 jadual ditemui"),
             detail: format!("Path: {}", state.db.path().display()),
         };
     }
@@ -105,7 +105,7 @@ fn check_sqlite_schema(state: &BroadcastServerState) -> DiagnosticCheckItem {
                 title: "SQLite Schema (scrimhub.db)".to_string(),
                 status: "PASS".to_string(),
                 latency_ms: round_ms(t0.elapsed()),
-                summary: "11/11 jadual aktif · read/write/delete __diag_test__ lulus".to_string(),
+                summary: "14/14 jadual aktif · read/write/delete __diag_test__ lulus".to_string(),
                 detail: detail_parts.join(" · "),
             }
         }
