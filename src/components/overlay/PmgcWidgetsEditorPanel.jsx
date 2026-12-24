@@ -74,6 +74,8 @@ export default function PmgcWidgetsEditorPanel({
   onTogglePinWidget,
   onTestTrigger,
   onChangeWidgets,
+  singleLayerMode = false,
+  titleOverride = null,
 }) {
   const widgets = mergeOverlayWidgets(overlayWidgets);
   const activeKey = OVERLAY_WIDGET_KEYS.includes(selectedWidgetKey)
@@ -113,8 +115,8 @@ export default function PmgcWidgetsEditorPanel({
     <div className="rounded-lg bg-[#121216] border border-white/[0.08] p-2.5 space-y-3">
       {/* 1-Click Theme Sync */}
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[11px] font-semibold text-zinc-200">
-          PMGC Live Widgets ({OVERLAY_WIDGET_KEYS.length})
+        <span className="text-[11px] font-semibold text-zinc-200 truncate">
+          {titleOverride || (singleLayerMode ? meta.label : `PMGC Live Widgets (${OVERLAY_WIDGET_KEYS.length})`)}
         </span>
         <button
           type="button"
@@ -127,37 +129,39 @@ export default function PmgcWidgetsEditorPanel({
         </button>
       </div>
 
-      {/* Layer Selector Tabs */}
-      <div className="grid grid-cols-4 gap-1">
-        {OVERLAY_WIDGET_KEYS.map((key) => {
-          const m = OVERLAY_WIDGET_META[key];
-          const w = widgets[key];
-          const active = key === activeKey;
-          const pinned = pinnedWidgetKey === key;
-          return (
-            <button
-              key={key}
-              type="button"
-              onClick={() => onSelectWidgetKey(key)}
-              className={`relative flex items-center justify-center gap-1 px-1.5 py-1.5 rounded-md border text-[10px] font-bold transition cursor-pointer ${
-                active
-                  ? 'bg-[#D7FF00] border-[#D7FF00] text-zinc-950'
-                  : 'bg-[#0A0A0C] border-white/[0.08] text-zinc-300 hover:border-white/25 hover:text-white'
-              }`}
-            >
-              <span
-                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                  w.enabled ? (active ? 'bg-zinc-950' : 'bg-emerald-400') : 'bg-zinc-600'
+      {/* Layer Selector Tabs (hidden when embedded inside a native SOURCES layer Inspector) */}
+      {!singleLayerMode && (
+        <div className="grid grid-cols-4 gap-1">
+          {OVERLAY_WIDGET_KEYS.map((key) => {
+            const m = OVERLAY_WIDGET_META[key];
+            const w = widgets[key];
+            const active = key === activeKey;
+            const pinned = pinnedWidgetKey === key;
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => onSelectWidgetKey?.(key)}
+                className={`relative flex items-center justify-center gap-1 px-1.5 py-1.5 rounded-md border text-[10px] font-bold transition cursor-pointer ${
+                  active
+                    ? 'bg-[#D7FF00] border-[#D7FF00] text-zinc-950'
+                    : 'bg-[#0A0A0C] border-white/[0.08] text-zinc-300 hover:border-white/25 hover:text-white'
                 }`}
-              />
-              <span className="truncate">{m.shortLabel}</span>
-              {pinned && (
-                <Pin className={`w-2.5 h-2.5 shrink-0 ${active ? 'text-zinc-950' : 'text-[#D7FF00]'}`} />
-              )}
-            </button>
-          );
-        })}
-      </div>
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                    w.enabled ? (active ? 'bg-zinc-950' : 'bg-emerald-400') : 'bg-zinc-600'
+                  }`}
+                />
+                <span className="truncate">{m.shortLabel}</span>
+                {pinned && (
+                  <Pin className={`w-2.5 h-2.5 shrink-0 ${active ? 'text-zinc-950' : 'text-[#D7FF00]'}`} />
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Active Widget Actions: Enable, Pin Preview, Test Trigger, Reset */}
       <div className="pt-2 border-t border-white/[0.06] space-y-2">
@@ -193,7 +197,7 @@ export default function PmgcWidgetsEditorPanel({
             }`}
           >
             {isPinned ? <PinOff className="w-3 h-3" /> : <Pin className="w-3 h-3" />}
-            <span>{isPinned ? 'Unpin Preview' : 'Pin Preview'}</span>
+            <span>{isPinned ? 'Unpin OBS' : 'Pin ke OBS'}</span>
           </button>
 
           {isBanner && WIDGET_SAMPLE_EVENTS[activeKey] && (
@@ -218,11 +222,15 @@ export default function PmgcWidgetsEditorPanel({
           </button>
         </div>
 
-        {isPinned && !isCrown && (
-          <p className="text-[10px] text-[#D7FF00]/90 bg-[#D7FF00]/10 border border-[#D7FF00]/25 rounded px-2 py-1">
-            Preview dipin di kanvas Studio & OBS /overlay — seret banner terus di kanvas untuk ubah posisi X/Y.
+        {isPinned && !isCrown ? (
+          <p className="text-[10px] text-amber-200 bg-amber-500/15 border border-amber-400/35 rounded px-2 py-1">
+            Dipin ke OBS live (auto-unpin bila match aktif). Seret terus di kanvas Studio untuk ubah X/Y.
           </p>
-        )}
+        ) : singleLayerMode && !isCrown ? (
+          <p className="text-[10px] text-[#D7FF00]/90 bg-[#D7FF00]/10 border border-[#D7FF00]/25 rounded px-2 py-1">
+            Pratonton aktif di kanvas Studio sahaja — seret untuk ubah X/Y. Klik <strong>Pin ke OBS</strong> jika mahu beku di OBS.
+          </p>
+        ) : null}
       </div>
 
       {/* Controls: Crown vs Banner / Top 4 */}

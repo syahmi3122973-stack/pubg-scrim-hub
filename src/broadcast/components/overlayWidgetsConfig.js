@@ -90,9 +90,55 @@ export const EVENT_TYPE_TO_WIDGET_KEY = {
   SQUAD_WIPE: 'squadWipe',
 };
 
+/** 1-to-1 binding between Studio `SOURCES` layer types and `config.overlayWidgets` keys. */
+export const SOURCE_TYPE_TO_WIDGET_KEY = {
+  'elim-notification': 'squadWipe',
+  'pmgc-first-blood': 'firstBlood',
+  'pmgc-most-kill': 'mostKillLeader',
+  'pmgc-throne-overtake': 'throneOvertake',
+  'pmgc-top4-endgame': 'top4Endgame',
+  'pmgc-throne-crown': 'throneCrown',
+  'pmgc-status-pill': 'statusPill',
+  'ingame-standings': 'liveSidebar',
+};
+
+/** 6 native PMGC individual layers seeded inside `INGAME RANKING` & `+ Source`. */
+export const PMGC_NATIVE_LAYER_SPECS = [
+  { type: 'pmgc-first-blood', widgetKey: 'firstBlood', id: 'src-pmgc-first-blood', label: 'Banner First Blood' },
+  { type: 'pmgc-most-kill', widgetKey: 'mostKillLeader', id: 'src-pmgc-most-kill', label: 'Kad Most Kill Leader' },
+  { type: 'pmgc-throne-overtake', widgetKey: 'throneOvertake', id: 'src-pmgc-throne-overtake', label: 'Banner Throne Overtake (Top 6)' },
+  { type: 'pmgc-top4-endgame', widgetKey: 'top4Endgame', id: 'src-pmgc-top4-endgame', label: 'HUD Top 4 Survival %' },
+  { type: 'pmgc-throne-crown', widgetKey: 'throneCrown', id: 'src-pmgc-throne-crown', label: 'Mahkota Throne (Top 10)' },
+  { type: 'pmgc-status-pill', widgetKey: 'statusPill', id: 'src-pmgc-status-pill', label: 'Status Bar Live (Alive/Teams)' },
+];
+
+export const PMGC_LAYER_SPEC_BY_TYPE = Object.fromEntries(
+  PMGC_NATIVE_LAYER_SPECS.map((spec) => [spec.type, spec])
+);
+
+export function isPmgcWidgetSourceType(type) {
+  return Boolean(PMGC_LAYER_SPEC_BY_TYPE[type]);
+}
+
+/**
+ * Compute OBS stacking z-index values from Studio `sources[]` order
+ * (index 0 = top-most front layer, last index = back layer).
+ */
+export function computeWidgetZIndicesFromSources(sources = []) {
+  const list = Array.isArray(sources) ? sources : [];
+  const updates = {};
+  for (let i = 0; i < list.length; i += 1) {
+    const widgetKey = SOURCE_TYPE_TO_WIDGET_KEY[list[i]?.type];
+    if (!widgetKey) continue;
+    updates[widgetKey] = 20 + (list.length - 1 - i);
+  }
+  return updates;
+}
+
 export const DEFAULT_OVERLAY_WIDGETS = {
   statusPill: {
     enabled: true,
+    zIndex: 25,
     bgColor: '#0A0A0A',
     bgOpacity: 0.95,
     textColor: '#FFFFFF',
@@ -107,6 +153,7 @@ export const DEFAULT_OVERLAY_WIDGETS = {
   },
   liveSidebar: {
     enabled: true,
+    zIndex: 20,
     bgColor: '#0A0A0A',
     bgOpacity: 0.95,
     textColor: '#FFFFFF',
@@ -121,6 +168,7 @@ export const DEFAULT_OVERLAY_WIDGETS = {
   },
   top4Endgame: {
     enabled: true,
+    zIndex: 30,
     bgColor: '#0A0A0A',
     bgOpacity: 0.95,
     textColor: '#FFFFFF',
@@ -137,6 +185,7 @@ export const DEFAULT_OVERLAY_WIDGETS = {
   },
   firstBlood: {
     enabled: true,
+    zIndex: 45,
     bgColor: '#0A0A0A',
     bgOpacity: 0.95,
     textColor: '#FFFFFF',
@@ -150,6 +199,7 @@ export const DEFAULT_OVERLAY_WIDGETS = {
   },
   mostKillLeader: {
     enabled: true,
+    zIndex: 42,
     bgColor: '#0A0A0A',
     bgOpacity: 0.95,
     textColor: '#FFFFFF',
@@ -163,11 +213,13 @@ export const DEFAULT_OVERLAY_WIDGETS = {
   },
   throneCrown: {
     enabled: true,
+    zIndex: 35,
     iconSize: 14,
     crownColor: '#CCFF00',
   },
   throneOvertake: {
     enabled: true,
+    zIndex: 48,
     bgColor: '#0A0A0A',
     bgOpacity: 0.95,
     textColor: '#FFFFFF',
@@ -181,6 +233,7 @@ export const DEFAULT_OVERLAY_WIDGETS = {
   },
   squadWipe: {
     enabled: true,
+    zIndex: 40,
     bgColor: '#0A0A0A',
     bgOpacity: 0.95,
     textColor: '#FFFFFF',
@@ -267,6 +320,7 @@ export function mergeOverlayWidgets(raw) {
     if (key === 'throneCrown') {
       out[key] = {
         enabled: r.enabled !== false,
+        zIndex: Math.round(clamp(r.zIndex, 0, 120, def.zIndex)),
         iconSize: Math.round(clamp(r.iconSize, 10, 32, def.iconSize)),
         crownColor: normHex(r.crownColor, def.crownColor),
       };
@@ -275,6 +329,7 @@ export function mergeOverlayWidgets(raw) {
 
     const common = {
       enabled: r.enabled !== false,
+      zIndex: Math.round(clamp(r.zIndex, 0, 120, def.zIndex)),
       bgColor: normHex(r.bgColor, def.bgColor),
       bgOpacity: Number(clamp(r.bgOpacity, 0, 1, def.bgOpacity).toFixed(2)),
       textColor: normHex(r.textColor, def.textColor),

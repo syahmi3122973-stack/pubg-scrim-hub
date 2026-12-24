@@ -1,4 +1,8 @@
-import { mergeOverlayWidgets } from '../../broadcast/components/overlayWidgetsConfig';
+import {
+  PMGC_LAYER_SPEC_BY_TYPE,
+  PMGC_NATIVE_LAYER_SPECS,
+  mergeOverlayWidgets,
+} from '../../broadcast/components/overlayWidgetsConfig';
 
 const rykhorMediaLogo = '/overlay/rykhor-media.png';
 const bbcCltvLogo = '/overlay/bbc-cltv.png';
@@ -190,6 +194,13 @@ export function normalizeSceneSource(src, idx = 0) {
       yPct: clampNum(src?.yPct, -60, 160, 50),
       scale: clampNum(src?.scale, 0.25, 2.5, 1),
       opacity: clampNum(src?.opacity, 0.1, 1, 1),
+    };
+  }
+  if (PMGC_LAYER_SPEC_BY_TYPE[type]) {
+    const spec = PMGC_LAYER_SPEC_BY_TYPE[type];
+    return {
+      ...base,
+      name: String(src?.name || spec.label).slice(0, 40),
     };
   }
   if (type === 'elim-notification') {
@@ -582,12 +593,34 @@ export function normalizeOverlayConfig(raw) {
       );
     }
 
+    const isIngameScene =
+      sc?.id === 'in-game-standings' ||
+      sc?.kind === 'in-game-standings' ||
+      sources.some((s) => s?.type === 'ingame-standings');
+    const shouldSeedPmgcLayers = !sc?.pmgcLayersSeeded && isIngameScene;
+    if (shouldSeedPmgcLayers) {
+      for (let i = PMGC_NATIVE_LAYER_SPECS.length - 1; i >= 0; i -= 1) {
+        const spec = PMGC_NATIVE_LAYER_SPECS[i];
+        if (!sources.some((s) => s?.type === spec.type)) {
+          sources.unshift(
+            normalizeSceneSource({
+              id: spec.id,
+              type: spec.type,
+              name: spec.label,
+              visible: true,
+            })
+          );
+        }
+      }
+    }
+
     return {
       ...sc,
       ...(shouldSeedMatchLabel || sc?.matchLabelSeeded ? { matchLabelSeeded: true } : {}),
       ...(shouldSeedElimNotice || sc?.elimNotificationSeeded
         ? { elimNotificationSeeded: true }
         : {}),
+      ...(shouldSeedPmgcLayers || sc?.pmgcLayersSeeded ? { pmgcLayersSeeded: true } : {}),
       loop: sceneLoop,
       sponsorTransforms: sceneSponsorTx || {},
       sources,

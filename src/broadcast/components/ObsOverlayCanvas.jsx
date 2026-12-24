@@ -724,6 +724,7 @@ export const LiveSidebarView = React.forwardRef(function LiveSidebarView(
 export function PmgcWidgetPreviewLayer({
   widgets,
   pinnedWidgetKey = null,
+  studioSelectedWidgetKey = null,
   testEvent = null,
   onUpdateWidgetOffset = null,
   onCloseTestEvent = null,
@@ -790,13 +791,14 @@ export function PmgcWidgetPreviewLayer({
     window.addEventListener('pointerup', onUp);
   };
 
+  const effectivePreviewKey = pinnedWidgetKey || studioSelectedWidgetKey || null;
   const activeBannerEvent =
-    (pinnedWidgetKey && WIDGET_SAMPLE_EVENTS[pinnedWidgetKey]) || testEvent || null;
+    (effectivePreviewKey && WIDGET_SAMPLE_EVENTS[effectivePreviewKey]) || testEvent || null;
   const activeBannerKey = activeBannerEvent ? EVENT_TYPE_TO_WIDGET_KEY[activeBannerEvent.eventType] : null;
-  const showStatusPill = pinnedWidgetKey === 'statusPill';
-  const showSidebar = pinnedWidgetKey === 'liveSidebar';
-  const showTop4 = pinnedWidgetKey === 'top4Endgame';
-  const showCrown = pinnedWidgetKey === 'throneCrown';
+  const showStatusPill = effectivePreviewKey === 'statusPill';
+  const showSidebar = effectivePreviewKey === 'liveSidebar';
+  const showTop4 = effectivePreviewKey === 'top4Endgame';
+  const showCrown = effectivePreviewKey === 'throneCrown';
 
   if (!activeBannerEvent && !showStatusPill && !showSidebar && !showTop4 && !showCrown) return null;
 
@@ -1476,7 +1478,10 @@ export default function ObsOverlayCanvas() {
       >
         {/* Top Match Status Bar */}
         {showStatusPill && (
-          <div className="absolute top-6 left-1/2">
+          <div
+            className="absolute top-6 left-1/2"
+            style={{ zIndex: overlayWidgets.statusPill.zIndex ?? 25 }}
+          >
             <StatusPillView
               playersRemaining={playersRemaining}
               teamsAlive={teamsAlive}
@@ -1487,7 +1492,10 @@ export default function ObsOverlayCanvas() {
         )}
 
         {/* Right Edge Auto-Sorting Live Overall Standings Sidebar */}
-        <div className="absolute top-7 right-7">
+        <div
+          className="absolute top-7 right-7"
+          style={{ zIndex: overlayWidgets.liveSidebar.zIndex ?? 20 }}
+        >
           <LiveSidebarView
             ref={sidebarPanelRef}
             sortedLeaderboard={sortedLeaderboard}
@@ -1510,7 +1518,13 @@ export default function ObsOverlayCanvas() {
 
         {/* PMGC Broadcast Event Priority Banner */}
         {!hudHidden && displayedEvent && (
-          <div className="absolute bottom-44 left-1/2">
+          <div
+            className="absolute bottom-44 left-1/2"
+            style={{
+              zIndex:
+                overlayWidgets[EVENT_TYPE_TO_WIDGET_KEY[displayedEvent.eventType]]?.zIndex ?? 45,
+            }}
+          >
             <PmgcEventBannerView
               ref={bannerRef}
               event={displayedEvent}
@@ -1528,6 +1542,7 @@ export default function ObsOverlayCanvas() {
           style={{
             opacity: !hudHidden && isTop4Mode ? 1 : 0,
             pointerEvents: 'none',
+            zIndex: overlayWidgets.top4Endgame.zIndex ?? 30,
           }}
         >
           <Top4EndgameHudView

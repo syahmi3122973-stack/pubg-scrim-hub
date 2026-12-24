@@ -76,7 +76,12 @@ import OverlayStage from './OverlayStage';
 import PmgcWidgetsEditorPanel from './PmgcWidgetsEditorPanel';
 import { PmgcWidgetPreviewLayer } from '../../broadcast/components/ObsOverlayCanvas';
 import {
+  PMGC_LAYER_SPEC_BY_TYPE,
+  PMGC_NATIVE_LAYER_SPECS,
+  SOURCE_TYPE_TO_WIDGET_KEY,
   broadcastOverlayWidgetsMsg,
+  computeWidgetZIndicesFromSources,
+  isPmgcWidgetSourceType,
   mergeOverlayWidgets,
   saveOverlayWidgetsLocal,
   subscribeOverlayWidgetsControl,
@@ -1253,8 +1258,6 @@ export default function OverlayMotionStudioView({
   );
   const [savingPreset, setSavingPreset] = useState(false);
   const [presetSavedFlash, setPresetSavedFlash] = useState(false);
-  const [pmgcInspectorTab, setPmgcInspectorTab] = useState('side-ranking'); // 'side-ranking' | 'pmgc-widgets'
-  const [pmgcSelectedWidgetKey, setPmgcSelectedWidgetKey] = useState('top4Endgame');
   const [pmgcPinnedWidgetKey, setPmgcPinnedWidgetKey] = useState(null);
   const [pmgcTestEvent, setPmgcTestEvent] = useState(null);
   const [newPresetName, setNewPresetName] = useState('');
@@ -3207,15 +3210,42 @@ export default function OverlayMotionStudioView({
     updateConfig({ ...cur, scenes: nextScenes }, opts);
   };
 
-  const updateActiveSceneSources = (updater, opts = { immediateRemote: true }) => {
-    const cur = latestConfigRef.current;
-    const targetId = cur.activeSceneId || cur.scenes?.[0]?.id;
+  const applySourceOrderAndWidgets = (cur, targetId, nextSources, extraWidgetEnabled = null) => {
     const nextScenes = (cur.scenes || []).map((sc) => {
       if (sc.id !== targetId) return sc;
-      const prev = Array.isArray(sc.sources) ? sc.sources : [];
-      return { ...sc, sources: updater(prev) };
+      return { ...sc, sources: nextSources };
     });
-    updateConfig({ ...cur, scenes: nextScenes }, opts);
+    const zMap = computeWidgetZIndicesFromSources(nextSources);
+    const prevW = mergeOverlayWidgets(cur.overlayWidgets);
+    const patchedW = { ...prevW };
+    for (const [wk, z] of Object.entries(zMap)) {
+      patchedW[wk] = { ...patchedW[wk], zIndex: z };
+    }
+    if (extraWidgetEnabled && typeof extraWidgetEnabled === 'object') {
+      for (const [wk, en] of Object.entries(extraWidgetEnabled)) {
+        if (patchedW[wk]) {
+          patchedW[wk] = { ...patchedW[wk], enabled: Boolean(en) };
+        }
+      }
+    }
+    return {
+      ...cur,
+      scenes: nextScenes,
+      overlayWidgets: mergeOverlayWidgets(patchedW),
+    };
+  };
+
+  const updateActiveSceneSources = (
+    updater,
+    opts = { immediateRemote: true },
+    extraWidgetEnabled = null
+  ) => {
+    const cur = latestConfigRef.current;
+    const targetId = cur.activeSceneId || cur.scenes?.[0]?.id;
+    const targetSc = (cur.scenes || []).find((sc) => sc.id === targetId);
+    const prev = Array.isArray(targetSc?.sources) ? targetSc.sources : [];
+    const nextSources = updater(prev);
+    updateConfig(applySourceOrderAndWidgets(cur, targetId, nextSources, extraWidgetEnabled), opts);
   };
 
   const handleUpdateSceneSource = (
@@ -3225,18 +3255,39 @@ export default function OverlayMotionStudioView({
     opts = { immediateRemote: true }
   ) => {
     const cur = latestConfigRef.current;
+    let mirroredWidgetEnable = null;
     const nextScenes = (cur.scenes || []).map((sc) => {
       if (sc.id !== sceneId) return sc;
       const prev = Array.isArray(sc.sources) ? sc.sources : [];
       const exists = prev.some((src) => src.id === sourceId);
       const nextSources = exists
-        ? prev.map((src) => (src.id === sourceId ? { ...src, ...patch } : src))
+        ? prev.map((src) => {
+            if (src.id !== sourceId) return src;
+            const merged = { ...src, ...patch };
+            if (typeof patch.visible === 'boolean') {
+              const wk = SOURCE_TYPE_TO_WIDGET_KEY[merged.type];
+              if (wk) mirroredWidgetEnable = { [wk]: patch.visible };
+            }
+            return merged;
+          })
         : [normalizeSceneSource({ id: sourceId, ...patch }), ...prev];
       return {
         ...sc,
         sources: nextSources,
       };
     });
+    if (mirroredWidgetEnable) {
+      const prevW = mergeOverlayWidgets(cur.overlayWidgets);
+      const patchedW = { ...prevW };
+      for (const [wk, en] of Object.entries(mirroredWidgetEnable)) {
+        patchedW[wk] = { ...patchedW[wk], enabled: Boolean(en) };
+      }
+      updateConfig(
+        { ...cur, scenes: nextScenes, overlayWidgets: mergeOverlayWidgets(patchedW) },
+        opts
+      );
+      return;
+    }
     updateConfig({ ...cur, scenes: nextScenes }, opts);
   };
 
@@ -3321,8 +3372,12 @@ export default function OverlayMotionStudioView({
       standings: 'Jadual Standings Live',
       'ingame-standings': 'Teks Live · In-Game Standings',
       'standings-frame-hud': 'Teks Live · Standings Match',
+      ...Object.fromEntries(PMGC_NATIVE_LAYER_SPECS.map((s) => [s.type, s.label])),
     };
+    const pmgcSpec = PMGC_LAYER_SPEC_BY_TYPE[type];
+    const mappedWidgetKey = SOURCE_TYPE_TO_WIDGET_KEY[type];
     const isSingleWidget =
+      Boolean(pmgcSpec) ||
       type === 'match-label' ||
       type === 'elim-notification' ||
       type === 'logo-loop' ||
@@ -3339,12 +3394,16 @@ export default function OverlayMotionStudioView({
       return;
     }
     const newSrc = normalizeSceneSource({
-      id: `src-${type}-${Date.now()}`,
+      id: pmgcSpec ? pmgcSpec.id : `src-${type}-${Date.now()}`,
       type,
       name: widgetLabels[type] || 'Source',
       visible: true,
     });
-    updateActiveSceneSources((prev) => [newSrc, ...prev]);
+    updateActiveSceneSources(
+      (prev) => [newSrc, ...prev],
+      { immediateRemote: true },
+      mappedWidgetKey ? { [mappedWidgetKey]: true } : null
+    );
     focusSourceById(newSrc.id, null);
   };
 
@@ -3513,8 +3572,17 @@ export default function OverlayMotionStudioView({
   };
 
   const removeActiveSceneSource = (sourceId) => {
+    const removed = activeSources.find((s) => s.id === sourceId);
+    const removedWidgetKey = removed ? SOURCE_TYPE_TO_WIDGET_KEY[removed.type] : null;
     const remaining = activeSources.filter((s) => s.id !== sourceId);
-    updateActiveSceneSources(() => remaining);
+    updateActiveSceneSources(
+      () => remaining,
+      { immediateRemote: true },
+      removedWidgetKey ? { [removedWidgetKey]: false } : null
+    );
+    if (removedWidgetKey && pmgcPinnedWidgetKey === removedWidgetKey) {
+      handleTogglePinPmgcWidget(null);
+    }
     if (selectedSourceId === sourceId) {
       setSelectedSourceId(remaining[0]?.id || null);
       setEditingSponsorImgId(null);
@@ -5207,65 +5275,6 @@ export default function OverlayMotionStudioView({
       note: 'Kad showcase sponsor gaya ScrimHub untuk scene Lobby / Intermission.',
     },
   ];
-
-  const renderPmgcWidgetsInspectorSwitch = (sideRankingContent) => {
-    if (!sideRankingContent) {
-      return (
-        <PmgcWidgetsEditorPanel
-          overlayWidgets={config.overlayWidgets}
-          standings={config.standings}
-          selectedWidgetKey={pmgcSelectedWidgetKey}
-          onSelectWidgetKey={setPmgcSelectedWidgetKey}
-          pinnedWidgetKey={pmgcPinnedWidgetKey}
-          onTogglePinWidget={handleTogglePinPmgcWidget}
-          onTestTrigger={handleTestTriggerPmgcWidget}
-          onChangeWidgets={handleChangePmgcWidgets}
-        />
-      );
-    }
-    return (
-      <div className="space-y-2.5">
-        <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#0A0A0C] border border-white/[0.08]">
-          <button
-            type="button"
-            onClick={() => setPmgcInspectorTab('side-ranking')}
-            className={`px-2 py-1 rounded-md text-[10px] font-bold transition cursor-pointer ${
-              pmgcInspectorTab === 'side-ranking'
-                ? 'bg-[#D7FF00] text-zinc-950'
-                : 'text-zinc-400 hover:text-white'
-            }`}
-          >
-            Side Ranking
-          </button>
-          <button
-            type="button"
-            onClick={() => setPmgcInspectorTab('pmgc-widgets')}
-            className={`px-2 py-1 rounded-md text-[10px] font-bold transition cursor-pointer ${
-              pmgcInspectorTab === 'pmgc-widgets'
-                ? 'bg-[#D7FF00] text-zinc-950'
-                : 'text-zinc-400 hover:text-white'
-            }`}
-          >
-            PMGC Widgets (8)
-          </button>
-        </div>
-        {pmgcInspectorTab === 'pmgc-widgets' ? (
-          <PmgcWidgetsEditorPanel
-            overlayWidgets={config.overlayWidgets}
-            standings={config.standings}
-            selectedWidgetKey={pmgcSelectedWidgetKey}
-            onSelectWidgetKey={setPmgcSelectedWidgetKey}
-            pinnedWidgetKey={pmgcPinnedWidgetKey}
-            onTogglePinWidget={handleTogglePinPmgcWidget}
-            onTestTrigger={handleTestTriggerPmgcWidget}
-            onChangeWidgets={handleChangePmgcWidgets}
-          />
-        ) : (
-          sideRankingContent
-        )}
-      </div>
-    );
-  };
 
   const renderMaster1AccentColorCard = () => {
     const st = config.standings || {};
@@ -10781,6 +10790,15 @@ export default function OverlayMotionStudioView({
               <PmgcWidgetPreviewLayer
                 widgets={config.overlayWidgets}
                 pinnedWidgetKey={pmgcPinnedWidgetKey}
+                studioSelectedWidgetKey={
+                  inspectorFocus === 'source' && !editingSponsorImgId && selectedSourceObj
+                    ? isPmgcWidgetSourceType(selectedSourceObj.type)
+                      ? PMGC_LAYER_SPEC_BY_TYPE[selectedSourceObj.type].widgetKey
+                      : selectedSourceObj.type === 'elim-notification'
+                      ? 'squadWipe'
+                      : null
+                    : null
+                }
                 testEvent={pmgcTestEvent}
                 onUpdateWidgetOffset={handleUpdatePmgcWidgetOffset}
                 onCloseTestEvent={() => setPmgcTestEvent(null)}
@@ -11065,6 +11083,32 @@ export default function OverlayMotionStudioView({
                         <Bell className="w-3.5 h-3.5 text-rose-400 shrink-0" />
                         <span>Notifikasi Eliminated</span>
                       </button>
+                      <div className="my-1 border-t border-white/[0.08]" />
+                      <div className="px-2.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-zinc-500">
+                        PMGC Live Overlays (/overlay)
+                      </div>
+                      {PMGC_NATIVE_LAYER_SPECS.map((spec) => (
+                        <button
+                          key={spec.type}
+                          type="button"
+                          role="menuitem"
+                          onClick={() => handleAddSourceType(spec.type)}
+                          className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs text-zinc-200 hover:bg-white/[0.08] cursor-pointer"
+                        >
+                          {spec.type === 'pmgc-first-blood' ? (
+                            <Flame className="w-3.5 h-3.5 text-orange-400 shrink-0" />
+                          ) : spec.type === 'pmgc-most-kill' ? (
+                            <Crosshair className="w-3.5 h-3.5 text-[#D7FF00] shrink-0" />
+                          ) : spec.type === 'pmgc-throne-overtake' || spec.type === 'pmgc-throne-crown' ? (
+                            <Crown className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                          ) : spec.type === 'pmgc-top4-endgame' ? (
+                            <Trophy className="w-3.5 h-3.5 text-[#D7FF00] shrink-0" />
+                          ) : (
+                            <Activity className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                          )}
+                          <span className="truncate">{spec.label}</span>
+                        </button>
+                      ))}
                       {!isDerhakaMaster && (
                         <>
                           <div className="my-1 border-t border-white/[0.08]" />
@@ -11166,15 +11210,22 @@ export default function OverlayMotionStudioView({
                       dragOverSource?.id === src.id && dragOverSource.position === 'above';
                     const isOverBottom =
                       dragOverSource?.id === src.id && dragOverSource.position === 'below';
-                    const scaleLabel =
-                      src.type === 'image' ||
-                      src.type === 'video' ||
-                      src.type === 'text' ||
-                      src.type === 'match-label' ||
-                      src.type === 'elim-notification' ||
-                      src.type === 'standings'
-                        ? `${Math.round((src.scale ?? 1) * 100)}%`
-                        : null;
+                    const pmgcSpecRow = PMGC_LAYER_SPEC_BY_TYPE[src.type];
+                    const pmgcWidgetStyle = pmgcSpecRow
+                      ? mergeOverlayWidgets(config.overlayWidgets)[pmgcSpecRow.widgetKey]
+                      : null;
+                    const scaleLabel = pmgcWidgetStyle
+                      ? pmgcSpecRow.widgetKey === 'throneCrown'
+                        ? `${pmgcWidgetStyle.iconSize}px`
+                        : `${Math.round((pmgcWidgetStyle.scale ?? 1) * 100)}%`
+                      : src.type === 'image' ||
+                        src.type === 'video' ||
+                        src.type === 'text' ||
+                        src.type === 'match-label' ||
+                        src.type === 'elim-notification' ||
+                        src.type === 'standings'
+                      ? `${Math.round((src.scale ?? 1) * 100)}%`
+                      : null;
 
                     return (
                       <React.Fragment key={src.id}>
@@ -11242,6 +11293,17 @@ export default function OverlayMotionStudioView({
                               />
                             ) : src.type === 'elim-notification' ? (
                               <Bell className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                            ) : src.type === 'pmgc-first-blood' ? (
+                              <Flame className="w-3.5 h-3.5 text-orange-400 shrink-0" />
+                            ) : src.type === 'pmgc-most-kill' ? (
+                              <Crosshair className="w-3.5 h-3.5 text-[#D7FF00] shrink-0" />
+                            ) : src.type === 'pmgc-throne-overtake' ||
+                              src.type === 'pmgc-throne-crown' ? (
+                              <Crown className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                            ) : src.type === 'pmgc-top4-endgame' ? (
+                              <Trophy className="w-3.5 h-3.5 text-[#D7FF00] shrink-0" />
+                            ) : src.type === 'pmgc-status-pill' ? (
+                              <Activity className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                             ) : src.type === 'standings' ||
                               src.type === 'ingame-standings' ||
                               src.type === 'standings-frame-hud' ? (
@@ -11623,9 +11685,12 @@ export default function OverlayMotionStudioView({
                 {isDerhakaMaster &&
                   (activeSceneObj.id === 'in-game-standings' ||
                     activeSceneObj.kind === 'in-game-standings' ||
-                    activeSources.some((s) => s.type === 'ingame-standings'))
-                  ? renderPmgcWidgetsInspectorSwitch(renderMaster1AccentColorCard())
-                  : renderPmgcWidgetsInspectorSwitch(null)}
+                    activeSources.some((s) => s.type === 'ingame-standings')) &&
+                  renderMaster1AccentColorCard()}
+                <p className="text-[11px] text-zinc-400 leading-relaxed">
+                  Klik mana-mana layer <strong>PMGC / Side Ranking</strong> di dock{' '}
+                  <strong className="text-[#D7FF00]">SOURCES</strong> untuk edit warna, font, posisi &amp; Pin ke OBS.
+                </p>
                 <p className="text-[11px] text-zinc-400 leading-relaxed">
                   Untuk masukkan <strong>Frame Scene / Gambar / Logo</strong> buatan sendiri,
                   tekan <strong className="text-[#D7FF00]">+ Source</strong> di dock{' '}
@@ -12479,6 +12544,44 @@ export default function OverlayMotionStudioView({
                     Padam
                   </button>
                 </div>
+
+                <div className="pt-2 border-t border-white/[0.08]">
+                  <PmgcWidgetsEditorPanel
+                    singleLayerMode
+                    titleOverride="Gaya Squad Wipe (OBS /overlay)"
+                    overlayWidgets={config.overlayWidgets}
+                    standings={config.standings}
+                    selectedWidgetKey="squadWipe"
+                    pinnedWidgetKey={pmgcPinnedWidgetKey}
+                    onTogglePinWidget={handleTogglePinPmgcWidget}
+                    onTestTrigger={handleTestTriggerPmgcWidget}
+                    onChangeWidgets={handleChangePmgcWidgets}
+                  />
+                </div>
+              </div>
+            ) : isPmgcWidgetSourceType(selectedSourceObj.type) ? (
+              <div className="space-y-2.5">
+                <PmgcWidgetsEditorPanel
+                  singleLayerMode
+                  titleOverride={PMGC_LAYER_SPEC_BY_TYPE[selectedSourceObj.type].label}
+                  overlayWidgets={config.overlayWidgets}
+                  standings={config.standings}
+                  selectedWidgetKey={PMGC_LAYER_SPEC_BY_TYPE[selectedSourceObj.type].widgetKey}
+                  pinnedWidgetKey={pmgcPinnedWidgetKey}
+                  onTogglePinWidget={handleTogglePinPmgcWidget}
+                  onTestTrigger={handleTestTriggerPmgcWidget}
+                  onChangeWidgets={handleChangePmgcWidgets}
+                />
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => removeActiveSceneSource(selectedSourceObj.id)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-500/10 border border-rose-500/25 text-rose-300 text-xs font-semibold cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Padam Layer
+                  </button>
+                </div>
               </div>
             ) : selectedSourceObj.type === 'text' || selectedSourceObj.type === 'match-label' ? (
               <div className="rounded-xl bg-[#0A0A0C] border border-white/[0.10] p-3.5 space-y-3">
@@ -12731,7 +12834,23 @@ export default function OverlayMotionStudioView({
 
                 {selectedSourceObj.type === 'ingame-standings' &&
                   isDerhakaMaster &&
-                  renderPmgcWidgetsInspectorSwitch(renderMaster1AccentColorCard())}
+                  renderMaster1AccentColorCard()}
+
+                {selectedSourceObj.type === 'ingame-standings' && (
+                  <div className="pt-2 border-t border-white/[0.08]">
+                    <PmgcWidgetsEditorPanel
+                      singleLayerMode
+                      titleOverride="Gaya Live Sidebar (OBS /overlay)"
+                      overlayWidgets={config.overlayWidgets}
+                      standings={config.standings}
+                      selectedWidgetKey="liveSidebar"
+                      pinnedWidgetKey={pmgcPinnedWidgetKey}
+                      onTogglePinWidget={handleTogglePinPmgcWidget}
+                      onTestTrigger={handleTestTriggerPmgcWidget}
+                      onChangeWidgets={handleChangePmgcWidgets}
+                    />
+                  </div>
+                )}
 
                 {selectedSourceObj.type === 'ingame-standings' &&
                   !isDerhakaMaster &&
