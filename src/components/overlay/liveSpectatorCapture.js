@@ -13,13 +13,90 @@ export async function createSpectatorWorker() {
   return createWorker('eng');
 }
 
+const rowKillHashCache = new Map();
+
+export function resetSpectatorKillCache() {
+  rowKillHashCache.clear();
+}
+
+/**
+ * Memoizes `worker.setParameters()` so Tesseract.js skips redundant WASM round-trips,
+ * and disables English dictionaries on digit-only passes (faster & stops "11"->"ll" / "16"->"1G").
+ */
+async function setWorkerParamsCached(worker, { whitelist = '', psm = '7', noDawg = false } = {}) {
+  const key = `${psm}|${whitelist}|${noDawg ? '0' : '1'}`;
+  if (worker.__shParamKey === key) return;
+  const params = {
+    tessedit_char_whitelist: whitelist,
+    tessedit_pageseg_mode: psm,
+    user_defined_dpi: '300',
+    load_system_dawg: noDawg ? '0' : '1',
+    load_freq_dawg: noDawg ? '0' : '1',
+  };
+  await worker.setParameters(params);
+  worker.__shParamKey = key;
+}
+
+function computeKillStripSignature(data, w, h) {
+  // 48-point quantized luminance signature (<0.01ms) for per-row Tesseract skip cache
+  const sig = new Uint8Array(48);
+  const cols = 12;
+  const rows = 4;
+  let k = 0;
+  for (let r = 0; r < rows; r += 1) {
+    const py = Math.min(h - 1, Math.floor(((r + 0.5) * h) / rows));
+    for (let c = 0; c < cols; c += 1) {
+      const px = Math.min(w - 1, Math.floor(((c + 0.5) * w) / cols));
+      const idx = (py * w + px) * 4;
+      sig[k] = Math.max(data[idx], data[idx + 1], data[idx + 2]);
+      k += 1;
+    }
+  }
+  return sig;
+}
+
+function isKillSigMatch(a, b, maxAvgDiff = 2.4) {
+  if (!a || !b || a.length !== b.length) return false;
+  let sum = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    const d = Math.abs(a[i] - b[i]);
+    if (d > 14) return false;
+    sum += d;
+  }
+  return sum / a.length <= maxAvgDiff;
+}
+
+function filterCrossSlotDuplicateIgns(pixelCards) {
+  const occ = pixelCards.filter((c) => c.isOccupied && c.slot && Array.isArray(c.players) && c.players.length >= 2);
+  for (let i = 0; i < occ.length; i += 1) {
+    for (let j = i + 1; j < occ.length; j += 1) {
+      const a = occ[i];
+      const b = occ[j];
+      if (a.slot === b.slot) continue;
+      const aNames = a.players.map((p) => String(p?.ign || '').trim()).filter((s) => s.length >= 4);
+      const bNames = b.players.map((p) => String(p?.ign || '').trim()).filter((s) => s.length >= 4);
+      let shared = 0;
+      for (const na of aNames) {
+        if (bNames.some((nb) => ignSimilarity(na, nb) >= 0.8)) shared += 1;
+      }
+      if (shared >= 2) {
+        const scoreA = (Number(a.killConf) || 70) + (a.isDimmed ? -20 : 20);
+        const scoreB = (Number(b.killConf) || 70) + (b.isDimmed ? -20 : 20);
+        const weaker = scoreA >= scoreB ? b : a;
+        weaker.duplicateIgnSuspect = true;
+        weaker.players = weaker.players.map((p) => ({ ...p, ign: '' }));
+      }
+    }
+  }
+}
+
 /**
  * Pool of parallel Tesseract `eng` workers sized to the local PC's CPU concurrency
  * so 9 spectator cards run ~3-4x faster without `setParameters()` cross-talk.
  */
 export async function createSpectatorWorkerPool(size) {
   const hw = typeof navigator !== 'undefined' && navigator.hardwareConcurrency ? navigator.hardwareConcurrency : 4;
-  const poolSize = clampInt(size ?? Math.floor(hw / 2), 2, 4, 3);
+  const poolSize = clampInt(size ?? Math.floor(hw / 2), 2, 5, 3);
   const workers = await Promise.all(Array.from({ length: poolSize }, () => createWorker('eng')));
   const busy = new Array(poolSize).fill(false);
   const waiters = [];
@@ -819,6 +896,7 @@ export async function readSpectatorCardSlot(worker, canvas, rect) {
   const scale = Math.max(2.4, Math.min(4.2, 74 / Math.max(10, sh)));
 
   let singleDigitCandidate = null;
+  let singleDigitConf = 0;
   let lastRawText = '';
   for (const mode of ['max', 'luma']) {
     for (const bgMargin of mode === 'max' ? [6, 4] : [8, 4]) {
@@ -831,19 +909,28 @@ export async function readSpectatorCardSlot(worker, canvas, rect) {
         pad: 18,
       });
       for (const psm of ['7', '8']) {
-        await worker.setParameters({
-          tessedit_char_whitelist: '0123456789',
-          tessedit_pageseg_mode: psm,
+        await setWorkerParamsCached(worker, {
+          whitelist: '0123456789',
+          psm,
+          noDawg: true,
         });
         const res = await worker.recognize(crop);
+        const conf = Number(res?.data?.confidence) || 0;
         lastRawText = String(res?.data?.text || '').trim();
         const digits = lastRawText.replace(/\D/g, '');
         if (digits.length >= 2) {
           const parsed = Number.parseInt(digits.slice(0, 2), 10);
-          if (parsed >= 1 && parsed <= 25) return parsed;
-        } else if (digits.length === 1 && !singleDigitCandidate) {
+          if (parsed >= 1 && parsed <= 25 && (conf >= 50 || mode === 'luma')) return parsed;
+        } else if (digits.length === 1) {
           const parsed = Number.parseInt(digits, 10);
-          if (parsed >= 1 && parsed <= 9) singleDigitCandidate = parsed;
+          if (parsed >= 1 && parsed <= 9 && conf >= singleDigitConf) {
+            singleDigitCandidate = parsed;
+            singleDigitConf = conf;
+            // Early-stop on ultra-crisp 1-digit badge read after checking both PSMs (saves up to 8 wasted WASM calls)
+            if (parsed >= 3 && conf >= 88 && mode === 'max' && psm === '8') {
+              return parsed;
+            }
+          }
         }
       }
     }
@@ -858,10 +945,7 @@ export async function readSpectatorCardSlot(worker, canvas, rect) {
     pad: 18,
   });
   for (const psm of ['7', '6']) {
-    await worker.setParameters({
-      tessedit_char_whitelist: '',
-      tessedit_pageseg_mode: psm,
-    });
+    await setWorkerParamsCached(worker, { whitelist: '', psm, noDawg: true });
     const res = await worker.recognize(softCrop);
     const normDigits = normalizeSlotLookalikeDigits(res?.data?.text);
     if (normDigits.length >= 2) {
@@ -900,10 +984,7 @@ export async function readSpectatorCardIgnsByBands(worker, canvas, ctx, rect, ba
       bgMargin: isDimmedCard ? 6 : 11,
       pad: 14,
     });
-    await worker.setParameters({
-      tessedit_char_whitelist: '',
-      tessedit_pageseg_mode: '7',
-    });
+    await setWorkerParamsCached(worker, { whitelist: '', psm: '7', noDawg: false });
     const res = await worker.recognize(crop);
     igns.push(sanitizeHudNoiseIgn(res?.data?.text));
   }
@@ -1034,7 +1115,15 @@ function isolateKillDigitCrop(cropCanvas) {
   };
 }
 
-export async function readSpectatorCardKills(worker, canvas, ctx, rect, isDimmedCard = false, bgMedian = 25) {
+export async function readSpectatorCardKills(
+  worker,
+  canvas,
+  ctx,
+  rect,
+  isDimmedCard = false,
+  bgMedian = 25,
+  cacheSlotKey = null
+) {
   // Always detect dimmed dead-teammate rows dynamically above card background so faint rows aren't skipped
   const rowThresh = isDimmedCard ? Math.max(40, Math.min(54, Math.round(bgMedian + 24))) : 60;
   const bands = detectActiveRowBands(
@@ -1050,16 +1139,30 @@ export async function readSpectatorCardKills(worker, canvas, ctx, rect, isDimmed
   let sumKills = 0;
   const playerKills = [];
   const rawKillLines = [];
+  const rowConfs = [];
   const kx = rect.x + rect.w * 0.708;
   const kw = rect.w * 0.282;
 
-  for (const band of bands) {
-    // Measure per-row peak luma so a dimmed dead-teammate row inside an ALIVE card keeps crisp contrast too
+  for (let bandIdx = 0; bandIdx < bands.length; bandIdx += 1) {
+    const band = bands[bandIdx];
+    // Measure per-row peak luma & 48-point pixel signature so unchanged rows skip Tesseract in ~0.01ms
     const bx = Math.max(0, Math.round(kx));
     const by = Math.max(0, Math.round(band.y));
     const bw = Math.max(4, Math.min(canvas.width - bx, Math.round(kw * 0.45)));
     const bh = Math.max(2, Math.min(canvas.height - by, Math.round(band.h)));
     const bData = ctx.getImageData(bx, by, bw, bh).data;
+    const rowSig = computeKillStripSignature(bData, bw, bh);
+    const cacheKey = cacheSlotKey ? `${cacheSlotKey}:${bandIdx}` : null;
+    if (cacheKey) {
+      const hit = rowKillHashCache.get(cacheKey);
+      if (hit && isKillSigMatch(hit.sig, rowSig)) {
+        rawKillLines.push(`${hit.rawLine} [px-cache]`);
+        playerKills.push(hit.kills);
+        rowConfs.push(hit.conf);
+        sumKills += hit.kills;
+        continue;
+      }
+    }
     let bandPeak = 0;
     for (let i = 0; i < bData.length; i += 8) {
       const m = Math.max(bData[i], bData[i + 1], bData[i + 2]);
@@ -1077,11 +1180,9 @@ export async function readSpectatorCardKills(worker, canvas, ctx, rect, isDimmed
       pad: 14,
     });
     eraseLeadingSlashFromCrop(crop);
-    await worker.setParameters({
-      tessedit_char_whitelist: '',
-      tessedit_pageseg_mode: '7',
-    });
+    await setWorkerParamsCached(worker, { whitelist: '', psm: '7', noDawg: false });
     const res = await worker.recognize(crop);
+    let rowConf = Number(res?.data?.confidence) || 0;
     const rawLine = String(res?.data?.text || '').trim();
     const rawLeadToken = rawLine.replace(/^[/?\\+\s]+/, '').split(/\s+/)[0] || '';
     const hasElimWord = /[A-Za-z}]{4,}/.test(rawLine) || /elim|imin|minat|natio|mos|mtr/i.test(rawLine);
@@ -1114,11 +1215,13 @@ export async function readSpectatorCardKills(worker, canvas, ctx, rect, isDimmed
           resolvedDigit = 6;
           digitRaw = 'struct:6';
         } else {
-          await worker.setParameters({
-            tessedit_char_whitelist: '0123456789',
-            tessedit_pageseg_mode: iso.singleDigitLikely ? '10' : '8',
+          await setWorkerParamsCached(worker, {
+            whitelist: '0123456789',
+            psm: iso.singleDigitLikely ? '10' : '8',
+            noDawg: true,
           });
           const numRes = await worker.recognize(iso.canvas);
+          rowConf = Math.max(rowConf, Number(numRes?.data?.confidence) || 0);
           digitRaw = String(numRes?.data?.text || '').trim();
           let dMatch = digitRaw.replace(/\D/g, '').slice(0, 2);
           if (
@@ -1160,11 +1263,13 @@ export async function readSpectatorCardKills(worker, canvas, ctx, rect, isDimmed
             resolvedDigit = 6;
             digitRaw = digitRaw ? `${digitRaw}/struct:6` : 'struct:6';
           } else {
-            await worker.setParameters({
-              tessedit_char_whitelist: '0123456789',
-              tessedit_pageseg_mode: softIso.singleDigitLikely ? '10' : '8',
+            await setWorkerParamsCached(worker, {
+              whitelist: '0123456789',
+              psm: softIso.singleDigitLikely ? '10' : '8',
+              noDawg: true,
             });
             const sRes = await worker.recognize(softIso.canvas);
+            rowConf = Math.max(rowConf, Number(sRes?.data?.confidence) || 0);
             const sDigits = String(sRes?.data?.text || '').replace(/\D/g, '');
             digitRaw = digitRaw ? `${digitRaw}|${sDigits}` : `s:${sDigits}`;
             if (sDigits) {
@@ -1190,12 +1295,19 @@ export async function readSpectatorCardKills(worker, canvas, ctx, rect, isDimmed
       }
     }
     if (kills === null) kills = 0;
+    const finalConf = rowConf > 0 ? Math.min(100, Math.round(rowConf)) : 50;
+    if (cacheKey) {
+      if (rowKillHashCache.size > 256) rowKillHashCache.clear();
+      rowKillHashCache.set(cacheKey, { sig: rowSig, kills, conf: finalConf, rawLine });
+    }
     rawKillLines.push(digitRaw ? `${rawLine} [d:${digitRaw}]` : rawLine);
     playerKills.push(kills);
+    rowConfs.push(finalConf);
     sumKills += kills;
   }
 
-  return { totalKills: sumKills, playerKills, bands, rawKillLines };
+  const avgConf = rowConfs.length > 0 ? Math.round(rowConfs.reduce((a, b) => a + b, 0) / rowConfs.length) : 85;
+  return { totalKills: sumKills, playerKills, bands, rawKillLines, avgConf };
 }
 
 function repairGridAscendingSlots(pixelCards) {
@@ -1494,7 +1606,15 @@ export async function scanSpectatorCanvas(
           }
 
           const { killInfo, ignsRead } = await exec.withWorker(async (w) => {
-            const kInfo = await readSpectatorCardKills(w, canvas, ctx, card, card.isDimmed, card.bgMedian);
+            const kInfo = await readSpectatorCardKills(
+              w,
+              canvas,
+              ctx,
+              card,
+              card.isDimmed,
+              card.bgMedian,
+              detected || null
+            );
             const cachedIgns = ignCacheBySlot && detected ? ignCacheBySlot.get(detected) || null : null;
             const prefetchedIgns = ignPrefetchByIndex.get(card.index) || null;
             const needIgnRead = !prefetchedIgns && (extractIgns || !detected || !cachedIgns);
@@ -1508,6 +1628,7 @@ export async function scanSpectatorCanvas(
           card.totalKills = killInfo.totalKills;
           card.playerKills = killInfo.playerKills;
           card.rawKillLines = killInfo.rawKillLines;
+          card.killConf = killInfo.avgConf;
 
           let resolvedSlot = detected;
           const cachedIgns = ignCacheBySlot && resolvedSlot ? ignCacheBySlot.get(resolvedSlot) || null : null;
@@ -1534,6 +1655,7 @@ export async function scanSpectatorCanvas(
           }
         })
     );
+    filterCrossSlotDuplicateIgns(pixelCards);
   } finally {
     if (ownWorker) {
       await ownWorker.terminate().catch(() => {});

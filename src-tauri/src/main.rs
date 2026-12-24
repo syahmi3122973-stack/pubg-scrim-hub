@@ -247,18 +247,18 @@ fn handle_adb_http(method: &str, path: &str, body: &str) -> (u16, String) {
         let cx = ((w as f64) * x_pct).round() as u32;
         let has_pcts = parsed.get("lowPct").is_some() || parsed.get("highPct").is_some();
         let (top_y, bot_y) = if has_pcts {
-            let low_pct = parsed
+            let low_pct_raw = parsed
                 .get("lowPct")
                 .and_then(|v| v.as_f64())
                 .unwrap_or(73.0)
-                .clamp(50.0, 92.0)
-                / 100.0;
-            let high_pct = parsed
+                .clamp(40.0, 92.0);
+            let high_pct_raw = parsed
                 .get("highPct")
                 .and_then(|v| v.as_f64())
                 .unwrap_or(31.0)
-                .clamp(12.0, 48.0)
-                / 100.0;
+                .clamp(12.0, (low_pct_raw - 4.0).max(12.0));
+            let low_pct = low_pct_raw / 100.0;
+            let high_pct = high_pct_raw / 100.0;
             (
                 ((h as f64) * high_pct).round() as u32,
                 ((h as f64) * low_pct).round() as u32,

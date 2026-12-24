@@ -35,6 +35,7 @@ import {
   evaluateCaptureSensorHealth,
   playSensorTone,
   probeAdbBridge,
+  resetSpectatorKillCache,
   scanSpectatorCanvas,
   sendAdbScrollSwipe,
 } from './liveSpectatorCapture';
@@ -344,7 +345,7 @@ export default function LiveCapturePanel({
     } catch {
       // ignore storage read error
     }
-    return 'rust_onnx';
+    return 'legacy_ocr';
   });
   const [captureMode, setCaptureMode] = useState('dual'); // 'dual' | 'single'
   const [syncMode, setSyncMode] = useState('live'); // 'preview' | 'live'
@@ -1173,14 +1174,18 @@ export default function LiveCapturePanel({
           const lowerDrop = nextKills - card.totalKills;
           // Self-correct downward when OCR consistently proves a lower value: 2 frames for big spikes (>=4), 3-4 frames for +1/+2 noise (never wipe >=3 down to 0)
           const neededLowerFrames = lowerDrop >= 4 ? 2 : isSubSecond ? 4 : 3;
-          if (card.totalKills > nextKills && card.totalKills <= 45) {
+          const readConf = Number.isFinite(Number(card.killConf)) ? Number(card.killConf) : 85;
+          const voteWeight = readConf >= 82 ? 1.25 : readConf >= 65 ? 1 : 0.75;
+          // Drop very blurry OCR frames (<55% confidence) so one noisy glitch never flips live standings (1 -> 3 -> 1)
+          const allowKillVote = readConf >= 55 || nextKills === 0;
+          if (allowKillVote && card.totalKills > nextKills && card.totalKills <= 45) {
             prevSt.pendingLowerKills = null;
             prevSt.pendingLowerKillsCount = 0;
             if (prevSt.pendingKills === card.totalKills) {
-              prevSt.pendingKillsCount += 1;
+              prevSt.pendingKillsCount += voteWeight;
             } else {
               prevSt.pendingKills = card.totalKills;
-              prevSt.pendingKillsCount = 1;
+              prevSt.pendingKillsCount = voteWeight;
             }
             if (prevSt.pendingKillsCount >= neededKillFrames) {
               const prevCommitted = nextKills;
@@ -1190,10 +1195,11 @@ export default function LiveCapturePanel({
               killChanged = true;
               appendLog(
                 'info',
-                `Slot #${String(slotNum).padStart(2, '0')} (${sheetRow?.teamName || 'Team'}): ${prevCommitted} → ${nextKills} Kills`
+                `Slot #${String(slotNum).padStart(2, '0')} (${sheetRow?.teamName || 'Team'}): ${prevCommitted} → ${nextKills} Kills (${readConf}% conf)`
               );
             }
           } else if (
+            allowKillVote &&
             card.totalKills < nextKills &&
             !card.isEliminated &&
             !card.isDimmed &&
@@ -1202,10 +1208,10 @@ export default function LiveCapturePanel({
             prevSt.pendingKills = null;
             prevSt.pendingKillsCount = 0;
             if (prevSt.pendingLowerKills === card.totalKills) {
-              prevSt.pendingLowerKillsCount += 1;
+              prevSt.pendingLowerKillsCount += voteWeight;
             } else {
               prevSt.pendingLowerKills = card.totalKills;
-              prevSt.pendingLowerKillsCount = 1;
+              prevSt.pendingLowerKillsCount = voteWeight;
             }
             if (prevSt.pendingLowerKillsCount >= neededLowerFrames) {
               const prevCommitted = nextKills;
@@ -1215,9 +1221,11 @@ export default function LiveCapturePanel({
               killChanged = true;
               appendLog(
                 'warn',
-                `Pembetulan automatik Slot #${String(slotNum).padStart(2, '0')} (${sheetRow?.teamName || 'Team'}): ${prevCommitted} → ${nextKills} Kills`
+                `Pembetulan automatik Slot #${String(slotNum).padStart(2, '0')} (${sheetRow?.teamName || 'Team'}): ${prevCommitted} → ${nextKills} Kills (${readConf}% conf)`
               );
             }
+          } else if (!allowKillVote) {
+            // Keep pending state steady during a blurry frame instead of resetting good consensus
           } else {
             prevSt.pendingKills = null;
             prevSt.pendingKillsCount = 0;
@@ -1935,6 +1943,7 @@ export default function LiveCapturePanel({
     slotCacheRefs.current.A.clear();
     slotCacheRefs.current.B.clear();
     ignCacheRef.current.clear();
+    resetSpectatorKillCache();
     trackedSlotsRef.current = {};
     setTrackedSlots({});
     const clearedLog = [
@@ -2218,22 +2227,33 @@ export default function LiveCapturePanel({
         return best.blk;
       };
 
+      const reliableSwipe = async (opts) => {
+        let res = await sendAdbScrollSwipe(opts);
+        if (!res?.ok && !postResultSweepRef.current.cancel) {
+          await sleep(450);
+          res = await sendAdbScrollSwipe(opts);
+        }
+        return res;
+      };
+
       const waitSettledFrame = async (initialWaitMs = 700) => {
         await sleep(initialWaitMs);
-        let f1 = captureFrame();
-        const g1 = detectPostMatchResultScreen(f1.ctx, f1.canvas.width, f1.canvas.height);
-        const s1 = g1 ? computePostMatchRightSignature(f1.ctx, g1) : null;
-        await sleep(220);
-        let f2 = captureFrame();
-        let g2 = detectPostMatchResultScreen(f2.ctx, f2.canvas.width, f2.canvas.height) || g1;
-        let s2 = g2 ? computePostMatchRightSignature(f2.ctx, g2) : s1;
-        if (s1 && s2 && diffPostMatchSignatures(s1, s2) > 1.5) {
-          await sleep(340);
-          f2 = captureFrame();
-          g2 = detectPostMatchResultScreen(f2.ctx, f2.canvas.width, f2.canvas.height) || g2;
-          s2 = g2 ? computePostMatchRightSignature(f2.ctx, g2) : s2;
+        let prevFrame = captureFrame();
+        let prevGeo = detectPostMatchResultScreen(prevFrame.ctx, prevFrame.canvas.width, prevFrame.canvas.height);
+        let prevSig = prevGeo ? computePostMatchRightSignature(prevFrame.ctx, prevGeo) : null;
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          await sleep(attempt === 0 ? 220 : 300);
+          const nextFrame = captureFrame();
+          const nextGeo =
+            detectPostMatchResultScreen(nextFrame.ctx, nextFrame.canvas.width, nextFrame.canvas.height) || prevGeo;
+          const nextSig = nextGeo ? computePostMatchRightSignature(nextFrame.ctx, nextGeo) : prevSig;
+          const diff = prevSig && nextSig ? diffPostMatchSignatures(prevSig, nextSig) : 0;
+          prevFrame = nextFrame;
+          prevGeo = nextGeo;
+          prevSig = nextSig;
+          if (diff <= 1.5) break;
         }
-        return { frame: f2, geo: g2, sig: s2 };
+        return { frame: prevFrame, geo: prevGeo, sig: prevSig };
       };
 
       try {
@@ -2284,10 +2304,10 @@ export default function LiveCapturePanel({
 
         // Step 0: Anchor cleanly at TOP (#3) so Pass 1 always sweeps 1 -> N without starting halfway
         let lastSig = computePostMatchRightSignature(first.ctx, geo);
-        for (let up = 0; up < 5; up += 1) {
+        for (let up = 0; up < 6; up += 1) {
           if (postResultSweepRef.current.cancel) break;
           setFinalizingResultMsg(`Kembali ke atas senarai (#3)…`);
-          const upRes = await sendAdbScrollSwipe({
+          const upRes = await reliableSwipe({
             serial: adb.serial,
             direction: 'up',
             durationMs: 360,
@@ -2312,9 +2332,9 @@ export default function LiveCapturePanel({
         absorbPage(p0, topGeo);
         lastSig = computePostMatchRightSignature(topStart.ctx, topGeo);
 
-        // Step 1: Pass 1 (1 -> N) using smaller safe micro-steps (~1.3 cards/step so full cards stay unclipped!)
-        const MAX_SWIPES = 18;
-        let noNewCount = 0;
+        // Step 1: Pass 1 (1 -> N) using tight overlap steps (~1.0-1.2 cards/step, zero inertia!)
+        // so NO card is skipped between two clipped edges (never stop early on noNewCount while missing ranks).
+        const MAX_SWIPES = 24;
         for (let step = 1; step <= MAX_SWIPES; step += 1) {
           if (postResultSweepRef.current.cancel) {
             appendLog('info', 'Imbasan Result 1–22 dibatalkan oleh pengguna.');
@@ -2325,22 +2345,31 @@ export default function LiveCapturePanel({
           setFinalizingResultMsg(
             `Pass 1 (1→N) • Scroll ${step}/${MAX_SWIPES} • ${blocksByRank.size}${expectedTeams >= 2 ? `/${expectedTeams}` : ''} rank…`
           );
-          const swipeRes = await sendAdbScrollSwipe({
+          const swipeRes = await reliableSwipe({
             serial: adb.serial,
             direction: 'down',
-            durationMs: 650,
+            durationMs: 760,
             xPct: 72,
-            lowPct: 72,
-            highPct: 38,
+            lowPct: 68,
+            highPct: 48,
           });
           if (!swipeRes.ok) {
             appendLog('error', `ADB scroll Result gagal pada langkah #${step}: ${swipeRes.error || 'Terputus'}`);
             break;
           }
 
-          const settled = await waitSettledFrame(680);
+          const settled = await waitSettledFrame(640);
           const activeGeo = settled.geo || geo;
           if (settled.sig && lastSig && diffPostMatchSignatures(lastSig, settled.sig) < 1.8) {
+            // Read bottom edge once with skipClipped: false in case last rank sits slightly short above footer
+            const tailPage = await extractPostMatchPageBlocksFromCanvas(
+              settled.frame.canvas,
+              settled.frame.ctx,
+              workerPool,
+              activeGeo,
+              { includeTopTwo: true, includeRight: true, skipClipped: false }
+            );
+            absorbPage(tailPage, activeGeo);
             appendLog('info', `Pass 1 tamat di hujung bawah selepas ${step} scroll.`);
             break;
           }
@@ -2353,16 +2382,10 @@ export default function LiveCapturePanel({
             activeGeo,
             { includeTopTwo: true, includeRight: true, skipClipped: true }
           );
-          const added = absorbPage(page, activeGeo);
-          if (added === 0) {
-            noNewCount += 1;
-            if (noNewCount >= 3) break;
-          } else {
-            noNewCount = 0;
-          }
+          absorbPage(page, activeGeo);
         }
 
-        // Step 2: Completeness Audit + Pass 2 (N -> 1 reverse verification) when ANY rank is missing or incomplete
+        // Step 2: Completeness Audit + Pass 2 (N -> 1 reverse overlap verification)
         let audit = auditResultCompleteness(blocksByRank, expectedTeams, expectedTotalPlayers);
         if (
           !postResultSweepRef.current.cancel &&
@@ -2381,16 +2404,16 @@ export default function LiveCapturePanel({
             setFinalizingResultMsg(
               `Pass 2 (N→1) • Cari ${audit.missingRanks.concat(audit.incompleteRanks).slice(0, 4).map((r) => `#${r}`).join(',')}…`
             );
-            const upRes = await sendAdbScrollSwipe({
+            const upRes = await reliableSwipe({
               serial: adb.serial,
               direction: 'up',
-              durationMs: 650,
+              durationMs: 760,
               xPct: 72,
-              lowPct: 72,
-              highPct: 38,
+              lowPct: 66,
+              highPct: 48,
             });
             if (!upRes.ok) break;
-            const settled = await waitSettledFrame(680);
+            const settled = await waitSettledFrame(640);
             const activeGeo = settled.geo || geo;
             if (settled.sig && lastSig && diffPostMatchSignatures(lastSig, settled.sig) < 1.8) {
               appendLog('info', `Pass 2 sampai semula di hujung atas selepas ${back} scroll.`);
@@ -2408,6 +2431,71 @@ export default function LiveCapturePanel({
           }
         }
 
+        // Step 3: Pass 3 — Ultra-fine targeted micro-scroll seek (11% step, ~0.55 card/step)
+        // when ANY rank is STILL missing (e.g. #17 cut off between bigger steps)
+        audit = auditResultCompleteness(blocksByRank, expectedTeams, expectedTotalPlayers);
+        if (!postResultSweepRef.current.cancel && audit.missingRanks.length > 0) {
+          const avgMissing =
+            audit.missingRanks.reduce((acc, v) => acc + v, 0) / audit.missingRanks.length;
+          const seekDir = avgMissing >= Math.max(4, expectedTeams / 2) ? 'down' : 'up';
+          const anchorDir = seekDir === 'down' ? 'up' : 'down';
+          appendLog(
+            'warn',
+            `Pass 3 Micro-Seek (${seekDir === 'down' ? '1→N' : 'N→1'}) via ADB untuk cari baki: ${audit.missingRanks.map((r) => `#${r}`).join(', ')}…`
+          );
+          // Re-anchor cleanly at the closer edge before micro-stepping
+          for (let a = 0; a < 5; a += 1) {
+            if (postResultSweepRef.current.cancel) break;
+            const aRes = await reliableSwipe({
+              serial: adb.serial,
+              direction: anchorDir,
+              durationMs: 360,
+              xPct: 72,
+              lowPct: 78,
+              highPct: 24,
+            });
+            if (!aRes.ok) break;
+            const st = await waitSettledFrame(520);
+            if (st.sig && lastSig && diffPostMatchSignatures(lastSig, st.sig) < 1.8) break;
+            lastSig = st.sig || lastSig;
+          }
+          const MAX_MICRO = 28;
+          for (let m = 1; m <= MAX_MICRO; m += 1) {
+            if (postResultSweepRef.current.cancel) break;
+            audit = auditResultCompleteness(blocksByRank, expectedTeams, expectedTotalPlayers);
+            if (audit.missingRanks.length === 0) break;
+
+            setFinalizingResultMsg(
+              `Pass 3 Micro-Seek ${m}/${MAX_MICRO} • Cari ${audit.missingRanks.slice(0, 4).map((r) => `#${r}`).join(',')}…`
+            );
+            const mRes = await reliableSwipe({
+              serial: adb.serial,
+              direction: seekDir,
+              durationMs: 850,
+              xPct: 72,
+              lowPct: 61,
+              highPct: 50,
+            });
+            if (!mRes.ok) break;
+            const settled = await waitSettledFrame(640);
+            const activeGeo = settled.geo || geo;
+            const hitWall = settled.sig && lastSig && diffPostMatchSignatures(lastSig, settled.sig) < 1.6;
+            lastSig = settled.sig || lastSig;
+            const page = await extractPostMatchPageBlocksFromCanvas(
+              settled.frame.canvas,
+              settled.frame.ctx,
+              workerPool,
+              activeGeo,
+              { includeTopTwo: true, includeRight: true, skipClipped: !hitWall }
+            );
+            absorbPage(page, activeGeo);
+            if (hitWall) {
+              appendLog('info', `Pass 3 Micro-Seek tamat di hujung selepas ${m} langkah halus.`);
+              break;
+            }
+          }
+        }
+
         if (blocksByRank.size === 0) {
           appendLog('warn', 'Tiada rank berjaya dibaca daripada page Result.');
           return false;
@@ -2421,7 +2509,7 @@ export default function LiveCapturePanel({
         } else if (finalAudit.missingRanks.length > 0) {
           appendLog(
             'warn',
-            `Baki rank belum penuh selepas 2 pusingan (1→N & N→1): ${finalAudit.missingRanks.map((r) => `#${r}`).join(', ')}`
+            `Baki rank belum penuh selepas 3 pusingan (1→N, N→1 & Micro-Seek): ${finalAudit.missingRanks.map((r) => `#${r}`).join(', ')}`
           );
         } else {
           appendLog(
@@ -2749,10 +2837,10 @@ export default function LiveCapturePanel({
             </h2>
           </div>
           <p className="text-xs text-zinc-400 mt-1">
-            {engineSource === 'rust_onnx' ? (
-              <>Sumber utama: <strong className="text-[#D7FF00]">Rust `tract-onnx` + Persistent ADB Shell</strong> (`scrimhub.db` &amp; `:3030` WS). Semua perubahan sync terus ke Stage, Sheets, `/deck` &amp; OBS.</>
+            {engineSource === 'legacy_ocr' ? (
+              <>Sumber utama: <strong className="text-[#D7FF00]">Tesseract OCR (Auto-Fit 3×3 &amp; IGN Langsung)</strong> — termasuk imbasan Result Akhir 3-pusingan (`1→N`, `N→1` &amp; `Micro-Seek`) via ADB.</>
             ) : (
-              <>Mod fallback: <strong className="text-zinc-200">Legacy Browser OCR (Tesseract.js)</strong> — dibekukan sebagai sandaran sahaja.</>
+              <>Mod eksperimen: <strong className="text-zinc-200">Rust `tract-onnx` + Persistent ADB Shell</strong> (`scrimhub.db` &amp; `:3030` WS).</>
             )}
           </p>
         </div>
@@ -2761,24 +2849,24 @@ export default function LiveCapturePanel({
           <div className="inline-flex p-0.5 rounded-lg bg-black border border-[#D7FF00]/35">
             <button
               type="button"
+              onClick={() => setEngineSource('legacy_ocr')}
+              className={`px-2.5 py-1 rounded-md text-xs font-extrabold transition cursor-pointer ${
+                engineSource === 'legacy_ocr' ? 'bg-[#D7FF00] text-zinc-950' : 'text-zinc-400 hover:text-white'
+              }`}
+            >
+              Tesseract OCR (Utama)
+            </button>
+            <button
+              type="button"
               onClick={() => {
                 setIsRunning(false);
                 setEngineSource('rust_onnx');
               }}
-              className={`px-2.5 py-1 rounded-md text-xs font-extrabold transition cursor-pointer ${
-                engineSource === 'rust_onnx' ? 'bg-[#D7FF00] text-zinc-950' : 'text-zinc-400 hover:text-white'
-              }`}
-            >
-              Rust ONNX Engine
-            </button>
-            <button
-              type="button"
-              onClick={() => setEngineSource('legacy_ocr')}
               className={`px-2.5 py-1 rounded-md text-xs font-bold transition cursor-pointer ${
-                engineSource === 'legacy_ocr' ? 'bg-amber-400/90 text-zinc-950' : 'text-zinc-400 hover:text-white'
+                engineSource === 'rust_onnx' ? 'bg-amber-400/90 text-zinc-950' : 'text-zinc-400 hover:text-white'
               }`}
             >
-              Legacy OCR (Fallback)
+              Rust ONNX (Beta)
             </button>
           </div>
           {Array.isArray(matches) && matches.length > 0 && onSelectMatch && (

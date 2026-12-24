@@ -184,9 +184,13 @@ const server = http.createServer(async (req, res) => {
     const durationMs = Math.max(180, Math.min(1800, Number(body.durationMs) || 520));
     const xPct = Math.max(15, Math.min(85, Number(body.xPct) || 50)) / 100;
     const x = Math.round(w * xPct);
-    // Swipe inside center of 3x3 Spectator grid so scroll moves cleanly ~1 viewport page
-    const lowY = Math.round(h * (Math.max(55, Math.min(90, Number(body.lowPct) || 74)) / 100));
-    const highY = Math.round(h * (Math.max(15, Math.min(48, Number(body.highPct) || 26)) / 100));
+    // Allow fine micro-scrolls (e.g. 61->50% on Result screen) while keeping lowY >= highY + 4%
+    const rawLow = Number(body.lowPct) || 74;
+    const rawHigh = Number(body.highPct) || 26;
+    const lowPctVal = Math.max(40, Math.min(92, rawLow));
+    const highPctVal = Math.max(12, Math.min(lowPctVal - 4, rawHigh));
+    const lowY = Math.round(h * (lowPctVal / 100));
+    const highY = Math.round(h * (highPctVal / 100));
     const y1 = direction === 'down' ? lowY : highY;
     const y2 = direction === 'down' ? highY : lowY;
 
