@@ -7,6 +7,7 @@ import {
   OVERLAY_WIDGET_META,
   WIDGET_SAMPLE_EVENTS,
   buildThemeFromSideRanking,
+  flushOverlayWidgetsSync,
   mergeOverlayWidgets,
 } from '../../broadcast/components/overlayWidgetsConfig';
 
@@ -52,6 +53,8 @@ function RangeField({ label, value, min, max, step = 1, unit = '', onChange, ari
         step={step}
         value={value}
         onChange={(e) => onChange(Number(e.target.value))}
+        onPointerUp={flushOverlayWidgetsSync}
+        onKeyUp={flushOverlayWidgetsSync}
         className="w-full accent-[#D7FF00]"
       />
     </div>
@@ -81,6 +84,8 @@ export default function PmgcWidgetsEditorPanel({
   const isPinned = pinnedWidgetKey === activeKey;
   const isBanner = meta.kind === 'banner';
   const isTop4 = activeKey === 'top4Endgame';
+  const hasDualFonts =
+    activeKey === 'top4Endgame' || activeKey === 'statusPill' || activeKey === 'liveSidebar';
   const isCrown = activeKey === 'throneCrown';
 
   const patchWidget = (patch, immediateRemote = true) => {
@@ -109,12 +114,12 @@ export default function PmgcWidgetsEditorPanel({
       {/* 1-Click Theme Sync */}
       <div className="flex items-center justify-between gap-2">
         <span className="text-[11px] font-semibold text-zinc-200">
-          PMGC Live Widgets (6)
+          PMGC Live Widgets ({OVERLAY_WIDGET_KEYS.length})
         </span>
         <button
           type="button"
           onClick={handleSyncFromSideRanking}
-          title="Salin warna (bg, teks, accent) & font Side Ranking ke semua 6 widget PMGC"
+          title="Salin warna (bg, teks, accent) & font Side Ranking ke semua 8 widget /overlay"
           className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#D7FF00]/15 hover:bg-[#D7FF00]/25 border border-[#D7FF00]/40 text-[10px] font-bold text-[#D7FF00] transition cursor-pointer shrink-0"
         >
           <Sparkles className="w-3 h-3" />
@@ -123,7 +128,7 @@ export default function PmgcWidgetsEditorPanel({
       </div>
 
       {/* Layer Selector Tabs */}
-      <div className="grid grid-cols-3 gap-1">
+      <div className="grid grid-cols-4 gap-1">
         {OVERLAY_WIDGET_KEYS.map((key) => {
           const m = OVERLAY_WIDGET_META[key];
           const w = widgets[key];
@@ -285,12 +290,12 @@ export default function PmgcWidgetsEditorPanel({
             <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
               Tipografi
             </span>
-            {isTop4 ? (
+            {hasDualFonts ? (
               <div className="grid grid-cols-2 gap-1.5">
                 <label className="space-y-1">
                   <span className="block text-[10px] text-zinc-400">Display Font</span>
                   <select
-                    aria-label="Top 4 Display Font"
+                    aria-label={`${meta.label} Display Font`}
                     value={style.displayFont}
                     onChange={(e) => patchWidget({ displayFont: e.target.value }, true)}
                     className="w-full bg-[#0A0A0C] border border-white/[0.10] rounded-lg px-2 py-1 text-[11px] font-semibold text-white focus:outline-none focus:border-[#D7FF00] cursor-pointer"
@@ -305,7 +310,7 @@ export default function PmgcWidgetsEditorPanel({
                 <label className="space-y-1">
                   <span className="block text-[10px] text-zinc-400">Font Angka</span>
                   <select
-                    aria-label="Top 4 Number Font"
+                    aria-label={`${meta.label} Number Font`}
                     value={style.numberFont}
                     onChange={(e) => patchWidget({ numberFont: e.target.value }, true)}
                     className="w-full bg-[#0A0A0C] border border-white/[0.10] rounded-lg px-2 py-1 text-[11px] font-semibold text-white focus:outline-none focus:border-[#D7FF00] cursor-pointer"

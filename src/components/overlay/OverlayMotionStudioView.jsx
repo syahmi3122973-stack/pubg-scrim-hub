@@ -79,6 +79,7 @@ import {
   broadcastOverlayWidgetsMsg,
   mergeOverlayWidgets,
   saveOverlayWidgetsLocal,
+  subscribeOverlayWidgetsControl,
 } from '../../broadcast/components/overlayWidgetsConfig';
 import BroadcastServerWidget from '../../broadcast/components/BroadcastServerWidget';
 const RoiCalibratorPage = React.lazy(() => import('../../broadcast/components/RoiCalibratorPage'));
@@ -2775,12 +2776,13 @@ export default function OverlayMotionStudioView({
     [config, obsLayer, obsOrigin, roomId, obsForceLocal]
   );
 
-  // Sync unified PMGC overlayWidgets to localStorage + OBS /overlay (BroadcastChannel & WS relay)
+  // Sync unified PMGC overlayWidgets to localStorage + OBS /overlay (throttled BroadcastChannel & WS relay)
   const overlayWidgetsJson = useMemo(
     () => JSON.stringify(mergeOverlayWidgets(config?.overlayWidgets)),
     [config?.overlayWidgets]
   );
   useEffect(() => {
+    if (route.isObs) return;
     let parsed;
     try {
       parsed = JSON.parse(overlayWidgetsJson);
@@ -2790,7 +2792,36 @@ export default function OverlayMotionStudioView({
     const merged = mergeOverlayWidgets(parsed);
     saveOverlayWidgetsLocal(merged);
     broadcastOverlayWidgetsMsg('OVERLAY_WIDGETS_SYNC', { overlayWidgets: merged });
-  }, [overlayWidgetsJson]);
+  }, [overlayWidgetsJson, route.isObs]);
+
+  // Reply to OBS CEF cold-start OVERLAY_WIDGETS_REQUEST handshakes & honor auto-unpin signals
+  useEffect(() => {
+    if (route.isObs) return undefined;
+    return subscribeOverlayWidgetsControl((msg) => {
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.type === 'DECK_ACK' && msg.command === 'OVERLAY_WIDGETS_REQUEST') {
+        const latest = mergeOverlayWidgets(latestConfigRef.current?.overlayWidgets);
+        broadcastOverlayWidgetsMsg(
+          'OVERLAY_WIDGETS_SYNC',
+          { overlayWidgets: latest },
+          { immediate: true }
+        );
+      } else if (
+        msg.type === 'DECK_ACK' &&
+        msg.command === 'OVERLAY_WIDGETS_PIN' &&
+        msg.payload?.widgetKey === null &&
+        msg.payload?.reason === 'LIVE_ACTIVITY'
+      ) {
+        setPmgcPinnedWidgetKey(null);
+      } else if (
+        msg.type === 'OVERLAY_WIDGETS_PIN' &&
+        msg.widgetKey === null &&
+        msg.reason === 'LIVE_ACTIVITY'
+      ) {
+        setPmgcPinnedWidgetKey(null);
+      }
+    });
+  }, [route.isObs]);
 
   const handleChangePmgcWidgets = useCallback(
     (nextWidgets, immediateRemote = true) => {
@@ -5215,7 +5246,7 @@ export default function OverlayMotionStudioView({
                 : 'text-zinc-400 hover:text-white'
             }`}
           >
-            PMGC Widgets (6)
+            PMGC Widgets (8)
           </button>
         </div>
         {pmgcInspectorTab === 'pmgc-widgets' ? (
@@ -10693,6 +10724,16 @@ export default function OverlayMotionStudioView({
               </div>
 
               <div className="flex items-center gap-3">
+                {pmgcPinnedWidgetKey && (
+                  <button
+                    type="button"
+                    onClick={() => handleTogglePinPmgcWidget(null)}
+                    title="Klik untuk unpin preview sekarang"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/50 text-[10px] font-black tracking-wider text-amber-200 hover:bg-amber-500/30 transition cursor-pointer animate-pulse"
+                  >
+                    <span>PREVIEW DIPIN — AUTO-UNPIN BILA MATCH AKTIF</span>
+                  </button>
+                )}
                 <label className="inline-flex items-center gap-1.5 text-xs text-zinc-400 cursor-pointer">
                   <input
                     type="checkbox"

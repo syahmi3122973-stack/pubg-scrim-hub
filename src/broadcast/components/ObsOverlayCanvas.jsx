@@ -8,6 +8,7 @@ import {
   computeTop4SurvivalProbs,
   findFirstBloodActor,
   findMatchElimLeader,
+  stepThroneHysteresis,
 } from './overlayBroadcastMath';
 import {
   EVENT_TYPE_TO_WIDGET_KEY,
@@ -16,6 +17,7 @@ import {
   OVERLAY_WIDGETS_STORAGE_KEY,
   SAMPLE_TOP4_TEAMS,
   WIDGET_SAMPLE_EVENTS,
+  broadcastOverlayWidgetsMsg,
   getContrastTextColor,
   hexToRgba,
   loadOverlayWidgetsLocal,
@@ -457,6 +459,264 @@ export function Top4EndgameHudView({
   );
 }
 
+/** Shared editable Top Match Status Pill (used by live /overlay AND Studio Pin Preview). */
+export function StatusPillView({
+  playersRemaining = 0,
+  teamsAlive = 0,
+  wsConnected = true,
+  widgetStyle,
+  onPointerDown,
+  className = '',
+}) {
+  const w = widgetStyle;
+  const displayFont = resolveWidgetFont(w.displayFont, "'Oswald', sans-serif");
+  const numberFont = resolveWidgetFont(w.numberFont, "'JetBrains Mono', monospace");
+  const bg = hexToRgba(w.bgColor, w.bgOpacity);
+  const subText = hexToRgba(w.textColor, 0.65);
+  const labelFontSize = Math.max(9, Math.round(w.fontSize * 0.5));
+
+  return (
+    <div
+      data-testid="status-pill"
+      onPointerDown={onPointerDown}
+      className={`flex items-center border border-white/15 px-5 py-2 shadow-2xl ${className}`}
+      style={{
+        backgroundColor: bg,
+        borderRadius: `${w.borderRadius}px`,
+        transform: `translate(calc(-50% + ${w.x}px), ${w.y}px) scale(${w.scale})`,
+        transformOrigin: 'center top',
+      }}
+    >
+      <div className="flex items-center gap-2 pr-4 border-r border-white/10">
+        <span
+          className="w-2 h-2 rounded-full"
+          style={{ backgroundColor: wsConnected ? w.accentColor : 'rgba(113,113,122,0.8)' }}
+        />
+        <span
+          className="font-bold tracking-[0.2em] uppercase"
+          style={{ fontFamily: displayFont, fontSize: `${labelFontSize}px`, color: hexToRgba(w.textColor, 0.78) }}
+        >
+          LIVE STANDINGS
+        </span>
+      </div>
+
+      <div className="flex items-baseline gap-2.5 px-4 border-r border-white/10">
+        <span
+          className="font-semibold tracking-[0.16em] uppercase"
+          style={{ fontFamily: displayFont, fontSize: `${labelFontSize}px`, color: subText }}
+        >
+          ALIVE
+        </span>
+        <AnimatedCounter
+          value={playersRemaining}
+          className="leading-none font-bold tabular-nums"
+          style={{ fontFamily: numberFont, fontSize: `${w.fontSize}px`, color: w.accentColor }}
+        />
+      </div>
+
+      <div className="flex items-baseline gap-2.5 pl-4">
+        <span
+          className="font-semibold tracking-[0.16em] uppercase"
+          style={{ fontFamily: displayFont, fontSize: `${labelFontSize}px`, color: subText }}
+        >
+          TEAMS
+        </span>
+        <AnimatedCounter
+          value={teamsAlive}
+          className="leading-none font-bold tabular-nums"
+          style={{ fontFamily: numberFont, fontSize: `${w.fontSize}px`, color: w.textColor }}
+        />
+      </div>
+    </div>
+  );
+}
+
+/** Shared editable Right Overall Standings Sidebar (used by live /overlay AND Studio Pin Preview). */
+export const LiveSidebarView = React.forwardRef(function LiveSidebarView(
+  {
+    sortedLeaderboard,
+    teamsAlive = 0,
+    confirmedThroneSlot = null,
+    widgetStyle,
+    crownCfg,
+    pinnedWidgetKey = null,
+    baseOrigin = 'http://127.0.0.1:3030',
+    sidebarListRef = null,
+    rowRefs = null,
+    style,
+    onPointerDown,
+    className = '',
+  },
+  ref
+) {
+  const w = widgetStyle;
+  const displayFont = resolveWidgetFont(w.displayFont, "'Oswald', sans-serif");
+  const numberFont = resolveWidgetFont(w.numberFont, "'JetBrains Mono', monospace");
+  const bg = hexToRgba(w.bgColor, w.bgOpacity);
+  const rowBg = hexToRgba(w.bgColor, Math.max(0, w.bgOpacity - 0.05));
+  const subText = hexToRgba(w.textColor, 0.58);
+  const ptsFontSize = Math.max(11, Math.round(w.fontSize + 1));
+  const tagFontSize = Math.max(10, Math.round(w.fontSize - 1));
+  const rankFontSize = Math.max(12, Math.round(w.fontSize + 2));
+
+  return (
+    <aside
+      ref={ref}
+      data-testid="live-sidebar"
+      onPointerDown={onPointerDown}
+      className={`w-[348px] border border-white/15 overflow-hidden shadow-2xl ${className}`}
+      style={{
+        backgroundColor: bg,
+        borderRadius: `${w.borderRadius}px`,
+        transform: `translate(${w.x}px, ${w.y}px) scale(${w.scale})`,
+        transformOrigin: 'top right',
+        ...style,
+      }}
+    >
+      <div
+        className="flex items-center justify-between px-3 py-2 border-b border-white/10"
+        style={{ backgroundColor: hexToRgba(w.bgColor, Math.min(1, w.bgOpacity + 0.04)) }}
+      >
+        <div className="flex items-center gap-2">
+          <span className="w-1 h-3.5" style={{ backgroundColor: w.accentColor }} />
+          <span
+            className="font-bold tracking-[0.12em] uppercase"
+            style={{ fontFamily: displayFont, fontSize: `${w.fontSize}px`, color: w.textColor }}
+          >
+            OVERALL STANDINGS
+          </span>
+        </div>
+        <div
+          className="grid grid-cols-[44px_38px_46px] gap-1 text-right text-[10px] font-bold tracking-widest uppercase"
+          style={{ fontFamily: numberFont, color: subText }}
+        >
+          <span className="text-center">STAT</span>
+          <span>ELIM</span>
+          <span style={{ color: w.accentColor }}>PTS</span>
+        </div>
+      </div>
+
+      {sortedLeaderboard.length === 0 ? (
+        <div className="px-4 py-6 text-center">
+          <p className="text-[11px] font-semibold tracking-[0.14em] uppercase" style={{ color: subText }}>
+            AWAITING BROADCAST TICK
+          </p>
+          {pinnedWidgetKey === 'throneCrown' && crownCfg.enabled && (
+            <div className="mt-3 inline-flex items-center gap-1.5 px-3 py-1 rounded-sm bg-white/5 border border-white/10">
+              <span className="text-[12px] font-bold" style={{ fontFamily: displayFont, color: w.textColor }}>
+                #1 TEAM
+              </span>
+              <Crown
+                style={{
+                  width: `${crownCfg.iconSize}px`,
+                  height: `${crownCfg.iconSize}px`,
+                  color: crownCfg.crownColor,
+                }}
+              />
+            </div>
+          )}
+        </div>
+      ) : (
+        <div ref={sidebarListRef} className="divide-y divide-white/[0.06] p-1 space-y-[2px]">
+          {sortedLeaderboard.map((team, idx) => {
+            const rank = idx + 1;
+            const eliminated = Boolean(team.isEliminated || (team.aliveCount ?? 0) === 0);
+            const aliveArr = normalizeAliveMask(team.aliveMask, team.aliveCount ?? 0);
+            const showThroneCrown =
+              crownCfg.enabled &&
+              ((pinnedWidgetKey === 'throneCrown' && idx === 0) ||
+                (teamsAlive > 0 && teamsAlive <= 10 && confirmedThroneSlot === team.slotNumber));
+
+            return (
+              <div
+                key={team.slotNumber}
+                data-slot-key={team.slotNumber}
+                ref={(el) => {
+                  if (!rowRefs) return;
+                  if (el) rowRefs.current.set(team.slotNumber, el);
+                  else rowRefs.current.delete(team.slotNumber);
+                }}
+                className="relative flex items-center justify-between h-[36px] px-2 border border-white/10 rounded-[2px] overflow-hidden transition-opacity duration-300"
+                style={{ backgroundColor: rowBg, opacity: eliminated ? 0.45 : 1 }}
+              >
+                <div
+                  data-flash-bar
+                  className="pointer-events-none absolute inset-0 opacity-0"
+                  style={{ backgroundColor: hexToRgba(w.accentColor, 0.22) }}
+                />
+
+                <div className="relative flex items-center gap-2 min-w-0 flex-1 pr-2">
+                  <span
+                    className="w-5 text-center font-bold leading-none tabular-nums"
+                    style={{
+                      fontFamily: displayFont,
+                      fontSize: `${rankFontSize}px`,
+                      color: rank <= 3 && !eliminated ? w.accentColor : subText,
+                    }}
+                  >
+                    {rank}
+                  </span>
+
+                  <TeamBadge
+                    tag={team.teamTag}
+                    logoPath={team.teamLogoPath}
+                    baseOrigin={baseOrigin}
+                    sizeClass="w-6 h-6"
+                    eliminated={eliminated}
+                    fontFamily={displayFont}
+                  />
+
+                  <span
+                    className="truncate font-bold tracking-wider uppercase inline-flex items-center gap-1"
+                    style={{ fontFamily: displayFont, fontSize: `${tagFontSize}px`, color: w.textColor }}
+                  >
+                    {team.teamTag || `SLOT ${team.slotNumber}`}
+                    {showThroneCrown && (
+                      <Crown
+                        aria-label="Throne Leader"
+                        className="shrink-0"
+                        style={{
+                          width: `${crownCfg.iconSize}px`,
+                          height: `${crownCfg.iconSize}px`,
+                          color: crownCfg.crownColor,
+                        }}
+                      />
+                    )}
+                  </span>
+                </div>
+
+                <div className="relative grid grid-cols-[44px_38px_46px] items-center gap-1 shrink-0">
+                  <div className="flex items-center justify-center gap-[3px]">
+                    {aliveArr.map((isAlive, pIdx) => (
+                      <span
+                        key={pIdx}
+                        className="w-[7px] h-[14px] rounded-[1px]"
+                        style={{ backgroundColor: isAlive ? w.accentColor : 'rgba(113,113,122,0.75)' }}
+                      />
+                    ))}
+                  </div>
+
+                  <AnimatedCounter
+                    value={team.teamKills ?? 0}
+                    className="text-right font-bold tabular-nums"
+                    style={{ fontFamily: numberFont, fontSize: `${w.fontSize}px`, color: hexToRgba(w.textColor, 0.88) }}
+                  />
+
+                  <AnimatedCounter
+                    value={computeLiveOverallPts(team)}
+                    className="text-right font-extrabold tabular-nums"
+                    style={{ fontFamily: numberFont, fontSize: `${ptsFontSize}px`, color: w.accentColor }}
+                  />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </aside>
+  );
+});
+
 /**
  * Studio-only 1920x1080 scaled preview layer that displays the exact live PMGC widget
  * when pinned or test-triggered, with direct pointer drag for Canva-style X/Y moves.
@@ -533,10 +793,12 @@ export function PmgcWidgetPreviewLayer({
   const activeBannerEvent =
     (pinnedWidgetKey && WIDGET_SAMPLE_EVENTS[pinnedWidgetKey]) || testEvent || null;
   const activeBannerKey = activeBannerEvent ? EVENT_TYPE_TO_WIDGET_KEY[activeBannerEvent.eventType] : null;
+  const showStatusPill = pinnedWidgetKey === 'statusPill';
+  const showSidebar = pinnedWidgetKey === 'liveSidebar';
   const showTop4 = pinnedWidgetKey === 'top4Endgame';
   const showCrown = pinnedWidgetKey === 'throneCrown';
 
-  if (!activeBannerEvent && !showTop4 && !showCrown) return null;
+  if (!activeBannerEvent && !showStatusPill && !showSidebar && !showTop4 && !showCrown) return null;
 
   return (
     <div ref={hostRef} className="pointer-events-none absolute inset-0 overflow-hidden z-20">
@@ -544,6 +806,33 @@ export function PmgcWidgetPreviewLayer({
         className="relative w-[1920px] h-[1080px] origin-top-left"
         style={{ transform: `scale(${scale})` }}
       >
+        {showStatusPill && (
+          <div className="absolute top-6 left-1/2 pointer-events-auto cursor-move">
+            <StatusPillView
+              playersRemaining={28}
+              teamsAlive={9}
+              wsConnected
+              widgetStyle={merged.statusPill}
+              onPointerDown={(e) => startDrag('statusPill', e)}
+              className="ring-2 ring-dashed ring-[#D7FF00]/65"
+            />
+          </div>
+        )}
+
+        {showSidebar && (
+          <div className="absolute top-7 right-7 pointer-events-auto cursor-move">
+            <LiveSidebarView
+              sortedLeaderboard={SAMPLE_TOP4_TEAMS}
+              teamsAlive={9}
+              confirmedThroneSlot={SAMPLE_TOP4_TEAMS[0].slotNumber}
+              widgetStyle={merged.liveSidebar}
+              crownCfg={merged.throneCrown}
+              onPointerDown={(e) => startDrag('liveSidebar', e)}
+              className="ring-2 ring-dashed ring-[#D7FF00]/65"
+            />
+          </div>
+        )}
+
         {activeBannerEvent && activeBannerKey && (
           <div className="absolute bottom-44 left-1/2 pointer-events-auto cursor-move">
             <PmgcEventBannerView
@@ -622,13 +911,18 @@ export default function ObsOverlayCanvas() {
   const cooldownTimerRef = useRef(null);
   const latestTickRef = useRef(null);
   const overlayWidgetsRef = useRef(overlayWidgets);
+  const pinnedWidgetKeyRef = useRef(pinnedWidgetKey);
   useEffect(() => {
     overlayWidgetsRef.current = overlayWidgets;
   }, [overlayWidgets]);
+  useEffect(() => {
+    pinnedWidgetKeyRef.current = pinnedWidgetKey;
+  }, [pinnedWidgetKey]);
 
   const matchTrackersRef = useRef({
     matchId: '',
     prevLobbyKills: 0,
+    prevTeamsAlive: null,
     firstBloodFired: false,
     currentMvpKills: 0,
     currentMvpKey: '',
@@ -637,6 +931,7 @@ export default function ObsOverlayCanvas() {
     currentThroneTag: '',
     pendingThroneSlot: null,
     pendingThroneTicks: 0,
+    pendingThroneSinceMs: 0,
     lastThroneAtMs: 0,
   });
   const [confirmedThroneSlot, setConfirmedThroneSlot] = useState(null);
@@ -645,6 +940,7 @@ export default function ObsOverlayCanvas() {
     matchTrackersRef.current = {
       matchId: nextMatchId,
       prevLobbyKills: 0,
+      prevTeamsAlive: null,
       firstBloodFired: false,
       currentMvpKills: 0,
       currentMvpKey: '',
@@ -653,6 +949,7 @@ export default function ObsOverlayCanvas() {
       currentThroneTag: '',
       pendingThroneSlot: null,
       pendingThroneTicks: 0,
+      pendingThroneSinceMs: 0,
       lastThroneAtMs: 0,
     };
     seenEventIdsRef.current.clear();
@@ -797,7 +1094,15 @@ export default function ObsOverlayCanvas() {
       }
 
       ws.onopen = () => {
-        if (!closed) setWsConnected(true);
+        if (!closed) {
+          setWsConnected(true);
+          // Cold-start handshake: request latest widget styles from Studio (zero Rust changes)
+          try {
+            ws?.send(JSON.stringify({ type: 'OVERLAY_WIDGETS_REQUEST' }));
+          } catch {
+            // noop
+          }
+        }
       };
 
       ws.onmessage = (evt) => {
@@ -854,7 +1159,26 @@ export default function ObsOverlayCanvas() {
             tr.matchId = curMatchId;
           }
 
-          const now = Date.now();
+          const now = Number.isFinite(Number(msg.simNowMs)) ? Number(msg.simNowMs) : Date.now();
+          const aliveTeamsCount = Number(msg.teamsAlive ?? board.filter((t) => !t.isEliminated).length);
+          const hasSquadWipeEvent =
+            Array.isArray(msg.events) && msg.events.some((ev) => ev?.eventType === 'SQUAD_WIPE');
+          const hasKillProgress = totalLobbyKills > tr.prevLobbyKills;
+          const hasElimProgress =
+            tr.prevTeamsAlive !== null && aliveTeamsCount > 0 && aliveTeamsCount < tr.prevTeamsAlive;
+
+          // Auto-unpin preview on real live match activity so dummy previews never stick during broadcast
+          if (pinnedWidgetKeyRef.current && (hasKillProgress || hasElimProgress || hasSquadWipeEvent)) {
+            setPinnedWidgetKey(null);
+            broadcastOverlayWidgetsMsg('OVERLAY_WIDGETS_PIN', {
+              widgetKey: null,
+              reason: 'LIVE_ACTIVITY',
+            });
+          }
+          if (aliveTeamsCount > 0) {
+            tr.prevTeamsAlive = aliveTeamsCount;
+          }
+
           const derivedEvents = [];
 
           // 1) First Blood (0 -> >= 1 total lobby kills, once per match)
@@ -891,52 +1215,28 @@ export default function ObsOverlayCanvas() {
           }
 
           // 3) Live Throne Switch (Top 10 Crown) & Throne Overtake Banner (Top 6, 45s cooldown)
-          //    Hysteresis: require >= 2 consecutive ticks at #1 Overall before confirming switch.
+          //    Time + tick gated hysteresis: >= 2 consecutive ticks AND >= 2500ms at #1 Overall.
           if (board.length > 0) {
             const topTeam = board[0];
             const secondTeam = board[1] || null;
-            const topSlot = topTeam.slotNumber;
-            const topPts = computeLiveOverallPts(topTeam);
-            const gapPts = secondTeam ? Math.max(0, topPts - computeLiveOverallPts(secondTeam)) : 0;
-
-            if (tr.currentThroneSlot === null) {
-              tr.currentThroneSlot = topSlot;
-              tr.currentThroneTag = topTeam.teamTag || `SLOT ${topSlot}`;
-              setConfirmedThroneSlot(topSlot);
-            } else if (topSlot === tr.currentThroneSlot) {
-              tr.pendingThroneSlot = null;
-              tr.pendingThroneTicks = 0;
-            } else {
-              if (tr.pendingThroneSlot === topSlot) {
-                tr.pendingThroneTicks += 1;
-              } else {
-                tr.pendingThroneSlot = topSlot;
-                tr.pendingThroneTicks = 1;
-              }
-              if (tr.pendingThroneTicks >= 2) {
-                const oldTag = tr.currentThroneTag;
-                tr.currentThroneSlot = topSlot;
-                tr.currentThroneTag = topTeam.teamTag || `SLOT ${topSlot}`;
-                tr.pendingThroneSlot = null;
-                tr.pendingThroneTicks = 0;
-                setConfirmedThroneSlot(topSlot);
-
-                const aliveTeamsCount = Number(msg.teamsAlive ?? board.filter((t) => !t.isEliminated).length);
-                if (
-                  aliveTeamsCount > 0 &&
-                  aliveTeamsCount <= 6 &&
-                  now - tr.lastThroneAtMs >= THRONE_OVERTAKE_COOLDOWN_MS
-                ) {
-                  tr.lastThroneAtMs = now;
-                  derivedEvents.push({
-                    eventType: 'THRONE_OVERTAKE',
-                    slotNumber: topSlot,
-                    teamTag: topTeam.teamTag || '',
-                    teamLogoPath: topTeam.teamLogoPath || '',
-                    label: `${topTeam.teamTag || `SLOT ${topSlot}`} OVERTAKES ${oldTag} (+${gapPts} PTS)`,
-                  });
-                }
-              }
+            const res = stepThroneHysteresis(tr, topTeam, secondTeam, now);
+            if (res.initial || res.switched) {
+              setConfirmedThroneSlot(res.confirmedSlot);
+            }
+            if (
+              res.switched &&
+              aliveTeamsCount > 0 &&
+              aliveTeamsCount <= 6 &&
+              now - tr.lastThroneAtMs >= THRONE_OVERTAKE_COOLDOWN_MS
+            ) {
+              tr.lastThroneAtMs = now;
+              derivedEvents.push({
+                eventType: 'THRONE_OVERTAKE',
+                slotNumber: topTeam.slotNumber,
+                teamTag: topTeam.teamTag || '',
+                teamLogoPath: topTeam.teamLogoPath || '',
+                label: `${res.newTag} OVERTAKES ${res.oldTag} (+${res.gapPts} PTS)`,
+              });
             }
           }
 
@@ -1098,6 +1398,7 @@ export default function ObsOverlayCanvas() {
       if (prev && (currKills > prev.kills || currPts > prev.pts)) {
         const rowEl = rowRefs.current.get(team.slotNumber);
         const flashEl = rowEl?.querySelector('[data-flash-bar]');
+        const accentHex = overlayWidgetsRef.current.liveSidebar.accentColor;
         if (rowEl && flashEl) {
           gsap.fromTo(
             flashEl,
@@ -1106,7 +1407,7 @@ export default function ObsOverlayCanvas() {
           );
           gsap.fromTo(
             rowEl,
-            { borderColor: 'rgba(204, 255, 0, 0.85)' },
+            { borderColor: hexToRgba(accentHex, 0.85) },
             { borderColor: 'rgba(255, 255, 255, 0.1)', duration: 0.85, ease: 'power2.out' }
           );
         }
@@ -1127,8 +1428,12 @@ export default function ObsOverlayCanvas() {
 
   // Animate sidebar vs Top 4 HUD transition
   useEffect(() => {
+    const showSidebar =
+      !hudHidden &&
+      !sidebarHidden &&
+      !isTop4Mode &&
+      (overlayWidgets.liveSidebar.enabled || pinnedWidgetKey === 'liveSidebar');
     if (sidebarPanelRef.current) {
-      const showSidebar = !hudHidden && !sidebarHidden && !isTop4Mode;
       gsap.to(sidebarPanelRef.current, {
         x: showSidebar ? 0 : 420,
         opacity: showSidebar ? 1 : 0,
@@ -1146,11 +1451,13 @@ export default function ObsOverlayCanvas() {
         overwrite: 'auto',
       });
     }
-  }, [hudHidden, sidebarHidden, isTop4Mode]);
+  }, [hudHidden, sidebarHidden, isTop4Mode, overlayWidgets.liveSidebar.enabled, pinnedWidgetKey]);
 
   const teamsAlive = tick?.teamsAlive ?? 0;
   const playersRemaining = tick?.playersRemaining ?? 0;
   const crownCfg = overlayWidgets.throneCrown;
+  const showStatusPill =
+    !hudHidden && (overlayWidgets.statusPill.enabled || pinnedWidgetKey === 'statusPill');
 
   return (
     <div
@@ -1168,188 +1475,38 @@ export default function ObsOverlayCanvas() {
         }}
       >
         {/* Top Match Status Bar */}
-        {!hudHidden && (
-          <div
-            data-testid="status-pill"
-            className="absolute top-6 left-1/2 -translate-x-1/2 flex items-center bg-[#0A0A0A]/95 border border-white/15 rounded-sm px-5 py-2 shadow-2xl"
-          >
-            <div className="flex items-center gap-2 pr-4 border-r border-white/10">
-              <span
-                className={`w-2 h-2 rounded-full ${wsConnected ? 'bg-[#CCFF00]' : 'bg-zinc-600'}`}
-              />
-              <span
-                className="text-[11px] font-bold tracking-[0.2em] text-white/70 uppercase"
-                style={{ fontFamily: "'Oswald', sans-serif" }}
-              >
-                LIVE STANDINGS
-              </span>
-            </div>
-
-            <div className="flex items-baseline gap-2.5 px-4 border-r border-white/10">
-              <span className="text-[11px] font-semibold tracking-[0.16em] text-zinc-400 uppercase">
-                ALIVE
-              </span>
-              <AnimatedCounter
-                value={playersRemaining}
-                className="text-[22px] leading-none font-bold text-[#CCFF00] tabular-nums"
-                style={{ fontFamily: "'JetBrains Mono', monospace" }}
-              />
-            </div>
-
-            <div className="flex items-baseline gap-2.5 pl-4">
-              <span className="text-[11px] font-semibold tracking-[0.16em] text-zinc-400 uppercase">
-                TEAMS
-              </span>
-              <AnimatedCounter
-                value={teamsAlive}
-                className="text-[22px] leading-none font-bold text-white tabular-nums"
-                style={{ fontFamily: "'JetBrains Mono', monospace" }}
-              />
-            </div>
+        {showStatusPill && (
+          <div className="absolute top-6 left-1/2">
+            <StatusPillView
+              playersRemaining={playersRemaining}
+              teamsAlive={teamsAlive}
+              wsConnected={wsConnected}
+              widgetStyle={overlayWidgets.statusPill}
+            />
           </div>
         )}
 
         {/* Right Edge Auto-Sorting Live Overall Standings Sidebar */}
-        <aside
-          ref={sidebarPanelRef}
-          data-testid="live-sidebar"
-          className="absolute top-7 right-7 w-[348px] bg-[#0A0A0A]/95 border border-white/15 rounded-sm overflow-hidden shadow-2xl"
-          style={{ opacity: hudHidden || isTop4Mode ? 0 : 1 }}
-        >
-          {/* Sidebar Header */}
-          <div className="flex items-center justify-between px-3 py-2 bg-[#121212] border-b border-white/10">
-            <div className="flex items-center gap-2">
-              <span className="w-1 h-3.5 bg-[#CCFF00]" />
-              <span
-                className="text-[13px] font-bold tracking-[0.12em] text-white uppercase"
-                style={{ fontFamily: "'Oswald', sans-serif" }}
-              >
-                OVERALL STANDINGS
-              </span>
-            </div>
-            <div
-              className="grid grid-cols-[44px_38px_46px] gap-1 text-right text-[10px] font-bold tracking-widest text-zinc-400 uppercase"
-              style={{ fontFamily: "'JetBrains Mono', monospace" }}
-            >
-              <span className="text-center">STAT</span>
-              <span>ELIM</span>
-              <span className="text-[#CCFF00]">PTS</span>
-            </div>
-          </div>
-
-          {/* Empty waiting banner when no ticks yet */}
-          {sortedLeaderboard.length === 0 ? (
-            <div className="px-4 py-6 text-center">
-              <p className="text-[11px] font-semibold tracking-[0.14em] text-zinc-500 uppercase">
-                AWAITING BROADCAST TICK
-              </p>
-              {pinnedWidgetKey === 'throneCrown' && crownCfg.enabled && (
-                <div className="mt-3 inline-flex items-center gap-1.5 px-3 py-1 rounded-sm bg-white/5 border border-white/10">
-                  <span className="text-[12px] font-bold text-white">#1 TEAM</span>
-                  <Crown
-                    style={{
-                      width: `${crownCfg.iconSize}px`,
-                      height: `${crownCfg.iconSize}px`,
-                      color: crownCfg.crownColor,
-                    }}
-                  />
-                </div>
-              )}
-            </div>
-          ) : (
-            <div ref={sidebarListRef} className="divide-y divide-white/[0.06] p-1 space-y-[2px]">
-              {sortedLeaderboard.map((team, idx) => {
-                const rank = idx + 1;
-                const eliminated = Boolean(team.isEliminated || (team.aliveCount ?? 0) === 0);
-                const aliveArr = normalizeAliveMask(team.aliveMask, team.aliveCount ?? 0);
-                const showThroneCrown =
-                  crownCfg.enabled &&
-                  ((pinnedWidgetKey === 'throneCrown' && idx === 0) ||
-                    (teamsAlive > 0 && teamsAlive <= 10 && confirmedThroneSlot === team.slotNumber));
-
-                return (
-                  <div
-                    key={team.slotNumber}
-                    data-slot-key={team.slotNumber}
-                    ref={(el) => {
-                      if (el) rowRefs.current.set(team.slotNumber, el);
-                      else rowRefs.current.delete(team.slotNumber);
-                    }}
-                    className="relative flex items-center justify-between h-[36px] px-2 bg-[#121212]/90 border border-white/10 rounded-[2px] overflow-hidden transition-opacity duration-300"
-                    style={{ opacity: eliminated ? 0.45 : 1 }}
-                  >
-                    {/* Brief #CCFF00 delta flash strip */}
-                    <div
-                      data-flash-bar
-                      className="pointer-events-none absolute inset-0 bg-[#CCFF00]/20 opacity-0"
-                    />
-
-                    {/* Rank + Logo + Tag */}
-                    <div className="relative flex items-center gap-2 min-w-0 flex-1 pr-2">
-                      <span
-                        className={`w-5 text-center text-[15px] font-bold leading-none tabular-nums ${
-                          rank <= 3 && !eliminated ? 'text-[#CCFF00]' : 'text-zinc-400'
-                        }`}
-                        style={{ fontFamily: "'Oswald', sans-serif" }}
-                      >
-                        {rank}
-                      </span>
-
-                      <TeamBadge
-                        tag={team.teamTag}
-                        logoPath={team.teamLogoPath}
-                        baseOrigin={httpBaseOrigin}
-                        sizeClass="w-6 h-6"
-                        eliminated={eliminated}
-                      />
-
-                      <span className="truncate text-[12px] font-bold tracking-wider text-white uppercase inline-flex items-center gap-1">
-                        {team.teamTag || `SLOT ${team.slotNumber}`}
-                        {showThroneCrown && (
-                          <Crown
-                            aria-label="Throne Leader"
-                            className="shrink-0"
-                            style={{
-                              width: `${crownCfg.iconSize}px`,
-                              height: `${crownCfg.iconSize}px`,
-                              color: crownCfg.crownColor,
-                            }}
-                          />
-                        )}
-                      </span>
-                    </div>
-
-                    {/* 4 Alive/Dead Micro-Bars | Match Kills | Live Overall Pts */}
-                    <div className="relative grid grid-cols-[44px_38px_46px] items-center gap-1 shrink-0">
-                      <div className="flex items-center justify-center gap-[3px]">
-                        {aliveArr.map((isAlive, pIdx) => (
-                          <span
-                            key={pIdx}
-                            className={`w-[7px] h-[14px] rounded-[1px] ${
-                              isAlive ? 'bg-[#CCFF00]' : 'bg-zinc-700/80'
-                            }`}
-                          />
-                        ))}
-                      </div>
-
-                      <AnimatedCounter
-                        value={team.teamKills ?? 0}
-                        className="text-right text-[13px] font-bold text-zinc-200 tabular-nums"
-                        style={{ fontFamily: "'JetBrains Mono', monospace" }}
-                      />
-
-                      <AnimatedCounter
-                        value={computeLiveOverallPts(team)}
-                        className="text-right text-[14px] font-extrabold text-[#CCFF00] tabular-nums"
-                        style={{ fontFamily: "'JetBrains Mono', monospace" }}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </aside>
+        <div className="absolute top-7 right-7">
+          <LiveSidebarView
+            ref={sidebarPanelRef}
+            sortedLeaderboard={sortedLeaderboard}
+            teamsAlive={teamsAlive}
+            confirmedThroneSlot={confirmedThroneSlot}
+            widgetStyle={overlayWidgets.liveSidebar}
+            crownCfg={crownCfg}
+            pinnedWidgetKey={pinnedWidgetKey}
+            baseOrigin={httpBaseOrigin}
+            sidebarListRef={sidebarListRef}
+            rowRefs={rowRefs}
+            style={{
+              opacity:
+                hudHidden || isTop4Mode || (!overlayWidgets.liveSidebar.enabled && pinnedWidgetKey !== 'liveSidebar')
+                  ? 0
+                  : 1,
+            }}
+          />
+        </div>
 
         {/* PMGC Broadcast Event Priority Banner */}
         {!hudHidden && displayedEvent && (

@@ -1,10 +1,12 @@
 /**
  * Unified Canva-style configuration schema, deep-merge defaults, and real-time
- * cross-tab / OBS WebSocket sync helpers for all 6 PMGC Live Overlay widgets.
+ * cross-tab / OBS WebSocket sync helpers for all 8 PMGC Live Overlay widgets.
  * Pure JS (zero DOM/framework imports required for math/merge helpers).
  */
 
 export const OVERLAY_WIDGET_KEYS = [
+  'statusPill',
+  'liveSidebar',
   'top4Endgame',
   'firstBlood',
   'mostKillLeader',
@@ -14,6 +16,22 @@ export const OVERLAY_WIDGET_KEYS = [
 ];
 
 export const OVERLAY_WIDGET_META = {
+  statusPill: {
+    key: 'statusPill',
+    label: 'Status Bar (Atas)',
+    shortLabel: 'Status Bar',
+    kind: 'hud',
+    badge: 'LIVE STANDINGS',
+    eventType: null,
+  },
+  liveSidebar: {
+    key: 'liveSidebar',
+    label: 'Sidebar Standings',
+    shortLabel: 'Sidebar',
+    kind: 'hud',
+    badge: 'OVERALL STANDINGS',
+    eventType: null,
+  },
   top4Endgame: {
     key: 'top4Endgame',
     label: 'Top 4 Endgame',
@@ -73,6 +91,34 @@ export const EVENT_TYPE_TO_WIDGET_KEY = {
 };
 
 export const DEFAULT_OVERLAY_WIDGETS = {
+  statusPill: {
+    enabled: true,
+    bgColor: '#0A0A0A',
+    bgOpacity: 0.95,
+    textColor: '#FFFFFF',
+    accentColor: '#CCFF00',
+    displayFont: 'Oswald',
+    numberFont: 'JetBrains Mono',
+    fontSize: 22,
+    borderRadius: 2,
+    scale: 1,
+    x: 0,
+    y: 0,
+  },
+  liveSidebar: {
+    enabled: true,
+    bgColor: '#0A0A0A',
+    bgOpacity: 0.95,
+    textColor: '#FFFFFF',
+    accentColor: '#CCFF00',
+    displayFont: 'Oswald',
+    numberFont: 'JetBrains Mono',
+    fontSize: 13,
+    borderRadius: 2,
+    scale: 1,
+    x: 0,
+    y: 0,
+  },
   top4Endgame: {
     enabled: true,
     bgColor: '#0A0A0A',
@@ -233,7 +279,7 @@ export function mergeOverlayWidgets(raw) {
       bgOpacity: Number(clamp(r.bgOpacity, 0, 1, def.bgOpacity).toFixed(2)),
       textColor: normHex(r.textColor, def.textColor),
       accentColor: normHex(r.accentColor, def.accentColor),
-      fontSize: Math.round(clamp(r.fontSize, 12, 48, def.fontSize)),
+      fontSize: Math.round(clamp(r.fontSize, 10, 48, def.fontSize)),
       borderRadius: Math.round(clamp(r.borderRadius, 0, 28, def.borderRadius)),
       scale: Number(clamp(r.scale, 0.5, 1.8, def.scale).toFixed(2)),
       x: Math.round(clamp(r.x, -900, 900, def.x)),
@@ -245,6 +291,12 @@ export function mergeOverlayWidgets(raw) {
         ...common,
         leaderBarColor: normHex(r.leaderBarColor, def.leaderBarColor),
         lastManColor: normHex(r.lastManColor, def.lastManColor),
+        displayFont: normFont(r.displayFont, def.displayFont),
+        numberFont: normFont(r.numberFont, def.numberFont),
+      };
+    } else if (key === 'statusPill' || key === 'liveSidebar') {
+      out[key] = {
+        ...common,
         displayFont: normFont(r.displayFont, def.displayFont),
         numberFont: normFont(r.numberFont, def.numberFont),
       };
@@ -282,7 +334,8 @@ export function getContrastTextColor(hex) {
 
 /**
  * 1-Click "Sync Theme From Side Ranking": copies Side Ranking palette & display font
- * across all 6 PMGC widgets while keeping per-widget sizes/positions intact.
+ * across all 8 /overlay widgets (including statusPill & liveSidebar) while preserving
+ * per-widget sizes and positions.
  */
 export function buildThemeFromSideRanking(standings = {}, currentWidgets = null) {
   const cur = mergeOverlayWidgets(currentWidgets);
@@ -294,6 +347,20 @@ export function buildThemeFromSideRanking(standings = {}, currentWidgets = null)
   const displayFont = rawFont && rawFont !== 'default' && rawFont !== 'custom' ? rawFont : 'Oswald';
 
   return mergeOverlayWidgets({
+    statusPill: {
+      ...cur.statusPill,
+      bgColor,
+      textColor,
+      accentColor,
+      displayFont,
+    },
+    liveSidebar: {
+      ...cur.liveSidebar,
+      bgColor,
+      textColor,
+      accentColor,
+      displayFont,
+    },
     top4Endgame: {
       ...cur.top4Endgame,
       bgColor,
@@ -364,6 +431,13 @@ let sharedBroadcastChannel = null;
 let sharedWs = null;
 let sharedWsConnecting = false;
 let pendingWsPayloads = [];
+let sharedWsListeners = new Set();
+
+const WS_SYNC_THROTTLE_MS = 60;
+const WS_SYNC_TRAILING_MS = 120;
+let lastSyncSentAt = 0;
+let pendingSyncPayload = null;
+let pendingSyncTimer = null;
 
 function getWsUrlForBroadcast() {
   if (typeof window === 'undefined') return 'ws://127.0.0.1:3030/ws';
@@ -372,22 +446,11 @@ function getWsUrlForBroadcast() {
   return `${proto}//${host}/ws`;
 }
 
-function sendViaBroadcastWs(msgObj) {
-  if (typeof WebSocket === 'undefined') return;
-  const serialized = JSON.stringify(msgObj);
-  if (sharedWs && sharedWs.readyState === WebSocket.OPEN) {
-    try {
-      sharedWs.send(serialized);
-    } catch {
-      // Ignore send failure
-    }
-    return;
-  }
-  pendingWsPayloads.push(serialized);
-  if (pendingWsPayloads.length > 6) {
-    pendingWsPayloads = pendingWsPayloads.slice(-6);
-  }
-  if (sharedWsConnecting) return;
+function ensureSharedBroadcastWs() {
+  if (typeof WebSocket === 'undefined') return null;
+  if (sharedWs && sharedWs.readyState === WebSocket.OPEN) return sharedWs;
+  if (sharedWsConnecting) return sharedWs;
+
   sharedWsConnecting = true;
   try {
     sharedWs = new WebSocket(getWsUrlForBroadcast());
@@ -399,6 +462,21 @@ function sendViaBroadcastWs(msgObj) {
           sharedWs?.send(payload);
         } catch {
           break;
+        }
+      }
+    };
+    sharedWs.onmessage = (evt) => {
+      let msg;
+      try {
+        msg = JSON.parse(evt.data);
+      } catch {
+        return;
+      }
+      for (const listener of sharedWsListeners) {
+        try {
+          listener(msg);
+        } catch {
+          // isolate listener errors
         }
       }
     };
@@ -419,16 +497,28 @@ function sendViaBroadcastWs(msgObj) {
     sharedWsConnecting = false;
     sharedWs = null;
   }
+  return sharedWs;
 }
 
-/**
- * Broadcast overlay widget updates (styles, pin preview, test trigger) to
- * same-origin tabs via BroadcastChannel AND external OBS Browser Sources via
- * Rust Axum's existing WS relay (`DECK_ACK` pass-through, zero Rust changes).
- */
-export function broadcastOverlayWidgetsMsg(type, payload = {}) {
-  if (typeof window === 'undefined') return;
-  const msg = { type, ...payload, sentAt: Date.now() };
+function sendViaBroadcastWs(msgObj) {
+  if (typeof WebSocket === 'undefined') return;
+  const serialized = JSON.stringify(msgObj);
+  if (sharedWs && sharedWs.readyState === WebSocket.OPEN) {
+    try {
+      sharedWs.send(serialized);
+    } catch {
+      // Ignore send failure
+    }
+    return;
+  }
+  pendingWsPayloads.push(serialized);
+  if (pendingWsPayloads.length > 6) {
+    pendingWsPayloads = pendingWsPayloads.slice(-6);
+  }
+  ensureSharedBroadcastWs();
+}
+
+function postBroadcastRaw(msg) {
   try {
     if (typeof BroadcastChannel !== 'undefined') {
       if (!sharedBroadcastChannel) {
@@ -440,4 +530,89 @@ export function broadcastOverlayWidgetsMsg(type, payload = {}) {
     // Ignore channel errors
   }
   sendViaBroadcastWs(msg);
+}
+
+/** Flush any queued OVERLAY_WIDGETS_SYNC message immediately (e.g. on slider pointerup). */
+export function flushOverlayWidgetsSync() {
+  if (pendingSyncTimer) {
+    clearTimeout(pendingSyncTimer);
+    pendingSyncTimer = null;
+  }
+  if (!pendingSyncPayload) return;
+  const msg = pendingSyncPayload;
+  pendingSyncPayload = null;
+  lastSyncSentAt = Date.now();
+  postBroadcastRaw(msg);
+}
+
+/**
+ * Broadcast overlay widget updates (styles, pin preview, test trigger) to
+ * same-origin tabs via BroadcastChannel AND external OBS Browser Sources via
+ * Rust Axum's existing WS relay (`DECK_ACK` pass-through, zero Rust changes).
+ * `OVERLAY_WIDGETS_SYNC` is throttled (~60ms / 16Hz) with a guaranteed trailing flush (120ms).
+ */
+export function broadcastOverlayWidgetsMsg(type, payload = {}, { immediate = false } = {}) {
+  if (typeof window === 'undefined') return;
+  const msg = { type, ...payload, sentAt: Date.now() };
+
+  if (type !== 'OVERLAY_WIDGETS_SYNC' || immediate) {
+    if (type === 'OVERLAY_WIDGETS_SYNC') {
+      if (pendingSyncTimer) {
+        clearTimeout(pendingSyncTimer);
+        pendingSyncTimer = null;
+      }
+      pendingSyncPayload = null;
+      lastSyncSentAt = Date.now();
+    }
+    postBroadcastRaw(msg);
+    return;
+  }
+
+  const elapsed = Date.now() - lastSyncSentAt;
+  if (elapsed >= WS_SYNC_THROTTLE_MS) {
+    if (pendingSyncTimer) {
+      clearTimeout(pendingSyncTimer);
+      pendingSyncTimer = null;
+    }
+    pendingSyncPayload = null;
+    lastSyncSentAt = Date.now();
+    postBroadcastRaw(msg);
+  } else {
+    pendingSyncPayload = msg;
+    if (!pendingSyncTimer) {
+      pendingSyncTimer = setTimeout(() => {
+        pendingSyncTimer = null;
+        if (!pendingSyncPayload) return;
+        const trailing = pendingSyncPayload;
+        pendingSyncPayload = null;
+        lastSyncSentAt = Date.now();
+        postBroadcastRaw(trailing);
+      }, WS_SYNC_TRAILING_MS);
+    }
+  }
+}
+
+/**
+ * Subscribe Studio (non-OBS) to OBS cold-start `OVERLAY_WIDGETS_REQUEST` handshakes
+ * and auto-unpin signals so both stay synchronized across Chromium processes.
+ */
+export function subscribeOverlayWidgetsControl(onMessage) {
+  if (typeof window === 'undefined' || typeof onMessage !== 'function') return () => {};
+  sharedWsListeners.add(onMessage);
+  ensureSharedBroadcastWs();
+
+  let channel = null;
+  if (typeof BroadcastChannel !== 'undefined') {
+    try {
+      channel = new BroadcastChannel(OVERLAY_WIDGETS_CHANNEL);
+      channel.onmessage = (e) => onMessage(e.data);
+    } catch {
+      channel = null;
+    }
+  }
+
+  return () => {
+    sharedWsListeners.delete(onMessage);
+    channel?.close();
+  };
 }

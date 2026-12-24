@@ -101,3 +101,59 @@ export function findFirstBloodActor(leaderboard = []) {
     kills: Number(team.teamKills) || 1,
   };
 }
+
+/**
+ * Time + tick gated Throne Switch hysteresis.
+ * Requires the challenger to hold #1 Overall for BOTH >= minTicks consecutive ticks
+ * AND >= minElapsedMs (defaults: 2 ticks AND 2500ms) so fast 2x replay ticks never flicker.
+ */
+export function stepThroneHysteresis(
+  tracker,
+  topTeam,
+  secondTeam,
+  nowMs,
+  { minTicks = 2, minElapsedMs = 2500 } = {}
+) {
+  if (!tracker || !topTeam) return { switched: false, confirmedSlot: tracker?.currentThroneSlot ?? null };
+  const topSlot = topTeam.slotNumber;
+  const topTag = topTeam.teamTag || `SLOT ${topSlot}`;
+  const topPts = computeLiveOverallPts(topTeam);
+  const gapPts = secondTeam ? Math.max(0, topPts - computeLiveOverallPts(secondTeam)) : 0;
+
+  if (tracker.currentThroneSlot === null || tracker.currentThroneSlot === undefined) {
+    tracker.currentThroneSlot = topSlot;
+    tracker.currentThroneTag = topTag;
+    tracker.pendingThroneSlot = null;
+    tracker.pendingThroneTicks = 0;
+    tracker.pendingThroneSinceMs = 0;
+    return { switched: false, initial: true, confirmedSlot: topSlot };
+  }
+
+  if (topSlot === tracker.currentThroneSlot) {
+    tracker.pendingThroneSlot = null;
+    tracker.pendingThroneTicks = 0;
+    tracker.pendingThroneSinceMs = 0;
+    return { switched: false, confirmedSlot: topSlot };
+  }
+
+  if (tracker.pendingThroneSlot === topSlot) {
+    tracker.pendingThroneTicks = (tracker.pendingThroneTicks || 0) + 1;
+  } else {
+    tracker.pendingThroneSlot = topSlot;
+    tracker.pendingThroneTicks = 1;
+    tracker.pendingThroneSinceMs = nowMs;
+  }
+
+  const elapsedMs = Math.max(0, nowMs - (tracker.pendingThroneSinceMs || nowMs));
+  if (tracker.pendingThroneTicks >= minTicks && elapsedMs >= minElapsedMs) {
+    const oldTag = tracker.currentThroneTag;
+    tracker.currentThroneSlot = topSlot;
+    tracker.currentThroneTag = topTag;
+    tracker.pendingThroneSlot = null;
+    tracker.pendingThroneTicks = 0;
+    tracker.pendingThroneSinceMs = 0;
+    return { switched: true, confirmedSlot: topSlot, oldTag, newTag: topTag, gapPts };
+  }
+
+  return { switched: false, confirmedSlot: tracker.currentThroneSlot };
+}
