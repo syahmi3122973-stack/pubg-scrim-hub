@@ -491,6 +491,10 @@ impl MatchState {
         }
     }
 
+    pub fn card_last_slot(&self) -> [Option<i32>; 9] {
+        self.card_last_slot
+    }
+
     pub fn build_broadcast_tick(
         &mut self,
         events: Vec<BroadcastSyntheticEvent>,
@@ -519,6 +523,7 @@ impl MatchState {
             "endgameLocked": endgame,
             "matchFinalized": self.finalized,
             "uiMode": ui_mode,
+            "cardSlots": self.card_last_slot,
             "zoneRadar": zone_plan.radar,
             "events": events,
             "leaderboard": self.sorted_leaderboard(),

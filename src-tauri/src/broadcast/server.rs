@@ -77,6 +77,11 @@ fn resolve_dist_dir() -> Option<PathBuf> {
     None
 }
 
+const EMBEDDED_SPECTATOR_ONNX: &[u8] =
+    include_bytes!("../../models/pubg_digits_v2.onnx");
+const EMBEDDED_RESULT_ONNX: &[u8] =
+    include_bytes!("../../models/pubg_digits_result_v1.onnx");
+
 impl BroadcastServerState {
     pub fn new(db: BroadcastDb, assets_dir: PathBuf) -> Self {
         let initial_serial = db
@@ -130,15 +135,68 @@ impl BroadcastServerState {
     }
 
     pub async fn try_autoload_active_model(&self) {
-        for domain in [
-            crate::broadcast::inference::ModelDomain::Spectator3x3,
-            crate::broadcast::inference::ModelDomain::ResultGold,
-        ] {
+        let embedded_dir = self
+            .db
+            .path()
+            .parent()
+            .unwrap_or_else(|| std::path::Path::new("."))
+            .join("models");
+        let _ = std::fs::create_dir_all(&embedded_dir);
+
+        let specs = [
+            (
+                crate::broadcast::inference::ModelDomain::Spectator3x3,
+                "v2-real",
+                "pubg_digits_v2.onnx",
+                EMBEDDED_SPECTATOR_ONNX,
+                99.9f64,
+                7700i64,
+            ),
+            (
+                crate::broadcast::inference::ModelDomain::ResultGold,
+                "result-v1",
+                "pubg_digits_result_v1.onnx",
+                EMBEDDED_RESULT_ONNX,
+                99.69f64,
+                7700i64,
+            ),
+        ];
+
+        for (domain, default_tag, filename, bytes, default_acc, default_samples) in specs {
+            let mut loaded_ok = false;
             if let Ok(Some(m)) = self.db.get_active_model_for_domain(domain.as_str()) {
-                let _ = self
-                    .onnx
-                    .hot_reload_domain(domain, &m.version_tag, &m.onnx_file_path)
-                    .await;
+                if std::path::Path::new(&m.onnx_file_path).is_file()
+                    && self
+                        .onnx
+                        .hot_reload_domain(domain, &m.version_tag, &m.onnx_file_path)
+                        .await
+                        .is_ok()
+                {
+                    loaded_ok = true;
+                }
+            }
+            if !loaded_ok {
+                // Self-healing fallback: materialize embedded ONNX bytes so fresh installs / updates
+                // NEVER start with "Model: tiada" even if %APPDATA% scrimhub.db was reset.
+                let out_path = embedded_dir.join(filename);
+                if std::fs::write(&out_path, bytes).is_ok() {
+                    let path_str = out_path.display().to_string();
+                    if self
+                        .onnx
+                        .hot_reload_domain(domain, default_tag, &path_str)
+                        .await
+                        .is_ok()
+                    {
+                        let _ = self.db.register_and_activate_model_for_domain(
+                            default_tag,
+                            &path_str,
+                            Some(default_acc),
+                            Some(default_samples),
+                            domain.as_str(),
+                            true,
+                        );
+                    }
+                }
             }
         }
     }
@@ -229,6 +287,7 @@ impl BroadcastServerState {
             "playersRemaining": ms.last_verified_remaining,
             "totalConfirmedKills": ms.total_confirmed_kills,
             "matchFinalized": ms.finalized,
+            "cardSlots": ms.card_last_slot(),
             "onnxStatus": onnx_status,
             "adbStatus": adb_status,
             "datasetStats": dataset_stats,
@@ -660,6 +719,7 @@ pub async fn start_server(state: BroadcastServerState) {
         .route("/api/capture/windows", get(api_capture_windows))
         .route("/api/capture/active", get(api_capture_active))
         .route("/api/capture/preview", post(api_capture_preview))
+        .route("/api/capture/auto-roi", post(api_capture_auto_roi))
         .route("/api/capture/load-image", post(api_capture_load_image))
         .route("/api/capture/load-bytes", post(api_capture_load_bytes))
         .route("/api/capture/luminance", post(api_capture_luminance))
@@ -770,6 +830,34 @@ async fn api_capture_preview(
 ) -> Response {
     match state.capture_window_bytes(body.window_id).await {
         Ok(bytes) => jpeg_response(bytes),
+        Err(err) => (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "error": err }))).into_response(),
+    }
+}
+
+async fn api_capture_auto_roi(
+    State(state): State<BroadcastServerState>,
+    Json(body): Json<CapturePreviewReq>,
+) -> Response {
+    match state.capture_window_bytes(body.window_id).await {
+        Ok(_) => {
+            let frame_opt = state.active_frame.read().await.clone();
+            let Some(frame) = frame_opt else {
+                return (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "error": "Tiada bingkai aktif" }))).into_response();
+            };
+            let res = tokio::task::spawn_blocking(move || {
+                crate::broadcast::vision::auto_detect_scoreboard_roi(&frame)
+            })
+            .await;
+            match res {
+                Ok(auto) => {
+                    if auto.detected {
+                        state.adb.set_active_roi(auto.roi_config.clone()).await;
+                    }
+                    Json(json!({ "ok": true, "result": auto })).into_response()
+                }
+                Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "ok": false, "error": err.to_string() }))).into_response(),
+            }
+        }
         Err(err) => (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "error": err }))).into_response(),
     }
 }
@@ -1162,11 +1250,14 @@ async fn api_engine_save_roster(
                 .load_match_settings(&body.match_id)
                 .unwrap_or_else(|_| MatchSettingsRow::default_for(&body.match_id));
             let roster = state.db.list_lobby_roster(&body.match_id).unwrap_or_default();
-            state
-                .match_state
-                .write()
-                .await
-                .reload_settings_and_roster(settings, &roster);
+            let tick = {
+                let mut ms = state.match_state.write().await;
+                ms.reload_settings_and_roster(settings, &roster);
+                let endgame_locked = state.adb.get_status().await.endgame_locked;
+                ms.build_broadcast_tick(Vec::new(), endgame_locked, now_epoch_ms())
+            };
+            *state.latest_tick.write().await = Some(tick.clone());
+            let _ = state.tx.send(tick.to_string());
             Json(json!({ "ok": true, "saved": count })).into_response()
         }
         Err(err) => (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "error": err }))).into_response(),

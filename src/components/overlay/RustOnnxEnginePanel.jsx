@@ -12,8 +12,11 @@ import {
   Radio,
   RefreshCw,
   ShieldCheck,
+  UserCheck,
   Zap,
 } from 'lucide-react';
+import { createWorker } from 'tesseract.js';
+import { readSpectatorCardIgnsByBands, readSpectatorCardSlot } from './liveSpectatorCapture';
 
 const DEFAULT_ROI_OVERLAY = {
   remainingBox: { x: 0.055, y: 0.062, w: 0.115, h: 0.072 },
@@ -37,6 +40,7 @@ function formatAdbAnchorLabel(adbStatus) {
 }
 
 export default function RustOnnxEnginePanel({
+  sheetRows = [],
   onTick,
   onAnomaly,
   onLog,
@@ -57,6 +61,8 @@ export default function RustOnnxEnginePanel({
   const [cycleMs, setCycleMs] = useState(null);
   const [showPreview, setShowPreview] = useState(true);
   const [showRoiGrid, setShowRoiGrid] = useState(true);
+  const [autoRoiConfig, setAutoRoiConfig] = useState(null);
+  const [autoRoiBadge, setAutoRoiBadge] = useState('');
   const [previewUrl, setPreviewUrl] = useState('');
   const [previewSize, setPreviewSize] = useState({ w: 0, h: 0 });
   const [previewErr, setPreviewErr] = useState('');
@@ -69,9 +75,20 @@ export default function RustOnnxEnginePanel({
   });
   const [busyAction, setBusyAction] = useState('');
   const [diagSummary, setDiagSummary] = useState('');
+  const [ignScanCount, setIgnScanCount] = useState(0);
+  const [ignScanning, setIgnScanning] = useState(false);
 
   const lastTickAtRef = useRef(0);
   const previewBlobRef = useRef('');
+  const previewImgRef = useRef(null);
+  const ignWorkerRef = useRef(null);
+  const ignCacheRef = useRef(new Map());
+  const ignInFlightRef = useRef(false);
+  const cardSlotsRef = useRef([]);
+  const lastSeqRef = useRef(0);
+  const scanLiveIgnsRef = useRef(null);
+  const activeRoiOverlayRef = useRef(DEFAULT_ROI_OVERLAY);
+  const sheetRowsRef = useRef(sheetRows);
   const onTickRef = useRef(onTick);
   const onAnomalyRef = useRef(onAnomaly);
   const onLogRef = useRef(onLog);
@@ -79,12 +96,23 @@ export default function RustOnnxEnginePanel({
   const onErrorBannerRef = useRef(onErrorBanner);
 
   useEffect(() => {
+    sheetRowsRef.current = sheetRows;
     onTickRef.current = onTick;
     onAnomalyRef.current = onAnomaly;
     onLogRef.current = onLog;
     onStatusChangeRef.current = onStatusChange;
     onErrorBannerRef.current = onErrorBanner;
-  }, [onTick, onAnomaly, onLog, onStatusChange, onErrorBanner]);
+  }, [sheetRows, onTick, onAnomaly, onLog, onStatusChange, onErrorBanner]);
+
+  useEffect(() => {
+    return () => {
+      const w = ignWorkerRef.current;
+      ignWorkerRef.current = null;
+      if (w) {
+        w.terminate?.().catch(() => {});
+      }
+    };
+  }, []);
 
   const hydrateEngineMetadata = useCallback(async () => {
     try {
@@ -111,6 +139,9 @@ export default function RustOnnxEnginePanel({
           ? s.anomalies.filter((a) => a.resolvedValue == null).length
           : 0;
         setPendingAnomalies(openAnoms);
+        if (Array.isArray(s.cardSlots)) {
+          cardSlotsRef.current = s.cardSlots;
+        }
         setLastTickMeta((prev) => ({
           ...prev,
           teamsAlive: s.teamsAlive ?? prev.teamsAlive,
@@ -180,8 +211,23 @@ export default function RustOnnxEnginePanel({
               setCycleMs(Math.round(now - lastTickAtRef.current));
             }
             lastTickAtRef.current = now;
+            const tickSeq = Number(msg.seq) || 0;
+            if (lastSeqRef.current > 0 && tickSeq < lastSeqRef.current) {
+              ignCacheRef.current.clear();
+              setIgnScanCount(0);
+            }
+            lastSeqRef.current = tickSeq;
+            if (Array.isArray(msg.cardSlots)) {
+              cardSlotsRef.current = msg.cardSlots;
+              const hasNewSlot = msg.cardSlots.some(
+                (sn) => Number(sn) >= 3 && Number(sn) <= 22 && !ignCacheRef.current.has(Number(sn))
+              );
+              if (hasNewSlot && !ignInFlightRef.current) {
+                scanLiveIgnsRef.current?.({ force: false });
+              }
+            }
             setLastTickMeta({
-              seq: Number(msg.seq) || 0,
+              seq: tickSeq,
               teamsAlive: msg.teamsAlive ?? null,
               playersRemaining: msg.playersRemaining ?? null,
               totalKills: Number(msg.totalConfirmedKills) || 0,
@@ -225,6 +271,9 @@ export default function RustOnnxEnginePanel({
   const adbAnchorLabel = formatAdbAnchorLabel(adbStatus);
 
   const activeRoiOverlay = (() => {
+    if (autoRoiConfig && Array.isArray(autoRoiConfig?.colsX) && Array.isArray(autoRoiConfig?.rowsY)) {
+      return autoRoiConfig;
+    }
     const chosen = profiles.find((p) => p.profileName === selectedProfileName);
     if (chosen?.roiConfigJson) {
       try {
@@ -236,6 +285,193 @@ export default function RustOnnxEnginePanel({
     }
     return DEFAULT_ROI_OVERLAY;
   })();
+
+  useEffect(() => {
+    activeRoiOverlayRef.current = activeRoiOverlay;
+  }, [activeRoiOverlay]);
+
+  const ensureIgnWorker = useCallback(async () => {
+    if (!ignWorkerRef.current) {
+      ignWorkerRef.current = await createWorker('eng');
+    }
+    return ignWorkerRef.current;
+  }, []);
+
+  const pushRosterIgnsToRust = useCallback(async (slotIgnMap) => {
+    const activeRows = Array.isArray(sheetRowsRef.current) ? sheetRowsRef.current : [];
+    const rowBySlot = new Map();
+    activeRows.forEach((r, idx) => {
+      const slot = Number(r?.slot) || idx + 1;
+      if (slot >= 3 && slot <= 22) rowBySlot.set(slot, r);
+    });
+    const slots = new Set([...slotIgnMap.keys()]);
+    const entries = [];
+    slots.forEach((slot) => {
+      if (slot < 3 || slot > 22) return;
+      const r = rowBySlot.get(slot);
+      const scanned = slotIgnMap.get(slot) || [];
+      const sheetIgns = String(r?.players || '')
+        .split(',')
+        .map((s) => s.trim());
+      const teamTag = String(r?.teamTag || '').trim().toUpperCase();
+      const teamName = String(r?.teamName || '').trim().toUpperCase();
+      const logoPath = String(r?.logoUrl || '').trim();
+      for (let ri = 0; ri < 4; ri += 1) {
+        const ign = String(scanned[ri] || '').trim() || String(sheetIgns[ri] || '').trim();
+        entries.push({
+          matchId: 'active-match',
+          slotNumber: slot,
+          rowIndex: ri,
+          teamTag,
+          teamName,
+          teamLogoPath: logoPath,
+          playerIgn: ign,
+          priorOverallPoints: 0,
+        });
+      }
+    });
+    if (entries.length === 0) return 0;
+    const res = await fetch(`${RUST_API_BASE}/api/engine/roster`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ matchId: 'active-match', entries }),
+    }).then((r) => r.json());
+    return res?.ok ? slots.size : 0;
+  }, []);
+
+  const scanLiveIgnsFromPreview = useCallback(
+    async ({ force = false } = {}) => {
+      if (ignInFlightRef.current) return 0;
+      const img = previewImgRef.current;
+      if (!img || !img.naturalWidth || !img.naturalHeight) {
+        if (force) {
+          onLogRef.current?.('warn', 'Pratonton GameLoop belum sedia untuk imbas IGN.');
+        }
+        return 0;
+      }
+
+      const knownSlots = Array.isArray(cardSlotsRef.current) ? cardSlotsRef.current : [];
+      const roi = activeRoiOverlayRef.current || DEFAULT_ROI_OVERLAY;
+      const colsX = Array.isArray(roi.colsX) ? roi.colsX : DEFAULT_ROI_OVERLAY.colsX;
+      const rowsY = Array.isArray(roi.rowsY) ? roi.rowsY : DEFAULT_ROI_OVERLAY.rowsY;
+      const cardW = Number(roi.cardW) || DEFAULT_ROI_OVERLAY.cardW;
+      const cardH = Number(roi.cardH) || DEFAULT_ROI_OVERLAY.cardH;
+      const rowYRanges = Array.isArray(roi.playerRowY) && roi.playerRowY.length === 4
+        ? roi.playerRowY
+        : [
+            { start: 0.05, end: 0.26 },
+            { start: 0.27, end: 0.48 },
+            { start: 0.49, end: 0.70 },
+            { start: 0.71, end: 0.92 },
+          ];
+
+      const needCards = [];
+      for (let cardIdx = 0; cardIdx < 9; cardIdx += 1) {
+        const mappedSlot = Number(knownSlots[cardIdx]) || 0;
+        const ry = Number(rowsY[Math.floor(cardIdx / 3)]) || 0;
+        if (ry < 0.02 || ry + cardH > 0.99) continue;
+        if (mappedSlot >= 3 && mappedSlot <= 22) {
+          if (force || !ignCacheRef.current.has(mappedSlot)) {
+            needCards.push({ cardIdx, slot: mappedSlot });
+          }
+        } else if (force) {
+          needCards.push({ cardIdx, slot: 0 });
+        }
+      }
+      if (needCards.length === 0) return 0;
+
+      ignInFlightRef.current = true;
+      setIgnScanning(true);
+      let updatedSlots = 0;
+      try {
+        const fw = img.naturalWidth;
+        const fh = img.naturalHeight;
+        const off = document.createElement('canvas');
+        off.width = fw;
+        off.height = fh;
+        const ctx = off.getContext('2d', { willReadFrequently: true });
+        ctx.drawImage(img, 0, 0, fw, fh);
+
+        const worker = await ensureIgnWorker();
+        const updates = new Map();
+
+        for (const item of needCards) {
+          const r = Math.floor(item.cardIdx / 3);
+          const c = item.cardIdx % 3;
+          const rect = {
+            x: Math.round((Number(colsX[c]) || 0) * fw),
+            y: Math.round((Number(rowsY[r]) || 0) * fh),
+            w: Math.round(cardW * fw),
+            h: Math.round(cardH * fh),
+          };
+          if (rect.w < 40 || rect.h < 30) continue;
+
+          // Estimate whether this card is dimmed (eliminated) so Tesseract uses the right threshold
+          let brightCount = 0;
+          let sampleCount = 0;
+          const sd = ctx.getImageData(
+            Math.max(0, Math.round(rect.x + rect.w * 0.16)),
+            Math.max(0, Math.round(rect.y + rect.h * 0.06)),
+            Math.max(4, Math.min(fw - rect.x, Math.round(rect.w * 0.48))),
+            Math.max(4, Math.min(fh - rect.y, Math.round(rect.h * 0.88)))
+          ).data;
+          for (let i = 0; i < sd.length; i += 16) {
+            const maxC = Math.max(sd[i], sd[i + 1], sd[i + 2]);
+            sampleCount += 1;
+            if (maxC >= 150) brightCount += 1;
+          }
+          const isDimmedCard = sampleCount > 0 && brightCount / sampleCount < 0.012;
+
+          let slotNum = item.slot;
+          if (!slotNum) {
+            const readSlot = await readSpectatorCardSlot(worker, off, rect).catch(() => null);
+            if (readSlot && readSlot >= 3 && readSlot <= 22) {
+              slotNum = readSlot;
+            }
+          }
+          if (!slotNum || slotNum < 3 || slotNum > 22) continue;
+
+          // Align 4 exact row bands 1:1 with Rust playerKills[0..3] for accurate MVP attribution
+          const bands = rowYRanges.map((rng) => ({
+            y: rect.y + rect.h * (Number(rng?.start) || 0),
+            h: rect.h * Math.max(0.08, (Number(rng?.end) || 0.25) - (Number(rng?.start) || 0)),
+          }));
+          const rawIgns = await readSpectatorCardIgnsByBands(worker, off, ctx, rect, bands, isDimmedCard);
+          const prevIgns = ignCacheRef.current.get(slotNum) || ['', '', '', ''];
+          const merged = [0, 1, 2, 3].map((idx) => {
+            const fresh = String(rawIgns[idx] || '').trim();
+            return fresh.length >= 2 ? fresh : String(prevIgns[idx] || '').trim();
+          });
+          if (merged.some((name) => name.length >= 2)) {
+            ignCacheRef.current.set(slotNum, merged);
+            updates.set(slotNum, merged);
+          }
+        }
+
+        if (updates.size > 0) {
+          updatedSlots = await pushRosterIgnsToRust(updates);
+          setIgnScanCount(ignCacheRef.current.size);
+          onLogRef.current?.(
+            'info',
+            `IGN terus dari GameLoop berjaya dikemas kini untuk ${updatedSlots} slot (jumlah cache: ${ignCacheRef.current.size}/20).`
+          );
+        } else if (force) {
+          onLogRef.current?.('warn', 'Tiada IGN baru dijumpai pada skrin semasa (pastikan papan 3×3 terbuka).');
+        }
+      } catch (err) {
+        onLogRef.current?.('error', `Imbas IGN gagal: ${err?.message || err}`);
+      } finally {
+        ignInFlightRef.current = false;
+        setIgnScanning(false);
+      }
+      return updatedSlots;
+    },
+    [ensureIgnWorker, pushRosterIgnsToRust]
+  );
+
+  useEffect(() => {
+    scanLiveIgnsRef.current = scanLiveIgnsFromPreview;
+  }, [scanLiveIgnsFromPreview]);
 
   const fetchPreviewFrame = useCallback(async () => {
     if (!selectedWindowId) return;
@@ -286,18 +522,99 @@ export default function RustOnnxEnginePanel({
     });
   }, [schedulerRunning, engineOnline, wsConnected, onnxLoaded, selectedWindowId]);
 
+  const syncSheetsRosterToRust = useCallback(async () => {
+    const activeRows = Array.isArray(sheetRows) ? sheetRows : [];
+    const entries = [];
+    activeRows.forEach((r, idx) => {
+      const slot = Number(r?.slot) || idx + 1;
+      if (slot < 3 || slot > 22) return;
+      const igns = String(r?.players || '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const teamTag = String(r?.teamTag || '').trim().toUpperCase();
+      const teamName = String(r?.teamName || '').trim().toUpperCase();
+      const logoPath = String(r?.logoUrl || '').trim();
+      for (let ri = 0; ri < 4; ri += 1) {
+        const cachedIgns = ignCacheRef.current.get(slot) || [];
+        const ign = String(igns[ri] || '').trim() || String(cachedIgns[ri] || '').trim();
+        entries.push({
+          matchId: 'active-match',
+          slotNumber: slot,
+          rowIndex: ri,
+          teamTag,
+          teamName,
+          teamLogoPath: logoPath,
+          playerIgn: ign,
+          priorOverallPoints: 0,
+        });
+      }
+    });
+    if (entries.length === 0) return 0;
+    const res = await fetch(`${RUST_API_BASE}/api/engine/roster`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ matchId: 'active-match', entries }),
+    }).then((r) => r.json());
+    if (res?.ok) {
+      onLogRef.current?.('info', `Roster & IGN Sheets disync ke Rust ONNX (${activeRows.length} pasukan).`);
+      return activeRows.length;
+    }
+    return 0;
+  }, [sheetRows]);
+
+  const handleAutoDetectRoi = useCallback(async () => {
+    if (!selectedWindowId) return null;
+    setBusyAction('autoroi');
+    try {
+      const res = await fetch(`${RUST_API_BASE}/api/capture/auto-roi`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ windowId: Number(selectedWindowId) }),
+      }).then((r) => r.json());
+      if (res?.ok && res.result?.detected && res.result.roiConfig) {
+        setAutoRoiConfig(res.result.roiConfig);
+        setAutoRoiBadge(`Auto ${res.result.colsFound}×${res.result.rowsFound}`);
+        onLogRef.current?.(
+          'info',
+          `Auto-ROI berjaya kesan grid ${res.result.colsFound}×${res.result.rowsFound} (${res.result.frameWidth}×${res.result.frameHeight}).`
+        );
+        return res.result.roiConfig;
+      }
+      setAutoRoiBadge('Fallback ROI');
+      onLogRef.current?.(
+        'warn',
+        'Auto-ROI belum jumpa papan 3×3 (buka tab Nearby/Scoreboard dalam GameLoop dahulu).'
+      );
+      return null;
+    } catch (err) {
+      onLogRef.current?.('error', `Auto-ROI gagal: ${err?.message || err}`);
+      return null;
+    } finally {
+      setBusyAction('');
+    }
+  }, [selectedWindowId]);
+
   const handleStartScheduler = async () => {
     setBusyAction('start');
     onErrorBannerRef.current?.('');
     try {
+      // 1. Always push latest Sheets team names + IGNs into Rust lobby_roster before starting
+      await syncSheetsRosterToRust().catch(() => {});
+
       const chosenProfile = profiles.find((p) => p.profileName === selectedProfileName);
-      let roiConfig = undefined;
+      let roiConfig = autoRoiConfig || undefined;
       if (chosenProfile?.roiConfigJson) {
         try {
           roiConfig = JSON.parse(chosenProfile.roiConfigJson);
         } catch {
-          roiConfig = undefined;
+          roiConfig = autoRoiConfig || undefined;
         }
+      }
+      // 2. If no custom profile saved, auto-detect 3x3 scoreboard boxes automatically (like Tesseract!)
+      if (!roiConfig && selectedWindowId) {
+        const detected = await handleAutoDetectRoi();
+        if (detected) roiConfig = detected;
       }
       const body = {
         windowId: selectedWindowId ? Number(selectedWindowId) : undefined,
@@ -549,7 +866,40 @@ export default function RustOnnxEnginePanel({
               </span>
             )}
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {autoRoiBadge && (
+              <span className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-[10px] font-mono text-emerald-200">
+                {autoRoiBadge}
+              </span>
+            )}
+            <button
+              type="button"
+              disabled={Boolean(busyAction) || !selectedWindowId}
+              onClick={handleAutoDetectRoi}
+              className="h-7 px-2 rounded-md border border-cyan-400/40 bg-cyan-500/15 hover:bg-cyan-500/25 disabled:opacity-45 text-[10px] font-mono font-bold text-cyan-200 cursor-pointer"
+              title="Auto-kesan kotak papan 3×3 daripada skrin GameLoop"
+            >
+              Auto-ROI
+            </button>
+            <button
+              type="button"
+              disabled={Boolean(busyAction) || ignScanning || !previewUrl}
+              onClick={() => scanLiveIgnsFromPreview({ force: true })}
+              className="h-7 px-2 rounded-md border border-emerald-400/40 bg-emerald-500/15 hover:bg-emerald-500/25 disabled:opacity-45 text-[10px] font-mono font-bold text-emerald-200 inline-flex items-center gap-1 cursor-pointer"
+              title="Imbas nama IGN player terus daripada skrin GameLoop (Tesseract 1× cache per slot)"
+            >
+              <UserCheck className="w-3 h-3" />
+              <span>{ignScanning ? 'Imbas IGN…' : ignScanCount > 0 ? `IGN ${ignScanCount}/20` : 'Imbas IGN'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={Boolean(busyAction)}
+              onClick={syncSheetsRosterToRust}
+              className="h-7 px-2 rounded-md border border-amber-400/40 bg-amber-500/15 hover:bg-amber-500/25 disabled:opacity-45 text-[10px] font-mono font-bold text-amber-200 cursor-pointer"
+              title="Hantar nama team & IGN player dari Sheets ke enjin Rust ONNX"
+            >
+              Sync IGN
+            </button>
             <button
               type="button"
               onClick={() => setShowRoiGrid((v) => !v)}
@@ -584,6 +934,7 @@ export default function RustOnnxEnginePanel({
             {previewUrl ? (
               <div className="relative inline-block max-w-full max-h-full leading-none">
                 <img
+                  ref={previewImgRef}
                   src={previewUrl}
                   alt="Pratonton langsung tingkap GameLoop"
                   onLoad={(e) =>
@@ -647,7 +998,7 @@ export default function RustOnnxEnginePanel({
       <p className="text-[11px] text-zinc-400 flex items-center gap-1.5">
         <Monitor className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
         <span>
-          Tesseract.js, `getDisplayMedia`, dan HTTP `/adb/swipe` dinyahaktifkan dalam mod ini — semua bacaan datang terus daripada <strong className="text-zinc-200">Rust `tract-onnx` + Persistent ADB Shell + `scrimhub.db`</strong>.
+          Mod Hibrid: <strong className="text-zinc-200">Rust `tract-onnx`</strong> baca digit/kill/alive secara pantas &amp; tepat; <strong className="text-zinc-200">Tesseract IGN (1× cache/slot)</strong> baca nama pemain terus dari skrin GameLoop untuk MVP &amp; Sheets.
         </span>
       </p>
     </div>

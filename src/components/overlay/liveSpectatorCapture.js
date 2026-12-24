@@ -74,12 +74,14 @@ function createSerializedWorkerExecutor(singleWorker) {
   };
 }
 
-function sanitizeHudNoiseIgn(raw) {
-  const clean = String(raw || '').replace(/\s+/g, ' ').trim();
+export function sanitizeHudNoiseIgn(raw) {
+  let clean = String(raw || '').replace(/\s+/g, ' ').trim();
   if (!clean) return '';
   if (/(?:remain|maining|aining)\s*\d*\s*te(?:am)?/i.test(clean) || /^\d{1,2}\s*team$/i.test(clean)) {
     return '';
   }
+  clean = clean.replace(/^(?:elims?|lims?|elms?)[\s|/:.-]+/i, '').trim();
+  if (/^(?:elims?|lims?)$/i.test(clean)) return '';
   return clean;
 }
 
@@ -802,7 +804,7 @@ function findSlotDigitVerticalBand(canvas, sx, sw, yTop, yBot, fallbackSy, fallb
   return { sy, sh };
 }
 
-async function readSpectatorCardSlot(worker, canvas, rect) {
+export async function readSpectatorCardSlot(worker, canvas, rect) {
   const sx = rect.x + rect.w * 0.011;
   const sw = rect.w * 0.136;
   const { sy, sh } = findSlotDigitVerticalBand(
@@ -871,7 +873,7 @@ async function readSpectatorCardSlot(worker, canvas, rect) {
   return null;
 }
 
-async function readSpectatorCardIgnsByBands(worker, canvas, ctx, rect, bands = [], isDimmedCard = false) {
+export async function readSpectatorCardIgnsByBands(worker, canvas, ctx, rect, bands = [], isDimmedCard = false) {
   const activeBands =
     Array.isArray(bands) && bands.length > 0
       ? bands

@@ -1754,9 +1754,13 @@ export default function LiveCapturePanel({
         const sheetRow = rowBySlot.get(slotNum) || null;
         const pKills = Array.isArray(team.playerKills) ? team.playerKills : [0, 0, 0, 0];
         const pIgns = Array.isArray(team.playerIgns) ? team.playerIgns : [];
+        const sheetIgns = String(sheetRow?.players || '')
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean);
         const aliveMask = Array.isArray(team.aliveMask) ? team.aliveMask : [true, true, true, true];
         const players = [0, 1, 2, 3].map((i) => ({
-          ign: String(pIgns[i] || '').trim(),
+          ign: String(pIgns[i] || '').trim() || sheetIgns[i] || '',
           kills: Math.max(0, Number(pKills[i]) || 0),
           alive: Boolean(aliveMask[i]),
         }));
@@ -2873,6 +2877,7 @@ export default function LiveCapturePanel({
 
       {engineSource === 'rust_onnx' ? (
         <RustOnnxEnginePanel
+          sheetRows={rows}
           onTick={handleRustEngineTick}
           onAnomaly={handleRustEngineAnomaly}
           onLog={appendLog}

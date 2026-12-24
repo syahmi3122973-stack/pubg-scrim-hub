@@ -419,6 +419,238 @@ pub fn apply_y_autosnap_to_roi(roi: &ScoreboardRoiConfig, delta_y: f32) -> Score
     shifted
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutoRoiResult {
+    pub detected: bool,
+    pub confidence: f32,
+    pub frame_width: u32,
+    pub frame_height: u32,
+    pub cols_found: usize,
+    pub rows_found: usize,
+    pub roi_config: ScoreboardRoiConfig,
+}
+
+/// Groups contiguous boolean runs above a density threshold, returning `(start, end)` spans.
+fn find_dense_spans(scores: &[f32], thresh: f32, min_len: usize) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut in_run = false;
+    let mut start = 0usize;
+    for (i, &v) in scores.iter().enumerate() {
+        if v >= thresh {
+            if !in_run {
+                in_run = true;
+                start = i;
+            }
+        } else if in_run {
+            in_run = false;
+            if i - start >= min_len {
+                out.push((start, i));
+            }
+        }
+    }
+    if in_run && scores.len() - start >= min_len {
+        out.push((start, scores.len()));
+    }
+    out
+}
+
+/// Dynamically detects the 3x3 dark semi-transparent PUBG Mobile spectator card grid
+/// across any GameLoop window resolution (`1280x720`, `1280x760`, `1366x812`, `1920x1080`),
+/// automatically compensating for GameLoop toolbar height and mild scroll shifts.
+pub fn auto_detect_scoreboard_roi(frame: &RgbaImage) -> AutoRoiResult {
+    let w = frame.width();
+    let h = frame.height();
+    let fallback = ScoreboardRoiConfig::default();
+    if w < 160 || h < 120 {
+        return AutoRoiResult {
+            detected: false,
+            confidence: 0.0,
+            frame_width: w,
+            frame_height: h,
+            cols_found: 0,
+            rows_found: 0,
+            roi_config: fallback,
+        };
+    }
+
+    let raw = frame.as_raw();
+    let stride = (w as usize) * 4;
+    let step_x = ((w / 320).max(1)) as usize;
+    let step_y = ((h / 180).max(1)) as usize;
+
+    // 1. Find 3 horizontal column card spans by dark-pixel density across vertical band 18%..94%
+    let y_lo = (h as f32 * 0.16) as usize;
+    let y_hi = (h as f32 * 0.94) as usize;
+    let mut col_dark = vec![0.0f32; w as usize];
+    for x in (0..w as usize).step_by(step_x) {
+        let mut dark = 0u32;
+        let mut total = 0u32;
+        for y in (y_lo..y_hi).step_by(step_y) {
+            let off = y * stride + x * 4;
+            let luma = (77u32 * (raw[off] as u32)
+                + 150u32 * (raw[off + 1] as u32)
+                + 29u32 * (raw[off + 2] as u32))
+                >> 8;
+            // Spectator cards are dark semi-transparent (<48 luma) with bright gaps/borders
+            if luma < 48 {
+                dark += 1;
+            }
+            total += 1;
+        }
+        let val = if total > 0 { dark as f32 / total as f32 } else { 0.0 };
+        for dx in 0..step_x {
+            if x + dx < w as usize {
+                col_dark[x + dx] = val;
+            }
+        }
+    }
+
+    let min_col_w = (w as f32 * 0.16) as usize;
+    let mut x_spans = find_dense_spans(&col_dark, 0.42, min_col_w);
+    if x_spans.len() < 3 {
+        x_spans = find_dense_spans(&col_dark, 0.30, min_col_w);
+    }
+    x_spans.sort_by_key(|&(a, b)| std::cmp::Reverse(b - a));
+    let mut top3_x: Vec<(usize, usize)> = x_spans.into_iter().take(3).collect();
+    top3_x.sort_by_key(|&(a, _)| a);
+
+    // 2. Find 3 vertical row card spans using detected X columns (or default 3 columns)
+    let probe_x_ranges: Vec<(usize, usize)> = if top3_x.len() == 3 {
+        top3_x.clone()
+    } else {
+        vec![
+            ((w as f32 * 0.04) as usize, (w as f32 * 0.30) as usize),
+            ((w as f32 * 0.34) as usize, (w as f32 * 0.61) as usize),
+            ((w as f32 * 0.65) as usize, (w as f32 * 0.92) as usize),
+        ]
+    };
+
+    let mut row_dark = vec![0.0f32; h as usize];
+    for y in (0..h as usize).step_by(step_y) {
+        let mut dark = 0u32;
+        let mut total = 0u32;
+        for &(xa, xb) in &probe_x_ranges {
+            for x in (xa..xb.min(w as usize)).step_by(step_x * 2) {
+                let off = y * stride + x * 4;
+                let luma = (77u32 * (raw[off] as u32)
+                    + 150u32 * (raw[off + 1] as u32)
+                    + 29u32 * (raw[off + 2] as u32))
+                    >> 8;
+                if luma < 48 {
+                    dark += 1;
+                }
+                total += 1;
+            }
+        }
+        let val = if total > 0 { dark as f32 / total as f32 } else { 0.0 };
+        for dy in 0..step_y {
+            if y + dy < h as usize {
+                row_dark[y + dy] = val;
+            }
+        }
+    }
+
+    // Ignore very top 9% (GameLoop toolbar + header bar)
+    let min_row_y = (h as f32 * 0.09) as usize;
+    let min_row_h = (h as f32 * 0.14) as usize;
+    let row_slice = &row_dark[min_row_y..];
+    let mut y_spans = find_dense_spans(row_slice, 0.50, min_row_h);
+    if y_spans.len() < 3 {
+        y_spans = find_dense_spans(row_slice, 0.36, min_row_h);
+    }
+    let mut y_spans_abs: Vec<(usize, usize)> = y_spans
+        .into_iter()
+        .map(|(a, b)| (a + min_row_y, b + min_row_y))
+        .filter(|&(a, b)| b - a <= (h as f32 * 0.36) as usize)
+        .collect();
+    y_spans_abs.sort_by_key(|&(a, b)| std::cmp::Reverse(b - a));
+    let mut top3_y: Vec<(usize, usize)> = y_spans_abs.into_iter().take(3).collect();
+    top3_y.sort_by_key(|&(a, _)| a);
+
+    let cols_found = top3_x.len();
+    let rows_found = top3_y.len();
+    if cols_found < 3 || rows_found < 2 {
+        return AutoRoiResult {
+            detected: false,
+            confidence: ((cols_found + rows_found) as f32 / 6.0).clamp(0.0, 0.8),
+            frame_width: w,
+            frame_height: h,
+            cols_found,
+            rows_found,
+            roi_config: fallback,
+        };
+    }
+
+    let fw = w as f32;
+    let fh = h as f32;
+    let cols_x = [
+        top3_x[0].0 as f32 / fw,
+        top3_x[1].0 as f32 / fw,
+        top3_x[2].0 as f32 / fw,
+    ];
+    let card_w = (top3_x.iter().map(|&(a, b)| b - a).sum::<usize>() as f32 / 3.0 / fw)
+        .clamp(0.18, 0.33);
+
+    let (rows_y, card_h) = if rows_found == 3 {
+        let ch = (top3_y.iter().map(|&(a, b)| b - a).sum::<usize>() as f32 / 3.0 / fh)
+            .clamp(0.16, 0.30);
+        (
+            [
+                top3_y[0].0 as f32 / fh,
+                top3_y[1].0 as f32 / fh,
+                top3_y[2].0 as f32 / fh,
+            ],
+            ch,
+        )
+    } else {
+        // Infer missing 3rd row from the 2 complete detected rows (handles mid-scroll clips!)
+        let ch = ((top3_y[1].1 - top3_y[1].0).min(top3_y[0].1 - top3_y[0].0) as f32 / fh)
+            .clamp(0.16, 0.30);
+        let pitch = ((top3_y[1].0 - top3_y[0].0) as f32 / fh).max(ch + 0.01);
+        let r0 = top3_y[0].0 as f32 / fh;
+        let r1 = top3_y[1].0 as f32 / fh;
+        let r2 = (r1 + pitch).min(1.0 - ch);
+        ([r0, r1, r2], ch)
+    };
+
+    // Place header Remaining & Team boxes cleanly right above row 0
+    let hdr_h = (card_h * 0.28).clamp(0.05, 0.09);
+    let hdr_y = (rows_y[0] - hdr_h - 0.012).max(0.0);
+    let remaining_box = NormRect {
+        x: cols_x[0],
+        y: hdr_y,
+        w: (card_w * 0.42).clamp(0.09, 0.14),
+        h: hdr_h,
+    };
+    let team_count_box = NormRect {
+        x: (remaining_box.x + remaining_box.w + 0.012).min(0.40),
+        y: hdr_y,
+        w: (card_w * 0.36).clamp(0.08, 0.12),
+        h: hdr_h,
+    };
+
+    let roi_config = ScoreboardRoiConfig {
+        remaining_box,
+        team_count_box,
+        cols_x,
+        rows_y,
+        card_w,
+        card_h,
+        ..fallback
+    };
+
+    AutoRoiResult {
+        detected: true,
+        confidence: if rows_found == 3 { 0.96 } else { 0.80 },
+        frame_width: w,
+        frame_height: h,
+        cols_found,
+        rows_found,
+        roi_config,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -483,5 +715,28 @@ mod tests {
 
         let shifted = apply_y_autosnap_to_roi(&roi, snap.delta_y);
         assert!((shifted.rows_y[0] - snap.detected_top_y).abs() <= 0.005);
+    }
+
+    #[test]
+    fn auto_detect_scoreboard_roi_finds_3x3_dark_cards() {
+        let mut img = RgbaImage::from_pixel(1280, 760, Rgba([110, 120, 105, 255]));
+        let cols = [(24, 388), (416, 780), (808, 1172)];
+        let rows = [(130, 310), (336, 516), (542, 722)];
+        for &(xa, xb) in &cols {
+            for &(ya, yb) in &rows {
+                for y in ya..yb {
+                    for x in xa..xb {
+                        img.put_pixel(x, y, Rgba([18, 22, 24, 255]));
+                    }
+                }
+            }
+        }
+        let res = auto_detect_scoreboard_roi(&img);
+        assert!(res.detected);
+        assert_eq!(res.cols_found, 3);
+        assert_eq!(res.rows_found, 3);
+        assert!((res.roi_config.cols_x[0] - 24.0 / 1280.0).abs() <= 0.02);
+        assert!((res.roi_config.rows_y[0] - 130.0 / 760.0).abs() <= 0.02);
+        assert!((res.roi_config.card_h - 180.0 / 760.0).abs() <= 0.025);
     }
 }
