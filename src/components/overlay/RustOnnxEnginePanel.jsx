@@ -3,6 +3,9 @@ import {
   Activity,
   AlertTriangle,
   Cpu,
+  Eye,
+  EyeOff,
+  Grid,
   Monitor,
   Pause,
   Play,
@@ -11,6 +14,15 @@ import {
   ShieldCheck,
   Zap,
 } from 'lucide-react';
+
+const DEFAULT_ROI_OVERLAY = {
+  remainingBox: { x: 0.055, y: 0.062, w: 0.115, h: 0.072 },
+  teamCountBox: { x: 0.178, y: 0.062, w: 0.105, h: 0.072 },
+  colsX: [0.044, 0.344, 0.644],
+  rowsY: [0.155, 0.422, 0.689],
+  cardW: 0.286,
+  cardH: 0.244,
+};
 
 const RUST_API_BASE = 'http://127.0.0.1:3030';
 const RUST_WS_URL = 'ws://127.0.0.1:3030/ws';
@@ -38,10 +50,16 @@ export default function RustOnnxEnginePanel({
   const [profiles, setProfiles] = useState([]);
   const [selectedProfileName, setSelectedProfileName] = useState('');
   const [onnxTag, setOnnxTag] = useState('—');
+  const [resultOnnxTag, setResultOnnxTag] = useState('');
   const [onnxLoaded, setOnnxLoaded] = useState(false);
   const [adbStatus, setAdbStatus] = useState(null);
   const [pendingAnomalies, setPendingAnomalies] = useState(0);
   const [cycleMs, setCycleMs] = useState(null);
+  const [showPreview, setShowPreview] = useState(true);
+  const [showRoiGrid, setShowRoiGrid] = useState(true);
+  const [previewUrl, setPreviewUrl] = useState('');
+  const [previewSize, setPreviewSize] = useState({ w: 0, h: 0 });
+  const [previewErr, setPreviewErr] = useState('');
   const [lastTickMeta, setLastTickMeta] = useState({
     seq: 0,
     teamsAlive: null,
@@ -53,6 +71,7 @@ export default function RustOnnxEnginePanel({
   const [diagSummary, setDiagSummary] = useState('');
 
   const lastTickAtRef = useRef(0);
+  const previewBlobRef = useRef('');
   const onTickRef = useRef(onTick);
   const onAnomalyRef = useRef(onAnomaly);
   const onLogRef = useRef(onLog);
@@ -80,6 +99,8 @@ export default function RustOnnxEnginePanel({
         setEngineOnline(true);
         setOnnxLoaded(Boolean(s.onnxStatus?.loaded));
         setOnnxTag(s.onnxStatus?.versionTag || (s.onnxStatus?.loaded ? 'loaded' : 'tiada'));
+        const resDom = s.onnxStatus?.domains?.RESULT_GOLD;
+        setResultOnnxTag(resDom?.loaded ? resDom.versionTag : '');
         if (s.adbStatus) {
           setAdbStatus(s.adbStatus);
           if (s.adbStatus.activeWindowId) {
@@ -202,6 +223,59 @@ export default function RustOnnxEnginePanel({
 
   const schedulerRunning = Boolean(adbStatus?.schedulerRunning);
   const adbAnchorLabel = formatAdbAnchorLabel(adbStatus);
+
+  const activeRoiOverlay = (() => {
+    const chosen = profiles.find((p) => p.profileName === selectedProfileName);
+    if (chosen?.roiConfigJson) {
+      try {
+        const parsed = JSON.parse(chosen.roiConfigJson);
+        if (Array.isArray(parsed?.colsX) && Array.isArray(parsed?.rowsY)) return parsed;
+      } catch {
+        // fallback to default ROI overlay
+      }
+    }
+    return DEFAULT_ROI_OVERLAY;
+  })();
+
+  const fetchPreviewFrame = useCallback(async () => {
+    if (!selectedWindowId) return;
+    try {
+      const resp = await fetch(`${RUST_API_BASE}/api/capture/preview`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ windowId: Number(selectedWindowId) }),
+      });
+      if (!resp.ok) {
+        setPreviewErr('Tidak dapat tangkap bingkai tingkap (pastikan GameLoop tidak diminimize).');
+        return;
+      }
+      const blob = await resp.blob();
+      const nextUrl = URL.createObjectURL(blob);
+      const prevUrl = previewBlobRef.current;
+      previewBlobRef.current = nextUrl;
+      setPreviewUrl(nextUrl);
+      setPreviewErr('');
+      if (prevUrl) URL.revokeObjectURL(prevUrl);
+    } catch {
+      setPreviewErr('Pratonton `xcap` gagal dihubungi (:3030).');
+    }
+  }, [selectedWindowId]);
+
+  useEffect(() => {
+    if (!showPreview || !engineOnline || !selectedWindowId) return undefined;
+    fetchPreviewFrame();
+    const timer = window.setInterval(fetchPreviewFrame, schedulerRunning ? 650 : 1200);
+    return () => window.clearInterval(timer);
+  }, [showPreview, engineOnline, selectedWindowId, schedulerRunning, fetchPreviewFrame]);
+
+  useEffect(() => {
+    return () => {
+      if (previewBlobRef.current) {
+        URL.revokeObjectURL(previewBlobRef.current);
+        previewBlobRef.current = '';
+      }
+    };
+  }, []);
 
   useEffect(() => {
     onStatusChangeRef.current?.({
@@ -327,6 +401,12 @@ export default function RustOnnxEnginePanel({
             <Cpu className="w-3.5 h-3.5 text-[#D7FF00]" />
             Model: <strong className={onnxLoaded ? 'text-[#D7FF00]' : 'text-amber-300'}>{onnxTag}</strong>
           </span>
+
+          {resultOnnxTag && (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-500/10 border border-amber-400/35 text-[11px] font-mono text-amber-200">
+              Result: <strong>{resultOnnxTag}</strong>
+            </span>
+          )}
 
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/[0.04] border border-white/10 text-[11px] font-mono text-zinc-200">
             <Activity className="w-3.5 h-3.5 text-sky-400" />
@@ -455,6 +535,113 @@ export default function RustOnnxEnginePanel({
           {schedulerRunning ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
           <span>{schedulerRunning ? 'Henti Engine ONNX' : 'Mula Engine ONNX'}</span>
         </button>
+      </div>
+
+      {/* Live GameLoop xcap Preview Screen + Optional ROI Grid Overlay */}
+      <div className="rounded-xl border border-white/[0.08] bg-[#08090C] overflow-hidden">
+        <div className="px-3 py-2 border-b border-white/[0.07] bg-white/[0.02] flex items-center justify-between gap-2 flex-wrap">
+          <div className="flex items-center gap-2 text-[11px] font-mono text-zinc-300">
+            <Monitor className="w-3.5 h-3.5 text-[#D7FF00]" />
+            <span className="font-bold text-white">Pratonton Langsung GameLoop (xcap)</span>
+            {previewSize.w > 0 && (
+              <span className="text-zinc-500">
+                {previewSize.w}×{previewSize.h}
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setShowRoiGrid((v) => !v)}
+              className={`h-7 px-2 rounded-md border text-[10px] font-mono font-bold inline-flex items-center gap-1 cursor-pointer ${
+                showRoiGrid
+                  ? 'bg-[#D7FF00]/15 border-[#D7FF00]/45 text-[#D7FF00]'
+                  : 'bg-white/[0.04] border-white/10 text-zinc-400'
+              }`}
+              title="Papar / sorok kotak ROI 3×3"
+            >
+              <Grid className="w-3 h-3" />
+              <span>ROI</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowPreview((v) => !v)}
+              className={`h-7 px-2 rounded-md border text-[10px] font-mono font-bold inline-flex items-center gap-1 cursor-pointer ${
+                showPreview
+                  ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                  : 'bg-white/[0.04] border-white/10 text-zinc-400'
+              }`}
+              title="Hidup / matikan pratonton skrin"
+            >
+              {showPreview ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+              <span>{showPreview ? 'ON' : 'OFF'}</span>
+            </button>
+          </div>
+        </div>
+
+        {showPreview && (
+          <div className="relative w-full aspect-video max-h-[380px] bg-black flex items-center justify-center overflow-hidden">
+            {previewUrl ? (
+              <div className="relative inline-block max-w-full max-h-full leading-none">
+                <img
+                  src={previewUrl}
+                  alt="Pratonton langsung tingkap GameLoop"
+                  onLoad={(e) =>
+                    setPreviewSize({
+                      w: e.currentTarget.naturalWidth || 0,
+                      h: e.currentTarget.naturalHeight || 0,
+                    })
+                  }
+                  className="block max-w-full max-h-[380px] w-auto h-auto object-contain select-none"
+                />
+                {showRoiGrid && (
+                  <div className="pointer-events-none absolute inset-0">
+                    {activeRoiOverlay.remainingBox && (
+                      <div
+                        className="absolute border border-sky-400/90 bg-sky-400/10"
+                        style={{
+                          left: `${activeRoiOverlay.remainingBox.x * 100}%`,
+                          top: `${activeRoiOverlay.remainingBox.y * 100}%`,
+                          width: `${activeRoiOverlay.remainingBox.w * 100}%`,
+                          height: `${activeRoiOverlay.remainingBox.h * 100}%`,
+                        }}
+                      />
+                    )}
+                    {activeRoiOverlay.teamCountBox && (
+                      <div
+                        className="absolute border border-sky-400/90 bg-sky-400/10"
+                        style={{
+                          left: `${activeRoiOverlay.teamCountBox.x * 100}%`,
+                          top: `${activeRoiOverlay.teamCountBox.y * 100}%`,
+                          width: `${activeRoiOverlay.teamCountBox.w * 100}%`,
+                          height: `${activeRoiOverlay.teamCountBox.h * 100}%`,
+                        }}
+                      />
+                    )}
+                    {[0, 1, 2].map((r) =>
+                      [0, 1, 2].map((c) => (
+                        <div
+                          key={`${r}-${c}`}
+                          className="absolute border border-[#D7FF00]/75"
+                          style={{
+                            left: `${(activeRoiOverlay.colsX?.[c] ?? 0) * 100}%`,
+                            top: `${(activeRoiOverlay.rowsY?.[r] ?? 0) * 100}%`,
+                            width: `${(activeRoiOverlay.cardW ?? 0.28) * 100}%`,
+                            height: `${(activeRoiOverlay.cardH ?? 0.24) * 100}%`,
+                          }}
+                        />
+                      ))
+                    )}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="px-4 text-center text-xs font-mono text-zinc-500">
+                {previewErr || 'Pilih tingkap GameLoop untuk paparkan skrin langsung.'}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       <p className="text-[11px] text-zinc-400 flex items-center gap-1.5">
