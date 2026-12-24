@@ -1,3 +1,5 @@
+import { mergeOverlayWidgets } from '../../broadcast/components/overlayWidgetsConfig';
+
 const rykhorMediaLogo = '/overlay/rykhor-media.png';
 const bbcCltvLogo = '/overlay/bbc-cltv.png';
 export const diyStingerLogo = '/overlay/diy-stinger-logo.png';
@@ -888,6 +890,7 @@ export function normalizeOverlayConfig(raw) {
     scenes,
     activeSceneId,
     standings,
+    overlayWidgets: mergeOverlayWidgets(raw.overlayWidgets),
     loop: mergedLoop,
     stinger: {
       ...base.stinger,

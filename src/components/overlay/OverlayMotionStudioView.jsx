@@ -73,6 +73,13 @@ import {
   Zap,
 } from 'lucide-react';
 import OverlayStage from './OverlayStage';
+import PmgcWidgetsEditorPanel from './PmgcWidgetsEditorPanel';
+import { PmgcWidgetPreviewLayer } from '../../broadcast/components/ObsOverlayCanvas';
+import {
+  broadcastOverlayWidgetsMsg,
+  mergeOverlayWidgets,
+  saveOverlayWidgetsLocal,
+} from '../../broadcast/components/overlayWidgetsConfig';
 import BroadcastServerWidget from '../../broadcast/components/BroadcastServerWidget';
 const RoiCalibratorPage = React.lazy(() => import('../../broadcast/components/RoiCalibratorPage'));
 const AdbScrollCalibratorPanel = React.lazy(() => import('../../broadcast/components/AdbScrollCalibratorPanel'));
@@ -1245,6 +1252,10 @@ export default function OverlayMotionStudioView({
   );
   const [savingPreset, setSavingPreset] = useState(false);
   const [presetSavedFlash, setPresetSavedFlash] = useState(false);
+  const [pmgcInspectorTab, setPmgcInspectorTab] = useState('side-ranking'); // 'side-ranking' | 'pmgc-widgets'
+  const [pmgcSelectedWidgetKey, setPmgcSelectedWidgetKey] = useState('top4Endgame');
+  const [pmgcPinnedWidgetKey, setPmgcPinnedWidgetKey] = useState(null);
+  const [pmgcTestEvent, setPmgcTestEvent] = useState(null);
   const [newPresetName, setNewPresetName] = useState('');
   const [newProfileGateName, setNewProfileGateName] = useState('');
   const [newProfileGateBase, setNewProfileGateBase] = useState('blank');
@@ -2763,6 +2774,69 @@ export default function OverlayMotionStudioView({
     () => buildObsUrl(config, obsLayer, obsOrigin, config.activeSceneId, roomId, obsForceLocal),
     [config, obsLayer, obsOrigin, roomId, obsForceLocal]
   );
+
+  // Sync unified PMGC overlayWidgets to localStorage + OBS /overlay (BroadcastChannel & WS relay)
+  const overlayWidgetsJson = useMemo(
+    () => JSON.stringify(mergeOverlayWidgets(config?.overlayWidgets)),
+    [config?.overlayWidgets]
+  );
+  useEffect(() => {
+    let parsed;
+    try {
+      parsed = JSON.parse(overlayWidgetsJson);
+    } catch {
+      parsed = undefined;
+    }
+    const merged = mergeOverlayWidgets(parsed);
+    saveOverlayWidgetsLocal(merged);
+    broadcastOverlayWidgetsMsg('OVERLAY_WIDGETS_SYNC', { overlayWidgets: merged });
+  }, [overlayWidgetsJson]);
+
+  const handleChangePmgcWidgets = useCallback(
+    (nextWidgets, immediateRemote = true) => {
+      const merged = mergeOverlayWidgets(nextWidgets);
+      updateConfig(
+        (cur) => ({
+          ...(cur || config),
+          overlayWidgets: merged,
+        }),
+        { immediateRemote }
+      );
+    },
+    [config, updateConfig]
+  );
+
+  const handleUpdatePmgcWidgetOffset = useCallback(
+    (widgetKey, offsetPatch) => {
+      updateConfig(
+        (cur) => {
+          const base = cur || config;
+          const prevW = mergeOverlayWidgets(base.overlayWidgets);
+          return {
+            ...base,
+            overlayWidgets: mergeOverlayWidgets({
+              ...prevW,
+              [widgetKey]: { ...prevW[widgetKey], ...offsetPatch },
+            }),
+          };
+        },
+        { immediateRemote: false }
+      );
+    },
+    [config, updateConfig]
+  );
+
+  const handleTogglePinPmgcWidget = useCallback((widgetKey) => {
+    const nextKey = widgetKey || null;
+    setPmgcPinnedWidgetKey(nextKey);
+    broadcastOverlayWidgetsMsg('OVERLAY_WIDGETS_PIN', { widgetKey: nextKey });
+  }, []);
+
+  const handleTestTriggerPmgcWidget = useCallback((ev) => {
+    if (!ev) return;
+    setPmgcTestEvent({ ...ev, _ts: Date.now() });
+    broadcastOverlayWidgetsMsg('OVERLAY_WIDGETS_TEST', { event: ev });
+  }, []);
   const supportedMime = useMemo(() => getSupportedWebmMimeType(), []);
   const activeSceneConfig = useMemo(
     () => resolveConfigForScene(config, config.activeSceneId),
@@ -5102,6 +5176,65 @@ export default function OverlayMotionStudioView({
       note: 'Kad showcase sponsor gaya ScrimHub untuk scene Lobby / Intermission.',
     },
   ];
+
+  const renderPmgcWidgetsInspectorSwitch = (sideRankingContent) => {
+    if (!sideRankingContent) {
+      return (
+        <PmgcWidgetsEditorPanel
+          overlayWidgets={config.overlayWidgets}
+          standings={config.standings}
+          selectedWidgetKey={pmgcSelectedWidgetKey}
+          onSelectWidgetKey={setPmgcSelectedWidgetKey}
+          pinnedWidgetKey={pmgcPinnedWidgetKey}
+          onTogglePinWidget={handleTogglePinPmgcWidget}
+          onTestTrigger={handleTestTriggerPmgcWidget}
+          onChangeWidgets={handleChangePmgcWidgets}
+        />
+      );
+    }
+    return (
+      <div className="space-y-2.5">
+        <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#0A0A0C] border border-white/[0.08]">
+          <button
+            type="button"
+            onClick={() => setPmgcInspectorTab('side-ranking')}
+            className={`px-2 py-1 rounded-md text-[10px] font-bold transition cursor-pointer ${
+              pmgcInspectorTab === 'side-ranking'
+                ? 'bg-[#D7FF00] text-zinc-950'
+                : 'text-zinc-400 hover:text-white'
+            }`}
+          >
+            Side Ranking
+          </button>
+          <button
+            type="button"
+            onClick={() => setPmgcInspectorTab('pmgc-widgets')}
+            className={`px-2 py-1 rounded-md text-[10px] font-bold transition cursor-pointer ${
+              pmgcInspectorTab === 'pmgc-widgets'
+                ? 'bg-[#D7FF00] text-zinc-950'
+                : 'text-zinc-400 hover:text-white'
+            }`}
+          >
+            PMGC Widgets (6)
+          </button>
+        </div>
+        {pmgcInspectorTab === 'pmgc-widgets' ? (
+          <PmgcWidgetsEditorPanel
+            overlayWidgets={config.overlayWidgets}
+            standings={config.standings}
+            selectedWidgetKey={pmgcSelectedWidgetKey}
+            onSelectWidgetKey={setPmgcSelectedWidgetKey}
+            pinnedWidgetKey={pmgcPinnedWidgetKey}
+            onTogglePinWidget={handleTogglePinPmgcWidget}
+            onTestTrigger={handleTestTriggerPmgcWidget}
+            onChangeWidgets={handleChangePmgcWidgets}
+          />
+        ) : (
+          sideRankingContent
+        )}
+      </div>
+    );
+  };
 
   const renderMaster1AccentColorCard = () => {
     const st = config.standings || {};
@@ -10585,24 +10718,33 @@ export default function OverlayMotionStudioView({
             </div>
 
             {/* 16:9 Program Canvas */}
-            <OverlayStage
-              config={config}
-              backdrop={backdrop}
-              customBackdropUrl={customBackdropUrl}
-              showSafeZones={showSafeZones}
-              loopPaused={loopPaused}
-              stingerRunKey={stingerRunKey}
-              activeSceneId={config.activeSceneId}
-              selectedLayerKey={editingSponsorImgId ? 'sponsor-img' : selectedSourceId || ''}
-              previewSponsorId={editingSponsorImgId}
-              onSelectLayer={handleStageSelectLayer}
-              onActiveSponsorChange={setActiveSponsorIdx}
-              onStingerActiveChange={setStingerActive}
-              onUpdateLoopTransform={handleUpdateLogoTransform}
-              onUpdateSponsorTransform={handleUpdateSponsorTransform}
-              onUpdateSource={handleUpdateSource}
-              elimNoticeEvent={elimNotice}
-            />
+            <div className="relative w-full">
+              <OverlayStage
+                config={config}
+                backdrop={backdrop}
+                customBackdropUrl={customBackdropUrl}
+                showSafeZones={showSafeZones}
+                loopPaused={loopPaused}
+                stingerRunKey={stingerRunKey}
+                activeSceneId={config.activeSceneId}
+                selectedLayerKey={editingSponsorImgId ? 'sponsor-img' : selectedSourceId || ''}
+                previewSponsorId={editingSponsorImgId}
+                onSelectLayer={handleStageSelectLayer}
+                onActiveSponsorChange={setActiveSponsorIdx}
+                onStingerActiveChange={setStingerActive}
+                onUpdateLoopTransform={handleUpdateLogoTransform}
+                onUpdateSponsorTransform={handleUpdateSponsorTransform}
+                onUpdateSource={handleUpdateSource}
+                elimNoticeEvent={elimNotice}
+              />
+              <PmgcWidgetPreviewLayer
+                widgets={config.overlayWidgets}
+                pinnedWidgetKey={pmgcPinnedWidgetKey}
+                testEvent={pmgcTestEvent}
+                onUpdateWidgetOffset={handleUpdatePmgcWidgetOffset}
+                onCloseTestEvent={() => setPmgcTestEvent(null)}
+              />
+            </div>
           </div>
 
           {/* OBS Studio Classic Dock Bar: Scenes | Sources | Controls */}
@@ -11440,8 +11582,9 @@ export default function OverlayMotionStudioView({
                 {isDerhakaMaster &&
                   (activeSceneObj.id === 'in-game-standings' ||
                     activeSceneObj.kind === 'in-game-standings' ||
-                    activeSources.some((s) => s.type === 'ingame-standings')) &&
-                  renderMaster1AccentColorCard()}
+                    activeSources.some((s) => s.type === 'ingame-standings'))
+                  ? renderPmgcWidgetsInspectorSwitch(renderMaster1AccentColorCard())
+                  : renderPmgcWidgetsInspectorSwitch(null)}
                 <p className="text-[11px] text-zinc-400 leading-relaxed">
                   Untuk masukkan <strong>Frame Scene / Gambar / Logo</strong> buatan sendiri,
                   tekan <strong className="text-[#D7FF00]">+ Source</strong> di dock{' '}
@@ -12547,7 +12690,7 @@ export default function OverlayMotionStudioView({
 
                 {selectedSourceObj.type === 'ingame-standings' &&
                   isDerhakaMaster &&
-                  renderMaster1AccentColorCard()}
+                  renderPmgcWidgetsInspectorSwitch(renderMaster1AccentColorCard())}
 
                 {selectedSourceObj.type === 'ingame-standings' &&
                   !isDerhakaMaster &&

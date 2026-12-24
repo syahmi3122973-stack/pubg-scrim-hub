@@ -2,12 +2,26 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import gsap from 'gsap';
 import { Flip } from 'gsap/Flip';
 import { Crown } from 'lucide-react';
+import { resolveFontFamilyByName } from '../../components/overlay/overlayEngine';
 import {
   computeLiveOverallPts,
   computeTop4SurvivalProbs,
   findFirstBloodActor,
   findMatchElimLeader,
 } from './overlayBroadcastMath';
+import {
+  EVENT_TYPE_TO_WIDGET_KEY,
+  OVERLAY_WIDGET_META,
+  OVERLAY_WIDGETS_CHANNEL,
+  OVERLAY_WIDGETS_STORAGE_KEY,
+  SAMPLE_TOP4_TEAMS,
+  WIDGET_SAMPLE_EVENTS,
+  getContrastTextColor,
+  hexToRgba,
+  loadOverlayWidgetsLocal,
+  mergeOverlayWidgets,
+  saveOverlayWidgetsLocal,
+} from './overlayWidgetsConfig';
 
 gsap.registerPlugin(Flip);
 
@@ -22,7 +36,7 @@ const EVENT_PRIORITY = {
   HOT_STREAK: 6,
 };
 
-const EVENT_ACCENTS = {
+const FALLBACK_EVENT_ACCENTS = {
   WWCD: { badge: 'WINNER WINNER CHICKEN DINNER', accent: '#CCFF00', tagBg: '#CCFF00', tagText: '#0A0A0A' },
   THRONE_OVERTAKE: { badge: 'NEW THRONE LEADER', accent: '#CCFF00', tagBg: '#CCFF00', tagText: '#0A0A0A' },
   FIRST_BLOOD: { badge: 'FIRST ELIMINATION', accent: '#CCFF00', tagBg: '#CCFF00', tagText: '#0A0A0A' },
@@ -34,6 +48,14 @@ const EVENT_ACCENTS = {
 
 const MOST_ELIMS_COOLDOWN_MS = 60_000;
 const THRONE_OVERTAKE_COOLDOWN_MS = 45_000;
+
+function resolveWidgetFont(fontName, fallback = "'Oswald', sans-serif") {
+  const key = String(fontName || '').trim();
+  if (!key) return fallback;
+  if (key === 'JetBrains Mono') return "'JetBrains Mono', ui-monospace, monospace";
+  if (key === 'Inter') return "'Inter', sans-serif";
+  return resolveFontFamilyByName(key);
+}
 
 function normalizeAliveMask(mask, aliveCount = 0) {
   if (Array.isArray(mask) && mask.length === 4) {
@@ -96,7 +118,7 @@ function AnimatedCounter({ value, suffix = '', className = '', style }) {
   );
 }
 
-function SurvivalBar({ percent, isLeader }) {
+function SurvivalBar({ percent, isLeader, leaderColor = '#CCFF00' }) {
   const barRef = useRef(null);
   useEffect(() => {
     if (!barRef.current) return;
@@ -115,14 +137,14 @@ function SurvivalBar({ percent, isLeader }) {
         className="h-full"
         style={{
           width: `${Math.max(0, Math.min(100, Number(percent) || 0))}%`,
-          backgroundColor: isLeader ? '#CCFF00' : 'rgba(255,255,255,0.45)',
+          backgroundColor: isLeader ? leaderColor : 'rgba(255,255,255,0.45)',
         }}
       />
     </div>
   );
 }
 
-function TeamBadge({ tag, logoPath, baseOrigin, sizeClass = 'w-7 h-7', eliminated = false }) {
+function TeamBadge({ tag, logoPath, baseOrigin, sizeClass = 'w-7 h-7', eliminated = false, fontFamily }) {
   const [imgFailed, setImgFailed] = useState(false);
   const url = resolveLogoUrl(logoPath, baseOrigin);
 
@@ -144,9 +166,432 @@ function TeamBadge({ tag, logoPath, baseOrigin, sizeClass = 'w-7 h-7', eliminate
   return (
     <div
       className={`${sizeClass} shrink-0 flex items-center justify-center rounded-sm border border-white/15 bg-[#161616] text-[10px] font-bold tracking-wider text-white/85`}
-      style={{ fontFamily: "'Oswald', sans-serif" }}
+      style={{ fontFamily: fontFamily || "'Oswald', sans-serif" }}
     >
       {(tag || 'TM').slice(0, 3)}
+    </div>
+  );
+}
+
+function resolveBannerVisual(eventType, widgets) {
+  const widgetKey = EVENT_TYPE_TO_WIDGET_KEY[eventType];
+  const fallback = FALLBACK_EVENT_ACCENTS[eventType] || FALLBACK_EVENT_ACCENTS.HOT_STREAK;
+  if (!widgetKey || !widgets?.[widgetKey]) {
+    return {
+      widgetKey: null,
+      badge: fallback.badge,
+      accent: fallback.accent,
+      tagBg: fallback.tagBg,
+      tagText: fallback.tagText,
+      bgColor: 'rgba(10, 10, 10, 0.95)',
+      textColor: '#FFFFFF',
+      fontFamily: "'Oswald', sans-serif",
+      fontSize: 26,
+      borderRadius: 2,
+      scale: 1,
+      x: 0,
+      y: 0,
+    };
+  }
+  const w = widgets[widgetKey];
+  const isSolidTag = eventType !== 'MOST_KILL' && eventType !== 'SQUAD_WIPE';
+  return {
+    widgetKey,
+    badge: OVERLAY_WIDGET_META[widgetKey]?.badge || fallback.badge,
+    accent: w.accentColor,
+    tagBg: isSolidTag ? w.accentColor : hexToRgba(w.bgColor, 0.85),
+    tagText: isSolidTag ? getContrastTextColor(w.accentColor) : w.accentColor,
+    bgColor: hexToRgba(w.bgColor, w.bgOpacity),
+    textColor: w.textColor,
+    fontFamily: resolveWidgetFont(w.fontFamily),
+    fontSize: w.fontSize,
+    borderRadius: w.borderRadius,
+    scale: w.scale,
+    x: w.x,
+    y: w.y,
+  };
+}
+
+/** Shared editable PMGC Event Banner (used by live /overlay AND Studio Pin Preview). */
+export const PmgcEventBannerView = React.forwardRef(function PmgcEventBannerView(
+  { event, widgets, baseOrigin = 'http://127.0.0.1:3030', style, className = '', onPointerDown },
+  ref
+) {
+  const v = resolveBannerVisual(event?.eventType, widgets);
+  const badgeFontSize = Math.max(9, Math.round(v.fontSize * 0.44));
+  const slotFontSize = Math.max(10, Math.round(v.fontSize * 0.52));
+
+  return (
+    <div
+      ref={ref}
+      data-testid="event-banner"
+      onPointerDown={onPointerDown}
+      className={`min-w-[540px] max-w-[760px] border border-white/20 overflow-hidden shadow-2xl ${className}`}
+      style={{
+        backgroundColor: v.bgColor,
+        borderRadius: `${v.borderRadius}px`,
+        transform: `translate(calc(-50% + ${v.x}px), ${v.y}px) scale(${v.scale})`,
+        transformOrigin: 'center center',
+        ...style,
+      }}
+    >
+      <div className="h-[3px] w-full" style={{ backgroundColor: v.accent }} />
+      <div className="flex items-center justify-between gap-6 px-6 py-4">
+        <div className="flex items-center gap-4 min-w-0">
+          {event?.teamLogoPath || event?.teamTag ? (
+            <TeamBadge
+              tag={event.teamTag || 'TM'}
+              logoPath={event.teamLogoPath}
+              baseOrigin={baseOrigin}
+              sizeClass="w-9 h-9"
+              fontFamily={v.fontFamily}
+            />
+          ) : null}
+          <span
+            className="px-2.5 py-1 font-extrabold tracking-[0.18em] uppercase rounded-[2px] shrink-0"
+            style={{
+              backgroundColor: v.tagBg,
+              color: v.tagText,
+              border: event?.eventType === 'MOST_KILL' || event?.eventType === 'SQUAD_WIPE' ? `1px solid ${hexToRgba(v.accent, 0.45)}` : undefined,
+              fontFamily: v.fontFamily,
+              fontSize: `${badgeFontSize}px`,
+              lineHeight: 1.15,
+            }}
+          >
+            {v.badge}
+          </span>
+          <span
+            className="truncate font-bold tracking-wide uppercase leading-none"
+            style={{
+              color: v.textColor,
+              fontFamily: v.fontFamily,
+              fontSize: `${v.fontSize}px`,
+            }}
+          >
+            {event?.label || event?.eventType}
+          </span>
+        </div>
+        {event?.slotNumber > 0 && (
+          <span
+            className="font-bold tabular-nums shrink-0"
+            style={{
+              color: hexToRgba(v.textColor, 0.65),
+              fontFamily: "'JetBrains Mono', monospace",
+              fontSize: `${slotFontSize}px`,
+            }}
+          >
+            #{event.slotNumber}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+});
+
+/** Shared editable Top 4 Endgame HUD (used by live /overlay AND Studio Pin Preview). */
+export function Top4EndgameHudView({
+  teams,
+  rankBySlot,
+  top4Probs,
+  top4LeaderPct,
+  widgetStyle,
+  baseOrigin = 'http://127.0.0.1:3030',
+  onPointerDown,
+  className = '',
+}) {
+  const w = widgetStyle;
+  const displayFont = resolveWidgetFont(w.displayFont, "'Oswald', sans-serif");
+  const numberFont = resolveWidgetFont(w.numberFont, "'JetBrains Mono', monospace");
+  const bg = hexToRgba(w.bgColor, w.bgOpacity);
+  const subText = hexToRgba(w.textColor, 0.62);
+  const teamFontSize = w.fontSize;
+  const ptsFontSize = Math.round(teamFontSize * 1.2);
+  const statFontSize = Math.max(12, Math.round(teamFontSize * 0.75));
+  const hdrFontSize = Math.max(10, Math.round(teamFontSize * 0.6));
+
+  return (
+    <div
+      onPointerDown={onPointerDown}
+      className={`border border-white/15 overflow-hidden shadow-2xl ${className}`}
+      style={{
+        backgroundColor: bg,
+        borderRadius: `${w.borderRadius}px`,
+        transform: `translate(calc(-50% + ${w.x}px), ${w.y}px) scale(${w.scale})`,
+        transformOrigin: 'center bottom',
+      }}
+    >
+      <div
+        className="flex items-center justify-between px-4 py-1.5 border-b border-white/10"
+        style={{ backgroundColor: hexToRgba(w.bgColor, Math.min(1, w.bgOpacity + 0.04)) }}
+      >
+        <div className="flex items-center gap-2">
+          <span className="w-1.5 h-3.5" style={{ backgroundColor: w.accentColor }} />
+          <span
+            className="font-bold tracking-[0.18em] uppercase"
+            style={{ fontFamily: displayFont, fontSize: `${hdrFontSize}px`, color: w.textColor }}
+          >
+            TOP 4 ENDGAME COMPARISON
+          </span>
+        </div>
+        <span
+          className="text-[11px] font-semibold tracking-[0.14em] uppercase"
+          style={{ fontFamily: numberFont, color: w.accentColor }}
+        >
+          ENDGAME LOCKED
+        </span>
+      </div>
+
+      <div className="grid grid-cols-4 divide-x divide-white/10">
+        {teams.map((team) => {
+          const overallRank = rankBySlot?.get(team.slotNumber) ?? '-';
+          const aliveArr = normalizeAliveMask(team.aliveMask, team.aliveCount ?? 0);
+          const aliveCount = aliveArr.filter(Boolean).length;
+          const eliminated = Boolean(team.isEliminated || (team.aliveCount ?? 0) === 0);
+          const winProb = top4Probs.get(team.slotNumber) ?? 0;
+          const isProbLeader = !eliminated && winProb > 0 && winProb === top4LeaderPct;
+
+          return (
+            <div
+              key={team.slotNumber}
+              className="flex flex-col justify-between"
+              style={{ opacity: eliminated ? 0.5 : 1, backgroundColor: hexToRgba(w.bgColor, Math.max(0, w.bgOpacity - 0.04)) }}
+            >
+              <div className="flex flex-col justify-between p-4">
+                <div className="flex items-center justify-between gap-3 mb-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <TeamBadge
+                      tag={team.teamTag}
+                      logoPath={team.teamLogoPath}
+                      baseOrigin={baseOrigin}
+                      sizeClass="w-9 h-9"
+                      eliminated={eliminated}
+                      fontFamily={displayFont}
+                    />
+                    <div className="min-w-0">
+                      <div
+                        className="font-bold tracking-wider uppercase leading-none truncate"
+                        style={{ fontFamily: displayFont, fontSize: `${teamFontSize}px`, color: w.textColor }}
+                      >
+                        {team.teamTag}
+                      </div>
+                      <div className="flex items-center gap-1.5 mt-1">
+                        <span
+                          className="text-[10px] tracking-wider uppercase truncate"
+                          style={{ color: subText }}
+                        >
+                          OVERALL #{overallRank}
+                        </span>
+                        {!eliminated && aliveCount === 1 && (
+                          <span
+                            className="px-1 py-[1px] rounded-[2px] border text-[8px] font-bold tracking-widest uppercase"
+                            style={{
+                              color: w.lastManColor,
+                              borderColor: hexToRgba(w.lastManColor, 0.35),
+                              backgroundColor: hexToRgba(w.lastManColor, 0.14),
+                            }}
+                          >
+                            LAST MAN
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="text-right shrink-0">
+                    <div className="text-[10px] font-semibold tracking-widest uppercase" style={{ color: subText }}>
+                      PTS
+                    </div>
+                    <AnimatedCounter
+                      value={computeLiveOverallPts(team)}
+                      className="font-extrabold leading-none tabular-nums"
+                      style={{ fontFamily: numberFont, fontSize: `${ptsFontSize}px`, color: w.accentColor }}
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between pt-2.5 border-t border-white/10">
+                  <div className="flex items-center gap-1.5">
+                    {aliveArr.map((isAlive, idx) => (
+                      <span
+                        key={idx}
+                        className="w-4 h-2.5 rounded-[1px]"
+                        style={{ backgroundColor: isAlive ? w.accentColor : 'rgba(113,113,122,0.55)' }}
+                      />
+                    ))}
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <div className="flex items-baseline gap-1">
+                      <span className="text-[9px] font-semibold tracking-widest uppercase" style={{ color: subText }}>
+                        ELIM
+                      </span>
+                      <AnimatedCounter
+                        value={team.teamKills ?? 0}
+                        className="font-bold leading-none tabular-nums"
+                        style={{ fontFamily: numberFont, fontSize: `${statFontSize}px`, color: w.textColor }}
+                      />
+                    </div>
+                    <div className="flex items-baseline gap-1">
+                      <span className="text-[9px] font-semibold tracking-widest uppercase" style={{ color: subText }}>
+                        WWCD
+                      </span>
+                      <AnimatedCounter
+                        value={winProb}
+                        suffix="%"
+                        className="font-extrabold leading-none tabular-nums"
+                        style={{
+                          fontFamily: numberFont,
+                          fontSize: `${statFontSize}px`,
+                          color: isProbLeader ? w.leaderBarColor : hexToRgba(w.textColor, 0.85),
+                        }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <SurvivalBar percent={winProb} isLeader={isProbLeader} leaderColor={w.leaderBarColor} />
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Studio-only 1920x1080 scaled preview layer that displays the exact live PMGC widget
+ * when pinned or test-triggered, with direct pointer drag for Canva-style X/Y moves.
+ */
+export function PmgcWidgetPreviewLayer({
+  widgets,
+  pinnedWidgetKey = null,
+  testEvent = null,
+  onUpdateWidgetOffset = null,
+  onCloseTestEvent = null,
+}) {
+  const hostRef = useRef(null);
+  const [scale, setScale] = useState(0.5);
+  const dragRef = useRef(null);
+
+  useEffect(() => {
+    const el = hostRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver((entries) => {
+      const w = entries[0]?.contentRect?.width || 960;
+      setScale(w / 1920);
+    });
+    ro.observe(el);
+    setScale((el.clientWidth || 960) / 1920);
+    return () => ro.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (!testEvent || pinnedWidgetKey) return undefined;
+    const timer = setTimeout(() => onCloseTestEvent?.(), 3500);
+    return () => clearTimeout(timer);
+  }, [testEvent, pinnedWidgetKey, onCloseTestEvent]);
+
+  const merged = useMemo(() => mergeOverlayWidgets(widgets), [widgets]);
+  const sampleProbs = useMemo(() => computeTop4SurvivalProbs(SAMPLE_TOP4_TEAMS), []);
+  const sampleRankMap = useMemo(
+    () => new Map(SAMPLE_TOP4_TEAMS.map((t, i) => [t.slotNumber, i + 1])),
+    []
+  );
+  const sampleLeaderPct = useMemo(() => Math.max(...Array.from(sampleProbs.values()), 0), [sampleProbs]);
+
+  const startDrag = (widgetKey, e) => {
+    if (!onUpdateWidgetOffset || widgetKey === 'throneCrown') return;
+    e.preventDefault();
+    e.stopPropagation();
+    const curW = merged[widgetKey];
+    dragRef.current = {
+      key: widgetKey,
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: curW?.x || 0,
+      origY: curW?.y || 0,
+      stageScale: Math.max(0.1, scale),
+    };
+    const onMove = (ev) => {
+      const d = dragRef.current;
+      if (!d) return;
+      const dx = Math.round((ev.clientX - d.startX) / d.stageScale);
+      const dy = Math.round((ev.clientY - d.startY) / d.stageScale);
+      onUpdateWidgetOffset(d.key, {
+        x: Math.max(-900, Math.min(900, d.origX + dx)),
+        y: Math.max(-500, Math.min(500, d.origY + dy)),
+      });
+    };
+    const onUp = () => {
+      dragRef.current = null;
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  const activeBannerEvent =
+    (pinnedWidgetKey && WIDGET_SAMPLE_EVENTS[pinnedWidgetKey]) || testEvent || null;
+  const activeBannerKey = activeBannerEvent ? EVENT_TYPE_TO_WIDGET_KEY[activeBannerEvent.eventType] : null;
+  const showTop4 = pinnedWidgetKey === 'top4Endgame';
+  const showCrown = pinnedWidgetKey === 'throneCrown';
+
+  if (!activeBannerEvent && !showTop4 && !showCrown) return null;
+
+  return (
+    <div ref={hostRef} className="pointer-events-none absolute inset-0 overflow-hidden z-20">
+      <div
+        className="relative w-[1920px] h-[1080px] origin-top-left"
+        style={{ transform: `scale(${scale})` }}
+      >
+        {activeBannerEvent && activeBannerKey && (
+          <div className="absolute bottom-44 left-1/2 pointer-events-auto cursor-move">
+            <PmgcEventBannerView
+              event={activeBannerEvent}
+              widgets={merged}
+              onPointerDown={(e) => startDrag(activeBannerKey, e)}
+              className="ring-2 ring-dashed ring-[#D7FF00]/65"
+            />
+          </div>
+        )}
+
+        {showTop4 && (
+          <div className="absolute bottom-7 left-1/2 w-[1120px] pointer-events-auto cursor-move">
+            <Top4EndgameHudView
+              teams={SAMPLE_TOP4_TEAMS}
+              rankBySlot={sampleRankMap}
+              top4Probs={sampleProbs}
+              top4LeaderPct={sampleLeaderPct}
+              widgetStyle={merged.top4Endgame}
+              onPointerDown={(e) => startDrag('top4Endgame', e)}
+              className="ring-2 ring-dashed ring-[#D7FF00]/65"
+            />
+          </div>
+        )}
+
+        {showCrown && (
+          <div className="absolute top-14 right-10 bg-[#0A0A0A]/95 border border-[#D7FF00]/50 rounded-sm px-5 py-3 flex items-center gap-3 shadow-2xl">
+            <span
+              className="text-[20px] font-bold tracking-wider text-white uppercase inline-flex items-center gap-2"
+              style={{ fontFamily: "'Oswald', sans-serif" }}
+            >
+              #1 MBDK
+              {merged.throneCrown.enabled && (
+                <Crown
+                  style={{
+                    width: `${merged.throneCrown.iconSize * 1.4}px`,
+                    height: `${merged.throneCrown.iconSize * 1.4}px`,
+                    color: merged.throneCrown.crownColor,
+                  }}
+                />
+              )}
+            </span>
+            <span className="text-[11px] font-mono text-zinc-400">
+              {merged.throneCrown.enabled ? `${merged.throneCrown.iconSize}px` : 'DISABLED'}
+            </span>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -159,6 +604,8 @@ export default function ObsOverlayCanvas() {
   const [forceShowOverall, setForceShowOverall] = useState(false);
   const [activeEvent, setActiveEvent] = useState(null);
   const [viewportScale, setViewportScale] = useState(1);
+  const [overlayWidgets, setOverlayWidgets] = useState(() => loadOverlayWidgetsLocal());
+  const [pinnedWidgetKey, setPinnedWidgetKey] = useState(null);
 
   const stageRef = useRef(null);
   const sidebarListRef = useRef(null);
@@ -174,6 +621,11 @@ export default function ObsOverlayCanvas() {
   const eventBusyRef = useRef(false);
   const cooldownTimerRef = useRef(null);
   const latestTickRef = useRef(null);
+  const overlayWidgetsRef = useRef(overlayWidgets);
+  useEffect(() => {
+    overlayWidgetsRef.current = overlayWidgets;
+  }, [overlayWidgets]);
+
   const matchTrackersRef = useRef({
     matchId: '',
     prevLobbyKills: 0,
@@ -262,12 +714,21 @@ export default function ObsOverlayCanvas() {
     setActiveEvent(next);
   }, []);
 
-  const enqueueEvents = useCallback((incomingEvents) => {
+  const enqueueEvents = useCallback((incomingEvents, { bypassEnabledCheck = false } = {}) => {
     if (!Array.isArray(incomingEvents) || incomingEvents.length === 0) return;
+    const widgetsNow = overlayWidgetsRef.current;
     for (const ev of incomingEvents) {
       if (!ev || !ev.eventType) continue;
+      const widgetKey = EVENT_TYPE_TO_WIDGET_KEY[ev.eventType];
+      if (!bypassEnabledCheck && widgetKey && widgetsNow?.[widgetKey]?.enabled === false) {
+        continue;
+      }
       const eventKey = `${ev.eventType}:${ev.slotNumber ?? ''}:${ev.rowIndex ?? ''}:${ev.label ?? ''}`;
-      const repeatable = ev.eventType === 'KILL_LEADER' || ev.eventType === 'MOST_KILL' || ev.eventType === 'THRONE_OVERTAKE';
+      const repeatable =
+        bypassEnabledCheck ||
+        ev.eventType === 'KILL_LEADER' ||
+        ev.eventType === 'MOST_KILL' ||
+        ev.eventType === 'THRONE_OVERTAKE';
       if (!repeatable && seenEventIdsRef.current.has(eventKey)) {
         continue;
       }
@@ -283,6 +744,42 @@ export default function ObsOverlayCanvas() {
     }
     pumpEventQueue();
   }, [pumpEventQueue]);
+
+  const handleWidgetControlMsg = useCallback((msg) => {
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.type === 'OVERLAY_WIDGETS_SYNC' && msg.overlayWidgets) {
+      const next = mergeOverlayWidgets(msg.overlayWidgets);
+      setOverlayWidgets(next);
+      saveOverlayWidgetsLocal(next);
+    } else if (msg.type === 'OVERLAY_WIDGETS_PIN') {
+      setPinnedWidgetKey(msg.widgetKey || null);
+    } else if (msg.type === 'OVERLAY_WIDGETS_TEST' && msg.event) {
+      enqueueEvents([msg.event], { bypassEnabledCheck: true });
+    }
+  }, [enqueueEvents]);
+
+  // Listen to BroadcastChannel + localStorage storage events for instant same-origin sync
+  useEffect(() => {
+    let channel = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      channel = new BroadcastChannel(OVERLAY_WIDGETS_CHANNEL);
+      channel.onmessage = (e) => handleWidgetControlMsg(e.data);
+    }
+    const onStorage = (e) => {
+      if (e.key === OVERLAY_WIDGETS_STORAGE_KEY && e.newValue) {
+        try {
+          setOverlayWidgets(mergeOverlayWidgets(JSON.parse(e.newValue)));
+        } catch {
+          // ignore
+        }
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => {
+      channel?.close();
+      window.removeEventListener('storage', onStorage);
+    };
+  }, [handleWidgetControlMsg]);
 
   // WebSocket client with auto-reconnect and Flip state capture right before tick state commits
   useEffect(() => {
@@ -319,6 +816,15 @@ export default function ObsOverlayCanvas() {
         }
         if (msg.type === 'RESET_MATCH') {
           resetMatchTrackers('');
+          return;
+        }
+        if (
+          msg.type === 'DECK_ACK' &&
+          (msg.command === 'OVERLAY_WIDGETS_SYNC' ||
+            msg.command === 'OVERLAY_WIDGETS_PIN' ||
+            msg.command === 'OVERLAY_WIDGETS_TEST')
+        ) {
+          handleWidgetControlMsg(msg.payload);
           return;
         }
         if (msg.type === 'BROADCAST_TICK') {
@@ -502,11 +1008,14 @@ export default function ObsOverlayCanvas() {
         }
       }
     };
-  }, [wsUrl, enqueueEvents, resetMatchTrackers]);
+  }, [wsUrl, enqueueEvents, resetMatchTrackers, handleWidgetControlMsg]);
 
-  // Animate active PMGC event banner (3.5s display + 0.5s cooldown gap)
+  const pinnedBannerEvent = pinnedWidgetKey ? WIDGET_SAMPLE_EVENTS[pinnedWidgetKey] || null : null;
+  const displayedEvent = pinnedBannerEvent || activeEvent;
+
+  // Animate active PMGC event banner (3.5s display + 0.5s cooldown gap); skip when pinned!
   useEffect(() => {
-    if (!activeEvent) return undefined;
+    if (!activeEvent || pinnedBannerEvent) return undefined;
     const el = bannerRef.current;
     if (!el) return undefined;
 
@@ -522,8 +1031,8 @@ export default function ObsOverlayCanvas() {
 
     tl.fromTo(
       el,
-      { y: 28, opacity: 0, scale: 0.96 },
-      { y: 0, opacity: 1, scale: 1, duration: 0.4, ease: 'power3.out' }
+      { y: 28, opacity: 0 },
+      { y: 0, opacity: 1, duration: 0.4, ease: 'power3.out' }
     )
       .to(el, { duration: 2.7 })
       .to(el, { y: -14, opacity: 0, duration: 0.4, ease: 'power2.in' });
@@ -531,7 +1040,7 @@ export default function ObsOverlayCanvas() {
     return () => {
       tl.kill();
     };
-  }, [activeEvent, pumpEventQueue]);
+  }, [activeEvent, pinnedBannerEvent, pumpEventQueue]);
 
   const sortedLeaderboard = useMemo(() => {
     const raw = tick?.leaderboard || [];
@@ -540,8 +1049,10 @@ export default function ObsOverlayCanvas() {
 
   const top4Teams = useMemo(() => {
     const aliveOnly = sortedLeaderboard.filter((t) => !t.isEliminated && (t.aliveCount ?? 0) > 0);
-    return (aliveOnly.length > 0 ? aliveOnly : sortedLeaderboard).slice(0, 4);
-  }, [sortedLeaderboard]);
+    const chosen = (aliveOnly.length > 0 ? aliveOnly : sortedLeaderboard).slice(0, 4);
+    if (chosen.length === 0 && pinnedWidgetKey === 'top4Endgame') return SAMPLE_TOP4_TEAMS;
+    return chosen;
+  }, [sortedLeaderboard, pinnedWidgetKey]);
 
   const top4Probs = useMemo(() => computeTop4SurvivalProbs(top4Teams), [top4Teams]);
   const top4LeaderPct = useMemo(() => {
@@ -554,11 +1065,12 @@ export default function ObsOverlayCanvas() {
 
   const rankBySlot = useMemo(() => {
     const map = new Map();
-    sortedLeaderboard.forEach((team, idx) => {
+    const list = sortedLeaderboard.length > 0 ? sortedLeaderboard : top4Teams;
+    list.forEach((team, idx) => {
       map.set(team.slotNumber, idx + 1);
     });
     return map;
-  }, [sortedLeaderboard]);
+  }, [sortedLeaderboard, top4Teams]);
 
   const orderKey = useMemo(
     () => sortedLeaderboard.map((t) => t.slotNumber).join(','),
@@ -603,8 +1115,14 @@ export default function ObsOverlayCanvas() {
     }
   }, [orderKey, sortedLeaderboard]);
 
+  const isTop4Pinned = pinnedWidgetKey === 'top4Endgame';
   const isTop4Mode = Boolean(
-    tick && tick.uiMode === 'TOP_4_ENDGAME' && !forceShowOverall && sortedLeaderboard.length > 0
+    isTop4Pinned ||
+      (overlayWidgets.top4Endgame.enabled &&
+        tick &&
+        tick.uiMode === 'TOP_4_ENDGAME' &&
+        !forceShowOverall &&
+        sortedLeaderboard.length > 0)
   );
 
   // Animate sidebar vs Top 4 HUD transition
@@ -632,7 +1150,7 @@ export default function ObsOverlayCanvas() {
 
   const teamsAlive = tick?.teamsAlive ?? 0;
   const playersRemaining = tick?.playersRemaining ?? 0;
-  const activeStyle = activeEvent ? EVENT_ACCENTS[activeEvent.eventType] || EVENT_ACCENTS.HOT_STREAK : null;
+  const crownCfg = overlayWidgets.throneCrown;
 
   return (
     <div
@@ -725,6 +1243,18 @@ export default function ObsOverlayCanvas() {
               <p className="text-[11px] font-semibold tracking-[0.14em] text-zinc-500 uppercase">
                 AWAITING BROADCAST TICK
               </p>
+              {pinnedWidgetKey === 'throneCrown' && crownCfg.enabled && (
+                <div className="mt-3 inline-flex items-center gap-1.5 px-3 py-1 rounded-sm bg-white/5 border border-white/10">
+                  <span className="text-[12px] font-bold text-white">#1 TEAM</span>
+                  <Crown
+                    style={{
+                      width: `${crownCfg.iconSize}px`,
+                      height: `${crownCfg.iconSize}px`,
+                      color: crownCfg.crownColor,
+                    }}
+                  />
+                </div>
+              )}
             </div>
           ) : (
             <div ref={sidebarListRef} className="divide-y divide-white/[0.06] p-1 space-y-[2px]">
@@ -732,6 +1262,10 @@ export default function ObsOverlayCanvas() {
                 const rank = idx + 1;
                 const eliminated = Boolean(team.isEliminated || (team.aliveCount ?? 0) === 0);
                 const aliveArr = normalizeAliveMask(team.aliveMask, team.aliveCount ?? 0);
+                const showThroneCrown =
+                  crownCfg.enabled &&
+                  ((pinnedWidgetKey === 'throneCrown' && idx === 0) ||
+                    (teamsAlive > 0 && teamsAlive <= 10 && confirmedThroneSlot === team.slotNumber));
 
                 return (
                   <div
@@ -771,8 +1305,16 @@ export default function ObsOverlayCanvas() {
 
                       <span className="truncate text-[12px] font-bold tracking-wider text-white uppercase inline-flex items-center gap-1">
                         {team.teamTag || `SLOT ${team.slotNumber}`}
-                        {teamsAlive > 0 && teamsAlive <= 10 && confirmedThroneSlot === team.slotNumber && (
-                          <Crown className="w-3.5 h-3.5 text-[#CCFF00] shrink-0" aria-label="Throne Leader" />
+                        {showThroneCrown && (
+                          <Crown
+                            aria-label="Throne Leader"
+                            className="shrink-0"
+                            style={{
+                              width: `${crownCfg.iconSize}px`,
+                              height: `${crownCfg.iconSize}px`,
+                              color: crownCfg.crownColor,
+                            }}
+                          />
                         )}
                       </span>
                     </div>
@@ -810,49 +1352,14 @@ export default function ObsOverlayCanvas() {
         </aside>
 
         {/* PMGC Broadcast Event Priority Banner */}
-        {!hudHidden && activeEvent && activeStyle && (
-          <div
-            ref={bannerRef}
-            data-testid="event-banner"
-            className="absolute bottom-44 left-1/2 -translate-x-1/2 min-w-[540px] max-w-[760px] bg-[#0A0A0A]/95 border border-white/20 rounded-sm overflow-hidden shadow-2xl"
-          >
-            <div className="h-[3px] w-full" style={{ backgroundColor: activeStyle.accent }} />
-            <div className="flex items-center justify-between gap-6 px-6 py-4">
-              <div className="flex items-center gap-4 min-w-0">
-                {activeEvent.teamLogoPath || activeEvent.teamTag ? (
-                  <TeamBadge
-                    tag={activeEvent.teamTag || 'TM'}
-                    logoPath={activeEvent.teamLogoPath}
-                    baseOrigin={httpBaseOrigin}
-                    sizeClass="w-9 h-9"
-                  />
-                ) : null}
-                <span
-                  className="px-2.5 py-1 text-[11px] font-extrabold tracking-[0.18em] uppercase rounded-[2px] shrink-0"
-                  style={{
-                    backgroundColor: activeStyle.tagBg,
-                    color: activeStyle.tagText,
-                    fontFamily: "'Oswald', sans-serif",
-                  }}
-                >
-                  {activeStyle.badge}
-                </span>
-                <span
-                  className="truncate text-[26px] font-bold tracking-wide text-white uppercase leading-none"
-                  style={{ fontFamily: "'Oswald', sans-serif" }}
-                >
-                  {activeEvent.label || activeEvent.eventType}
-                </span>
-              </div>
-              {activeEvent.slotNumber > 0 && (
-                <span
-                  className="text-[13px] font-bold text-zinc-400 tabular-nums shrink-0"
-                  style={{ fontFamily: "'JetBrains Mono', monospace" }}
-                >
-                  #{activeEvent.slotNumber}
-                </span>
-              )}
-            </div>
+        {!hudHidden && displayedEvent && (
+          <div className="absolute bottom-44 left-1/2">
+            <PmgcEventBannerView
+              ref={bannerRef}
+              event={displayedEvent}
+              widgets={overlayWidgets}
+              baseOrigin={httpBaseOrigin}
+            />
           </div>
         )}
 
@@ -860,132 +1367,20 @@ export default function ObsOverlayCanvas() {
         <section
           ref={top4PanelRef}
           data-testid="top4-hud"
-          className="absolute bottom-7 left-1/2 -translate-x-1/2 w-[1120px]"
+          className="absolute bottom-7 left-1/2 w-[1120px]"
           style={{
             opacity: !hudHidden && isTop4Mode ? 1 : 0,
             pointerEvents: 'none',
           }}
         >
-          <div className="bg-[#0A0A0A]/95 border border-white/15 rounded-sm overflow-hidden shadow-2xl">
-            <div className="flex items-center justify-between px-4 py-1.5 bg-[#121212] border-b border-white/10">
-              <div className="flex items-center gap-2">
-                <span className="w-1.5 h-3.5 bg-[#CCFF00]" />
-                <span
-                  className="text-[12px] font-bold tracking-[0.18em] text-white uppercase"
-                  style={{ fontFamily: "'Oswald', sans-serif" }}
-                >
-                  TOP 4 ENDGAME COMPARISON
-                </span>
-              </div>
-              <span
-                className="text-[11px] font-semibold tracking-[0.14em] text-[#CCFF00] uppercase"
-                style={{ fontFamily: "'JetBrains Mono', monospace" }}
-              >
-                ENDGAME LOCKED
-              </span>
-            </div>
-
-            <div className="grid grid-cols-4 divide-x divide-white/10">
-              {top4Teams.map((team) => {
-                const overallRank = rankBySlot.get(team.slotNumber) ?? '-';
-                const aliveArr = normalizeAliveMask(team.aliveMask, team.aliveCount ?? 0);
-                const aliveCount = aliveArr.filter(Boolean).length;
-                const eliminated = Boolean(team.isEliminated || (team.aliveCount ?? 0) === 0);
-                const winProb = top4Probs.get(team.slotNumber) ?? 0;
-                const isProbLeader = !eliminated && winProb > 0 && winProb === top4LeaderPct;
-
-                return (
-                  <div
-                    key={team.slotNumber}
-                    className="flex flex-col justify-between bg-[#0D0D0D]"
-                    style={{ opacity: eliminated ? 0.5 : 1 }}
-                  >
-                    <div className="flex flex-col justify-between p-4">
-                      <div className="flex items-center justify-between gap-3 mb-3">
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <TeamBadge
-                            tag={team.teamTag}
-                            logoPath={team.teamLogoPath}
-                            baseOrigin={httpBaseOrigin}
-                            sizeClass="w-9 h-9"
-                            eliminated={eliminated}
-                          />
-                          <div className="min-w-0">
-                            <div
-                              className="text-[20px] font-bold tracking-wider text-white uppercase leading-none truncate"
-                              style={{ fontFamily: "'Oswald', sans-serif" }}
-                            >
-                              {team.teamTag}
-                            </div>
-                            <div className="flex items-center gap-1.5 mt-1">
-                              <span className="text-[10px] text-zinc-400 tracking-wider uppercase truncate">
-                                OVERALL #{overallRank}
-                              </span>
-                              {!eliminated && aliveCount === 1 && (
-                                <span className="px-1 py-[1px] rounded-[2px] bg-white/10 border border-white/15 text-[8px] font-bold tracking-widest text-zinc-200 uppercase">
-                                  LAST MAN
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="text-right shrink-0">
-                          <div className="text-[10px] font-semibold tracking-widest text-zinc-400 uppercase">
-                            PTS
-                          </div>
-                          <AnimatedCounter
-                            value={computeLiveOverallPts(team)}
-                            className="text-[24px] font-extrabold text-[#CCFF00] leading-none tabular-nums"
-                            style={{ fontFamily: "'JetBrains Mono', monospace" }}
-                          />
-                        </div>
-                      </div>
-
-                      <div className="flex items-center justify-between pt-2.5 border-t border-white/10">
-                        <div className="flex items-center gap-1.5">
-                          {aliveArr.map((isAlive, idx) => (
-                            <span
-                              key={idx}
-                              className={`w-4 h-2.5 rounded-[1px] ${
-                                isAlive ? 'bg-[#CCFF00]' : 'bg-zinc-700'
-                              }`}
-                            />
-                          ))}
-                        </div>
-                        <div className="flex items-center gap-3">
-                          <div className="flex items-baseline gap-1">
-                            <span className="text-[9px] font-semibold tracking-widest text-zinc-400 uppercase">
-                              ELIM
-                            </span>
-                            <AnimatedCounter
-                              value={team.teamKills ?? 0}
-                              className="text-[15px] font-bold text-white leading-none tabular-nums"
-                              style={{ fontFamily: "'JetBrains Mono', monospace" }}
-                            />
-                          </div>
-                          <div className="flex items-baseline gap-1">
-                            <span className="text-[9px] font-semibold tracking-widest text-zinc-400 uppercase">
-                              WWCD
-                            </span>
-                            <AnimatedCounter
-                              value={winProb}
-                              suffix="%"
-                              className={`text-[15px] font-extrabold leading-none tabular-nums ${
-                                isProbLeader ? 'text-[#CCFF00]' : 'text-zinc-200'
-                              }`}
-                              style={{ fontFamily: "'JetBrains Mono', monospace" }}
-                            />
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                    <SurvivalBar percent={winProb} isLeader={isProbLeader} />
-                  </div>
-                );
-              })}
-            </div>
-          </div>
+          <Top4EndgameHudView
+            teams={top4Teams}
+            rankBySlot={rankBySlot}
+            top4Probs={top4Probs}
+            top4LeaderPct={top4LeaderPct}
+            widgetStyle={overlayWidgets.top4Endgame}
+            baseOrigin={httpBaseOrigin}
+          />
         </section>
       </div>
     </div>
