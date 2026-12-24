@@ -91,9 +91,155 @@ pub struct OnnxEngineStatus {
     pub domains: HashMap<String, DomainModelStatus>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KillBatchPrediction {
+    pub kills: Option<u8>,
+    pub conf: f32,
+}
+
+fn resize_luma_to_tensor(luma: &[u8], w: usize, h: usize) -> Vec<f32> {
+    let mut tensor = vec![0.0f32; TENSOR_H * TENSOR_W];
+    if w == 0 || h == 0 || luma.len() < w * h {
+        return tensor;
+    }
+    for ty in 0..TENSOR_H {
+        let sy = (ty as f32 + 0.5) * (h as f32 / TENSOR_H as f32) - 0.5;
+        let y0 = sy.floor().clamp(0.0, (h - 1) as f32) as usize;
+        let y1 = (y0 + 1).min(h - 1);
+        let fy = (sy - y0 as f32).clamp(0.0, 1.0);
+        for tx in 0..TENSOR_W {
+            let sx = (tx as f32 + 0.5) * (w as f32 / TENSOR_W as f32) - 0.5;
+            let x0 = sx.floor().clamp(0.0, (w - 1) as f32) as usize;
+            let x1 = (x0 + 1).min(w - 1);
+            let fx = (sx - x0 as f32).clamp(0.0, 1.0);
+            let p00 = luma[y0 * w + x0] as f32;
+            let p10 = luma[y0 * w + x1] as f32;
+            let p01 = luma[y1 * w + x0] as f32;
+            let p11 = luma[y1 * w + x1] as f32;
+            let top = p00 + (p10 - p00) * fx;
+            let bot = p01 + (p11 - p01) * fx;
+            tensor[ty * TENSOR_W + tx] = ((top + (bot - top) * fy) / 255.0).clamp(0.0, 1.0);
+        }
+    }
+    tensor
+}
+
+fn crop_luma_subrect(luma: &[u8], w: usize, h: usize, x0: usize, x1: usize) -> (Vec<u8>, usize) {
+    let cw = x1.saturating_sub(x0).max(1);
+    let mut out = vec![0u8; cw * h];
+    for y in 0..h {
+        for x in 0..cw {
+            out[y * cw + x] = luma[y * w + (x0 + x).min(w - 1)];
+        }
+    }
+    (out, cw)
+}
+
+pub fn decode_kill_batch_packet(payload: &[u8]) -> Result<Vec<(u8, u8, usize, usize, &[u8])>, String> {
+    if payload.is_empty() {
+        return Err("Binary kill-batch kosong".to_string());
+    }
+    let count = payload[0] as usize;
+    let mut pos = 1usize;
+    let mut items = Vec::with_capacity(count.min(96));
+    for _ in 0..count {
+        if pos + 6 > payload.len() {
+            return Err("Header binary kill-batch terpotong".to_string());
+        }
+        let slot = payload[pos];
+        let row = payload[pos + 1];
+        let w = u16::from_le_bytes([payload[pos + 2], payload[pos + 3]]) as usize;
+        let h = u16::from_le_bytes([payload[pos + 4], payload[pos + 5]]) as usize;
+        pos += 6;
+        let byte_len = w
+            .checked_mul(h)
+            .ok_or_else(|| "Dimensi kill-batch overflow".to_string())?;
+        if w == 0 || h == 0 || w > 512 || h > 256 || pos + byte_len > payload.len() {
+            return Err("Data piksel kill-batch tidak sah/terpotong".to_string());
+        }
+        items.push((slot, row, w, h, &payload[pos..pos + byte_len]));
+        pos += byte_len;
+    }
+    Ok(items)
+}
+
 impl OnnxDigitEngine {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub async fn infer_kill_batch_binary(
+        &self,
+        payload: &[u8],
+    ) -> Result<HashMap<String, KillBatchPrediction>, String> {
+        let model = {
+            let guard = self.inner.read().await;
+            guard
+                .get(&ModelDomain::Spectator3x3)
+                .cloned()
+                .ok_or_else(|| "Model SPECTATOR_3X3 belum dimuatkan".to_string())?
+        };
+        let parsed = decode_kill_batch_packet(payload)?;
+        let mut out = HashMap::with_capacity(parsed.len());
+        for (slot, row, w, h, luma) in parsed {
+            let key = format!("{slot}:{row}");
+            let single_t = resize_luma_to_tensor(luma, w, h);
+            let single_res = infer_digit_tensor(&model, &single_t, 0.55, 0.08)?;
+            let mut best: KillBatchPrediction = match single_res {
+                DigitGateOutcome::Accepted(cls, c) if cls <= 9 => KillBatchPrediction {
+                    kills: Some(cls as u8),
+                    conf: c.top1_prob,
+                },
+                DigitGateOutcome::Noise(c) => KillBatchPrediction {
+                    kills: None,
+                    conf: c.top1_prob,
+                },
+                DigitGateOutcome::Rejected { cand, .. } => KillBatchPrediction {
+                    kills: if cand.top1_class <= 9 {
+                        Some(cand.top1_class as u8)
+                    } else {
+                        None
+                    },
+                    conf: cand.top1_prob,
+                },
+                _ => KillBatchPrediction {
+                    kills: None,
+                    conf: 0.0,
+                },
+            };
+
+            // Wide crop (> 0.85 aspect): try midpoint 2-digit split (e.g., 10, 11, 12, 21)
+            if (w as f32) / (h as f32) > 0.85 && w >= 8 {
+                let mid = w / 2;
+                let (left_b, lw) = crop_luma_subrect(luma, w, h, 0, mid);
+                let (right_b, rw) = crop_luma_subrect(luma, w, h, mid, w);
+                let lt = resize_luma_to_tensor(&left_b, lw, h);
+                let rt = resize_luma_to_tensor(&right_b, rw, h);
+                if let (Ok(lr), Ok(rr)) = (
+                    infer_digit_tensor(&model, &lt, 0.55, 0.08),
+                    infer_digit_tensor(&model, &rt, 0.55, 0.08),
+                ) {
+                    if let (
+                        DigitGateOutcome::Accepted(d1, c1),
+                        DigitGateOutcome::Accepted(d2, c2),
+                    ) = (lr, rr)
+                    {
+                        if d1 >= 1 && d1 <= 4 && d2 <= 9 {
+                            let combined_conf = c1.top1_prob.min(c2.top1_prob);
+                            if combined_conf >= best.conf * 0.9 || best.kills.is_none() {
+                                best = KillBatchPrediction {
+                                    kills: Some((d1 * 10 + d2) as u8),
+                                    conf: combined_conf,
+                                };
+                            }
+                        }
+                    }
+                }
+            }
+            out.insert(key, best);
+        }
+        Ok(out)
     }
 
     pub async fn status(&self) -> OnnxEngineStatus {
@@ -669,5 +815,24 @@ mod tests {
         let dummy = vec![0.0f32; TENSOR_H * TENSOR_W];
         let _ = infer_digit_tensor(&spec_m, &dummy, 0.85, 0.15).expect("spec dummy runs");
         let _ = infer_digit_tensor(&res_m, &dummy, 0.85, 0.15).expect("result dummy runs");
+    }
+
+    #[test]
+    fn test_kill_batch_binary_decode_and_bounds() {
+        let mut pkt = vec![2u8];
+        // item 1: slot 3, row 1, 2x3 = 6 bytes
+        pkt.extend_from_slice(&[3u8, 1u8, 2u8, 0u8, 3u8, 0u8]);
+        pkt.extend_from_slice(&[10, 20, 30, 40, 50, 60]);
+        // item 2: slot 19, row 0, 2x2 = 4 bytes
+        pkt.extend_from_slice(&[19u8, 0u8, 2u8, 0u8, 2u8, 0u8]);
+        pkt.extend_from_slice(&[1, 2, 3, 4]);
+        let decoded = decode_kill_batch_packet(&pkt).expect("valid packet");
+        assert_eq!(decoded.len(), 2);
+        assert_eq!((decoded[0].0, decoded[0].1, decoded[0].2, decoded[0].3), (3, 1, 2, 3));
+        assert_eq!(decoded[0].4.len(), 6);
+        assert_eq!((decoded[1].0, decoded[1].1, decoded[1].2, decoded[1].3), (19, 0, 2, 2));
+        // truncated fails cleanly
+        assert!(decode_kill_batch_packet(&pkt[..pkt.len() - 2]).is_err());
+        assert!(decode_kill_batch_packet(&[]).is_err());
     }
 }

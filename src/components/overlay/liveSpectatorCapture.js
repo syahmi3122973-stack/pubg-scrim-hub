@@ -1126,6 +1126,78 @@ function isolateKillDigitCrop(cropCanvas) {
   };
 }
 
+/**
+ * Fast (~0.2ms) backward horizontal scan on dimmed Row 4 to locate the rightmost bright pixel
+ * of the circular "Elims" stamp (+2px pad) across both 16:9 and 1604x720 aspect ratios.
+ */
+export function findElimsBadgeRightEdgeX(ctx, rect, band) {
+  const fallback = rect.x + rect.w * 0.22;
+  if (!ctx || !rect || !band) return fallback;
+  const xMin = Math.max(0, Math.round(rect.x + rect.w * 0.08));
+  const xMax = Math.min(ctx.canvas.width - 1, Math.round(rect.x + rect.w * 0.28));
+  const y0 = Math.max(0, Math.round(band.y));
+  const bh = Math.max(2, Math.min(ctx.canvas.height - y0, Math.round(band.h)));
+  const bw = xMax - xMin;
+  if (bw < 6 || bh < 4) return fallback;
+  const data = ctx.getImageData(xMin, y0, bw, bh).data;
+  // Scan backward from right edge; the white circle rim is consistently brighter than dimmed card bg
+  for (let x = bw - 1; x >= 0; x -= 1) {
+    let brightCount = 0;
+    for (let y = 0; y < bh; y += 1) {
+      const idx = (y * bw + x) * 4;
+      const luma = 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
+      if (luma >= 145) brightCount += 1;
+    }
+    if (brightCount >= Math.max(2, Math.round(bh * 0.16))) {
+      return Math.min(rect.x + rect.w * 0.29, xMin + x + 2);
+    }
+  }
+  return fallback;
+}
+
+/**
+ * Packs raw grayscale kill-digit crops from canvas into a single compact binary ArrayBuffer
+ * matching Rust POST /api/engine/infer-kill-batch:
+ *   [count: u8] repeated [slot: u8, row: u8, w: u16 LE, h: u16 LE, luma: w*h]
+ */
+export function packKillBatchBinary(ctx, cards = []) {
+  const crops = [];
+  for (const card of cards) {
+    if (!card?.isOccupied || !card.slot || !Array.isArray(card.bands)) continue;
+    const kx = Math.max(0, Math.round(card.x + card.w * 0.708));
+    const kw = Math.max(8, Math.min(ctx.canvas.width - kx, Math.round(card.w * 0.125)));
+    for (let r = 0; r < Math.min(4, card.bands.length); r += 1) {
+      const b = card.bands[r];
+      const by = Math.max(0, Math.round(b.y - 1));
+      const bh = Math.max(8, Math.min(ctx.canvas.height - by, Math.round(b.h + 2)));
+      if (kw <= 0 || bh <= 0 || crops.length >= 64) continue;
+      const rgba = ctx.getImageData(kx, by, kw, bh).data;
+      const luma = new Uint8Array(kw * bh);
+      for (let i = 0, p = 0; i < luma.length; i += 1, p += 4) {
+        luma[i] = Math.round(rgba[p] * 0.299 + rgba[p + 1] * 0.587 + rgba[p + 2] * 0.114);
+      }
+      crops.push({ slot: Number(card.slot) & 0xff, row: r & 0xff, w: kw, h: bh, luma });
+    }
+  }
+  if (crops.length === 0) return null;
+  let totalBytes = 1;
+  for (const c of crops) totalBytes += 6 + c.luma.length;
+  const buf = new Uint8Array(totalBytes);
+  const view = new DataView(buf.buffer);
+  buf[0] = crops.length;
+  let pos = 1;
+  for (const c of crops) {
+    buf[pos] = c.slot;
+    buf[pos + 1] = c.row;
+    view.setUint16(pos + 2, c.w, true);
+    view.setUint16(pos + 4, c.h, true);
+    pos += 6;
+    buf.set(c.luma, pos);
+    pos += c.luma.length;
+  }
+  return buf.buffer;
+}
+
 export async function readSpectatorCardKills(
   worker,
   canvas,
@@ -1154,10 +1226,9 @@ export async function readSpectatorCardKills(
   const matchedByRow = new Array(bands.length).fill(null);
   if (Array.isArray(visualIdentitiesForSlot) && visualIdentitiesForSlot.length > 0 && bands.length > 0) {
     const ix = rect.x + rect.w * 0.138;
-    const iw = rect.w * 0.557;
     const visibleTemplates = bands.map((b, rIdx) => {
-      const rx = isDimmedCard && rIdx === 3 ? rect.x + rect.w * 0.22 : ix;
-      const rw = isDimmedCard && rIdx === 3 ? rect.w * 0.475 : iw;
+      const rx = isDimmedCard && rIdx === 3 ? findElimsBadgeRightEdgeX(ctx, rect, b) : ix;
+      const rw = Math.max(12, rect.x + rect.w * 0.695 - rx);
       return extractSobelTemplateFromCanvas(ctx, rx, b.y - 1, rw, b.h + 2);
     });
     const assigns = matchRowsBipartiteZncc(visibleTemplates, visualIdentitiesForSlot);
@@ -1173,6 +1244,7 @@ export async function readSpectatorCardKills(
   const rawKillLines = [];
   const rowConfs = [];
   const rowDigitConfs = [];
+  const rowMaxLumas = [];
   let hasFailedKillRow = false;
   let allRowsHaveElimWord = bands.length > 0;
   const kx = rect.x + rect.w * 0.708;
@@ -1180,6 +1252,20 @@ export async function readSpectatorCardKills(
 
   for (let bandIdx = 0; bandIdx < bands.length; bandIdx += 1) {
     const band = bands[bandIdx];
+    // Sample real per-row brightest IGN pixel luma (guards 1-alive / 3-dead squads)
+    const lx0 = Math.max(0, Math.round(rect.x + rect.w * (isDimmedCard && bandIdx === 3 ? 0.22 : 0.14)));
+    const ly0 = Math.max(0, Math.round(band.y));
+    const lw0 = Math.max(6, Math.min(canvas.width - lx0, Math.round(rect.w * 0.52)));
+    const lh0 = Math.max(2, Math.min(canvas.height - ly0, Math.round(band.h)));
+    const lData = ctx.getImageData(lx0, ly0, lw0, lh0).data;
+    const lumaSamples = [];
+    for (let i = 0; i < lData.length; i += 16) {
+      lumaSamples.push(Math.max(lData[i], lData[i + 1], lData[i + 2]));
+    }
+    lumaSamples.sort((a, b) => a - b);
+    const rowPeakLuma = lumaSamples.length > 0 ? lumaSamples[Math.floor(lumaSamples.length * 0.96)] : (isDimmedCard ? 90 : 210);
+    rowMaxLumas.push(Math.round(rowPeakLuma));
+
     const rowUid = matchedByRow[bandIdx]?.playerUid || `row_${bandIdx}`;
     // Measure per-row peak luma & 80-point digit-focused pixel signature keyed by stable player_uid
     const bx = Math.max(0, Math.round(kx));
@@ -1369,6 +1455,7 @@ export async function readSpectatorCardKills(
     playerKills,
     bands,
     matchedByRow,
+    rowMaxLumas,
     rawKillLines,
     avgConf,
     minDigitConf,
@@ -1700,6 +1787,7 @@ export async function scanSpectatorCanvas(
 
           bandsByCard.set(card.index, killInfo.bands);
           card.bands = killInfo.bands;
+          card.rowMaxLumas = killInfo.rowMaxLumas || [];
           card.rowBandCount = killInfo.rowBandCount;
           card.totalKills = killInfo.totalKills;
           card.playerKills = killInfo.playerKills;

@@ -33,6 +33,8 @@ import {
   connectAdbTarget,
   createSpectatorWorkerPool,
   evaluateCaptureSensorHealth,
+  findElimsBadgeRightEdgeX,
+  packKillBatchBinary,
   playSensorTone,
   probeAdbBridge,
   resetSpectatorKillCache,
@@ -433,6 +435,14 @@ export default function LiveCapturePanel({
   const bootstrapGateRef = useRef(null);
   const bootstrapBusyRef = useRef(false);
   const runPhase1BootstrapRef = useRef(null);
+  const prevPageSlotsKeyRef = useRef('');
+  const lastStateRevRef = useRef(0);
+  const replayMediaTimeRef = useRef(0);
+  const replayLastTickMediaRef = useRef(-1);
+  const replayRvfcIdRef = useRef(0);
+  const appVersionRef = useRef('1.1.19');
+  const [replayHistoryOpen, setReplayHistoryOpen] = useState(false);
+  const [replayHistory, setReplayHistory] = useState([]);
   const [bootstrapPhase, setBootstrapPhase] = useState('IDLE');
   const [bootstrapProgress, setBootstrapProgress] = useState({ done: 0, total: 0 });
   const debugHistoryRef = useRef(loadDebugHistory());
@@ -448,6 +458,29 @@ export default function LiveCapturePanel({
   const initialPlayersRef = useRef(null);
   const lobbyTeamsRef = useRef(null);
   const [isBootstrappingIgns, setIsBootstrappingIgns] = useState(false);
+  const [replayState, setReplayState] = useState({
+    active: false,
+    filename: '',
+    matchId: '',
+    playing: false,
+    currentTime: 0,
+    duration: 0,
+    speed: 1,
+    sandbox: true,
+  });
+  const replayFileInputRef = useRef(null);
+  const replayUrlRef = useRef('');
+  const replayMatchIdRef = useRef('');
+  const replaySandboxRef = useRef(true);
+  const replayActiveRef = useRef(false);
+  const replayStatsRef = useRef({ frames: 0, anomalies: 0, kills: 0, nonKillDeaths: 0, saved: false, lastDir: '' });
+  const [replayCleaning, setReplayCleaning] = useState(false);
+  useEffect(() => () => {
+    if (replayUrlRef.current) {
+      URL.revokeObjectURL(replayUrlRef.current);
+      replayUrlRef.current = '';
+    }
+  }, []);
   const postMatchConsensusRef = useRef({ key: '', count: 0, committedMatchIdx: null });
   const postResultSweepRef = useRef({ active: false, cancel: false });
   const runPostMatchFullResultSweepRef = useRef(null);
@@ -817,11 +850,21 @@ export default function LiveCapturePanel({
       }
       const gate = bootstrapGateRef.current;
       if (gate && gate.phase === 'PHASE_1_BOOTSTRAP') {
-        const occCount = scan.cards.filter((c) => c.isOccupied).length;
-        const maxSlotSeen = Math.max(0, ...scan.cards.map((c) => Number(c.slot) || 0));
-        if (adbZoneRef.current === 'bottom' || (occCount > 0 && occCount < 9 && maxSlotSeen >= 19)) {
+        const occSlotsSorted = scan.cards
+          .filter((c) => c.isOccupied && c.slot)
+          .map((c) => Number(c.slot))
+          .sort((a, b) => a - b);
+        const slotsKey = occSlotsSorted.join(',');
+        // Stagnation bottom-wall detection works for ANY lobby size (e.g. 16 teams ending at #18)
+        if (
+          slotsKey &&
+          slotsKey === prevPageSlotsKeyRef.current &&
+          (adbZoneRef.current === 'bottom' || adbZoneRef.current === 'mid') &&
+          gate.bootstrappedSlots.size >= Math.min(8, gate.expectedTeams)
+        ) {
           gate.bottomWallHit = true;
         }
+        if (slotsKey) prevPageSlotsKeyRef.current = slotsKey;
         const evalBefore = evaluateBootstrapGate(gate, { nowMs: Date.now() });
         if (evalBefore.complete) {
           setBootstrapPhase('PHASE_2_LIVE');
@@ -1701,58 +1744,101 @@ export default function LiveCapturePanel({
         // ignore storage quota errors
       }
       const liveMatchMvp = computeMatchMvpFromTracked(nextTracked);
-      if (didUpdate && isRunningRef.current && syncModeRef.current === 'live' && batchUpdates.length > 0) {
+      if (
+        didUpdate &&
+        isRunningRef.current &&
+        syncModeRef.current === 'live' &&
+        batchUpdates.length > 0 &&
+        !(replayActiveRef.current && replaySandboxRef.current)
+      ) {
         onApplyLiveCaptureUpdate?.(batchUpdates, targetMatchIdx, liveMatchMvp);
       }
 
-      // Feed structured per-player_uid observations into Unified Rust Physics Brain (/api/engine/observe)
+      // Feed structured per-player_uid observations + live batched binary 2-pass ONNX into Unified Rust Brain
       if (isRunningRef.current && validResults.length > 0) {
         const primaryScan = validResults[0].scan;
-        const obsCards = (primaryScan?.cards || [])
-          .filter((c) => c.isOccupied && c.slot)
-          .map((c) => ({
-            slot: Number(c.slot),
-            isDimmed: Boolean(c.isDimmed),
-            hasElimsBadge: Boolean(c.hasElimsBadge),
-            shiftedFrameSuspect: Boolean(c.shiftedFrameSuspect),
-            rows: (c.players || []).map((p, idx) => ({
-              playerUid: p.playerUid || `S${String(c.slot).padStart(2, '0')}_P${idx}`,
-              tessKills: Number.isFinite(Number(p.kills)) ? Number(p.kills) : null,
-              onnxKills: null,
-              onnxConf: null,
-              rowMaxLuma: c.isDimmed ? 90 : Number(c.p98IgnLuma) || 210,
-            })),
-          }));
-        if (obsCards.length > 0 || stableRemainingPlayers !== null || stableRemainingTeams !== null) {
-          fetch('http://127.0.0.1:3030/api/engine/observe', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              matchId: `match-${targetMatchIdx + 1}`,
-              zone: adbZoneRef.current || 'top',
-              sweepSeq: adbPageStepRef.current || 0,
-              fullSweepCompleted: adbZoneRef.current === 'bottom',
-              phase1Complete: !bootstrapGateRef.current || bootstrapGateRef.current.phase === 'PHASE_2_LIVE',
-              isPostMatchResult: Boolean(primaryScan?.isPostMatchResult),
-              remainingPlayers: stableRemainingPlayers,
-              remainingTeams: stableRemainingTeams,
-              cards: obsCards,
-            }),
-          })
-            .then((r) => (r.ok ? r.json() : null))
-            .then((phys) => {
-              if (!phys?.directive) return;
-              if (phys.directive === 'HOLD_ON_DOUBT' && phys.holdMs > 0) {
-                adbSettlingUntilRef.current = Math.max(adbSettlingUntilRef.current, Date.now() + phys.holdMs);
-              } else if (
-                phys.directive === 'URGENT_BOTTOM_DIP' ||
-                phys.directive === 'AFTERLIFE_CHECK_DIP' ||
-                phys.directive === 'REANCHOR_AND_CALIBRATE_MID'
-              ) {
-                adbZoneRef.current = phys.directive === 'REANCHOR_AND_CALIBRATE_MID' ? 'top' : 'bottom';
+        const wCanvas = workCanvasRefs.current.A;
+        const ctxA = wCanvas?.getContext?.('2d', { willReadFrequently: true });
+        const simNowMs =
+          replayActiveRef.current && replayMediaTimeRef.current > 0
+            ? Math.round(replayMediaTimeRef.current * 1000)
+            : null;
+        const baseCards = (primaryScan?.cards || []).filter((c) => c.isOccupied && c.slot);
+        if (baseCards.length > 0 || stableRemainingPlayers !== null || stableRemainingTeams !== null) {
+          const sendObserve = async () => {
+            let onnxMap = {};
+            try {
+              const bin = ctxA ? packKillBatchBinary(ctxA, baseCards) : null;
+              if (bin) {
+                const kr = await fetch('http://127.0.0.1:3030/api/engine/infer-kill-batch', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/octet-stream' },
+                  body: bin,
+                });
+                if (kr.ok) onnxMap = (await kr.json()) || {};
               }
-            })
-            .catch(() => {});
+            } catch {
+              onnxMap = {};
+            }
+            const obsCards = baseCards.map((c) => ({
+              slot: Number(c.slot),
+              isDimmed: Boolean(c.isDimmed),
+              hasElimsBadge: Boolean(c.hasElimsBadge),
+              shiftedFrameSuspect: Boolean(c.shiftedFrameSuspect),
+              rows: (c.players || []).map((p, idx) => {
+                const oPred = onnxMap[`${Number(c.slot)}:${idx}`];
+                return {
+                  playerUid: p.playerUid || `S${String(c.slot).padStart(2, '0')}_P${idx}`,
+                  tessKills: Number.isFinite(Number(p.kills)) ? Number(p.kills) : null,
+                  onnxKills: oPred && Number.isFinite(Number(oPred.kills)) ? Number(oPred.kills) : null,
+                  onnxConf: oPred && Number.isFinite(Number(oPred.conf)) ? Number(oPred.conf) : null,
+                  rowMaxLuma:
+                    Array.isArray(c.rowMaxLumas) && Number.isFinite(Number(c.rowMaxLumas[idx]))
+                      ? Number(c.rowMaxLumas[idx])
+                      : c.isDimmed ? 90 : Number(c.p98IgnLuma) || 210,
+                };
+              }),
+            }));
+            const r = await fetch('http://127.0.0.1:3030/api/engine/observe', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                matchId: replayActiveRef.current && replayMatchIdRef.current ? replayMatchIdRef.current : `match-${targetMatchIdx + 1}`,
+                zone: adbZoneRef.current || 'top',
+                sweepSeq: adbPageStepRef.current || 0,
+                simNowMs,
+                fullSweepCompleted: adbZoneRef.current === 'bottom',
+                phase1Complete: !bootstrapGateRef.current || bootstrapGateRef.current.phase === 'PHASE_2_LIVE',
+                isPostMatchResult: Boolean(primaryScan?.isPostMatchResult),
+                remainingPlayers: stableRemainingPlayers,
+                remainingTeams: stableRemainingTeams,
+                cards: obsCards,
+              }),
+            });
+            if (!r.ok) return;
+            const phys = await r.json();
+            if (!phys?.directive) return;
+            if (replayActiveRef.current) {
+              replayStatsRef.current.frames += 1;
+              replayStatsRef.current.anomalies += Array.isArray(phys.anomalies) ? phys.anomalies.length : 0;
+              replayStatsRef.current.kills = Number(phys.totalConfirmedKills) || replayStatsRef.current.kills;
+              replayStatsRef.current.nonKillDeaths = Number(phys.confirmedNonKillDeaths) || replayStatsRef.current.nonKillDeaths;
+              if (phys.directive !== replayStatsRef.current.lastDir) {
+                replayStatsRef.current.lastDir = phys.directive;
+                appendLog('info', `[REPLAY ADB] Arahan: ${phys.directive}${phys.holdMs ? ` (${phys.holdMs}ms)` : ''}`);
+              }
+            }
+            if (phys.directive === 'HOLD_ON_DOUBT' && phys.holdMs > 0) {
+              adbSettlingUntilRef.current = Math.max(adbSettlingUntilRef.current, Date.now() + phys.holdMs);
+            } else if (
+              phys.directive === 'URGENT_BOTTOM_DIP' ||
+              phys.directive === 'AFTERLIFE_CHECK_DIP' ||
+              phys.directive === 'REANCHOR_AND_CALIBRATE_MID'
+            ) {
+              adbZoneRef.current = phys.directive === 'REANCHOR_AND_CALIBRATE_MID' ? 'top' : 'bottom';
+            }
+          };
+          sendObserve().catch(() => {});
         }
       }
     },
@@ -1827,6 +1913,7 @@ export default function LiveCapturePanel({
       const adb = adbConfigRef.current;
       if (
         isRunningRef.current &&
+        !replayActiveRef.current &&
         captureMode === 'single' &&
         adb.enabled &&
         adb.bridgeOnline &&
@@ -1931,6 +2018,30 @@ export default function LiveCapturePanel({
   const effectiveTimerMs = endgameTurbo ? 500 : Math.max(600, intervalMs);
   useEffect(() => {
     if (engineSource !== 'legacy_ocr' || !isRunning) return undefined;
+    // Fair Replay Clock: gate ticks by video meta.mediaTime so 0.5x / 1x / 2x yield identical results
+    const vid = videoRefs.current.A;
+    if (replayActiveRef.current && vid && typeof vid.requestVideoFrameCallback === 'function') {
+      let stopped = false;
+      replayLastTickMediaRef.current = -1;
+      const stepMs = Math.max(0.45, Math.min(1.0, effectiveTimerMs / 1000));
+      const onFrame = (_now, meta) => {
+        if (stopped) return;
+        const mt = Number(meta?.mediaTime ?? vid.currentTime ?? 0);
+        replayMediaTimeRef.current = mt;
+        if (!vid.paused && (replayLastTickMediaRef.current < 0 || mt - replayLastTickMediaRef.current >= stepMs)) {
+          replayLastTickMediaRef.current = mt;
+          runSingleCaptureCycleRef.current?.();
+        }
+        replayRvfcIdRef.current = vid.requestVideoFrameCallback(onFrame);
+      };
+      replayRvfcIdRef.current = vid.requestVideoFrameCallback(onFrame);
+      return () => {
+        stopped = true;
+        if (vid.cancelVideoFrameCallback && replayRvfcIdRef.current) {
+          vid.cancelVideoFrameCallback(replayRvfcIdRef.current);
+        }
+      };
+    }
     const timer = window.setInterval(() => {
       runSingleCaptureCycleRef.current?.();
     }, effectiveTimerMs);
@@ -1940,6 +2051,12 @@ export default function LiveCapturePanel({
 
   const handleRustEngineTick = useCallback(
     (tick) => {
+      if (!tick) return;
+      const incomingRev = Number(tick.stateRev);
+      if (Number.isFinite(incomingRev) && incomingRev > 0) {
+        if (incomingRev <= lastStateRevRef.current) return;
+        lastStateRevRef.current = incomingRev;
+      }
       const lb = Array.isArray(tick?.leaderboard) ? tick.leaderboard : [];
       if (lb.length === 0) return;
       const { rows: activeRows } = getActiveSheetRows(rowsRef.current || []);
@@ -2135,15 +2252,21 @@ export default function LiveCapturePanel({
     );
     if (unbootstrapped.length === 0) return;
 
-    const cardsPayload = unbootstrapped.map((c) => ({
-      slot: Number(c.slot),
-      x: c.x,
-      y: c.y,
-      w: c.w,
-      h: c.h,
-      isDimmed: Boolean(c.isDimmed),
-      bands: (c.bands || []).map((b) => ({ y: b.y, h: b.h })),
-    }));
+    const cardsPayload = unbootstrapped.map((c) => {
+      const bands = (c.bands || []).map((b) => ({ y: b.y, h: b.h }));
+      const row4StartX =
+        c.isDimmed && bands[3] ? findElimsBadgeRightEdgeX(ctx, c, bands[3]) : null;
+      return {
+        slot: Number(c.slot),
+        x: c.x,
+        y: c.y,
+        w: c.w,
+        h: c.h,
+        isDimmed: Boolean(c.isDimmed),
+        row4StartX,
+        bands,
+      };
+    });
     const cardBySlot = new Map(unbootstrapped.map((c) => [Number(c.slot), c]));
     const ctx = wCanvas.getContext('2d', { willReadFrequently: true });
 
@@ -2177,6 +2300,7 @@ export default function LiveCapturePanel({
 
         const rowIdentities = [];
         const names = [];
+        const usedSheetIgns = new Set();
         const bands = Array.isArray(card.bands) && card.bands.length > 0
           ? card.bands
           : Array.from({ length: 4 }, (_, i) => ({ y: card.y + (card.h / 4) * i, h: card.h / 4 }));
@@ -2187,11 +2311,12 @@ export default function LiveCapturePanel({
           let ign = String(p?.ign || '').trim();
           if (ign.length < 2) continue;
 
-          // Row 4 Elims Badge Occlusion Fallback: fuzzy-match suffix against lobby Sheets roster
+          // Row 4 Elims Badge Occlusion Fallback: exclude IGNs already matched in rows 0..2
           if (p?.row4Occluded && sheetRoster.length > 0) {
             let bestSim = 0;
             let bestSheet = '';
             for (const cand of sheetRoster) {
+              if (usedSheetIgns.has(cand)) continue;
               const sim = ignSimilarity(ign, cand);
               if (sim > bestSim) {
                 bestSim = sim;
@@ -2202,10 +2327,11 @@ export default function LiveCapturePanel({
               ign = bestSheet;
             }
           }
+          if (sheetRoster.includes(ign)) usedSheetIgns.add(ign);
 
           const band = bands[rIdx] || bands[i] || { y: card.y + (card.h / 4) * rIdx, h: card.h / 4 };
-          const rx = card.isDimmed && rIdx === 3 ? card.x + card.w * 0.22 : card.x + card.w * 0.138;
-          const rw = card.isDimmed && rIdx === 3 ? card.w * 0.475 : card.w * 0.557;
+          const rx = card.isDimmed && rIdx === 3 ? findElimsBadgeRightEdgeX(ctx, card, band) : card.x + card.w * 0.138;
+          const rw = Math.max(12, card.x + card.w * 0.695 - rx);
           const sobelTemplate = extractSobelTemplateFromCanvas(ctx, rx, band.y - 1, rw, band.h + 2);
           const playerUid = `S${String(sNum).padStart(2, '0')}_P${rIdx}`;
 
@@ -2245,7 +2371,10 @@ export default function LiveCapturePanel({
         fetch('http://127.0.0.1:3030/api/engine/visual-identities', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ matchId: `match-${activeMatchIdxRef.current + 1}`, entries: dbEntries }),
+          body: JSON.stringify({
+            matchId: replayActiveRef.current && replayMatchIdRef.current ? replayMatchIdRef.current : `match-${activeMatchIdxRef.current + 1}`,
+            entries: dbEntries,
+          }),
         }).catch(() => {});
         if (!silent) {
           setSensorAlertBanner('');
@@ -2294,6 +2423,170 @@ export default function LiveCapturePanel({
       return;
     }
     await runPhase1BootstrapForCards(wCanvas, lastScan.cards, { silent: false });
+  };
+
+  useEffect(() => {
+    const getVer = window.__TAURI__?.app?.getVersion;
+    if (getVer) {
+      getVer()
+        .then((v) => { if (v) appVersionRef.current = String(v); })
+        .catch(() => {});
+    }
+  }, []);
+
+  const fetchReplayHistory = async () => {
+    try {
+      const r = await fetch('http://127.0.0.1:3030/api/replay/benchmarks');
+      const d = await r.json();
+      if (d?.ok && Array.isArray(d.runs)) setReplayHistory(d.runs);
+    } catch {
+      // ignore
+    }
+  };
+
+  const saveReplayBenchmark = (statusLabel) => {
+    if (replayStatsRef.current.saved || !replayMatchIdRef.current) return;
+    replayStatsRef.current.saved = true;
+    const st = replayStatsRef.current;
+    const vid = videoRefs.current.A;
+    fetch('http://127.0.0.1:3030/api/replay/benchmarks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        matchId: replayMatchIdRef.current,
+        videoFilename: replayState.filename || 'replay.mp4',
+        appVersion: `v${appVersionRef.current}`,
+        playbackSpeed: vid?.playbackRate || 1,
+        totalFramesScanned: st.frames,
+        anomaliesTriggered: st.anomalies,
+        finalTotalKills: st.kills,
+        finalNonKillDeaths: st.nonKillDeaths,
+        notes: `${statusLabel}|${replaySandboxRef.current ? 'SANDBOX' : 'LIVE_SHEETS'}`,
+      }),
+    })
+      .then(() => fetchReplayHistory())
+      .catch(() => {});
+  };
+
+  const handleLoadReplayFile = (evt) => {
+    const file = evt.target?.files?.[0];
+    evt.target.value = '';
+    if (!file) return;
+    const vid = videoRefs.current.A;
+    if (!vid) return;
+
+    if (streamsRef.current.A) {
+      streamsRef.current.A.getTracks().forEach((t) => t.stop());
+      streamsRef.current.A = null;
+    }
+    if (replayUrlRef.current) {
+      URL.revokeObjectURL(replayUrlRef.current);
+      replayUrlRef.current = '';
+    }
+    const url = URL.createObjectURL(file);
+    replayUrlRef.current = url;
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    const matchId = `replay_${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+    replayMatchIdRef.current = matchId;
+    replayActiveRef.current = true;
+    replaySandboxRef.current = true;
+    replayStatsRef.current = { frames: 0, anomalies: 0, kills: 0, nonKillDeaths: 0, saved: false, lastDir: '' };
+
+    vid.srcObject = null;
+    vid.src = url;
+    vid.playbackRate = 1;
+    vid.onloadedmetadata = () => {
+      setReplayState({
+        active: true,
+        filename: file.name,
+        matchId,
+        playing: false,
+        currentTime: 0,
+        duration: Number.isFinite(vid.duration) ? vid.duration : 0,
+        speed: 1,
+        sandbox: true,
+      });
+      vid.play().catch(() => {});
+    };
+    vid.ontimeupdate = () => {
+      setReplayState((p) => (p.active ? { ...p, currentTime: vid.currentTime || 0, playing: !vid.paused } : p));
+    };
+    vid.onplay = () => setReplayState((p) => (p.active ? { ...p, playing: true } : p));
+    vid.onpause = () => setReplayState((p) => (p.active ? { ...p, playing: false } : p));
+    vid.onended = () => {
+      setReplayState((p) => (p.active ? { ...p, playing: false } : p));
+      if (!replayStatsRef.current.saved && replayMatchIdRef.current) {
+        const st = replayStatsRef.current;
+        saveReplayBenchmark('COMPLETED');
+        appendLog('info', `[REPLAY TAMAT] Benchmark ${replayMatchIdRef.current} disimpan (${st.frames} frame, ${st.kills}K, U_locked=${st.nonKillDeaths}).`);
+      }
+    };
+
+    setSourceMeta((prev) => ({
+      ...prev,
+      A: { ...prev.A, streamActive: true, label: `Replay: ${file.name}`, lastScanReason: 'REPLAY_READY' },
+    }));
+    appendLog('info', `[REPLAY MODE] "${file.name}" dimuatkan (${matchId}) — ADB Pasif & Sandbox ON.`);
+  };
+
+  const handleCloseReplay = () => {
+    if (replayStatsRef.current.frames > 0 && !replayStatsRef.current.saved) {
+      saveReplayBenchmark('PARTIAL');
+    }
+    const vid = videoRefs.current.A;
+    if (vid) {
+      vid.pause();
+      vid.removeAttribute('src');
+      vid.onloadedmetadata = null;
+      vid.ontimeupdate = null;
+      vid.onplay = null;
+      vid.onpause = null;
+      vid.onended = null;
+      vid.load();
+    }
+    if (replayUrlRef.current) {
+      URL.revokeObjectURL(replayUrlRef.current);
+      replayUrlRef.current = '';
+    }
+    replayActiveRef.current = false;
+    replayMatchIdRef.current = '';
+    setIsRunning(false);
+    setReplayState({ active: false, filename: '', matchId: '', playing: false, currentTime: 0, duration: 0, speed: 1, sandbox: true });
+    setSourceMeta((prev) => ({ ...prev, A: { ...prev.A, streamActive: false, label: 'Sumber A', lastScanReason: '' } }));
+  };
+
+  const handleReplaySeek = (deltaOrAbs, isAbs = false) => {
+    const vid = videoRefs.current.A;
+    if (!vid || !replayActiveRef.current) return;
+    const next = isAbs ? Number(deltaOrAbs) : (vid.currentTime || 0) + Number(deltaOrAbs);
+    vid.currentTime = Math.max(0, Math.min(vid.duration || next, next));
+  };
+
+  const handleReplaySpeed = (spd) => {
+    const vid = videoRefs.current.A;
+    if (vid) vid.playbackRate = spd;
+    setReplayState((p) => ({ ...p, speed: spd }));
+  };
+
+  const handleCleanReplayData = async () => {
+    setReplayCleaning(true);
+    try {
+      const r = await fetch('http://127.0.0.1:3030/api/replay/clean', { method: 'POST' });
+      const data = await r.json();
+      if (data?.ok) {
+        appendLog('info', `Data replay dibersihkan: ${data.deletedRows} baris replay_* dipadam (benchmark & dataset dikekalkan).`);
+      }
+    } catch (err) {
+      appendLog('warn', `Gagal bersih data replay: ${err?.message || err}`);
+    } finally {
+      setReplayCleaning(false);
+    }
+  };
+
+  const fmtReplayTime = (sec) => {
+    const s = Math.max(0, Math.floor(Number(sec) || 0));
+    return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
   };
 
   const handleResetTracker = () => {
@@ -3502,7 +3795,7 @@ export default function LiveCapturePanel({
       </div>
 
       {/* 1-Emulator ADB Auto-Scroll Controls */}
-      {captureMode === 'single' && (
+      {captureMode === 'single' && !replayState.active && (
         <div className="bg-[#0F0F13] border border-white/[0.08] rounded-xl p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -3730,6 +4023,166 @@ export default function LiveCapturePanel({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+      {/* Local MP4 Replay Controls Bar */}
+      {replayState.active && (
+        <div className="w-full rounded-xl bg-[#101218]/95 border border-cyan-400/25 px-3.5 py-2.5 flex flex-wrap items-center gap-2.5">
+          <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-200 border border-cyan-400/30">
+            REPLAY · {replayState.matchId}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              const v = videoRefs.current.A;
+              if (!v) return;
+              if (v.paused) v.play().catch(() => {});
+              else v.pause();
+            }}
+            className="h-8 px-2.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-bold text-white inline-flex items-center gap-1 cursor-pointer"
+          >
+            {replayState.playing ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+            <span>{replayState.playing ? 'Pause' : 'Play'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => handleReplaySeek(-5)}
+            className="h-8 px-2 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-[11px] font-mono font-bold text-zinc-200 cursor-pointer"
+          >
+            -5s
+          </button>
+          <button
+            type="button"
+            onClick={() => handleReplaySeek(5)}
+            className="h-8 px-2 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-[11px] font-mono font-bold text-zinc-200 cursor-pointer"
+          >
+            +5s
+          </button>
+          <div className="flex-1 min-w-[140px] flex items-center gap-2">
+            <span className="text-[11px] font-mono text-zinc-400 tabular-nums">{fmtReplayTime(replayState.currentTime)}</span>
+            <input
+              type="range"
+              min={0}
+              max={Math.max(1, replayState.duration)}
+              step={0.1}
+              value={replayState.currentTime}
+              onChange={(e) => handleReplaySeek(Number(e.target.value), true)}
+              className="flex-1 accent-[#D7FF00] cursor-pointer"
+              aria-label="Replay timeline"
+            />
+            <span className="text-[11px] font-mono text-zinc-400 tabular-nums">{fmtReplayTime(replayState.duration)}</span>
+          </div>
+          <div className="inline-flex items-center rounded-lg border border-white/10 bg-black/40 p-0.5">
+            {[0.5, 1, 1.5, 2].map((spd) => (
+              <button
+                key={spd}
+                type="button"
+                onClick={() => handleReplaySpeed(spd)}
+                className={`h-7 px-2 rounded text-[11px] font-mono font-bold transition cursor-pointer ${
+                  replayState.speed === spd ? 'bg-[#D7FF00] text-zinc-950' : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                {spd}x
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const next = !replaySandboxRef.current;
+              replaySandboxRef.current = next;
+              setReplayState((p) => ({ ...p, sandbox: next }));
+            }}
+            className={`h-8 px-2.5 rounded-lg border text-[11px] font-bold cursor-pointer ${
+              replayState.sandbox
+                ? 'bg-amber-500/20 border-amber-400/40 text-amber-200'
+                : 'bg-white/[0.04] border-white/10 text-zinc-400'
+            }`}
+            title="ON: Sync OBS/Deck sahaja tanpa menimpa data Sheets sebenar"
+          >
+            {replayState.sandbox ? 'Sandbox ON' : 'Sandbox OFF'}
+          </button>
+          <button
+            type="button"
+            disabled={replayCleaning}
+            onClick={handleCleanReplayData}
+            className="h-8 px-2.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/30 text-[11px] font-bold text-rose-200 cursor-pointer disabled:opacity-50"
+          >
+            {replayCleaning ? 'Membersih…' : 'Clean Replay Data'}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const next = !replayHistoryOpen;
+              setReplayHistoryOpen(next);
+              if (next) fetchReplayHistory();
+            }}
+            className="h-8 px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-[11px] font-bold text-zinc-200 cursor-pointer"
+          >
+            History ({replayHistory.length})
+          </button>
+          <button
+            type="button"
+            onClick={handleCloseReplay}
+            className="h-8 px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-[11px] font-bold text-zinc-300 cursor-pointer"
+          >
+            Tutup
+          </button>
+          {replayHistoryOpen && (
+            <div className="w-full mt-1 pt-2 border-t border-white/10 overflow-x-auto">
+              {replayHistory.length === 0 ? (
+                <div className="text-[11px] text-zinc-500 py-1">Tiada rekod benchmark lagi.</div>
+              ) : (
+                <table className="w-full text-left text-[11px] font-mono text-zinc-300">
+                  <thead className="text-zinc-500 uppercase text-[10px]">
+                    <tr>
+                      <th className="pr-3 py-1">Match ID</th>
+                      <th className="pr-3 py-1">Fail</th>
+                      <th className="pr-3 py-1">Ver</th>
+                      <th className="pr-3 py-1">Spd</th>
+                      <th className="pr-3 py-1">Frames</th>
+                      <th className="pr-3 py-1">Kills</th>
+                      <th className="pr-3 py-1">U_lock</th>
+                      <th className="pr-3 py-1">Anom</th>
+                      <th className="py-1">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/5">
+                    {replayHistory.slice(0, 10).map((run) => (
+                      <tr key={run.id || run.matchId}>
+                        <td className="pr-3 py-1 text-cyan-200">{run.matchId}</td>
+                        <td className="pr-3 py-1 truncate max-w-[140px]">{run.videoFilename}</td>
+                        <td className="pr-3 py-1">{run.appVersion}</td>
+                        <td className="pr-3 py-1">{run.playbackSpeed}x</td>
+                        <td className="pr-3 py-1">{run.totalFramesScanned}</td>
+                        <td className="pr-3 py-1 text-[#D7FF00]">{run.finalTotalKills}</td>
+                        <td className="pr-3 py-1">{run.finalNonKillDeaths}</td>
+                        <td className="pr-3 py-1">{run.anomaliesTriggered}</td>
+                        <td className="py-1 text-zinc-400">{run.notes || '-'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      <input
+            ref={replayFileInputRef}
+            type="file"
+            accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov"
+            onChange={handleLoadReplayFile}
+            className="hidden"
+          />
+          <button
+            type="button"
+            onClick={() => replayFileInputRef.current?.click()}
+            className="h-9 px-3 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/40 text-xs font-extrabold text-cyan-200 inline-flex items-center gap-1.5 transition cursor-pointer"
+            title="Muat rakaman .mp4 GameLoop terus ke Live Capture (Mod ADB Pasif + Sandbox)"
+          >
+            <Video className="w-3.5 h-3.5" />
+            <span>Video Replay (.mp4)</span>
+          </button>
           <input
             ref={finalResultInputRef}
             type="file"

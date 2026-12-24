@@ -67,12 +67,19 @@ impl OtaManager {
         let bundles_root = app_data_dir.join("web-bundles");
         let _ = fs::create_dir_all(&bundles_root);
 
-        let initial_dir = db
-            .get_app_ota_state()
-            .ok()
-            .and_then(|st| st.active_bundle_path)
+        let initial_state = db.get_app_ota_state().ok();
+        let initial_dir = initial_state
+            .as_ref()
+            .and_then(|st| st.active_bundle_path.clone())
             .map(PathBuf::from)
             .filter(|p| p.join("index.html").is_file());
+        if let Some(st) = &initial_state {
+            prune_old_bundles(
+                &bundles_root,
+                st.active_bundle_path.as_deref(),
+                st.last_known_good_path.as_deref(),
+            );
+        }
 
         Self {
             db,
@@ -327,7 +334,6 @@ pub fn extract_bundle_atomic(
         .map_err(|e| format!("Gagal cipta folder web-bundles: {e}"))?;
 
     let tmp_dir = bundles_root.join(format!(".tmp-{safe_version}-{}", std::process::id()));
-    let final_dir = bundles_root.join(safe_version);
     let _ = fs::remove_dir_all(&tmp_dir);
     fs::create_dir_all(&tmp_dir)
         .map_err(|e| format!("Gagal cipta folder tmp OTA: {e}"))?;
@@ -382,8 +388,14 @@ pub fn extract_bundle_atomic(
         return Err("web-dist.zip tidak mengandungi index.html.".to_string());
     };
 
+    // Zero-lock immutable folder: never delete or overwrite an already-served bundle folder on Windows
+    let mut final_dir = bundles_root.join(safe_version);
     if final_dir.exists() {
-        let _ = fs::remove_dir_all(&final_dir);
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        final_dir = bundles_root.join(format!("{safe_version}-{ts}"));
     }
     fs::rename(&extract_root, &final_dir)
         .map_err(|e| format!("Gagal aktifkan bundle OTA secara atomik: {e}"))?;
@@ -395,6 +407,30 @@ pub fn extract_bundle_atomic(
         return Err("Pengesahan index.html selepas ekstrak gagal.".to_string());
     }
     Ok(final_dir)
+}
+
+/// Lazily removes stale bundle folders on startup while keeping active and last_known_good intact.
+pub fn prune_old_bundles(
+    bundles_root: &Path,
+    active_path: Option<&str>,
+    last_good_path: Option<&str>,
+) {
+    let Ok(entries) = fs::read_dir(bundles_root) else {
+        return;
+    };
+    let active_norm = active_path.map(|p| fs::canonicalize(p).unwrap_or_else(|_| PathBuf::from(p)));
+    let good_norm = last_good_path.map(|p| fs::canonicalize(p).unwrap_or_else(|_| PathBuf::from(p)));
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let canon = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        let keep = active_norm.as_ref() == Some(&canon) || good_norm.as_ref() == Some(&canon);
+        if !keep {
+            let _ = fs::remove_dir_all(&path);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -473,6 +509,17 @@ mod tests {
         let rolled = db.rollback_app_ota_state().unwrap();
         assert_eq!(rolled.active_bundle_version, "v-good");
         assert_eq!(rolled.active_bundle_path.as_deref(), good_dir.to_str());
+
+        // Verify immutable pruning keeps active & last_known_good while removing stale folders
+        let stale_dir = tmp.join("web-bundles").join("v-stale");
+        fs::create_dir_all(&stale_dir).unwrap();
+        prune_old_bundles(
+            &tmp.join("web-bundles"),
+            Some(good_dir.to_str().unwrap()),
+            Some(good_dir.to_str().unwrap()),
+        );
+        assert!(good_dir.is_dir());
+        assert!(!stale_dir.exists());
 
         let _ = fs::remove_dir_all(&tmp);
     }

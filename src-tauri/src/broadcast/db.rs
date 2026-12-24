@@ -6,7 +6,7 @@ use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-const EXPECTED_TABLES: [&str; 14] = [
+const EXPECTED_TABLES: [&str; 15] = [
     "calibration_profiles",
     "adb_scroll_profiles",
     "match_settings",
@@ -21,7 +21,24 @@ const EXPECTED_TABLES: [&str; 14] = [
     "app_ota_state",
     "player_visual_identities",
     "player_kill_vote_window",
+    "replay_benchmark_runs",
 ];
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplayBenchmarkRunRow {
+    pub id: Option<i64>,
+    pub match_id: String,
+    pub video_filename: String,
+    pub app_version: String,
+    pub playback_speed: f64,
+    pub total_frames_scanned: i64,
+    pub anomalies_triggered: i64,
+    pub final_total_kills: i64,
+    pub final_non_kill_deaths: i64,
+    pub notes: Option<String>,
+    pub created_at: Option<String>,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1272,6 +1289,92 @@ impl BroadcastDb {
             .find(|m| m.is_active && normalize_model_domain(Some(&m.domain)) == dom))
     }
 
+    pub fn insert_replay_benchmark_run(
+        &self,
+        row: &ReplayBenchmarkRunRow,
+    ) -> Result<i64, String> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO replay_benchmark_runs (
+                    match_id, video_filename, app_version, playback_speed,
+                    total_frames_scanned, anomalies_triggered, final_total_kills,
+                    final_non_kill_deaths, notes, created_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, CURRENT_TIMESTAMP)",
+                params![
+                    row.match_id,
+                    row.video_filename,
+                    row.app_version,
+                    row.playback_speed,
+                    row.total_frames_scanned,
+                    row.anomalies_triggered,
+                    row.final_total_kills,
+                    row.final_non_kill_deaths,
+                    row.notes,
+                ],
+            )?;
+            Ok(conn.last_insert_rowid())
+        })
+    }
+
+    pub fn list_replay_benchmark_runs(&self, limit: i64) -> Result<Vec<ReplayBenchmarkRunRow>, String> {
+        let cap = limit.clamp(1, 200);
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id, match_id, video_filename, app_version, playback_speed,
+                        total_frames_scanned, anomalies_triggered, final_total_kills,
+                        final_non_kill_deaths, notes, created_at
+                 FROM replay_benchmark_runs
+                 ORDER BY id DESC
+                 LIMIT ?1",
+            )?;
+            let rows = stmt.query_map([cap], |r| {
+                Ok(ReplayBenchmarkRunRow {
+                    id: Some(r.get(0)?),
+                    match_id: r.get(1)?,
+                    video_filename: r.get(2)?,
+                    app_version: r.get(3)?,
+                    playback_speed: r.get(4)?,
+                    total_frames_scanned: r.get(5)?,
+                    anomalies_triggered: r.get(6)?,
+                    final_total_kills: r.get(7)?,
+                    final_non_kill_deaths: r.get(8)?,
+                    notes: r.get(9)?,
+                    created_at: r.get(10)?,
+                })
+            })?;
+            let mut out = Vec::new();
+            for row in rows {
+                out.push(row?);
+            }
+            Ok(out)
+        })
+    }
+
+    /// Removes all temporary replay_* rows from live state/event/vote tables while preserving
+    /// replay_benchmark_runs and any promoted crops in ai_training_dataset.
+    pub fn clean_replay_data(&self) -> Result<usize, String> {
+        self.with_conn(|conn| {
+            let tx = conn.unchecked_transaction()?;
+            let mut total = 0usize;
+            for table in [
+                "live_team_state",
+                "match_events",
+                "match_integrity_state",
+                "kill_vote_window",
+                "player_kill_vote_window",
+                "player_visual_identities",
+                "vision_anomaly_queue",
+                "lobby_roster",
+                "match_settings",
+            ] {
+                let sql = format!("DELETE FROM {table} WHERE match_id LIKE 'replay_%'");
+                total += tx.execute(&sql, [])?;
+            }
+            tx.commit()?;
+            Ok(total)
+        })
+    }
+
     pub fn upsert_player_visual_identities(
         &self,
         match_id: &str,
@@ -1827,6 +1930,20 @@ fn run_migrations(conn: &Connection) -> Result<(), String> {
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP
         );
 
+        CREATE TABLE IF NOT EXISTS replay_benchmark_runs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            match_id TEXT NOT NULL,
+            video_filename TEXT NOT NULL,
+            app_version TEXT NOT NULL,
+            playback_speed REAL DEFAULT 1.0,
+            total_frames_scanned INTEGER DEFAULT 0,
+            anomalies_triggered INTEGER DEFAULT 0,
+            final_total_kills INTEGER DEFAULT 0,
+            final_non_kill_deaths INTEGER DEFAULT 0,
+            notes TEXT,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        );
+
         CREATE TABLE IF NOT EXISTS player_visual_identities (
             match_id TEXT NOT NULL,
             slot_number INTEGER NOT NULL,
@@ -1973,9 +2090,44 @@ mod tests {
                 .as_nanos()
         ));
         let db1 = BroadcastDb::open_in_dir(&tmp).expect("first migration succeeds");
-        assert_eq!(db1.table_count(), 14);
+        assert_eq!(db1.table_count(), 15);
         let db2 = BroadcastDb::open_in_dir(&tmp).expect("second idempotent open succeeds");
-        assert_eq!(db2.table_count(), 14);
+        assert_eq!(db2.table_count(), 15);
+        // Verify clean_replay_data removes replay_* live rows while keeping benchmarks & dataset crops
+        let _ = db2
+            .insert_replay_benchmark_run(&ReplayBenchmarkRunRow {
+                id: None,
+                match_id: "replay_20261225_0300".to_string(),
+                video_filename: "test_match_day5.mp4".to_string(),
+                app_version: "v1.1.18".to_string(),
+                playback_speed: 1.5,
+                total_frames_scanned: 420,
+                anomalies_triggered: 2,
+                final_total_kills: 72,
+                final_non_kill_deaths: 5,
+                notes: Some("smoke".to_string()),
+                created_at: None,
+            })
+            .expect("insert benchmark");
+        db2.upsert_player_visual_identities(
+            "replay_20261225_0300",
+            &[PlayerVisualIdentityRow {
+                match_id: "replay_20261225_0300".to_string(),
+                slot_number: 3,
+                player_uid: "S03_P0".to_string(),
+                canonical_ign: "Alpha".to_string(),
+                sobel_template_64x16: vec![1u8; 1024],
+                source: "RAPIDOCR_BOOTSTRAP".to_string(),
+            }],
+        )
+        .unwrap();
+        let deleted = db2.clean_replay_data().expect("clean replay data");
+        assert!(deleted >= 1);
+        assert!(db2
+            .list_player_visual_identities("replay_20261225_0300", None)
+            .unwrap()
+            .is_empty());
+        assert_eq!(db2.list_replay_benchmark_runs(10).unwrap().len(), 1);
         let saved_ids = db2
             .upsert_player_visual_identities(
                 "m1",

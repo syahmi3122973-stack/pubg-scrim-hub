@@ -29,11 +29,11 @@ use crate::broadcast::capture::{
 };
 use crate::broadcast::db::{
     AdbScrollProfileRow, BroadcastDb, DatasetExportSummary, LobbyRosterEntry, MatchSettingsRow,
-    NewTrainingSample, PlayerVisualIdentityRow,
+    NewTrainingSample, PlayerVisualIdentityRow, ReplayBenchmarkRunRow,
 };
 use crate::broadcast::inference::OnnxDigitEngine;
 use crate::broadcast::ota::OtaManager;
-use crate::broadcast::physics::{ObserveBatchRequest, PubgPhysicsBrain};
+use crate::broadcast::physics::ObserveBatchRequest;
 use crate::broadcast::sidecar::SidecarManager;
 use crate::broadcast::state::{now_epoch_ms, run_offline_replay_dir, MatchState, OfflineReplayReport};
 use crate::broadcast::vision::{
@@ -53,7 +53,6 @@ pub struct BroadcastServerState {
     pub adb: AdbController,
     pub onnx: OnnxDigitEngine,
     pub ota: OtaManager,
-    pub physics: Arc<RwLock<PubgPhysicsBrain>>,
     pub sidecar: SidecarManager,
     pub match_state: Arc<RwLock<MatchState>>,
     pub tx: broadcast::Sender<String>,
@@ -116,7 +115,6 @@ impl BroadcastServerState {
             .unwrap_or_else(|| assets_dir.parent().map(PathBuf::from).unwrap_or_else(|| PathBuf::from(".")));
         let (tx, _) = broadcast::channel(128);
         let ota = OtaManager::new(db.clone(), &app_data_dir, tx.clone());
-        let physics = Arc::new(RwLock::new(PubgPhysicsBrain::new("active-match")));
         let sidecar = SidecarManager::new();
         Self {
             db,
@@ -127,7 +125,6 @@ impl BroadcastServerState {
             adb: AdbController::new_with_roi(initial_serial, initial_roi),
             onnx: OnnxDigitEngine::new(),
             ota,
-            physics,
             sidecar,
             match_state: Arc::new(RwLock::new(m_state)),
             tx,
@@ -789,9 +786,15 @@ pub async fn start_server(state: BroadcastServerState) {
         .route("/api/engine/anomaly/dismiss", post(api_engine_dismiss_anomaly))
         .route("/api/engine/override", post(api_engine_manual_override))
         .route("/api/engine/observe", post(api_engine_observe))
+        .route("/api/engine/infer-kill-batch", post(api_engine_infer_kill_batch))
         .route("/api/engine/finalize", post(api_engine_finalize_match))
         .route("/api/engine/diagnostics", post(api_engine_diagnostics))
         .route("/api/engine/replay", post(api_engine_replay))
+        .route(
+            "/api/replay/benchmarks",
+            get(api_replay_list_benchmarks).post(api_replay_save_benchmark),
+        )
+        .route("/api/replay/clean", post(api_replay_clean_data))
         .fallback(serve_static_fallback)
         .layer(CorsLayer::permissive())
         .with_state(state.clone());
@@ -1496,14 +1499,37 @@ async fn api_engine_dismiss_anomaly(
     }
 }
 
+async fn api_engine_infer_kill_batch(
+    State(state): State<BroadcastServerState>,
+    body: Bytes,
+) -> Response {
+    match state.onnx.infer_kill_batch_binary(&body).await {
+        Ok(preds) => Json(json!(preds)).into_response(),
+        Err(err) => (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "error": err }))).into_response(),
+    }
+}
+
 async fn api_engine_observe(
     State(state): State<BroadcastServerState>,
     Json(body): Json<ObserveBatchRequest>,
 ) -> Json<Value> {
-    let mut brain = state.physics.write().await;
-    let resp = brain.process_observe(&body, now_epoch_ms(), Some(&state.db));
+    let endgame = state.adb.get_status().await.endgame_locked;
+    let now = now_epoch_ms();
+    let (resp, tick) = {
+        let mut ms = state.match_state.write().await;
+        let r = ms.physics.process_observe(&body, now, Some(&state.db));
+        let mut t = None;
+        if !r.committed_slots.is_empty() {
+            ms.state_rev += 1;
+            t = Some(ms.build_broadcast_tick(Vec::new(), endgame, body.sim_now_ms.unwrap_or(now)));
+        }
+        (r, t)
+    };
+    if let Some(t) = tick {
+        *state.latest_tick.write().await = Some(t.clone());
+        let _ = state.tx.send(t.to_string());
+    }
     let watch_count = resp.afterlife_watch.len();
-    drop(brain);
     if !resp.anomalies.is_empty() {
         for a in &resp.anomalies {
             let _ = state.tx.send(
@@ -1564,6 +1590,30 @@ async fn api_engine_manual_override(
             let _ = state.tx.send(tick.to_string());
             Json(json!({ "ok": true, "tick": tick })).into_response()
         }
+        Err(err) => (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "error": err }))).into_response(),
+    }
+}
+
+async fn api_replay_list_benchmarks(State(state): State<BroadcastServerState>) -> Response {
+    match state.db.list_replay_benchmark_runs(50) {
+        Ok(runs) => Json(json!({ "ok": true, "runs": runs })).into_response(),
+        Err(err) => (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "error": err }))).into_response(),
+    }
+}
+
+async fn api_replay_save_benchmark(
+    State(state): State<BroadcastServerState>,
+    Json(body): Json<ReplayBenchmarkRunRow>,
+) -> Response {
+    match state.db.insert_replay_benchmark_run(&body) {
+        Ok(id) => Json(json!({ "ok": true, "id": id })).into_response(),
+        Err(err) => (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "error": err }))).into_response(),
+    }
+}
+
+async fn api_replay_clean_data(State(state): State<BroadcastServerState>) -> Response {
+    match state.db.clean_replay_data() {
+        Ok(deleted) => Json(json!({ "ok": true, "deletedRows": deleted })).into_response(),
         Err(err) => (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "error": err }))).into_response(),
     }
 }
@@ -2187,7 +2237,7 @@ mod tests {
         assert!(msg.contains("\"BROADCAST_TICK\""));
 
         let status = state.status_payload().await;
-        assert_eq!(status.get("dbTables").and_then(|v| v.as_u64()), Some(14));
+        assert_eq!(status.get("dbTables").and_then(|v| v.as_u64()), Some(15));
         assert!(!detect_lan_ipv4().is_empty());
 
         let _ = std::fs::remove_dir_all(&tmp);

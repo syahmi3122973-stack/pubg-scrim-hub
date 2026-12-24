@@ -594,7 +594,10 @@ pub async fn observe_engine_batch(
     req: ObserveBatchRequest,
     state: State<'_, ManagedBroadcast>,
 ) -> Result<ObserveBatchResponse, String> {
-    let mut brain = state.0.physics.write().await;
-    let resp = brain.process_observe(&req, now_epoch_ms(), Some(&state.0.db));
+    let mut ms = state.0.match_state.write().await;
+    let resp = ms.physics.process_observe(&req, now_epoch_ms(), Some(&state.0.db));
+    if !resp.committed_slots.is_empty() {
+        ms.state_rev += 1;
+    }
     Ok(resp)
 }

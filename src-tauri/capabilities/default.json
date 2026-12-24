@@ -5,7 +5,9 @@
   "windows": ["main"],
   "remote": {
     "urls": [
-      "http://127.0.0.1:3030/*"
+      "http://127.0.0.1:3030/*",
+      "http://tauri.localhost/*",
+      "tauri://localhost/*"
     ]
   },
   "permissions": ["core:default", "dialog:default", "opener:default", "updater:default"]

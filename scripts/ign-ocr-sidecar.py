@@ -94,7 +94,13 @@ def _bootstrap_cards(img: np.ndarray, cards: list[dict]) -> tuple[list[dict], fl
             by1 = max(by0 + 1, min(h_img, int(round(float(band.get("y", cy)) + float(band.get("h", ch / 4)) + 2))))
             # Row 4 Elims Badge Occlusion Fallback: on dimmed OUT cards, skip the circular Elims stamp at left
             row4_occluded = bool(is_dimmed and row_idx == 3)
-            row_ix0 = max(0, min(w_img - 1, int(round(cx + cw * 0.22)))) if row4_occluded else ix0
+            dyn_r4_x = card.get("row4StartX")
+            if row4_occluded and isinstance(dyn_r4_x, (int, float)) and dyn_r4_x > cx:
+                row_ix0 = max(0, min(w_img - 1, int(round(float(dyn_r4_x)))))
+            elif row4_occluded:
+                row_ix0 = max(0, min(w_img - 1, int(round(cx + cw * 0.22))))
+            else:
+                row_ix0 = ix0
             strip = img[by0:by1, row_ix0:ix1]
             if strip.size == 0 or strip.shape[0] < 6 or strip.shape[1] < 12:
                 continue

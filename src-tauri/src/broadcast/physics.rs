@@ -59,6 +59,7 @@ pub struct ObserveBatchRequest {
     pub match_id: Option<String>,
     pub zone: Option<String>,
     pub sweep_seq: Option<u64>,
+    pub sim_now_ms: Option<u64>,
     pub full_sweep_completed: Option<bool>,
     pub phase1_complete: Option<bool>,
     pub is_post_match_result: Option<bool>,
@@ -133,10 +134,12 @@ pub struct PubgPhysicsBrain {
     pub last_teams_alive: i32,
     pub recall_enabled: bool,
     pub pending_unattributed_deaths: i32,
+    pub pending_drop_at_ms: Option<u64>,
     pub pending_recorded_sweep: u64,
     pub confirmed_non_kill_deaths: i32, // U_locked
     pub last_full_sweep_seq: u64,
     pub afterlife_watch: Vec<AfterlifeWatchEntry>,
+    pub last_seen_at_ms: BTreeMap<i32, u64>,
     players: BTreeMap<(i32, String), PlayerRuntime>,
     eliminated_slots: BTreeMap<i32, bool>,
 }
@@ -151,13 +154,33 @@ impl PubgPhysicsBrain {
             last_teams_alive: 20,
             recall_enabled: false,
             pending_unattributed_deaths: 0,
+            pending_drop_at_ms: None,
             pending_recorded_sweep: 0,
             confirmed_non_kill_deaths: 0,
             last_full_sweep_seq: 0,
             afterlife_watch: Vec::new(),
+            last_seen_at_ms: BTreeMap::new(),
             players: BTreeMap::new(),
             eliminated_slots: BTreeMap::new(),
         }
+    }
+
+    /// Returns true when every currently alive slot and every slot in afterlife_watch
+    /// has been observed strictly after `drop_at_ms + 300ms`.
+    pub fn all_required_slots_seen_after_drop(&self, drop_at_ms: u64) -> bool {
+        let threshold = drop_at_ms.saturating_add(300);
+        let required: Vec<i32> = self
+            .eliminated_slots
+            .iter()
+            .filter(|(slot, &is_elim)| !is_elim || self.is_slot_in_afterlife_watch(**slot, threshold))
+            .map(|(slot, _)| *slot)
+            .collect();
+        if required.is_empty() {
+            return false;
+        }
+        required
+            .into_iter()
+            .all(|s| self.last_seen_at_ms.get(&s).copied().unwrap_or(0) > threshold)
     }
 
     pub fn total_confirmed_kills(&self) -> i32 {
@@ -228,10 +251,11 @@ impl PubgPhysicsBrain {
         if let Some(rc) = req.recall_enabled {
             self.recall_enabled = rc;
         }
+        let effective_now_ms = req.sim_now_ms.unwrap_or(now_ms);
         if self.started_at_ms.is_none() {
-            self.started_at_ms = Some(now_ms);
+            self.started_at_ms = Some(effective_now_ms);
         }
-        self.prune_afterlife_watch(now_ms);
+        self.prune_afterlife_watch(effective_now_ms);
 
         let sweep_seq = req.sweep_seq.unwrap_or(self.last_full_sweep_seq);
         let prev_rem = self.last_verified_remaining;
@@ -242,7 +266,7 @@ impl PubgPhysicsBrain {
 
         // 15-Second Initial Player Lock (P_0): track max observed Remaining while elimSquads == 0
         if let Some(rem) = req.remaining_players.filter(|&n| (1..=100).contains(&n)) {
-            let elapsed = now_ms.saturating_sub(self.started_at_ms.unwrap_or(now_ms));
+            let elapsed = effective_now_ms.saturating_sub(self.started_at_ms.unwrap_or(effective_now_ms));
             if self.initial_players == 0 {
                 self.initial_players = rem;
                 self.last_verified_remaining = rem;
@@ -274,6 +298,9 @@ impl PubgPhysicsBrain {
                     if slack > 0 && delta_rem > 0 {
                         self.pending_unattributed_deaths = slack;
                         self.pending_recorded_sweep = sweep_seq;
+                        if self.pending_drop_at_ms.is_none() {
+                            self.pending_drop_at_ms = Some(effective_now_ms);
+                        }
                     }
                 }
             }
@@ -301,6 +328,8 @@ impl PubgPhysicsBrain {
                 continue;
             }
 
+            self.last_seen_at_ms.insert(card.slot, effective_now_ms);
+
             // Per-row alive guard: if ANY row is bright white, forbid SQUAD_WIPE even if Elims badge flickers
             let any_row_alive = card
                 .rows
@@ -317,12 +346,12 @@ impl PubgPhysicsBrain {
             if !was_elim && now_elim {
                 self.afterlife_watch.push(AfterlifeWatchEntry {
                     slot: card.slot,
-                    wiped_at_ms: now_ms,
+                    wiped_at_ms: effective_now_ms,
                 });
             }
             self.eliminated_slots.insert(card.slot, now_elim);
 
-            let allow_afterlife = self.is_slot_in_afterlife_watch(card.slot, now_ms);
+            let allow_afterlife = self.is_slot_in_afterlife_watch(card.slot, effective_now_ms);
             let mut slot_player_kills = BTreeMap::new();
 
             for row in &card.rows {
@@ -401,7 +430,7 @@ impl PubgPhysicsBrain {
                         any_doubt = true;
                         match &runtime.ceiling_hold {
                             Some(h) if h.candidate_kills == cand => {
-                                if now_ms.saturating_sub(h.started_at_ms) >= CEILING_BUFFER_MS {
+                                if effective_now_ms.saturating_sub(h.started_at_ms) >= CEILING_BUFFER_MS {
                                     anomalies.push(AnomalyNotice {
                                         slot: card.slot,
                                         player_uid: row.player_uid.clone(),
@@ -417,7 +446,7 @@ impl PubgPhysicsBrain {
                             _ => {
                                 runtime.ceiling_hold = Some(PendingCeilingHold {
                                     candidate_kills: cand,
-                                    started_at_ms: now_ms,
+                                    started_at_ms: effective_now_ms,
                                 });
                             }
                         }
@@ -451,21 +480,32 @@ impl PubgPhysicsBrain {
             });
         }
 
-        // Check if a full sweep cycle completed -> bank unattributed deaths into U_locked
+        // Safe per-slot banking gate: only bank U_locked once every alive slot & afterlife_watch slot
+        // was seen strictly after T_drop + 300ms (fallback: full_sweep_completed when no slots tracked yet).
         let mut need_afterlife_dip = false;
-        if req.full_sweep_completed.unwrap_or(false) && !self.recall_enabled {
+        if !self.recall_enabled && self.pending_unattributed_deaths > 0 {
+            let per_slot_ready = self
+                .pending_drop_at_ms
+                .map(|t_drop| self.all_required_slots_seen_after_drop(t_drop))
+                .unwrap_or(false);
             let zone_is_bottom = req.zone.as_deref().unwrap_or("").eq_ignore_ascii_case("bottom");
-            if self.pending_unattributed_deaths > 0
+            if req.full_sweep_completed.unwrap_or(false)
                 && !self.afterlife_watch.is_empty()
                 && !zone_is_bottom
+                && !per_slot_ready
             {
                 need_afterlife_dip = true;
-            } else if sweep_seq >= self.pending_recorded_sweep.saturating_add(1)
-                && self.pending_unattributed_deaths > 0
+            } else if per_slot_ready
+                || (self.eliminated_slots.is_empty()
+                    && req.full_sweep_completed.unwrap_or(false)
+                    && sweep_seq >= self.pending_recorded_sweep.saturating_add(1))
             {
                 self.confirmed_non_kill_deaths += self.pending_unattributed_deaths;
                 self.pending_unattributed_deaths = 0;
+                self.pending_drop_at_ms = None;
+                self.last_full_sweep_seq = sweep_seq;
             }
+        } else if req.full_sweep_completed.unwrap_or(false) {
             self.last_full_sweep_seq = sweep_seq;
         }
 
@@ -533,6 +573,7 @@ mod tests {
             match_id: Some("phys-test".to_string()),
             zone: Some(zone.to_string()),
             sweep_seq: Some(sweep),
+            sim_now_ms: None,
             full_sweep_completed: Some(full),
             phase1_complete: Some(true),
             is_post_match_result: Some(false),
@@ -542,6 +583,49 @@ mod tests {
             slot_disappeared_from_top_mid: Some(false),
             cards,
         }
+    }
+
+    #[test]
+    fn test_per_slot_last_seen_banking_and_sim_clock() {
+        let mut brain = PubgPhysicsBrain::new("sim-test");
+        let alive_card = |slot: i32| CardObservation {
+            slot,
+            is_dimmed: false,
+            has_elims_badge: false,
+            shifted_frame_suspect: false,
+            rows: vec![RowObservation {
+                player_uid: format!("S{slot:02}_P0"),
+                tess_kills: Some(0),
+                onnx_kills: Some(0),
+                onnx_conf: Some(0.95),
+                row_max_luma: 215.0,
+            }],
+        };
+
+        // 16-team lobby (slots #03 and #18 seen) using sim_now_ms (independent of wall clock)
+        let mut r0 = mk_req(64, 16, 1, false, "top", vec![alive_card(3), alive_card(18)]);
+        r0.sim_now_ms = Some(1_000);
+        let _ = brain.process_observe(&r0, 999_999, None);
+
+        // 2 blue-zone deaths at sim_now_ms = 2000 (slot #3 seen, #18 NOT yet seen after drop)
+        let mut r1 = mk_req(62, 16, 2, true, "bottom", vec![alive_card(3)]);
+        r1.sim_now_ms = Some(2_000);
+        let res1 = brain.process_observe(&r1, 999_999, None);
+        assert_eq!(res1.pending_unattributed_deaths, 2);
+        assert_eq!(res1.confirmed_non_kill_deaths, 0, "must NOT bank before slot #18 seen > T_drop+300ms");
+
+        // Slot #18 seen at 2200ms (<= 2300ms) -> still wait
+        let mut r2 = mk_req(62, 16, 3, false, "bottom", vec![alive_card(18)]);
+        r2.sim_now_ms = Some(2_200);
+        let res2 = brain.process_observe(&r2, 999_999, None);
+        assert_eq!(res2.confirmed_non_kill_deaths, 0);
+
+        // Both #3 and #18 seen > 2300ms -> banks 2 cleanly into U_locked!
+        let mut r3 = mk_req(62, 16, 4, false, "top", vec![alive_card(3), alive_card(18)]);
+        r3.sim_now_ms = Some(2_500);
+        let res3 = brain.process_observe(&r3, 999_999, None);
+        assert_eq!(res3.pending_unattributed_deaths, 0);
+        assert_eq!(res3.confirmed_non_kill_deaths, 2);
     }
 
     #[test]

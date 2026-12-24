@@ -136,6 +136,26 @@ if (typeof window !== 'undefined') {
     };
     window.setTimeout(confirmBoot, 250);
 
+    // Trigger immediate OTA rollback if a lazy-loaded JS chunk fails after initial boot
+    let chunkRollbackSent = false;
+    const maybeRollbackChunkErr = (msg) => {
+      if (chunkRollbackSent) return;
+      const text = String(msg || '');
+      if (!/dynamically imported module|ChunkLoadError|Loading chunk \d+ failed/i.test(text)) return;
+      chunkRollbackSent = true;
+      if (tauriInvoke) {
+        tauriInvoke('ota_rollback_web_update', { reason: 'DYNAMIC_CHUNK_ERROR' })
+          .then(() => window.location.reload())
+          .catch(() => {});
+      } else {
+        fetch('http://127.0.0.1:3030/api/ota/rollback', { method: 'POST' })
+          .then(() => window.location.reload())
+          .catch(() => {});
+      }
+    };
+    window.addEventListener('error', (e) => maybeRollbackChunkErr(e?.message));
+    window.addEventListener('unhandledrejection', (e) => maybeRollbackChunkErr(e?.reason?.message || e?.reason));
+
     // Desktop shell loads bundled local assets; never let a cached SW serve stale chunk hashes across updates
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker

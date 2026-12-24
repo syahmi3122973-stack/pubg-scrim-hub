@@ -238,7 +238,9 @@ pub struct MatchState {
     pub wwcd_triggered: bool,
     pub finalized: bool,
     pub broadcast_seq: u64,
+    pub state_rev: u64,
     pub sweep_seq: u64,
+    pub physics: crate::broadcast::physics::PubgPhysicsBrain,
     card_hashes: [u64; 9],
     card_last_slot: [Option<i32>; 9],
     zone_slots: [BTreeSet<i32>; 3],
@@ -276,6 +278,7 @@ impl MatchState {
             }
         }
         let init_players = settings.total_teams * 4;
+        let settings_match_id = settings.match_id.clone();
         Self {
             header_teams_alive: settings.total_teams,
             initial_players: init_players,
@@ -292,7 +295,9 @@ impl MatchState {
             wwcd_triggered: false,
             finalized: false,
             broadcast_seq: 0,
+            state_rev: 0,
             sweep_seq: 0,
+            physics: crate::broadcast::physics::PubgPhysicsBrain::new(&settings_match_id),
             card_hashes: [0u64; 9],
             card_last_slot: [None; 9],
             zone_slots: [BTreeSet::new(), BTreeSet::new(), BTreeSet::new()],
@@ -513,6 +518,7 @@ impl MatchState {
         json!({
             "type": "BROADCAST_TICK",
             "seq": self.broadcast_seq,
+            "stateRev": self.state_rev,
             "timestampMs": now_ms,
             "matchId": self.settings.match_id,
             "teamsAlive": teams_alive,
@@ -677,11 +683,17 @@ impl MatchState {
             return Err(format!("Slot #{slot_number} tiada dalam julat aktif"));
         };
         if let Some(pk) = player_kills {
+            let old_pk = team.player_kills;
             team.player_kills = pk;
             for r in 0..4 {
                 team.trackers[r].pending_kill_val = None;
                 team.trackers[r].pending_kill_streak = 0;
                 team.trackers[r].conservation_hold_since_ms = None;
+                let delta = pk[r] as i32 - old_pk[r] as i32;
+                if delta != 0 {
+                    let uid = format!("S{slot_number:02}_P{r}");
+                    self.physics.apply_manual_delta(slot_number, &uid, delta);
+                }
             }
         }
         if let Some(mask) = alive_mask {
@@ -713,6 +725,7 @@ impl MatchState {
     }
 
     fn recompute_global_kills(&mut self) {
+        self.state_rev += 1;
         self.total_confirmed_kills = self.teams.values().map(|t| t.team_kills() as i32).sum();
         self.unattributed_deaths =
             (self.initial_players - self.last_verified_remaining) - self.total_confirmed_kills;
@@ -1803,5 +1816,18 @@ mod tests {
         assert!(!st.apply_header_teams_alive(1, 2));
         assert_eq!(st.header_teams_alive, 2);
         assert!(st.apply_header_teams_alive(2, 2));
+    }
+
+    #[test]
+    fn test_state_rev_and_manual_override_decrements_u_locked() {
+        let settings = MatchSettingsRow::default_for("rev-test");
+        let mut ms = MatchState::new(settings, &[]);
+        ms.physics.confirmed_non_kill_deaths = 3;
+        let rev0 = ms.state_rev;
+        ms.manual_override(3, Some([1, 0, 0, 0]), None, None, None).unwrap();
+        assert!(ms.state_rev > rev0);
+        assert_eq!(ms.physics.confirmed_non_kill_deaths, 2);
+        let tick = ms.build_broadcast_tick(Vec::new(), false, 5_000);
+        assert_eq!(tick.get("stateRev").and_then(|v| v.as_u64()), Some(ms.state_rev));
     }
 }
