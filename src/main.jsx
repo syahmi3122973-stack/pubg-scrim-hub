@@ -128,10 +128,11 @@ if (typeof window !== 'undefined') {
     // Confirm healthy boot to disarm the 10-second Web-OTA rollback watchdog
     const tauriInvoke = window.__TAURI__?.core?.invoke || window.__TAURI_INTERNALS__?.invoke;
     const confirmBoot = () => {
+      const httpConfirm = () => fetch('http://127.0.0.1:3030/api/ota/confirm', { method: 'POST' }).catch(() => {});
       if (tauriInvoke) {
-        tauriInvoke('ota_confirm_healthy').catch(() => {});
+        tauriInvoke('ota_confirm_healthy').catch(httpConfirm);
       } else {
-        fetch('http://127.0.0.1:3030/api/ota/confirm', { method: 'POST' }).catch(() => {});
+        httpConfirm();
       }
     };
     window.setTimeout(confirmBoot, 250);
