@@ -1893,6 +1893,7 @@ export function evaluateCaptureSensorHealth({
   mode = 'dual',
   adbAutoScroll = null,
   isReplayMode = false,
+  isReplayPaused = false,
 }) {
   const issues = [];
   const checkSource = (src, label) => {
@@ -1929,6 +1930,13 @@ export function evaluateCaptureSensorHealth({
         level: 'error',
         code: 'WRONG_SCREEN',
         message: `${label}: Kotak Team Details (3×3) tidak kelihatan — pastikan emulator sedang paparkan skrin Team Details, atau betulkan Preset Crop.`,
+      };
+    }
+    if (isReplayMode && isReplayPaused) {
+      return {
+        level: 'info',
+        code: 'REPLAY_PAUSED',
+        message: `${label}: Video Replay Dijeda — tekan Play untuk sambung imbasan.`,
       };
     }
     if ((src.frozenSeconds || 0) >= 15) {
@@ -1969,7 +1977,7 @@ export function evaluateCaptureSensorHealth({
   const aStatus = checkSource(sourceA, 'Sumber A (Atas)');
   const bStatus = mode === 'dual' ? checkSource(sourceB, 'Sumber B (Bawah)') : null;
 
-  if (aStatus.level === 'error') issues.push(aStatus);
+  if (aStatus.level === 'error' || aStatus.code === 'REPLAY_PAUSED') issues.push(aStatus);
   if (bStatus && bStatus.level === 'error') issues.push(bStatus);
 
   // Check overlapping slots between Source A and Source B
@@ -2046,7 +2054,9 @@ export function evaluateCaptureSensorHealth({
     mode !== 'single' ||
     !adbAutoScroll?.enabled ||
     (adbAutoScroll.bridgeOnline && Boolean(adbAutoScroll.serial) && !adbAutoScroll.lastError);
-  const aReady = aStatus.level === 'ok' || (isReplayMode && aStatus.code === 'WAITING_FRAME');
+  const aReady =
+    aStatus.level === 'ok' ||
+    (isReplayMode && (aStatus.code === 'WAITING_FRAME' || aStatus.code === 'REPLAY_PAUSED'));
   // In single-emulator fallback while B isn't connected yet, allow running with warning if A is OK and ADB (if enabled) is ready
   const canRun = aReady && adbOk && (mode !== 'dual' || bStatus?.level !== 'error' || !sourceB?.streamActive);
 

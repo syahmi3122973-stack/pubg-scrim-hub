@@ -614,8 +614,9 @@ export default function LiveCapturePanel({
         mode: captureMode,
         adbAutoScroll: adbConfig,
         isReplayMode: replayState.active,
+        isReplayPaused: Boolean(replayState.active && !replayState.playing),
       }),
-    [sourceMeta, rows, bridgeConnected, captureMode, adbConfig, replayState.active]
+    [sourceMeta, rows, bridgeConnected, captureMode, adbConfig, replayState.active, replayState.playing]
   );
 
   const refreshAdbStatus = useCallback(async (autoConnectIfEmpty = false) => {
@@ -895,11 +896,14 @@ export default function LiveCapturePanel({
       drawCalibrationOverlay(ov, crop, scan);
     }
 
-    // Track freeze duration
+    // Track freeze duration (pause counter when local MP4 Replay video is intentionally paused)
     const now = Date.now();
     const sigState = sigRefs.current[slotKey];
     let frozenSeconds = 0;
-    if (sigState.sig === scan.diag?.signature) {
+    if (isReplaySrc && video.paused) {
+      sigState.sig = scan.diag?.signature;
+      sigState.unchangedSince = now;
+    } else if (sigState.sig === scan.diag?.signature) {
       if (!sigState.unchangedSince) sigState.unchangedSince = now;
       frozenSeconds = Math.round((now - sigState.unchangedSince) / 1000);
     } else {
@@ -1251,7 +1255,9 @@ export default function LiveCapturePanel({
             stabilityRef.current?.[Number(c.slot)]?.eliminated
         )
       );
-      if (sheetsAreAllReset && (cachedElimSlots.length >= 2 || anyVisibleAliveContradictsCache)) {
+      const isReadOnlyMode =
+        replayActiveRef.current || replaySandboxRef.current || syncModeRef.current === 'preview';
+      if (!isReadOnlyMode && sheetsAreAllReset && (cachedElimSlots.length >= 2 || anyVisibleAliveContradictsCache)) {
         stabilityRef.current = {};
         elimCountRef.current = 0;
         trackedSlotsRef.current = {};
