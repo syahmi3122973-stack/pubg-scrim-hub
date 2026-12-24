@@ -42,6 +42,7 @@ async function otaCall(cmd, httpPath, method = 'GET') {
  */
 export default function DesktopOtaSidecarPills() {
   const [otaInfo, setOtaInfo] = useState(null);
+  const [otaStatus, setOtaStatus] = useState(null);
   const [otaBusy, setOtaBusy] = useState(false);
   const [otaMsg, setOtaMsg] = useState('');
   const [sidecar, setSidecar] = useState(null);
@@ -50,8 +51,12 @@ export default function DesktopOtaSidecarPills() {
 
   const checkOta = useCallback(async () => {
     try {
-      const res = await otaCall('ota_check_web_update', '/api/ota/check', 'POST');
-      if (res) setOtaInfo(res);
+      const [statusRes, checkRes] = await Promise.all([
+        otaCall('ota_get_state', '/api/ota/status', 'GET').catch(() => null),
+        otaCall('ota_check_web_update', '/api/ota/check', 'POST').catch(() => null),
+      ]);
+      if (statusRes) setOtaStatus(statusRes);
+      if (checkRes) setOtaInfo(checkRes);
     } catch {
       // Offline scrims silently keep current bundle
     }
@@ -125,6 +130,9 @@ export default function DesktopOtaSidecarPills() {
   };
 
   const hasWebUpdate = Boolean(otaInfo?.updateAvailable);
+  const exeVer = otaStatus?.currentExeVersion || otaInfo?.currentExeVersion || '';
+  const bundleVer = (otaStatus?.state?.activeBundleVersion || otaStatus?.activeBundleVersion || otaInfo?.activeBundleVersion || '').replace(/^commit-/, '');
+  const versionBadge = exeVer ? `v${exeVer}${bundleVer ? ` · ${bundleVer}` : ''}` : bundleVer;
   const sidecarOk = Boolean(sidecar?.healthy);
   const sidecarReason = sidecarOk
     ? `RapidOCR Sidecar aktif (${sidecar?.url || 'http://127.0.0.1:4178'})`
@@ -135,6 +143,14 @@ export default function DesktopOtaSidecarPills() {
 
   return (
     <>
+      {versionBadge && (
+        <span
+          title={`Desktop: ${exeVer ? `v${exeVer}` : '-'} | Web Bundle: ${bundleVer || 'embedded'}`}
+          className="hidden lg:inline-flex items-center px-2 py-1 rounded-lg border border-white/[0.08] bg-white/[0.02] font-mono tabular-nums text-[10px] font-semibold text-zinc-400 select-text"
+        >
+          {versionBadge}
+        </span>
+      )}
       <div className="relative hidden sm:inline-flex">
         <button
           type="button"
