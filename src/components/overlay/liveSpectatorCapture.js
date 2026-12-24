@@ -2046,8 +2046,9 @@ export function evaluateCaptureSensorHealth({
     mode !== 'single' ||
     !adbAutoScroll?.enabled ||
     (adbAutoScroll.bridgeOnline && Boolean(adbAutoScroll.serial) && !adbAutoScroll.lastError);
+  const aReady = aStatus.level === 'ok' || (isReplayMode && aStatus.code === 'WAITING_FRAME');
   // In single-emulator fallback while B isn't connected yet, allow running with warning if A is OK and ADB (if enabled) is ready
-  const canRun = aStatus.level === 'ok' && adbOk && (mode !== 'dual' || bStatus?.level !== 'error' || !sourceB?.streamActive);
+  const canRun = aReady && adbOk && (mode !== 'dual' || bStatus?.level !== 'error' || !sourceB?.streamActive);
 
   return {
     overall,

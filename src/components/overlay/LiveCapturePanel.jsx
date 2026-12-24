@@ -1912,8 +1912,13 @@ export default function LiveCapturePanel({
     const cycleMatchIdx = activeMatchIdxRef.current;
     scanningLockRef.current = true;
     try {
+      const vidA = videoRefs.current.A;
+      const hasActiveSourceA = Boolean(
+        streamsRef.current.A ||
+          (replayActiveRef.current && vidA && vidA.readyState >= 2 && vidA.videoWidth > 0)
+      );
       const tasks = [];
-      if (streamsRef.current.A) tasks.push(processOneSource('A'));
+      if (hasActiveSourceA) tasks.push(processOneSource('A'));
       if (captureMode === 'dual' && streamsRef.current.B) tasks.push(processOneSource('B'));
       if (tasks.length === 0) return;
       const results = await Promise.all(tasks);
@@ -2507,6 +2512,7 @@ export default function LiveCapturePanel({
     vid.srcObject = null;
     vid.src = url;
     vid.playbackRate = 1;
+    let didInitialDetect = false;
     const syncReplayDims = (triggerDetect = false) => {
       const vw = Number(vid.videoWidth) || 0;
       const vh = Number(vid.videoHeight) || 0;
@@ -2515,6 +2521,9 @@ export default function LiveCapturePanel({
           ...prev,
           A: { ...prev.A, width: vw, height: vh, streamActive: true, label: `Replay: ${file.name}`, lastScanReason: 'REPLAY_READY' },
         }));
+        if (vw >= 720) {
+          setSensorAlertBanner('');
+        }
       }
       setReplayState({
         active: true,
@@ -2526,7 +2535,8 @@ export default function LiveCapturePanel({
         speed: vid.playbackRate || 1,
         sandbox: replaySandboxRef.current,
       });
-      if (triggerDetect && vw > 0 && vh > 0) {
+      if (triggerDetect && !didInitialDetect && vw > 0 && vh > 0 && vid.readyState >= 2) {
+        didInitialDetect = true;
         window.setTimeout(() => {
           runSingleCaptureCycleRef.current?.();
         }, 120);
@@ -2535,6 +2545,9 @@ export default function LiveCapturePanel({
     vid.onloadedmetadata = () => {
       syncReplayDims(false);
       vid.play().catch(() => {});
+    };
+    vid.onloadeddata = () => {
+      syncReplayDims(true);
     };
     vid.oncanplay = () => {
       syncReplayDims(true);
@@ -2569,6 +2582,7 @@ export default function LiveCapturePanel({
       vid.pause();
       vid.removeAttribute('src');
       vid.onloadedmetadata = null;
+      vid.onloadeddata = null;
       vid.oncanplay = null;
       vid.ontimeupdate = null;
       vid.onplay = null;
@@ -4309,11 +4323,22 @@ export default function LiveCapturePanel({
             <button
               type="button"
               onClick={() => {
-                if (!isRunning && !health.canRun) {
+                const vidA = videoRefs.current.A;
+                const hasActiveSourceA = Boolean(
+                  streamsRef.current.A ||
+                    (replayActiveRef.current && vidA && vidA.readyState >= 2 && vidA.videoWidth > 0)
+                );
+                if (!isRunning && !health.canRun && !hasActiveSourceA) {
                   const blocker = health.issues.find((i) => i.level === 'error')?.message || 'Sila sambung tingkap emulator dahulu.';
                   setSensorAlertBanner(blocker);
                   if (audioAlerts) playSensorTone('error');
                   return;
+                }
+                if (!isRunning) {
+                  setSensorAlertBanner('');
+                  window.setTimeout(() => {
+                    runSingleCaptureCycleRef.current?.();
+                  }, 50);
                 }
                 setIsRunning((v) => !v);
                 appendLog('info', !isRunning ? `Live Capture DIMULAKAN (${syncMode === 'live' ? 'AUTO-SYNC OBS' : 'PREVIEW'})` : 'Live Capture DIJEDA.');
