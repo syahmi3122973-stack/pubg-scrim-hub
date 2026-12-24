@@ -2047,15 +2047,16 @@ export default function LiveCapturePanel({
   const buildEffectiveResultRoster = useCallback(() => {
     const { rows: activeRows } = getActiveSheetRows(rowsRef.current || []);
     const liveTracked = trackedSlotsRef.current || {};
+    const isRealIgn = (p) => p && !/^player\s*\d+$/i.test(p);
     return activeRows.map((r, idx) => {
       const slotNum = Number(r?.slot) || idx + 1;
       const sheetPlayers = String(r?.players || '')
         .split(',')
         .map((p) => p.trim())
-        .filter(Boolean);
+        .filter(isRealIgn);
       const livePlayers = (liveTracked[slotNum]?.players || [])
         .map((p) => String(p?.ign || '').trim())
-        .filter(Boolean);
+        .filter(isRealIgn);
       return {
         slot: slotNum,
         teamName: String(r?.teamName || liveTracked[slotNum]?.teamName || '').toUpperCase(),
@@ -2070,11 +2071,14 @@ export default function LiveCapturePanel({
     (scanOut, matchTargetIdx, { labelPrefix = 'FINAL RESULT', stopAfter = false } = {}) => {
       const nextTracked = { ...(trackedSlotsRef.current || {}) };
       const nextStability = { ...(stabilityRef.current || {}) };
+      const claimedRanks = new Map();
       let matchedCount = 0;
       for (const res of scanOut.results || []) {
         if (!res.slot) continue;
         matchedCount += 1;
         const slotNum = Number(res.slot);
+        const rankNum = Number(res.rank) || null;
+        if (rankNum) claimedRanks.set(rankNum, slotNum);
         nextTracked[slotNum] = {
           ...(nextTracked[slotNum] || {}),
           slot: slotNum,
@@ -2084,20 +2088,31 @@ export default function LiveCapturePanel({
           source: nextTracked[slotNum]?.source || 'OCR',
           kills: res.totalKills,
           eliminated: res.rank > 1,
-          elimRank: res.rank,
+          elimRank: rankNum,
           matchedSheet: true,
         };
         nextStability[slotNum] = {
           ...(nextStability[slotNum] || {}),
           kills: res.totalKills,
           eliminated: res.rank > 1,
-          elimRank: res.rank,
+          elimRank: rankNum,
           pendingKills: null,
           pendingKillsCount: 0,
           pendingLowerKills: null,
           pendingLowerKillsCount: 0,
           pendingElimFrames: 0,
         };
+      }
+      // Unique Rank Guard: clear stale duplicate ranks on unmatched slots so 1 rank = 1 team strictly
+      for (const [k, item] of Object.entries(nextTracked)) {
+        const sn = Number(k);
+        const er = Number(item?.elimRank) || null;
+        if (er && claimedRanks.has(er) && claimedRanks.get(er) !== sn) {
+          nextTracked[sn] = { ...item, elimRank: null };
+          if (nextStability[sn]) {
+            nextStability[sn] = { ...nextStability[sn], elimRank: null };
+          }
+        }
       }
       stabilityRef.current = nextStability;
       trackedSlotsRef.current = nextTracked;

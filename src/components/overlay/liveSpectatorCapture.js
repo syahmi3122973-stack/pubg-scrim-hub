@@ -1198,6 +1198,7 @@ export async function readSpectatorCardKills(
         kills === 6 ||
         kills === 3 ||
         kills >= 15 ||
+        (kills === 1 && /[|\]!lI]/.test(rawLeadToken)) ||
         /^[|!lI]+$/.test(rawLeadToken) ||
         /^[§?{}[\]()]/.test(rawLeadToken) ||
         /[§?{}[\]]/.test(rawLeadToken));
@@ -1656,6 +1657,13 @@ export async function scanSpectatorCanvas(
         })
     );
     filterCrossSlotDuplicateIgns(pixelCards);
+    if (ignCacheBySlot) {
+      for (const c of pixelCards) {
+        if (c.duplicateIgnSuspect && c.slot) {
+          ignCacheBySlot.delete(c.slot);
+        }
+      }
+    }
   } finally {
     if (ownWorker) {
       await ownWorker.terminate().catch(() => {});

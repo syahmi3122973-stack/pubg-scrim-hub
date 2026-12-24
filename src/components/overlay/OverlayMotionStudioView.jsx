@@ -4487,6 +4487,7 @@ export default function OverlayMotionStudioView({
 
         const nextScores = { ...(matches[safeTargetIdx]?.scores || {}) };
         const playersByRowId = new Map();
+        const claimedRanks = new Map();
         for (const resRow of scanOut.results) {
           if (!resRow?.slot) continue;
           const targetRow = rowBySlot.get(Number(resRow.slot));
@@ -4501,13 +4502,22 @@ export default function OverlayMotionStudioView({
           if (cleanPlayerStats.length > 0) {
             playersByRowId.set(targetRow.id, cleanPlayerStats.map((p) => p.ign).join(', '));
           }
+          const rankNum = Number(resRow.rank) || '';
+          if (rankNum) claimedRanks.set(rankNum, targetRow.id);
           nextScores[targetRow.id] = {
-            rank: Number(resRow.rank) || '',
+            rank: rankNum,
             kills: Math.max(0, Number(resRow.totalKills) || 0),
             bonusPts: Number(existingScore.bonusPts) || 0,
             eliminated: Number(resRow.rank) > 1,
             ...(cleanPlayerStats.length > 0 ? { playerStats: cleanPlayerStats } : {}),
           };
+        }
+        // Unique Rank Guard: clear stale duplicate ranks on any OTHER row holding the same confirmed rank
+        for (const [rid, sc] of Object.entries(nextScores)) {
+          const rNum = Number(sc?.rank) || 0;
+          if (rNum && claimedRanks.has(rNum) && claimedRanks.get(rNum) !== rid) {
+            nextScores[rid] = { ...sc, rank: '' };
+          }
         }
 
         const nextMatches = matches.map((m, i) =>
@@ -4540,10 +4550,14 @@ export default function OverlayMotionStudioView({
             };
           }
           const guessedPlayers = playersByRowId.get(row.id) || '';
-          const keepPlayers = String(row.players || '').trim();
+          const rawKeepPlayers = String(row.players || '').trim();
+          const hasRealSheetIgn = rawKeepPlayers
+            .split(',')
+            .map((p) => p.trim())
+            .some((p) => p && !/^player\s*\d+$/i.test(p));
           return {
             ...row,
-            ...(!keepPlayers && guessedPlayers ? { players: guessedPlayers } : {}),
+            ...(!hasRealSheetIgn && guessedPlayers ? { players: guessedPlayers } : {}),
             rank: sc.rank ?? '',
             kills: Math.max(0, Number(sc.kills) || 0),
             bonusPts: Number(sc.bonusPts) || 0,
