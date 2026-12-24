@@ -41,10 +41,11 @@ export default function AiVisionModelManagerTab() {
   const [recentAnomalies, setRecentAnomalies] = useState([]);
   const [datasetStats, setDatasetStats] = useState({ total: 0, exportedCount: 0, byLabel: {} });
   const [models, setModels] = useState([]);
-  const [onnxStatus, setOnnxStatus] = useState({ loaded: false, versionTag: '', onnxPath: '' });
+  const [onnxStatus, setOnnxStatus] = useState({ loaded: false, versionTag: '', onnxPath: '', domains: {} });
   const [finalExport, setFinalExport] = useState(null);
 
   const [versionTag, setVersionTag] = useState('v2');
+  const [modelDomain, setModelDomain] = useState('SPECTATOR_3X3');
   const [onnxPath, setOnnxPath] = useState('');
   const [valAccuracy, setValAccuracy] = useState('');
   const [sampleCount, setSampleCount] = useState('');
@@ -136,9 +137,10 @@ export default function AiVisionModelManagerTab() {
         onnxFilePath: onnxPath.trim(),
         validationAccuracy: valAccuracy !== '' ? Number(valAccuracy) : null,
         trainingSamplesCount: sampleCount !== '' ? Number(sampleCount) : null,
+        domain: modelDomain,
       });
       if (res?.onnxStatus) setOnnxStatus(res.onnxStatus);
-      flashNotice(`Model "${versionTag.trim()}" diimport & hot-reload aktif!`);
+      flashNotice(`Model "${versionTag.trim()}" (${modelDomain}) diimport & hot-reload aktif!`);
       await refreshAll();
     } catch (err) {
       setError(err?.message || 'Gagal import / hot-reload model ONNX');
@@ -147,13 +149,18 @@ export default function AiVisionModelManagerTab() {
     }
   };
 
-  const handleActivateModel = async (tag) => {
+  const handleActivateModel = async (m) => {
     setBusy(true);
     setError('');
     try {
-      const res = await activateRegisteredModel(tag);
+      const dom = m.domain || 'SPECTATOR_3X3';
+      const res = await activateRegisteredModel({
+        modelId: m.id,
+        versionTag: m.versionTag,
+        domain: dom,
+      });
       if (res?.onnxStatus) setOnnxStatus(res.onnxStatus);
-      flashNotice(`Model "${tag}" diaktifkan & hot-reload tanpa restart!`);
+      flashNotice(`Model "${m.versionTag}" (${dom}) diaktifkan & hot-reload tanpa restart!`);
       await refreshAll();
     } catch (err) {
       setError(err?.message || 'Gagal aktifkan model');
@@ -198,16 +205,25 @@ export default function AiVisionModelManagerTab() {
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
-          <span
-            className={`px-2.5 py-1 rounded-full border text-[11px] font-mono font-bold ${
-              onnxStatus.loaded
-                ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-                : 'bg-amber-500/15 border-amber-500/40 text-amber-300'
-            }`}
-          >
-            {onnxStatus.loaded ? `ACTIVE: ${onnxStatus.versionTag}` : 'NO ACTIVE MODEL'}
-          </span>
+        <div className="flex items-center gap-2 flex-wrap">
+          {['SPECTATOR_3X3', 'RESULT_GOLD'].map((dom) => {
+            const st = onnxStatus.domains?.[dom] || (dom === 'SPECTATOR_3X3' ? onnxStatus : null);
+            const active = Boolean(st?.loaded);
+            return (
+              <span
+                key={dom}
+                className={`px-2.5 py-1 rounded-full border text-[10px] font-mono font-bold ${
+                  active
+                    ? dom === 'RESULT_GOLD'
+                      ? 'bg-amber-500/15 border-amber-400/45 text-amber-200'
+                      : 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                    : 'bg-white/[0.04] border-white/10 text-zinc-400'
+                }`}
+              >
+                {dom === 'RESULT_GOLD' ? 'RESULT' : 'SPEC'}: {active ? st.versionTag : 'tiada'}
+              </span>
+            );
+          })}
           <button
             type="button"
             onClick={refreshAll}
@@ -375,7 +391,18 @@ export default function AiVisionModelManagerTab() {
 
           {/* Model Registry */}
           <section className="rounded-2xl bg-[#0D0E14] border border-white/10 p-4 space-y-3 text-xs">
-            <div className="font-bold text-white">Model Manager (model_registry · Hot-Reload)</div>
+            <div className="flex items-center justify-between gap-2">
+              <div className="font-bold text-white">Model Manager (Dual-Domain · Hot-Reload)</div>
+              <select
+                value={modelDomain}
+                onChange={(e) => setModelDomain(e.target.value)}
+                aria-label="Pilih domain model ONNX"
+                className="h-7 rounded-lg bg-[#151722] border border-white/15 px-2 font-mono text-[10px] text-white"
+              >
+                <option value="SPECTATOR_3X3">SPECTATOR_3X3</option>
+                <option value="RESULT_GOLD">RESULT_GOLD</option>
+              </select>
+            </div>
             <form onSubmit={handleImportModel} className="space-y-2">
               <div className="flex gap-1.5">
                 <input
@@ -436,10 +463,21 @@ export default function AiVisionModelManagerTab() {
                   className="flex items-center justify-between gap-2 rounded-lg bg-[#141620] border border-white/10 px-2.5 py-2 font-mono text-[10px]"
                 >
                   <div className="min-w-0">
-                    <div className={`font-bold ${m.isActive ? 'text-[#CCFF00]' : 'text-zinc-200'}`}>
-                      {m.versionTag}
-                      {m.validationAccuracy != null ? ` · ${m.validationAccuracy}%` : ''}
-                      {m.trainingSamplesCount != null ? ` · ${m.trainingSamplesCount}s` : ''}
+                    <div className={`font-bold flex items-center gap-1.5 ${m.isActive ? 'text-[#CCFF00]' : 'text-zinc-200'}`}>
+                      <span>{m.versionTag}</span>
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[9px] border ${
+                          (m.domain || 'SPECTATOR_3X3') === 'RESULT_GOLD'
+                            ? 'bg-amber-500/15 border-amber-400/40 text-amber-200'
+                            : 'bg-sky-500/15 border-sky-400/40 text-sky-200'
+                        }`}
+                      >
+                        {(m.domain || 'SPECTATOR_3X3') === 'RESULT_GOLD' ? 'RESULT_GOLD' : 'SPECTATOR_3X3'}
+                      </span>
+                      <span className="font-normal text-zinc-400">
+                        {m.validationAccuracy != null ? `${m.validationAccuracy}%` : ''}
+                        {m.trainingSamplesCount != null ? ` · ${m.trainingSamplesCount}s` : ''}
+                      </span>
                     </div>
                     <div className="text-zinc-500 truncate">{m.onnxFilePath}</div>
                   </div>
@@ -451,7 +489,7 @@ export default function AiVisionModelManagerTab() {
                     <button
                       type="button"
                       disabled={busy}
-                      onClick={() => handleActivateModel(m.versionTag)}
+                      onClick={() => handleActivateModel(m)}
                       className="h-7 px-2.5 rounded bg-white/10 hover:bg-[#CCFF00] hover:text-zinc-950 text-zinc-200 font-bold shrink-0 cursor-pointer"
                     >
                       Set Active

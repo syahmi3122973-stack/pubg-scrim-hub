@@ -90,6 +90,7 @@ pub struct PlayerRowLuma {
     pub grid_col: usize,
     pub row_index: usize,
     pub avg_luma: f32,
+    pub max_luma: f32,
     pub alive: bool,
     pub norm_x: f32,
     pub norm_y: f32,
@@ -150,8 +151,9 @@ pub fn sample_36_row_luminance(
             let py0 = ((norm_y * h as f32).floor() as u32).min(h);
             let py1 = ((norm_y2 * h as f32).ceil() as u32).min(h);
 
-            let avg_luma = if px1 > px0 && py1 > py0 {
+            let (avg_luma, max_luma) = if px1 > px0 && py1 > py0 {
                 let mut sum: u64 = 0;
+                let mut hist = [0u32; 256];
                 let count = ((px1 - px0) as u64) * ((py1 - py0) as u64);
                 for py in py0..py1 {
                     let row_off = (py as usize) * stride;
@@ -163,16 +165,33 @@ pub fn sample_36_row_luminance(
                             + 150u32 * (px[1] as u32)
                             + 29u32 * (px[2] as u32))
                             >> 8;
+                        let y_u8 = y_val.min(255) as usize;
+                        hist[y_u8] += 1;
                         sum += y_val as u64;
                     }
                 }
                 if count > 0 {
-                    (sum as f64 / count as f64) as f32
+                    // Use p99 (brightest 1% of IGN pixels) to detect short alive IGNs ("08") while ignoring stray 1px sparks
+                    let target = if count < 100 {
+                        count
+                    } else {
+                        ((count as f64) * 0.99).ceil() as u64
+                    };
+                    let mut acc = 0u64;
+                    let mut p99 = 0u32;
+                    for (val, &freq) in hist.iter().enumerate() {
+                        acc += freq as u64;
+                        if acc >= target {
+                            p99 = val as u32;
+                            break;
+                        }
+                    }
+                    ((sum as f64 / count as f64) as f32, p99 as f32)
                 } else {
-                    0.0
+                    (0.0, 0.0)
                 }
             } else {
-                0.0
+                (0.0, 0.0)
             };
 
             rows.push(PlayerRowLuma {
@@ -181,7 +200,8 @@ pub fn sample_36_row_luminance(
                 grid_col,
                 row_index,
                 avg_luma: (avg_luma * 10.0).round() / 10.0,
-                alive: avg_luma >= threshold,
+                max_luma: (max_luma * 10.0).round() / 10.0,
+                alive: max_luma >= threshold,
                 norm_x,
                 norm_y,
                 norm_w: (norm_x2 - norm_x).max(0.0),

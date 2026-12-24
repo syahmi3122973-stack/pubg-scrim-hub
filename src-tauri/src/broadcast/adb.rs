@@ -312,6 +312,25 @@ impl PersistentAdbShell {
         Ok(())
     }
 
+    pub fn drop_and_recover_stale_socket(&mut self, target_serial: &str) -> Result<Vec<AdbDeviceItem>, String> {
+        if self.adb_bin.is_empty() {
+            self.adb_bin = resolve_adb_binary().unwrap_or_default();
+        }
+        if self.adb_bin.is_empty() {
+            return Err("adb.exe tidak ditemui".to_string());
+        }
+        let clean_target = if target_serial.trim().is_empty() {
+            self.serial.clone()
+        } else {
+            target_serial.trim().to_string()
+        };
+        self.close_shell();
+        if clean_target.contains(':') {
+            let _ = run_oneshot_adb(&self.adb_bin, &["disconnect", &clean_target]);
+        }
+        self.connect_and_open_shell(&clean_target)
+    }
+
     pub fn send_swipe(
         &mut self,
         x: i32,
@@ -337,9 +356,9 @@ impl PersistentAdbShell {
                 return Ok(());
             }
         }
-        // Broken pipe recovery: reconnect single persistent shell once and retry
+        // Broken pipe / stale socket recovery: disconnect -> reconnect persistent shell once and retry
         let target = self.serial.clone();
-        self.connect_and_open_shell(&target)?;
+        self.drop_and_recover_stale_socket(&target)?;
         let stdin = self
             .stdin
             .as_mut()
@@ -354,6 +373,190 @@ impl PersistentAdbShell {
 impl Drop for PersistentAdbShell {
     fn drop(&mut self) {
         self.close_shell();
+    }
+}
+
+/// Modular scroll transport abstraction allowing ScrimHub to swap between
+/// `PersistentAdbDriver` (default) and a future `ScrcpyControlDriver`
+/// (control-only TCP socket: `video=false, audio=false, control=true`)
+/// without changing the Adaptive Sweep Scheduler or Endgame Lock.
+#[allow(dead_code)]
+pub trait ScrollDriver: Send + Sync {
+    fn driver_name(&self) -> &'static str;
+    fn go_top(&mut self, profile: &AdbScrollProfileRow) -> Result<(), String>;
+    fn go_mid(
+        &mut self,
+        profile: &AdbScrollProfileRow,
+        y_start: i32,
+        y_end: i32,
+        duration_ms: i32,
+    ) -> Result<(), String>;
+    fn go_bottom(&mut self, profile: &AdbScrollProfileRow) -> Result<(), String>;
+    fn health_check(&mut self, serial: &str) -> bool;
+    fn reconnect(&mut self, serial: &str) -> Result<(), String>;
+}
+
+/// Default production scroll driver backed by a single persistent `adb -s <serial> shell`
+/// process with automatic stale-socket self-recovery (`adb disconnect -> connect`).
+#[allow(dead_code)]
+pub struct PersistentAdbDriver {
+    shell: Arc<Mutex<PersistentAdbShell>>,
+}
+
+#[allow(dead_code)]
+impl PersistentAdbDriver {
+    pub fn new(shell: Arc<Mutex<PersistentAdbShell>>) -> Self {
+        Self { shell }
+    }
+}
+
+impl ScrollDriver for PersistentAdbDriver {
+    fn driver_name(&self) -> &'static str {
+        "ADB"
+    }
+
+    fn go_top(&mut self, profile: &AdbScrollProfileRow) -> Result<(), String> {
+        let mut sh = self.shell.blocking_lock();
+        if !self.health_check_inner(&mut sh, &profile.adb_serial) {
+            sh.drop_and_recover_stale_socket(&profile.adb_serial)?;
+        }
+        sh.send_swipe(
+            profile.swipe_x,
+            profile.top_fling_y_start,
+            profile.swipe_x,
+            profile.top_fling_y_end,
+            140,
+        )
+    }
+
+    fn go_mid(
+        &mut self,
+        profile: &AdbScrollProfileRow,
+        y_start: i32,
+        y_end: i32,
+        duration_ms: i32,
+    ) -> Result<(), String> {
+        let mut sh = self.shell.blocking_lock();
+        if !self.health_check_inner(&mut sh, &profile.adb_serial) {
+            sh.drop_and_recover_stale_socket(&profile.adb_serial)?;
+        }
+        sh.send_swipe(
+            profile.swipe_x,
+            y_start,
+            profile.swipe_x,
+            y_end,
+            duration_ms.clamp(250, 1800),
+        )
+    }
+
+    fn go_bottom(&mut self, profile: &AdbScrollProfileRow) -> Result<(), String> {
+        let mut sh = self.shell.blocking_lock();
+        if !self.health_check_inner(&mut sh, &profile.adb_serial) {
+            sh.drop_and_recover_stale_socket(&profile.adb_serial)?;
+        }
+        sh.send_swipe(
+            profile.swipe_x,
+            profile.bottom_fling_y_start,
+            profile.swipe_x,
+            profile.bottom_fling_y_end,
+            140,
+        )
+    }
+
+    fn health_check(&mut self, serial: &str) -> bool {
+        let mut sh = self.shell.blocking_lock();
+        self.health_check_inner(&mut sh, serial)
+    }
+
+    fn reconnect(&mut self, serial: &str) -> Result<(), String> {
+        let mut sh = self.shell.blocking_lock();
+        sh.drop_and_recover_stale_socket(serial).map(|_| ())
+    }
+}
+
+#[allow(dead_code)]
+impl PersistentAdbDriver {
+    fn health_check_inner(&self, sh: &mut PersistentAdbShell, serial: &str) -> bool {
+        if !sh.is_shell_alive() {
+            return false;
+        }
+        let bin = sh.adb_bin();
+        if bin.is_empty() {
+            return false;
+        }
+        let target = if serial.trim().is_empty() {
+            sh.serial()
+        } else {
+            serial.trim()
+        };
+        list_adb_devices(bin)
+            .iter()
+            .any(|d| d.state == "device" && (d.serial == target || target.is_empty()))
+    }
+}
+
+/// Future zero-inertia control-only `scrcpy` TCP socket driver (`video=false, audio=false, control=true`).
+///
+/// Protocol notes for drop-in enablement later:
+/// - Forward port: `adb forward tcp:27183 localabstract:scrcpy_<scid>`
+/// - Server launch: `CLASSPATH=/data/local/tmp/scrcpy-server.jar app_process / com.genymobile.scrcpy.Server <ver> video=false audio=false control=true`
+/// - Control messages:
+///   - `TYPE_INJECT_SCROLL_EVENT (3)` for deterministic `vscroll` ticks
+///   - `TYPE_INJECT_TOUCH_EVENT (2)` (ACTION_DOWN/MOVE/UP) for zero-inertia drag to `MID`
+#[allow(dead_code)]
+pub struct ScrcpyControlDriver {
+    pub tcp_addr: String,
+    pub connected: bool,
+}
+
+#[allow(dead_code)]
+impl ScrcpyControlDriver {
+    pub fn new(tcp_addr: impl Into<String>) -> Self {
+        Self {
+            tcp_addr: tcp_addr.into(),
+            connected: false,
+        }
+    }
+}
+
+impl ScrollDriver for ScrcpyControlDriver {
+    fn driver_name(&self) -> &'static str {
+        "SCRCPY"
+    }
+
+    fn go_top(&mut self, _profile: &AdbScrollProfileRow) -> Result<(), String> {
+        Err(format!(
+            "ScrcpyControlDriver ({}) ialah stub control-only — guna scrollDriver='ADB' buat masa ini.",
+            self.tcp_addr
+        ))
+    }
+
+    fn go_mid(
+        &mut self,
+        _profile: &AdbScrollProfileRow,
+        _y_start: i32,
+        _y_end: i32,
+        _duration_ms: i32,
+    ) -> Result<(), String> {
+        Err(format!(
+            "ScrcpyControlDriver ({}) ialah stub control-only — guna scrollDriver='ADB' buat masa ini.",
+            self.tcp_addr
+        ))
+    }
+
+    fn go_bottom(&mut self, _profile: &AdbScrollProfileRow) -> Result<(), String> {
+        Err(format!(
+            "ScrcpyControlDriver ({}) ialah stub control-only — guna scrollDriver='ADB' buat masa ini.",
+            self.tcp_addr
+        ))
+    }
+
+    fn health_check(&mut self, _serial: &str) -> bool {
+        self.connected
+    }
+
+    fn reconnect(&mut self, _serial: &str) -> Result<(), String> {
+        Err("ScrcpyControlDriver TCP handshake belum diaktifkan (video=false, audio=false, control=true).".to_string())
     }
 }
 
@@ -518,6 +721,15 @@ impl AdbController {
             let mut guard = shell_arc.blocking_lock();
             if guard.serial() != target && !target.trim().is_empty() {
                 let _ = guard.connect_and_open_shell(&target);
+            }
+            // Mid-match health check: recover stale offline socket automatically
+            if !guard.adb_bin().is_empty() {
+                let online = list_adb_devices(guard.adb_bin())
+                    .iter()
+                    .any(|d| d.state == "device" && (d.serial == target || target.is_empty()));
+                if !online && !target.trim().is_empty() {
+                    let _ = guard.drop_and_recover_stale_socket(&target);
+                }
             }
             guard.send_swipe(x, y1, x, y2, dur_ms)
         })

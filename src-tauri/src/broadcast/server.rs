@@ -130,11 +130,16 @@ impl BroadcastServerState {
     }
 
     pub async fn try_autoload_active_model(&self) {
-        if let Ok(Some(m)) = self.db.get_active_model() {
-            let _ = self
-                .onnx
-                .hot_reload_from_path(&m.version_tag, &m.onnx_file_path)
-                .await;
+        for domain in [
+            crate::broadcast::inference::ModelDomain::Spectator3x3,
+            crate::broadcast::inference::ModelDomain::ResultGold,
+        ] {
+            if let Ok(Some(m)) = self.db.get_active_model_for_domain(domain.as_str()) {
+                let _ = self
+                    .onnx
+                    .hot_reload_domain(domain, &m.version_tag, &m.onnx_file_path)
+                    .await;
+            }
         }
     }
 
@@ -685,6 +690,7 @@ pub async fn start_server(state: BroadcastServerState) {
         .route("/api/engine/roster", post(api_engine_save_roster))
         .route("/api/engine/model", post(api_engine_register_model))
         .route("/api/engine/model/activate", post(api_engine_activate_model))
+        .route("/api/engine/infer-result-crop", post(api_engine_infer_result_crop))
         .route("/api/engine/anomalies", get(api_engine_recent_anomalies))
         .route("/api/engine/anomaly/resolve", post(api_engine_resolve_anomaly))
         .route("/api/engine/anomaly/dismiss", post(api_engine_dismiss_anomaly))
@@ -1059,6 +1065,7 @@ struct RegisterModelReq {
     onnx_file_path: String,
     validation_accuracy: Option<f64>,
     training_samples_count: Option<i64>,
+    domain: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1082,7 +1089,17 @@ struct DismissAnomalyReq {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ActivateModelReq {
-    version_tag: String,
+    model_id: Option<i64>,
+    version_tag: Option<String>,
+    domain: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InferResultCropReq {
+    image_base64: String,
+    min_confidence: Option<f32>,
+    min_margin: Option<f32>,
 }
 
 fn default_true_flag() -> bool {
@@ -1160,19 +1177,21 @@ async fn api_engine_register_model(
     State(state): State<BroadcastServerState>,
     Json(body): Json<RegisterModelReq>,
 ) -> Response {
+    let dom = crate::broadcast::inference::ModelDomain::from_opt_str(body.domain.as_deref());
     let onnx_status = match state
         .onnx
-        .hot_reload_from_path(&body.version_tag, &body.onnx_file_path)
+        .hot_reload_domain(dom, &body.version_tag, &body.onnx_file_path)
         .await
     {
         Ok(st) => st,
         Err(err) => return (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "error": err }))).into_response(),
     };
-    match state.db.register_and_activate_model(
+    match state.db.register_and_activate_model_for_domain(
         &body.version_tag,
         &body.onnx_file_path,
         body.validation_accuracy,
         body.training_samples_count,
+        dom.as_str(),
         true,
     ) {
         Ok(rec) => Json(json!({ "ok": true, "model": rec, "onnxStatus": onnx_status })).into_response(),
@@ -1184,17 +1203,48 @@ async fn api_engine_activate_model(
     State(state): State<BroadcastServerState>,
     Json(body): Json<ActivateModelReq>,
 ) -> Response {
-    let rec = match state.db.set_active_model(&body.version_tag) {
+    let rec = match state.db.set_active_model_for_domain(
+        body.model_id,
+        body.version_tag.as_deref(),
+        body.domain.as_deref(),
+    ) {
         Ok(r) => r,
         Err(err) => return (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "error": err }))).into_response(),
     };
+    let dom = crate::broadcast::inference::ModelDomain::from_opt_str(Some(&rec.domain));
     match state
         .onnx
-        .hot_reload_from_path(&rec.version_tag, &rec.onnx_file_path)
+        .hot_reload_domain(dom, &rec.version_tag, &rec.onnx_file_path)
         .await
     {
         Ok(onnx_status) => Json(json!({ "ok": true, "model": rec, "onnxStatus": onnx_status })).into_response(),
         Err(err) => (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "error": err }))).into_response(),
+    }
+}
+
+async fn api_engine_infer_result_crop(
+    State(state): State<BroadcastServerState>,
+    Json(body): Json<InferResultCropReq>,
+) -> Response {
+    let dom = crate::broadcast::inference::ModelDomain::ResultGold;
+    let Some(model) = state.onnx.get_loaded_domain(dom).await else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "ok": false, "error": "Tiada model aktif RESULT_GOLD dimuatkan." })),
+        )
+            .into_response();
+    };
+    let min_c = body.min_confidence.unwrap_or(0.80).clamp(0.30, 0.99);
+    let min_m = body.min_margin.unwrap_or(0.12).clamp(0.01, 0.90);
+    let img_b64 = body.image_base64;
+    let res = tokio::task::spawn_blocking(move || {
+        crate::broadcast::inference::infer_result_crop_base64(&model, &img_b64, min_c, min_m)
+    })
+    .await;
+    match res {
+        Ok(Ok(out)) => Json(json!({ "ok": true, "result": out })).into_response(),
+        Ok(Err(err)) => (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "error": err }))).into_response(),
+        Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "ok": false, "error": err.to_string() }))).into_response(),
     }
 }
 
@@ -1774,7 +1824,7 @@ mod tests {
         assert!(msg.contains("\"BROADCAST_TICK\""));
 
         let status = state.status_payload().await;
-        assert_eq!(status.get("dbTables").and_then(|v| v.as_u64()), Some(10));
+        assert_eq!(status.get("dbTables").and_then(|v| v.as_u64()), Some(11));
         assert!(!detect_lan_ipv4().is_empty());
 
         let _ = std::fs::remove_dir_all(&tmp);

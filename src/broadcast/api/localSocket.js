@@ -367,15 +367,16 @@ export async function registerAndLoadModel({
   onnxFilePath,
   validationAccuracy = null,
   trainingSamplesCount = null,
+  domain = 'SPECTATOR_3X3',
 }) {
   return invokeOrHttp(
     'register_and_load_model',
-    { versionTag, onnxFilePath, validationAccuracy, trainingSamplesCount },
+    { versionTag, onnxFilePath, validationAccuracy, trainingSamplesCount, domain },
     `${BROADCAST_HTTP_BASE}/api/engine/model`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ versionTag, onnxFilePath, validationAccuracy, trainingSamplesCount }),
+      body: JSON.stringify({ versionTag, onnxFilePath, validationAccuracy, trainingSamplesCount, domain }),
       rethrowInvokeError: true,
     }
   );
@@ -423,15 +424,38 @@ export async function dismissVisionAnomaly(anomalyId) {
   );
 }
 
-export async function activateRegisteredModel(versionTag) {
+export async function activateRegisteredModel(versionTagOrObj, domain = null) {
+  const payload =
+    versionTagOrObj && typeof versionTagOrObj === 'object'
+      ? {
+          modelId: versionTagOrObj.modelId ?? null,
+          versionTag: versionTagOrObj.versionTag ?? null,
+          domain: versionTagOrObj.domain ?? null,
+        }
+      : { modelId: null, versionTag: versionTagOrObj, domain };
   return invokeOrHttp(
     'activate_registered_model',
-    { versionTag },
+    payload,
     `${BROADCAST_HTTP_BASE}/api/engine/model/activate`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ versionTag }),
+      body: JSON.stringify(payload),
+      rethrowInvokeError: true,
+    }
+  );
+}
+
+export async function inferResultCrop({ imageBase64, minConfidence = 0.8, minMargin = 0.12 }) {
+  return invokeOrHttp(
+    'infer_result_crop',
+    { imageBase64, minConfidence, minMargin },
+    `${BROADCAST_HTTP_BASE}/api/engine/infer-result-crop`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ imageBase64, minConfidence, minMargin }),
+      pick: (d) => d?.result || d,
       rethrowInvokeError: true,
     }
   );

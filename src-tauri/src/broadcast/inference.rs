@@ -1,26 +1,57 @@
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use serde::Serialize;
+use base64::engine::general_purpose::STANDARD as BASE64_STD;
+use base64::Engine;
+use serde::{Deserialize, Serialize};
 use tokio::sync::RwLock;
 use tract_onnx::prelude::*;
 
-use crate::broadcast::vision_preprocess::{TENSOR_H, TENSOR_W};
+use crate::broadcast::vision_preprocess::{
+    build_continuous_tensor_16x24, BoxBounds, TENSOR_H, TENSOR_W,
+};
 
 pub const CLASS_NOISE: usize = 10;
 const NUM_LOGITS: usize = 11;
 
 type DigitPlan = Arc<TypedRunnableModel>;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ModelDomain {
+    #[serde(rename = "SPECTATOR_3X3")]
+    Spectator3x3,
+    #[serde(rename = "RESULT_GOLD")]
+    ResultGold,
+}
+
+impl ModelDomain {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ModelDomain::Spectator3x3 => "SPECTATOR_3X3",
+            ModelDomain::ResultGold => "RESULT_GOLD",
+        }
+    }
+
+    pub fn from_opt_str(raw: Option<&str>) -> Self {
+        match raw.map(|s| s.trim().to_ascii_uppercase()).as_deref() {
+            Some("RESULT_GOLD") | Some("RESULT") => ModelDomain::ResultGold,
+            _ => ModelDomain::Spectator3x3,
+        }
+    }
+}
+
 pub struct LoadedOnnxModel {
     pub version_tag: String,
     pub onnx_path: String,
+    #[allow(dead_code)]
+    pub domain: ModelDomain,
     pub plan: DigitPlan,
 }
 
 #[derive(Clone, Default)]
 pub struct OnnxDigitEngine {
-    inner: Arc<RwLock<Option<Arc<LoadedOnnxModel>>>>,
+    inner: Arc<RwLock<HashMap<ModelDomain, Arc<LoadedOnnxModel>>>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -45,10 +76,19 @@ pub enum DigitGateOutcome {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct DomainModelStatus {
+    pub loaded: bool,
+    pub version_tag: String,
+    pub onnx_path: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct OnnxEngineStatus {
     pub loaded: bool,
     pub version_tag: String,
     pub onnx_path: String,
+    pub domains: HashMap<String, DomainModelStatus>,
 }
 
 impl OnnxDigitEngine {
@@ -57,45 +97,84 @@ impl OnnxDigitEngine {
     }
 
     pub async fn status(&self) -> OnnxEngineStatus {
-        match self.inner.read().await.as_ref() {
-            Some(m) => OnnxEngineStatus {
-                loaded: true,
-                version_tag: m.version_tag.clone(),
-                onnx_path: m.onnx_path.clone(),
-            },
-            None => OnnxEngineStatus {
+        let guard = self.inner.read().await;
+        let mut domains = HashMap::new();
+        for dom in [ModelDomain::Spectator3x3, ModelDomain::ResultGold] {
+            let st = match guard.get(&dom) {
+                Some(m) => DomainModelStatus {
+                    loaded: true,
+                    version_tag: m.version_tag.clone(),
+                    onnx_path: m.onnx_path.clone(),
+                },
+                None => DomainModelStatus {
+                    loaded: false,
+                    version_tag: String::new(),
+                    onnx_path: String::new(),
+                },
+            };
+            domains.insert(dom.as_str().to_string(), st);
+        }
+        let spec = domains
+            .get(ModelDomain::Spectator3x3.as_str())
+            .cloned()
+            .unwrap_or(DomainModelStatus {
                 loaded: false,
                 version_tag: String::new(),
                 onnx_path: String::new(),
-            },
+            });
+        OnnxEngineStatus {
+            loaded: spec.loaded,
+            version_tag: spec.version_tag,
+            onnx_path: spec.onnx_path,
+            domains,
         }
     }
 
     pub async fn get_loaded(&self) -> Option<Arc<LoadedOnnxModel>> {
-        self.inner.read().await.clone()
+        self.get_loaded_domain(ModelDomain::Spectator3x3).await
     }
 
+    pub async fn get_loaded_domain(&self, domain: ModelDomain) -> Option<Arc<LoadedOnnxModel>> {
+        self.inner.read().await.get(&domain).cloned()
+    }
+
+    #[allow(dead_code)]
     pub async fn hot_reload_from_path(
         &self,
         version_tag: &str,
         onnx_path: &str,
     ) -> Result<OnnxEngineStatus, String> {
+        self.hot_reload_domain(ModelDomain::Spectator3x3, version_tag, onnx_path)
+            .await
+    }
+
+    pub async fn hot_reload_domain(
+        &self,
+        domain: ModelDomain,
+        version_tag: &str,
+        onnx_path: &str,
+    ) -> Result<OnnxEngineStatus, String> {
         let tag = version_tag.trim().to_string();
         let path_str = onnx_path.trim().to_string();
-        let loaded = tokio::task::spawn_blocking(move || load_onnx_plan(&tag, &path_str))
+        let loaded = tokio::task::spawn_blocking(move || load_onnx_plan_for_domain(domain, &tag, &path_str))
             .await
             .map_err(|e| format!("ONNX load task failed: {e}"))??;
         let arc_model = Arc::new(loaded);
-        *self.inner.write().await = Some(Arc::clone(&arc_model));
-        Ok(OnnxEngineStatus {
-            loaded: true,
-            version_tag: arc_model.version_tag.clone(),
-            onnx_path: arc_model.onnx_path.clone(),
-        })
+        self.inner.write().await.insert(domain, arc_model);
+        Ok(self.status().await)
     }
 }
 
+#[allow(dead_code)]
 pub fn load_onnx_plan(version_tag: &str, onnx_path: &str) -> Result<LoadedOnnxModel, String> {
+    load_onnx_plan_for_domain(ModelDomain::Spectator3x3, version_tag, onnx_path)
+}
+
+pub fn load_onnx_plan_for_domain(
+    domain: ModelDomain,
+    version_tag: &str,
+    onnx_path: &str,
+) -> Result<LoadedOnnxModel, String> {
     let p = Path::new(onnx_path);
     if !p.is_file() {
         return Err(format!("Fail model ONNX tidak ditemui: {}", p.display()));
@@ -116,6 +195,7 @@ pub fn load_onnx_plan(version_tag: &str, onnx_path: &str) -> Result<LoadedOnnxMo
     Ok(LoadedOnnxModel {
         version_tag: version_tag.to_string(),
         onnx_path: onnx_path.to_string(),
+        domain,
         plan: model,
     })
 }
@@ -279,6 +359,257 @@ pub fn infer_number_from_tensors(
     ))
 }
 
+/// Evaluates kill-strip digits with an aspect-ratio midpoint split fallback:
+/// when a single blob carries `split_alt_tensors` (`w / h > 0.85`), compares combined
+/// 2-digit ONNX confidence against the unsplit single-digit read.
+pub fn infer_number_with_split_fallback(
+    model: &LoadedOnnxModel,
+    crops: &[(Vec<f32>, String, Option<[Vec<f32>; 2]>)],
+    min_confidence: f32,
+    min_margin: f32,
+) -> Result<MultiDigitOutcome, String> {
+    let mut digits = Vec::new();
+    let mut min_prob_cand: Option<DigitCandidate> = None;
+
+    for (tensor, png_b64, split_alt) in crops {
+        let single_res = infer_digit_tensor(model, tensor, min_confidence, min_margin)?;
+        let mut chosen_pair: Option<[(usize, DigitCandidate); 2]> = None;
+
+        if let Some([left_t, right_t]) = split_alt {
+            let l_res = infer_digit_tensor(model, left_t, min_confidence, min_margin)?;
+            let r_res = infer_digit_tensor(model, right_t, min_confidence, min_margin)?;
+            if let (DigitGateOutcome::Accepted(ld, lc), DigitGateOutcome::Accepted(rd, rc)) =
+                (l_res, r_res)
+            {
+                let split_score = lc.top1_prob.min(rc.top1_prob);
+                let single_score = match &single_res {
+                    DigitGateOutcome::Accepted(_, c) => c.top1_prob,
+                    _ => 0.0,
+                };
+                if ld <= 9 && rd <= 9 && split_score > single_score {
+                    chosen_pair = Some([(ld, lc), (rd, rc)]);
+                }
+            }
+        }
+
+        if let Some([(ld, lc), (rd, rc)]) = chosen_pair {
+            digits.push(ld as u32);
+            digits.push(rd as u32);
+            for cand in [lc, rc] {
+                if min_prob_cand
+                    .as_ref()
+                    .is_none_or(|c| cand.top1_prob < c.top1_prob)
+                {
+                    min_prob_cand = Some(cand);
+                }
+            }
+            continue;
+        }
+
+        match single_res {
+            DigitGateOutcome::Noise(_) => continue,
+            DigitGateOutcome::Rejected { reason, cand } => {
+                return Ok(MultiDigitOutcome::Rejected {
+                    reason,
+                    cand,
+                    crop_png_base64: png_b64.clone(),
+                });
+            }
+            DigitGateOutcome::Accepted(d, cand) => {
+                if d <= 9 {
+                    digits.push(d as u32);
+                    if min_prob_cand
+                        .as_ref()
+                        .is_none_or(|c| cand.top1_prob < c.top1_prob)
+                    {
+                        min_prob_cand = Some(cand);
+                    }
+                }
+            }
+        }
+    }
+
+    if digits.is_empty() {
+        return Ok(MultiDigitOutcome::Empty);
+    }
+    let mut val = 0u32;
+    for d in digits {
+        val = val.saturating_mul(10).saturating_add(d);
+    }
+    Ok(MultiDigitOutcome::Value(
+        val,
+        min_prob_cand.unwrap_or(DigitCandidate {
+            top1_class: 0,
+            top1_prob: 1.0,
+            top2_class: 0,
+            top2_prob: 0.0,
+        }),
+    ))
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResultCropInference {
+    pub value: Option<u32>,
+    pub confidence: f32,
+    pub digits_detected: usize,
+    pub model_tag: String,
+    pub domain: String,
+    pub rejected_reason: Option<String>,
+}
+
+/// Decodes a base64 PNG/JPEG Result rank/kill strip crop, isolates 1..N digits via vertical
+/// projection, normalizes each to `NCHW [1, 1, 24, 16]`, and runs `RESULT_GOLD` ONNX inference.
+pub fn infer_result_crop_base64(
+    model: &LoadedOnnxModel,
+    image_base64: &str,
+    min_confidence: f32,
+    min_margin: f32,
+) -> Result<ResultCropInference, String> {
+    let clean_b64 = image_base64
+        .trim()
+        .split_once(',')
+        .map(|(_, rest)| rest)
+        .unwrap_or_else(|| image_base64.trim());
+    let bytes = BASE64_STD
+        .decode(clean_b64)
+        .map_err(|e| format!("Base64 crop Result tidak sah: {e}"))?;
+    let dyn_img = image::load_from_memory(&bytes)
+        .map_err(|e| format!("Gagal nyahkod imej crop Result: {e}"))?;
+    let rgba = dyn_img.to_rgba8();
+    let w = rgba.width() as usize;
+    let h = rgba.height() as usize;
+    if w < 4 || h < 6 {
+        return Ok(ResultCropInference {
+            value: None,
+            confidence: 0.0,
+            digits_detected: 0,
+            model_tag: model.version_tag.clone(),
+            domain: model.domain.as_str().to_string(),
+            rejected_reason: Some("CROP_TOO_SMALL".to_string()),
+        });
+    }
+
+    let mut lumas = vec![0.0f32; w * h];
+    let mut sorted = Vec::with_capacity(w * h);
+    for y in 0..h {
+        for x in 0..w {
+            let p = rgba.get_pixel(x as u32, y as u32);
+            let lv = 0.299 * (p[0] as f32) + 0.587 * (p[1] as f32) + 0.114 * (p[2] as f32);
+            lumas[y * w + x] = lv;
+            sorted.push(lv);
+        }
+    }
+    sorted.sort_by(|a, b| a.total_cmp(b));
+    let bg = sorted[(sorted.len().saturating_sub(1) as f32 * 0.25).round() as usize];
+    let mx = sorted[(sorted.len().saturating_sub(1) as f32 * 0.99).round() as usize];
+    if mx - bg < 14.0 {
+        return Ok(ResultCropInference {
+            value: None,
+            confidence: 0.0,
+            digits_detected: 0,
+            model_tag: model.version_tag.clone(),
+            domain: model.domain.as_str().to_string(),
+            rejected_reason: Some("LOW_CONTRAST".to_string()),
+        });
+    }
+
+    let thresh = bg + (mx - bg) * 0.48;
+    let mut active = vec![false; w];
+    for x in 0..w {
+        let mut fg = 0usize;
+        for y in 0..h {
+            if lumas[y * w + x] >= thresh {
+                fg += 1;
+            }
+        }
+        if fg >= 2 {
+            active[x] = true;
+        }
+    }
+    let mut spans = Vec::new();
+    let mut in_run = false;
+    let mut start = 0usize;
+    for (x, &on) in active.iter().enumerate() {
+        if on && !in_run {
+            in_run = true;
+            start = x;
+        } else if !on && in_run {
+            in_run = false;
+            if x - start >= 2 {
+                spans.push((start, x));
+            }
+        }
+    }
+    if in_run && w - start >= 2 {
+        spans.push((start, w));
+    }
+
+    let mut inputs: Vec<(Vec<f32>, String)> = Vec::new();
+    for (x0, x1) in spans {
+        let mut y_min = h;
+        let mut y_max = 0usize;
+        for y in 0..h {
+            for x in x0..x1 {
+                if lumas[y * w + x] >= thresh {
+                    y_min = y_min.min(y);
+                    y_max = y_max.max(y + 1);
+                }
+            }
+        }
+        if y_max <= y_min + 2 {
+            continue;
+        }
+        let bounds = BoxBounds {
+            x0: x0.saturating_sub(1) as u32,
+            y0: y_min.saturating_sub(1) as u32,
+            x1: (x1 + 1).min(w) as u32,
+            y1: (y_max + 1).min(h) as u32,
+        };
+        let tensor = build_continuous_tensor_16x24(&rgba, bounds, false, bg, mx);
+        inputs.push((tensor, String::new()));
+    }
+
+    let digits_detected = inputs.len();
+    if inputs.is_empty() {
+        return Ok(ResultCropInference {
+            value: None,
+            confidence: 0.0,
+            digits_detected: 0,
+            model_tag: model.version_tag.clone(),
+            domain: model.domain.as_str().to_string(),
+            rejected_reason: Some("NO_DIGITS".to_string()),
+        });
+    }
+
+    match infer_number_from_tensors(model, &inputs, min_confidence, min_margin)? {
+        MultiDigitOutcome::Value(v, c) => Ok(ResultCropInference {
+            value: Some(v),
+            confidence: c.top1_prob,
+            digits_detected,
+            model_tag: model.version_tag.clone(),
+            domain: model.domain.as_str().to_string(),
+            rejected_reason: None,
+        }),
+        MultiDigitOutcome::Rejected { reason, cand, .. } => Ok(ResultCropInference {
+            value: None,
+            confidence: cand.top1_prob,
+            digits_detected,
+            model_tag: model.version_tag.clone(),
+            domain: model.domain.as_str().to_string(),
+            rejected_reason: Some(reason),
+        }),
+        MultiDigitOutcome::Empty => Ok(ResultCropInference {
+            value: None,
+            confidence: 0.0,
+            digits_detected,
+            model_tag: model.version_tag.clone(),
+            domain: model.domain.as_str().to_string(),
+            rejected_reason: Some("NOISE_ONLY".to_string()),
+        }),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -309,5 +640,34 @@ mod tests {
             evaluate_digit_gate(c_clear, 0.85, 0.15),
             DigitGateOutcome::Accepted(7, _)
         ));
+    }
+
+    #[tokio::test]
+    async fn dual_domain_hot_reload_loads_both_models_when_present() {
+        let spec_path = r"..\ml-trainer\output\pubg_digits_v2.onnx";
+        let res_path = r"..\ml-trainer\output\pubg_digits_result_v1.onnx";
+        if !Path::new(spec_path).is_file() || !Path::new(res_path).is_file() {
+            return;
+        }
+        let engine = OnnxDigitEngine::new();
+        engine
+            .hot_reload_domain(ModelDomain::Spectator3x3, "v2-real", spec_path)
+            .await
+            .expect("tract-onnx loads SPECTATOR_3X3");
+        let st = engine
+            .hot_reload_domain(ModelDomain::ResultGold, "result-v1", res_path)
+            .await
+            .expect("tract-onnx loads RESULT_GOLD");
+
+        assert!(st.domains["SPECTATOR_3X3"].loaded);
+        assert_eq!(st.domains["SPECTATOR_3X3"].version_tag, "v2-real");
+        assert!(st.domains["RESULT_GOLD"].loaded);
+        assert_eq!(st.domains["RESULT_GOLD"].version_tag, "result-v1");
+
+        let spec_m = engine.get_loaded_domain(ModelDomain::Spectator3x3).await.unwrap();
+        let res_m = engine.get_loaded_domain(ModelDomain::ResultGold).await.unwrap();
+        let dummy = vec![0.0f32; TENSOR_H * TENSOR_W];
+        let _ = infer_digit_tensor(&spec_m, &dummy, 0.85, 0.15).expect("spec dummy runs");
+        let _ = infer_digit_tensor(&res_m, &dummy, 0.85, 0.15).expect("result dummy runs");
     }
 }

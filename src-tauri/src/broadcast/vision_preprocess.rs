@@ -30,6 +30,8 @@ pub struct ExtractedDigitCrop {
     pub raw_crop_base64: String,
     pub norm_16x24_base64: String,
     pub tensor_f32: Vec<f32>, // NCHW [1, 1, 24, 16] row-major length 384, range 0.0..=1.0
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub split_alt_tensors: Option<[Vec<f32>; 2]>, // Midpoint 2-digit fallback when single blob w/h > 0.85
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -37,16 +39,17 @@ pub struct ExtractedDigitCrop {
 pub struct DatasetExtractionResult {
     pub frame_width: u32,
     pub frame_height: u32,
+    pub row_max_luma: Vec<f32>, // 36 entries: card_idx * 4 + row_idx
     pub slot_crops: Vec<ExtractedDigitCrop>,
     pub kill_crops: Vec<ExtractedDigitCrop>,
 }
 
 #[derive(Debug, Clone, Copy)]
 pub struct BoxBounds {
-    x0: u32,
-    y0: u32,
-    x1: u32,
-    y1: u32,
+    pub x0: u32,
+    pub y0: u32,
+    pub x1: u32,
+    pub y1: u32,
 }
 
 fn encode_png_rgba(img: &RgbaImage) -> Result<Vec<u8>, String> {
@@ -235,20 +238,27 @@ fn isolate_digits_by_projection(
         threshold,
     );
 
-    // Column projection energies for splitting touching digits
+    // Column projection energies and foreground counts for splitting touching digits
     let mut col_energy = vec![0.0f32; strip_w];
+    let mut col_fg = vec![0usize; strip_w];
     for x in slice_x0..slice_x1 {
         let mut sum = 0.0f32;
+        let mut fg = 0usize;
         for y in 0..strip_h {
-            let ex = intensity_map[y * strip_w + x] - bg_ref;
+            let val = intensity_map[y * strip_w + x];
+            let ex = val - bg_ref;
             if ex > 0.0 {
                 sum += ex;
             }
+            if val >= threshold {
+                fg += 1;
+            }
         }
         col_energy[x] = sum;
+        col_fg[x] = fg;
     }
 
-    // Refine vertical bounds and split wide blobs (w > expected single char width)
+    // Refine vertical bounds and split wide blobs or near-zero-gap tight pairs (`11`, `21`, `12`, `13`, `10`)
     let mut boxes = Vec::new();
     for (bx0, bx1) in raw_blobs {
         let (ty0, ty1) = tight_y_bounds(intensity_map, strip_w, strip_h, bx0, bx1, threshold);
@@ -261,8 +271,9 @@ fn isolate_digits_by_projection(
         if bw <= 1 && bh <= 3 {
             continue;
         }
-        // If two condensed PUBG digits touch (`width > height * 0.72`, catches `11/13/15/20/21`), split at deepest vertical projection valley
-        if (bw as f32) > (bh as f32) * 0.72 && bw >= 8 {
+        let wide_blob = (bw as f32) > (bh as f32) * 0.72 && bw >= 8;
+        let tight_pair_candidate = (bw as f32) > (bh as f32) * 0.48 && bw >= 7;
+        if wide_blob || tight_pair_candidate {
             let mid_lo = bx0 + ((bw as f32) * 0.30) as usize;
             let mid_hi = (bx0 + ((bw as f32) * 0.72) as usize).min(bx1.saturating_sub(1));
             if mid_hi > mid_lo {
@@ -274,19 +285,26 @@ fn isolate_digits_by_projection(
                         best_x = x;
                     }
                 }
-                for (sub0, sub1) in [(bx0, best_x), (best_x, bx1)] {
-                    let (sy0, sy1) =
-                        tight_y_bounds(intensity_map, strip_w, strip_h, sub0, sub1, threshold);
-                    if sub1 > sub0 + 1 && sy1 > sy0 + 2 {
-                        boxes.push(BoxBounds {
-                            x0: offset_x + (sub0.saturating_sub(1) as u32),
-                            y0: offset_y + (sy0.saturating_sub(1) as u32),
-                            x1: offset_x + ((sub1 + 1).min(strip_w) as u32),
-                            y1: offset_y + ((sy1 + 1).min(strip_h) as u32),
-                        });
+                // Tight narrow blobs only split on a true near-zero ink valley (prevents splitting '0'/'8')
+                if wide_blob || col_fg[best_x] <= 1 {
+                    let mut pushed_any = false;
+                    for (sub0, sub1) in [(bx0, best_x), (best_x, bx1)] {
+                        let (sy0, sy1) =
+                            tight_y_bounds(intensity_map, strip_w, strip_h, sub0, sub1, threshold);
+                        if sub1 > sub0 + 1 && sy1 > sy0 + 2 {
+                            boxes.push(BoxBounds {
+                                x0: offset_x + (sub0.saturating_sub(1) as u32),
+                                y0: offset_y + (sy0.saturating_sub(1) as u32),
+                                x1: offset_x + ((sub1 + 1).min(strip_w) as u32),
+                                y1: offset_y + ((sy1 + 1).min(strip_h) as u32),
+                            });
+                            pushed_any = true;
+                        }
+                    }
+                    if pushed_any {
+                        continue;
                     }
                 }
-                continue;
             }
         }
 
@@ -469,6 +487,7 @@ pub fn segment_scoreboard_digits(
                         raw_crop_base64: BASE64_STD.encode(raw_png),
                         norm_16x24_base64: BASE64_STD.encode(prev_png),
                         tensor_f32: tensor,
+                        split_alt_tensors: None,
                     });
                 }
             }
@@ -600,6 +619,17 @@ pub fn segment_scoreboard_digits(
                 let raw_png = encode_png_rgba(&rgb_crop)?;
                 let tensor = build_continuous_tensor_16x24(frame, b, false, bg_luma, max_luma);
                 let prev_png = encode_tensor_preview_png(&tensor)?;
+                let split_alt_tensors = if (bw as f32) / (bh.max(1) as f32) > 0.85 && bw >= 8 {
+                    let mid = b.x0 + bw / 2;
+                    let left_b = BoxBounds { x0: b.x0, y0: b.y0, x1: mid, y1: b.y1 };
+                    let right_b = BoxBounds { x0: mid, y0: b.y0, x1: b.x1, y1: b.y1 };
+                    Some([
+                        build_continuous_tensor_16x24(frame, left_b, false, bg_luma, max_luma),
+                        build_continuous_tensor_16x24(frame, right_b, false, bg_luma, max_luma),
+                    ])
+                } else {
+                    None
+                };
                 kill_crops.push(ExtractedDigitCrop {
                     temp_id: format!("kill-{card_idx}-{row_idx}-{d_idx}"),
                     region_type: "KILL_HEADER".to_string(),
@@ -622,14 +652,17 @@ pub fn segment_scoreboard_digits(
                     raw_crop_base64: BASE64_STD.encode(raw_png),
                     norm_16x24_base64: BASE64_STD.encode(prev_png),
                     tensor_f32: tensor,
+                    split_alt_tensors,
                 });
             }
         }
     }
 
+    let row_max_luma: Vec<f32> = luma_sample.rows.iter().map(|r| r.max_luma).collect();
     Ok(DatasetExtractionResult {
         frame_width: fw,
         frame_height: fh,
+        row_max_luma,
         slot_crops,
         kill_crops,
     })
@@ -777,5 +810,124 @@ mod tests {
         assert_eq!(res.kill_crops[0].tensor_f32.len(), 384);
         assert!(res.kill_crops[0].slash_x.is_some());
         assert!(res.kill_crops[0].e_anchor_x.is_some());
+    }
+
+    fn paint_kill_strip_pair(
+        frame: &mut RgbaImage,
+        roi: &ScoreboardRoiConfig,
+        card_idx: usize,
+        row_idx: usize,
+        d1_cols: &[u32],
+        d2_cols: &[u32],
+        gap_px: u32,
+        include_bridge_row: Option<u32>,
+    ) {
+        let cx = (roi.cols_x[card_idx % 3] * 1000.0) as u32;
+        let cy = (roi.rows_y[card_idx / 3] * 1000.0) as u32;
+        let cw = (roi.card_w * 1000.0) as u32;
+        let ch = (roi.card_h * 1000.0) as u32;
+        let kx0 = cx + (cw as f32 * roi.kill_strip_x.start) as u32 + 3;
+        let ky0 = cy + (ch as f32 * roi.player_row_y[row_idx].start) as u32 + 5;
+        // Diagonal '/' slash
+        for t in 0..16u32 {
+            let px = kx0 + (t / 3);
+            let py = ky0 + 15 - t;
+            frame.put_pixel(px, py, Rgba([225, 225, 225, 255]));
+            frame.put_pixel(px + 1, py, Rgba([225, 225, 225, 255]));
+        }
+        let d1_x = kx0 + 10;
+        let d1_w = d1_cols.iter().copied().max().unwrap_or(0) + 1;
+        for &c in d1_cols {
+            for y in ky0..(ky0 + 16) {
+                frame.put_pixel(d1_x + c, y, Rgba([238, 238, 238, 255]));
+            }
+        }
+        let d2_x = d1_x + d1_w + gap_px;
+        let d2_w = d2_cols.iter().copied().max().unwrap_or(0) + 1;
+        for &c in d2_cols {
+            for y in ky0..(ky0 + 16) {
+                frame.put_pixel(d2_x + c, y, Rgba([238, 238, 238, 255]));
+            }
+        }
+        // Optional single-pixel touching bridge simulating anti-aliased tight pair ("11" / "21")
+        if let Some(br_y) = include_bridge_row {
+            for x in (d1_x + d1_w)..d2_x {
+                frame.put_pixel(x, ky0 + br_y, Rgba([235, 235, 235, 255]));
+            }
+        }
+        // "Eliminations" tail after wide gap
+        let e_x = d2_x + d2_w + 12;
+        for y in ky0..(ky0 + 16) {
+            for x in e_x..(e_x + 30) {
+                frame.put_pixel(x, y, Rgba([210, 210, 210, 255]));
+            }
+        }
+    }
+
+    #[test]
+    fn multi_digit_kill_slicer_splits_tight_10_11_12_13_21_cleanly() {
+        let roi = ScoreboardRoiConfig::default();
+        // (name, d1_cols, d2_cols, gap_px, bridge_row)
+        let cases: &[(&str, &[u32], &[u32], u32, Option<u32>)] = &[
+            ("10", &[0, 1, 2], &[0, 1, 2, 3, 4, 5], 2, None),
+            ("11_separated", &[0, 1, 2], &[0, 1, 2], 2, None),
+            ("11_tight_touching", &[0, 1, 2], &[0, 1, 2], 2, Some(8)),
+            ("12", &[0, 1, 2], &[0, 1, 2, 3, 4, 5], 1, Some(15)),
+            ("13", &[0, 1, 2], &[0, 1, 2, 3, 4, 5], 1, Some(7)),
+            ("21_tight_touching", &[0, 1, 2, 3, 4, 5], &[0, 1, 2], 1, Some(15)),
+        ];
+
+        for &(label, d1, d2, gap, bridge) in cases {
+            let mut img = RgbaImage::from_pixel(1000, 1000, Rgba([22, 22, 26, 255]));
+            paint_kill_strip_pair(&mut img, &roi, 0, 0, d1, d2, gap, bridge);
+            let res = segment_scoreboard_digits(&img, &roi).expect("segmentation runs");
+            assert_eq!(
+                res.kill_crops.len(),
+                2,
+                "case {label} expected exactly 2 digits, got {}",
+                res.kill_crops.len()
+            );
+            assert!(res.kill_crops[0].slash_x.is_some(), "case {label} missing / anchor");
+            assert!(res.kill_crops[0].e_anchor_x.is_some(), "case {label} missing E anchor");
+            assert!(res.kill_crops[0].src_x >= res.kill_crops[0].slash_x.unwrap(), "case {label} bled into /");
+            assert!(
+                res.kill_crops[1].src_x + res.kill_crops[1].src_w <= res.kill_crops[1].e_anchor_x.unwrap() + 1,
+                "case {label} bled into E"
+            );
+        }
+    }
+
+    #[test]
+    fn wide_single_blob_exposes_midpoint_split_alt_tensors() {
+        let mut img = RgbaImage::from_pixel(1000, 1000, Rgba([22, 22, 26, 255]));
+        let roi = ScoreboardRoiConfig::default();
+        let cx = (roi.cols_x[0] * 1000.0) as u32;
+        let cy = (roi.rows_y[0] * 1000.0) as u32;
+        let cw = (roi.card_w * 1000.0) as u32;
+        let ch = (roi.card_h * 1000.0) as u32;
+        let kx0 = cx + (cw as f32 * roi.kill_strip_x.start) as u32 + 3;
+        let ky0 = cy + (ch as f32 * roi.player_row_y[0].start) as u32 + 5;
+        // '/' slash
+        for t in 0..16u32 {
+            img.put_pixel(kx0 + (t / 3), ky0 + 15 - t, Rgba([225, 225, 225, 255]));
+            img.put_pixel(kx0 + (t / 3) + 1, ky0 + 15 - t, Rgba([225, 225, 225, 255]));
+        }
+        // Solid wide connected block (w=18, h=16 => ratio 1.12 > 0.85) with no zero-fg valley
+        for y in ky0..(ky0 + 16) {
+            for x in (kx0 + 10)..(kx0 + 28) {
+                img.put_pixel(x, y, Rgba([235, 235, 235, 255]));
+            }
+        }
+        // "Eliminations" tail
+        for y in ky0..(ky0 + 16) {
+            for x in (kx0 + 38)..(kx0 + 68) {
+                img.put_pixel(x, y, Rgba([210, 210, 210, 255]));
+            }
+        }
+        let res = segment_scoreboard_digits(&img, &roi).expect("segmentation runs");
+        assert!(
+            res.kill_crops.iter().any(|c| c.split_alt_tensors.is_some()) || res.kill_crops.len() == 2,
+            "expected midpoint split fallback or direct 2-digit split"
+        );
     }
 }

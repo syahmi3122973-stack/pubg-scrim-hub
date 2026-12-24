@@ -68,14 +68,14 @@ pub async fn run_desktop_diagnostics(state: &BroadcastServerState) -> Diagnostic
 fn check_sqlite_schema(state: &BroadcastServerState) -> DiagnosticCheckItem {
     let t0 = Instant::now();
     let table_count = state.db.table_count();
-    let mut detail_parts = vec![format!("tables={table_count}/10")];
-    if table_count != 10 {
+    let mut detail_parts = vec![format!("tables={table_count}/11")];
+    if table_count != 11 {
         return DiagnosticCheckItem {
             id: "sqlite_schema".to_string(),
             title: "SQLite Schema (scrimhub.db)".to_string(),
             status: "FAIL".to_string(),
             latency_ms: round_ms(t0.elapsed()),
-            summary: format!("Hanya {table_count}/10 jadual ditemui"),
+            summary: format!("Hanya {table_count}/11 jadual ditemui"),
             detail: format!("Path: {}", state.db.path().display()),
         };
     }
@@ -105,7 +105,7 @@ fn check_sqlite_schema(state: &BroadcastServerState) -> DiagnosticCheckItem {
                 title: "SQLite Schema (scrimhub.db)".to_string(),
                 status: "PASS".to_string(),
                 latency_ms: round_ms(t0.elapsed()),
-                summary: "10/10 jadual aktif · read/write/delete __diag_test__ lulus".to_string(),
+                summary: "11/11 jadual aktif · read/write/delete __diag_test__ lulus".to_string(),
                 detail: detail_parts.join(" · "),
             }
         }
@@ -288,61 +288,79 @@ async fn check_adb_bridge(state: &BroadcastServerState) -> DiagnosticCheckItem {
 
 async fn check_onnx_runtime(state: &BroadcastServerState) -> DiagnosticCheckItem {
     let t0 = Instant::now();
-    let active_rec = state.db.get_active_model().ok().flatten();
-    let loaded_opt = state.onnx.get_loaded().await;
+    let mut parts = Vec::new();
+    let mut details = Vec::new();
+    let mut any_fail = false;
+    let mut any_warn = false;
 
-    let Some(loaded) = loaded_opt else {
-        let detail = if let Some(rec) = active_rec {
-            format!("model_registry ada '{}', tetapi gagal dimuatkan: {}", rec.version_tag, rec.onnx_file_path)
-        } else {
-            "Tiada rekod aktif dalam model_registry. Latih via ml-trainer/ dan import di Vision Manager.".to_string()
-        };
-        return DiagnosticCheckItem {
-            id: "onnx_runtime".to_string(),
-            title: "ONNX Runtime (tract-onnx)".to_string(),
-            status: "WARN".to_string(),
-            latency_ms: round_ms(t0.elapsed()),
-            summary: "WARN: No active v1.onnx yet".to_string(),
-            detail,
-        };
-    };
-
-    let inf_start = Instant::now();
-    let model_ref = loaded.clone();
-    let inf_res = tokio::task::spawn_blocking(move || {
-        let dummy = vec![0.0f32; TENSOR_H * TENSOR_W];
-        infer_digit_tensor(&model_ref, &dummy, 0.85, 0.15)
-    })
-    .await;
-
-    match inf_res {
-        Ok(Ok(_)) => {
-            let inf_ms = round_ms(inf_start.elapsed());
-            DiagnosticCheckItem {
-                id: "onnx_runtime".to_string(),
-                title: "ONNX Runtime (tract-onnx)".to_string(),
-                status: "PASS".to_string(),
-                latency_ms: round_ms(t0.elapsed()),
-                summary: format!("{} aktif · dummy [1,1,24,16] {:.2}ms", loaded.version_tag, inf_ms),
-                detail: loaded.onnx_path.clone(),
+    for dom in [
+        crate::broadcast::inference::ModelDomain::Spectator3x3,
+        crate::broadcast::inference::ModelDomain::ResultGold,
+    ] {
+        let active_rec = state
+            .db
+            .get_active_model_for_domain(dom.as_str())
+            .ok()
+            .flatten();
+        let loaded_opt = state.onnx.get_loaded_domain(dom).await;
+        match loaded_opt {
+            None => {
+                any_warn = true;
+                parts.push(format!("{}: tiada", dom.as_str()));
+                if let Some(rec) = active_rec {
+                    details.push(format!(
+                        "{}: '{}' gagal muat ({})",
+                        dom.as_str(),
+                        rec.version_tag,
+                        rec.onnx_file_path
+                    ));
+                } else {
+                    details.push(format!("{}: belum berdaftar", dom.as_str()));
+                }
+            }
+            Some(loaded) => {
+                let inf_start = Instant::now();
+                let model_ref = loaded.clone();
+                let inf_res = tokio::task::spawn_blocking(move || {
+                    let dummy = vec![0.0f32; TENSOR_H * TENSOR_W];
+                    infer_digit_tensor(&model_ref, &dummy, 0.85, 0.15)
+                })
+                .await;
+                match inf_res {
+                    Ok(Ok(_)) => {
+                        let inf_ms = round_ms(inf_start.elapsed());
+                        parts.push(format!("{}={} ({:.2}ms)", dom.as_str(), loaded.version_tag, inf_ms));
+                        details.push(format!("{} -> {}", dom.as_str(), loaded.onnx_path));
+                    }
+                    Ok(Err(err)) => {
+                        any_fail = true;
+                        parts.push(format!("{}=FAIL", dom.as_str()));
+                        details.push(format!("{}: {err}", dom.as_str()));
+                    }
+                    Err(err) => {
+                        any_fail = true;
+                        parts.push(format!("{}=FAIL", dom.as_str()));
+                        details.push(format!("{}: {err}", dom.as_str()));
+                    }
+                }
             }
         }
-        Ok(Err(err)) => DiagnosticCheckItem {
-            id: "onnx_runtime".to_string(),
-            title: "ONNX Runtime (tract-onnx)".to_string(),
-            status: "FAIL".to_string(),
-            latency_ms: round_ms(t0.elapsed()),
-            summary: format!("Inferens {} gagal", loaded.version_tag),
-            detail: err,
-        },
-        Err(err) => DiagnosticCheckItem {
-            id: "onnx_runtime".to_string(),
-            title: "ONNX Runtime (tract-onnx)".to_string(),
-            status: "FAIL".to_string(),
-            latency_ms: round_ms(t0.elapsed()),
-            summary: "Task inferens ONNX gagal".to_string(),
-            detail: err.to_string(),
-        },
+    }
+
+    DiagnosticCheckItem {
+        id: "onnx_runtime".to_string(),
+        title: "ONNX Runtime (Dual-Domain)".to_string(),
+        status: if any_fail {
+            "FAIL"
+        } else if any_warn {
+            "WARN"
+        } else {
+            "PASS"
+        }
+        .to_string(),
+        latency_ms: round_ms(t0.elapsed()),
+        summary: parts.join(" · "),
+        detail: details.join(" | "),
     }
 }
 

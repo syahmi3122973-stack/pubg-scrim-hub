@@ -669,6 +669,7 @@ fn main() {
             broadcast::save_lobby_roster,
             broadcast::register_and_load_model,
             broadcast::activate_registered_model,
+            broadcast::infer_result_crop,
             broadcast::resolve_vision_anomaly,
             broadcast::dismiss_vision_anomaly,
             broadcast::list_recent_anomalies,

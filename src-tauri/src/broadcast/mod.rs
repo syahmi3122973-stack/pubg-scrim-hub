@@ -348,18 +348,21 @@ pub async fn register_and_load_model(
     onnx_file_path: String,
     validation_accuracy: Option<f64>,
     training_samples_count: Option<i64>,
+    domain: Option<String>,
     state: State<'_, ManagedBroadcast>,
 ) -> Result<Value, String> {
+    let dom = inference::ModelDomain::from_opt_str(domain.as_deref());
     let onnx_status = state
         .0
         .onnx
-        .hot_reload_from_path(&version_tag, &onnx_file_path)
+        .hot_reload_domain(dom, &version_tag, &onnx_file_path)
         .await?;
-    let rec = state.0.db.register_and_activate_model(
+    let rec = state.0.db.register_and_activate_model_for_domain(
         &version_tag,
         &onnx_file_path,
         validation_accuracy,
         training_samples_count,
+        dom.as_str(),
         true,
     )?;
     Ok(json!({ "model": rec, "onnxStatus": onnx_status }))
@@ -402,16 +405,47 @@ pub async fn dismiss_vision_anomaly(
 
 #[tauri::command]
 pub async fn activate_registered_model(
-    version_tag: String,
+    model_id: Option<i64>,
+    version_tag: Option<String>,
+    domain: Option<String>,
     state: State<'_, ManagedBroadcast>,
 ) -> Result<Value, String> {
-    let rec = state.0.db.set_active_model(&version_tag)?;
+    let rec = state
+        .0
+        .db
+        .set_active_model_for_domain(model_id, version_tag.as_deref(), domain.as_deref())?;
+    let dom = inference::ModelDomain::from_opt_str(Some(&rec.domain));
     let onnx_status = state
         .0
         .onnx
-        .hot_reload_from_path(&rec.version_tag, &rec.onnx_file_path)
+        .hot_reload_domain(dom, &rec.version_tag, &rec.onnx_file_path)
         .await?;
     Ok(json!({ "model": rec, "onnxStatus": onnx_status }))
+}
+
+#[tauri::command]
+pub async fn infer_result_crop(
+    image_base64: String,
+    min_confidence: Option<f32>,
+    min_margin: Option<f32>,
+    state: State<'_, ManagedBroadcast>,
+) -> Result<Value, String> {
+    let Some(model) = state
+        .0
+        .onnx
+        .get_loaded_domain(inference::ModelDomain::ResultGold)
+        .await
+    else {
+        return Err("Tiada model aktif RESULT_GOLD dimuatkan.".to_string());
+    };
+    let min_c = min_confidence.unwrap_or(0.80).clamp(0.30, 0.99);
+    let min_m = min_margin.unwrap_or(0.12).clamp(0.01, 0.90);
+    let res = tokio::task::spawn_blocking(move || {
+        inference::infer_result_crop_base64(&model, &image_base64, min_c, min_m)
+    })
+    .await
+    .map_err(|e| format!("Result crop task failed: {e}"))??;
+    Ok(json!(res))
 }
 
 #[tauri::command]

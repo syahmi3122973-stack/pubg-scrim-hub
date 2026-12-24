@@ -6,7 +6,7 @@ use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-const EXPECTED_TABLES: [&str; 10] = [
+const EXPECTED_TABLES: [&str; 11] = [
     "calibration_profiles",
     "adb_scroll_profiles",
     "match_settings",
@@ -17,6 +17,7 @@ const EXPECTED_TABLES: [&str; 10] = [
     "vision_anomaly_queue",
     "ai_training_dataset",
     "model_registry",
+    "kill_vote_window",
 ];
 
 #[derive(Clone)]
@@ -167,14 +168,18 @@ impl BroadcastDb {
                     bottom_fling_y_end: r.get(10)?,
                     settle_wait_ms: r.get(11)?,
                     enable_y_autosnap: r.get::<_, i64>(12)? != 0,
-                    updated_at: r.get(13)?,
+                    scroll_driver: r
+                        .get::<_, Option<String>>(13)?
+                        .unwrap_or_else(default_scroll_driver),
+                    updated_at: r.get(14)?,
                 })
             };
             if let Some(name) = profile_name.map(str::trim).filter(|s| !s.is_empty()) {
                 let mut stmt = conn.prepare(
                     "SELECT id, profile_name, adb_serial, swipe_x, top_fling_y_start, top_fling_y_end,
                             mid_drag_y_start, mid_drag_y_end, mid_drag_duration_ms,
-                            bottom_fling_y_start, bottom_fling_y_end, settle_wait_ms, enable_y_autosnap, updated_at
+                            bottom_fling_y_start, bottom_fling_y_end, settle_wait_ms, enable_y_autosnap,
+                            COALESCE(scroll_driver, 'ADB'), updated_at
                      FROM adb_scroll_profiles WHERE profile_name = ?1 LIMIT 1",
                 )?;
                 let mut rows = stmt.query_map([name], map_row)?;
@@ -185,7 +190,8 @@ impl BroadcastDb {
             let mut stmt = conn.prepare(
                 "SELECT id, profile_name, adb_serial, swipe_x, top_fling_y_start, top_fling_y_end,
                         mid_drag_y_start, mid_drag_y_end, mid_drag_duration_ms,
-                        bottom_fling_y_start, bottom_fling_y_end, settle_wait_ms, enable_y_autosnap, updated_at
+                        bottom_fling_y_start, bottom_fling_y_end, settle_wait_ms, enable_y_autosnap,
+                        COALESCE(scroll_driver, 'ADB'), updated_at
                  FROM adb_scroll_profiles ORDER BY updated_at DESC, id ASC LIMIT 1",
             )?;
             let mut rows = stmt.query_map([], map_row)?;
@@ -211,14 +217,19 @@ impl BroadcastDb {
             prof.adb_serial.trim()
         };
         self.with_conn(|conn| -> Result<(), rusqlite::Error> {
+            let driver = if prof.scroll_driver.trim().eq_ignore_ascii_case("SCRCPY") {
+                "SCRCPY"
+            } else {
+                "ADB"
+            };
             conn.execute(
                 "INSERT INTO adb_scroll_profiles (
                     profile_name, adb_serial, swipe_x,
                     top_fling_y_start, top_fling_y_end,
                     mid_drag_y_start, mid_drag_y_end, mid_drag_duration_ms,
                     bottom_fling_y_start, bottom_fling_y_end,
-                    settle_wait_ms, enable_y_autosnap, updated_at
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, CURRENT_TIMESTAMP)
+                    settle_wait_ms, enable_y_autosnap, scroll_driver, updated_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, CURRENT_TIMESTAMP)
                  ON CONFLICT(profile_name) DO UPDATE SET
                     adb_serial = excluded.adb_serial,
                     swipe_x = excluded.swipe_x,
@@ -231,6 +242,7 @@ impl BroadcastDb {
                     bottom_fling_y_end = excluded.bottom_fling_y_end,
                     settle_wait_ms = excluded.settle_wait_ms,
                     enable_y_autosnap = excluded.enable_y_autosnap,
+                    scroll_driver = excluded.scroll_driver,
                     updated_at = CURRENT_TIMESTAMP",
                 params![
                     name,
@@ -244,7 +256,8 @@ impl BroadcastDb {
                     prof.bottom_fling_y_start.clamp(20, 2160),
                     prof.bottom_fling_y_end.clamp(20, 2160),
                     prof.settle_wait_ms.clamp(50, 1500),
-                    if prof.enable_y_autosnap { 1i64 } else { 0i64 }
+                    if prof.enable_y_autosnap { 1i64 } else { 0i64 },
+                    driver
                 ],
             )?;
             Ok(())
@@ -653,18 +666,20 @@ impl BroadcastDb {
         last_verified_remaining: i32,
         total_confirmed_kills: i32,
         non_kill_deaths: i32,
+        unattributed_deaths: i32,
     ) -> Result<(), String> {
         self.with_conn(|conn| {
             conn.execute(
                 "INSERT INTO match_integrity_state (
                     match_id, initial_players, last_verified_remaining,
-                    total_confirmed_kills, non_kill_deaths, updated_at
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, CURRENT_TIMESTAMP)
+                    total_confirmed_kills, non_kill_deaths, unattributed_deaths, updated_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, CURRENT_TIMESTAMP)
                  ON CONFLICT(match_id) DO UPDATE SET
                     initial_players = excluded.initial_players,
                     last_verified_remaining = excluded.last_verified_remaining,
                     total_confirmed_kills = excluded.total_confirmed_kills,
                     non_kill_deaths = excluded.non_kill_deaths,
+                    unattributed_deaths = excluded.unattributed_deaths,
                     updated_at = CURRENT_TIMESTAMP",
                 params![
                     match_id,
@@ -672,9 +687,83 @@ impl BroadcastDb {
                     last_verified_remaining,
                     total_confirmed_kills,
                     non_kill_deaths,
+                    unattributed_deaths,
                 ],
             )?;
             Ok(())
+        })
+    }
+
+    pub fn record_kill_vote(&self, entry: &KillVoteEntry) -> Result<(), String> {
+        self.with_conn(|conn| {
+            let tx = conn.unchecked_transaction()?;
+            tx.execute(
+                "INSERT INTO kill_vote_window (
+                    match_id, slot_number, row_index, sweep_seq,
+                    predicted_kills, onnx_confidence, row_max_luma, created_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, CURRENT_TIMESTAMP)
+                 ON CONFLICT(match_id, slot_number, row_index, sweep_seq) DO UPDATE SET
+                    predicted_kills = excluded.predicted_kills,
+                    onnx_confidence = excluded.onnx_confidence,
+                    row_max_luma = excluded.row_max_luma,
+                    created_at = CURRENT_TIMESTAMP",
+                params![
+                    entry.match_id,
+                    entry.slot_number,
+                    entry.row_index,
+                    entry.sweep_seq as i64,
+                    entry.predicted_kills,
+                    entry.onnx_confidence,
+                    entry.row_max_luma,
+                ],
+            )?;
+            // Keep only latest 5 sweeps per (match_id, slot_number, row_index)
+            tx.execute(
+                "DELETE FROM kill_vote_window
+                 WHERE match_id = ?1 AND slot_number = ?2 AND row_index = ?3
+                   AND sweep_seq NOT IN (
+                       SELECT sweep_seq FROM kill_vote_window
+                       WHERE match_id = ?1 AND slot_number = ?2 AND row_index = ?3
+                       ORDER BY sweep_seq DESC LIMIT 5
+                   )",
+                params![entry.match_id, entry.slot_number, entry.row_index],
+            )?;
+            tx.commit()?;
+            Ok(())
+        })
+    }
+
+    #[allow(dead_code)]
+    pub fn list_kill_votes_for_row(
+        &self,
+        match_id: &str,
+        slot_number: i32,
+        row_index: i32,
+    ) -> Result<Vec<KillVoteEntry>, String> {
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT match_id, slot_number, row_index, sweep_seq,
+                        predicted_kills, onnx_confidence, row_max_luma
+                 FROM kill_vote_window
+                 WHERE match_id = ?1 AND slot_number = ?2 AND row_index = ?3
+                 ORDER BY sweep_seq ASC",
+            )?;
+            let rows = stmt.query_map(params![match_id, slot_number, row_index], |r| {
+                Ok(KillVoteEntry {
+                    match_id: r.get(0)?,
+                    slot_number: r.get(1)?,
+                    row_index: r.get(2)?,
+                    sweep_seq: r.get::<_, i64>(3)? as u64,
+                    predicted_kills: r.get(4)?,
+                    onnx_confidence: r.get(5)?,
+                    row_max_luma: r.get(6)?,
+                })
+            })?;
+            let mut out = Vec::new();
+            for item in rows {
+                out.push(item?);
+            }
+            Ok(out)
         })
     }
 
@@ -842,9 +931,9 @@ impl BroadcastDb {
     pub fn list_models(&self) -> Result<Vec<ModelRegistryRow>, String> {
         self.with_conn(|conn| {
             let mut stmt = conn.prepare(
-                "SELECT id, version_tag, onnx_file_path, validation_accuracy, training_samples_count, is_active, created_at
+                "SELECT id, version_tag, onnx_file_path, validation_accuracy, training_samples_count, is_active, created_at, domain
                  FROM model_registry
-                 ORDER BY is_active DESC, id DESC",
+                 ORDER BY domain ASC, is_active DESC, id DESC",
             )?;
             let rows = stmt.query_map([], |r| {
                 Ok(ModelRegistryRow {
@@ -855,6 +944,9 @@ impl BroadcastDb {
                     training_samples_count: r.get(4)?,
                     is_active: r.get::<_, i64>(5)? != 0,
                     created_at: r.get(6)?,
+                    domain: r
+                        .get::<_, Option<String>>(7)?
+                        .unwrap_or_else(|| "SPECTATOR_3X3".to_string()),
                 })
             })?;
             let mut out = Vec::new();
@@ -873,24 +965,48 @@ impl BroadcastDb {
         training_samples_count: Option<i64>,
         set_active: bool,
     ) -> Result<ModelRegistryRow, String> {
+        self.register_and_activate_model_for_domain(
+            version_tag,
+            onnx_file_path,
+            validation_accuracy,
+            training_samples_count,
+            "SPECTATOR_3X3",
+            set_active,
+        )
+    }
+
+    pub fn register_and_activate_model_for_domain(
+        &self,
+        version_tag: &str,
+        onnx_file_path: &str,
+        validation_accuracy: Option<f64>,
+        training_samples_count: Option<i64>,
+        domain: &str,
+        set_active: bool,
+    ) -> Result<ModelRegistryRow, String> {
         let tag = version_tag.trim();
         let path = onnx_file_path.trim();
+        let dom = normalize_model_domain(Some(domain));
         if tag.is_empty() || path.is_empty() {
             return Err("version_tag dan onnx_file_path wajib diisi.".to_string());
         }
         self.with_conn(|conn| {
             let tx = conn.unchecked_transaction()?;
             if set_active {
-                tx.execute("UPDATE model_registry SET is_active = 0", [])?;
+                tx.execute(
+                    "UPDATE model_registry SET is_active = 0 WHERE domain = ?1",
+                    [dom],
+                )?;
             }
             tx.execute(
                 "INSERT INTO model_registry (
-                    version_tag, onnx_file_path, validation_accuracy, training_samples_count, is_active
-                 ) VALUES (?1, ?2, ?3, ?4, ?5)
+                    version_tag, onnx_file_path, validation_accuracy, training_samples_count, is_active, domain
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
                  ON CONFLICT(version_tag) DO UPDATE SET
                     onnx_file_path = excluded.onnx_file_path,
                     validation_accuracy = COALESCE(excluded.validation_accuracy, model_registry.validation_accuracy),
                     training_samples_count = COALESCE(excluded.training_samples_count, model_registry.training_samples_count),
+                    domain = excluded.domain,
                     is_active = excluded.is_active",
                 params![
                     tag,
@@ -898,10 +1014,11 @@ impl BroadcastDb {
                     validation_accuracy,
                     training_samples_count,
                     if set_active { 1i64 } else { 0i64 },
+                    dom,
                 ],
             )?;
             let row = tx.query_row(
-                "SELECT id, version_tag, onnx_file_path, validation_accuracy, training_samples_count, is_active, created_at
+                "SELECT id, version_tag, onnx_file_path, validation_accuracy, training_samples_count, is_active, created_at, domain
                  FROM model_registry WHERE version_tag = ?1 LIMIT 1",
                 [tag],
                 |r| {
@@ -913,6 +1030,9 @@ impl BroadcastDb {
                         training_samples_count: r.get(4)?,
                         is_active: r.get::<_, i64>(5)? != 0,
                         created_at: r.get(6)?,
+                        domain: r
+                            .get::<_, Option<String>>(7)?
+                            .unwrap_or_else(|| "SPECTATOR_3X3".to_string()),
                     })
                 },
             )?;
@@ -922,8 +1042,18 @@ impl BroadcastDb {
     }
 
     pub fn get_active_model(&self) -> Result<Option<ModelRegistryRow>, String> {
+        self.get_active_model_for_domain("SPECTATOR_3X3")
+    }
+
+    pub fn get_active_model_for_domain(
+        &self,
+        domain: &str,
+    ) -> Result<Option<ModelRegistryRow>, String> {
+        let dom = normalize_model_domain(Some(domain));
         let models = self.list_models()?;
-        Ok(models.into_iter().find(|m| m.is_active))
+        Ok(models
+            .into_iter()
+            .find(|m| m.is_active && normalize_model_domain(Some(&m.domain)) == dom))
     }
 
     pub fn cleanup_match_rows(&self, match_id: &str) -> Result<(), String> {
@@ -936,6 +1066,7 @@ impl BroadcastDb {
             tx.execute("DELETE FROM live_team_state WHERE match_id = ?1", [mid])?;
             tx.execute("DELETE FROM match_events WHERE match_id = ?1", [mid])?;
             tx.execute("DELETE FROM match_integrity_state WHERE match_id = ?1", [mid])?;
+            tx.execute("DELETE FROM kill_vote_window WHERE match_id = ?1", [mid])?;
             tx.execute("DELETE FROM vision_anomaly_queue WHERE match_id = ?1", [mid])?;
             tx.execute("DELETE FROM lobby_roster WHERE match_id = ?1", [mid])?;
             tx.execute("DELETE FROM match_settings WHERE match_id = ?1", [mid])?;
@@ -954,30 +1085,51 @@ impl BroadcastDb {
         self.with_conn(|conn| conn.query_row(sql, [match_id], |r| r.get::<_, i64>(0)))
     }
 
+    #[allow(dead_code)]
     pub fn set_active_model(&self, version_tag: &str) -> Result<ModelRegistryRow, String> {
-        let tag = version_tag.trim();
-        if tag.is_empty() {
-            return Err("version_tag tidak boleh kosong.".to_string());
+        self.set_active_model_for_domain(None, Some(version_tag), None)
+    }
+
+    pub fn set_active_model_for_domain(
+        &self,
+        model_id: Option<i64>,
+        version_tag: Option<&str>,
+        domain_override: Option<&str>,
+    ) -> Result<ModelRegistryRow, String> {
+        let tag_opt = version_tag.map(str::trim).filter(|s| !s.is_empty());
+        if model_id.is_none() && tag_opt.is_none() {
+            return Err("model_id atau version_tag wajib diisi.".to_string());
         }
         self.with_conn(|conn| {
             let tx = conn.unchecked_transaction()?;
-            let exists: i64 = tx.query_row(
-                "SELECT COUNT(*) FROM model_registry WHERE version_tag = ?1",
-                [tag],
-                |r| r.get(0),
-            )?;
-            if exists == 0 {
-                return Err(rusqlite::Error::QueryReturnedNoRows);
-            }
-            tx.execute("UPDATE model_registry SET is_active = 0", [])?;
+            let (id, row_domain): (i64, String) = if let Some(mid) = model_id {
+                tx.query_row(
+                    "SELECT id, COALESCE(domain, 'SPECTATOR_3X3') FROM model_registry WHERE id = ?1 LIMIT 1",
+                    [mid],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?
+            } else {
+                tx.query_row(
+                    "SELECT id, COALESCE(domain, 'SPECTATOR_3X3') FROM model_registry WHERE version_tag = ?1 LIMIT 1",
+                    [tag_opt.unwrap()],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?
+            };
+            let target_domain = domain_override
+                .map(|d| normalize_model_domain(Some(d)))
+                .unwrap_or_else(|| normalize_model_domain(Some(&row_domain)));
             tx.execute(
-                "UPDATE model_registry SET is_active = 1 WHERE version_tag = ?1",
-                [tag],
+                "UPDATE model_registry SET is_active = 0 WHERE domain = ?1",
+                [target_domain],
+            )?;
+            tx.execute(
+                "UPDATE model_registry SET is_active = 1, domain = ?2 WHERE id = ?1",
+                params![id, target_domain],
             )?;
             let row = tx.query_row(
-                "SELECT id, version_tag, onnx_file_path, validation_accuracy, training_samples_count, is_active, created_at
-                 FROM model_registry WHERE version_tag = ?1 LIMIT 1",
-                [tag],
+                "SELECT id, version_tag, onnx_file_path, validation_accuracy, training_samples_count, is_active, created_at, domain
+                 FROM model_registry WHERE id = ?1 LIMIT 1",
+                [id],
                 |r| {
                     Ok(ModelRegistryRow {
                         id: r.get(0)?,
@@ -987,6 +1139,9 @@ impl BroadcastDb {
                         training_samples_count: r.get(4)?,
                         is_active: r.get::<_, i64>(5)? != 0,
                         created_at: r.get(6)?,
+                        domain: r
+                            .get::<_, Option<String>>(7)?
+                            .unwrap_or_else(|| "SPECTATOR_3X3".to_string()),
                     })
                 },
             )?;
@@ -1059,7 +1214,18 @@ pub struct LiveTeamStateDbRow {
     pub is_eliminated: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KillVoteEntry {
+    pub match_id: String,
+    pub slot_number: i32,
+    pub row_index: i32,
+    pub sweep_seq: u64,
+    pub predicted_kills: u32,
+    pub onnx_confidence: f32,
+    pub row_max_luma: f32,
+}
+
 pub struct NewVisionAnomaly {
     pub match_id: String,
     pub slot_number: Option<i32>,
@@ -1102,6 +1268,17 @@ pub struct ModelRegistryRow {
     pub training_samples_count: Option<i64>,
     pub is_active: bool,
     pub created_at: String,
+    pub domain: String,
+}
+
+pub fn normalize_model_domain(raw: Option<&str>) -> &'static str {
+    match raw
+        .map(|s| s.trim().to_ascii_uppercase())
+        .as_deref()
+    {
+        Some("RESULT_GOLD") | Some("RESULT") => "RESULT_GOLD",
+        _ => "SPECTATOR_3X3",
+    }
 }
 
 pub fn normalize_dataset_label(raw: &str) -> String {
@@ -1149,6 +1326,10 @@ pub struct CalibrationProfileRow {
     pub updated_at: String,
 }
 
+fn default_scroll_driver() -> String {
+    "ADB".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AdbScrollProfileRow {
@@ -1165,6 +1346,8 @@ pub struct AdbScrollProfileRow {
     pub bottom_fling_y_end: i32,
     pub settle_wait_ms: i32,
     pub enable_y_autosnap: bool,
+    #[serde(default = "default_scroll_driver")]
+    pub scroll_driver: String, // "ADB" (default) | "SCRCPY" (control-only stub)
     pub updated_at: String,
 }
 
@@ -1184,6 +1367,7 @@ impl Default for AdbScrollProfileRow {
             bottom_fling_y_end: 200,
             settle_wait_ms: 250,
             enable_y_autosnap: true,
+            scroll_driver: default_scroll_driver(),
             updated_at: String::new(),
         }
     }
@@ -1213,6 +1397,7 @@ fn run_migrations(conn: &Connection) -> Result<(), String> {
             bottom_fling_y_end INTEGER DEFAULT 200,
             settle_wait_ms INTEGER DEFAULT 250,
             enable_y_autosnap INTEGER DEFAULT 1,
+            scroll_driver TEXT NOT NULL DEFAULT 'ADB',
             updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
         );
 
@@ -1275,7 +1460,20 @@ fn run_migrations(conn: &Connection) -> Result<(), String> {
             last_verified_remaining INTEGER,
             total_confirmed_kills INTEGER DEFAULT 0,
             non_kill_deaths INTEGER DEFAULT 0,
+            unattributed_deaths INTEGER DEFAULT 0,
             updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        );
+
+        CREATE TABLE IF NOT EXISTS kill_vote_window (
+            match_id TEXT,
+            slot_number INTEGER,
+            row_index INTEGER,
+            sweep_seq INTEGER,
+            predicted_kills INTEGER,
+            onnx_confidence REAL,
+            row_max_luma REAL,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (match_id, slot_number, row_index, sweep_seq)
         );
 
         CREATE TABLE IF NOT EXISTS vision_anomaly_queue (
@@ -1316,11 +1514,72 @@ fn run_migrations(conn: &Connection) -> Result<(), String> {
             validation_accuracy REAL,
             training_samples_count INTEGER,
             is_active INTEGER DEFAULT 0,
+            domain TEXT NOT NULL DEFAULT 'SPECTATOR_3X3',
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP
         );
         ",
     )
     .map_err(|e| format!("Failed creating broadcast SQLite schema: {e}"))?;
+
+    // Idempotent column migration for existing scrimhub.db files lacking unattributed_deaths
+    let has_unattrib: bool = {
+        let mut stmt = conn
+            .prepare("PRAGMA table_info(match_integrity_state)")
+            .map_err(|e| format!("Failed inspecting match_integrity_state: {e}"))?;
+        let cols: Vec<String> = stmt
+            .query_map([], |r| r.get::<_, String>(1))
+            .map_err(|e| format!("Failed reading match_integrity_state columns: {e}"))?
+            .filter_map(Result::ok)
+            .collect();
+        cols.iter().any(|c| c == "unattributed_deaths")
+    };
+    if !has_unattrib {
+        conn.execute(
+            "ALTER TABLE match_integrity_state ADD COLUMN unattributed_deaths INTEGER DEFAULT 0",
+            [],
+        )
+        .map_err(|e| format!("Failed adding unattributed_deaths column: {e}"))?;
+    }
+
+    // Idempotent column migration for existing scrimhub.db files lacking model_registry.domain
+    let has_domain: bool = {
+        let mut stmt = conn
+            .prepare("PRAGMA table_info(model_registry)")
+            .map_err(|e| format!("Failed inspecting model_registry: {e}"))?;
+        let cols: Vec<String> = stmt
+            .query_map([], |r| r.get::<_, String>(1))
+            .map_err(|e| format!("Failed reading model_registry columns: {e}"))?
+            .filter_map(Result::ok)
+            .collect();
+        cols.iter().any(|c| c == "domain")
+    };
+    if !has_domain {
+        conn.execute(
+            "ALTER TABLE model_registry ADD COLUMN domain TEXT NOT NULL DEFAULT 'SPECTATOR_3X3'",
+            [],
+        )
+        .map_err(|e| format!("Failed adding model_registry.domain column: {e}"))?;
+    }
+
+    // Idempotent column migration for adb_scroll_profiles.scroll_driver ("ADB" | "SCRCPY")
+    let has_scroll_driver: bool = {
+        let mut stmt = conn
+            .prepare("PRAGMA table_info(adb_scroll_profiles)")
+            .map_err(|e| format!("Failed inspecting adb_scroll_profiles: {e}"))?;
+        let cols: Vec<String> = stmt
+            .query_map([], |r| r.get::<_, String>(1))
+            .map_err(|e| format!("Failed reading adb_scroll_profiles columns: {e}"))?
+            .filter_map(Result::ok)
+            .collect();
+        cols.iter().any(|c| c == "scroll_driver")
+    };
+    if !has_scroll_driver {
+        conn.execute(
+            "ALTER TABLE adb_scroll_profiles ADD COLUMN scroll_driver TEXT NOT NULL DEFAULT 'ADB'",
+            [],
+        )
+        .map_err(|e| format!("Failed adding adb_scroll_profiles.scroll_driver column: {e}"))?;
+    }
 
     for table in EXPECTED_TABLES {
         let exists: i64 = conn
@@ -1352,9 +1611,9 @@ mod tests {
                 .as_nanos()
         ));
         let db1 = BroadcastDb::open_in_dir(&tmp).expect("first migration succeeds");
-        assert_eq!(db1.table_count(), 10);
+        assert_eq!(db1.table_count(), 11);
         let db2 = BroadcastDb::open_in_dir(&tmp).expect("second idempotent open succeeds");
-        assert_eq!(db2.table_count(), 10);
+        assert_eq!(db2.table_count(), 11);
         let row_count: i64 = db2
             .with_conn(|conn| {
                 conn.query_row("SELECT COUNT(*) FROM live_team_state", [], |r| r.get(0))
@@ -1454,6 +1713,29 @@ mod tests {
         let active_after = db3.get_active_model().unwrap().unwrap();
         assert_eq!(active_after.version_tag, "v2");
         assert_eq!(active_after.onnx_file_path, "C:\\models\\v2.onnx");
+        assert_eq!(active_after.domain, "SPECTATOR_3X3");
+
+        // Verify dual-domain: activating RESULT_GOLD must NOT deactivate SPECTATOR_3X3
+        let res_rec = db3
+            .register_and_activate_model_for_domain(
+                "result-v1",
+                "C:\\models\\pubg_digits_result_v1.onnx",
+                Some(99.1),
+                Some(6600),
+                "RESULT_GOLD",
+                true,
+            )
+            .unwrap();
+        assert_eq!(res_rec.domain, "RESULT_GOLD");
+        assert!(res_rec.is_active);
+        assert_eq!(
+            db3.get_active_model_for_domain("SPECTATOR_3X3").unwrap().unwrap().version_tag,
+            "v2"
+        );
+        assert_eq!(
+            db3.get_active_model_for_domain("RESULT_GOLD").unwrap().unwrap().version_tag,
+            "result-v1"
+        );
 
         drop(db3);
         let _ = std::fs::remove_dir_all(&tmp);
