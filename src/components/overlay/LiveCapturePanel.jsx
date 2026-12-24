@@ -753,12 +753,17 @@ export default function LiveCapturePanel({
     for (const [sKey, stVal] of Object.entries(stabilityRef.current || {})) {
       const sNum = Number(sKey);
       const elimScans = stVal?.settledElimScans || 0;
-      // Periodically re-check OUT cards (every 6th scan) so an early noise spike (e.g. 4K->3K or 2K->0K) never freezes forever
+      const cachedPlayers = trackedSlotsRef.current?.[sNum]?.players || [];
+      const hasRealIgn = cachedPlayers.some((p) => {
+        const name = String(p?.ign || '').trim();
+        return name.length >= 2 && !/^player\s*\d+$/i.test(name);
+      });
+      // Periodically re-check OUT cards (every 6th scan) & never freeze a slot that still lacks real IGNs
       const dueForRecheck = elimScans > 0 && elimScans % 6 === 0;
-      if (stVal?.eliminated && elimScans >= 4 && !dueForRecheck && !(stVal.aliveHealFrames > 0) && trackedSlotsRef.current?.[sNum]) {
+      if (stVal?.eliminated && elimScans >= 4 && !dueForRecheck && hasRealIgn && !(stVal.aliveHealFrames > 0) && trackedSlotsRef.current?.[sNum]) {
         settledOutMap.set(sNum, {
           kills: stVal.kills,
-          players: trackedSlotsRef.current[sNum].players || [],
+          players: cachedPlayers,
         });
       }
     }

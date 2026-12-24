@@ -1199,7 +1199,7 @@ export async function readSpectatorCardKills(
         kills === 6 ||
         kills === 3 ||
         kills >= 15 ||
-        (kills === 1 && (isDimmedCard || /[|\]!lI]/.test(rawLeadToken))) ||
+        (kills === 1 && /[|\]!lI]/.test(rawLeadToken)) ||
         /^[|!lI]+$/.test(rawLeadToken) ||
         /^[§?{}[\]()]/.test(rawLeadToken) ||
         /[§?{}[\]]/.test(rawLeadToken));
@@ -1292,7 +1292,7 @@ export async function readSpectatorCardKills(
       if (resolvedDigit !== null) {
         // PUBG condensed '6' often reads as 'B' on full-line OCR and '0' on isolated digits — never wipe 'B'/'G' down to 0
         kills = resolvedDigit === 0 && hasElimWord && isShortBG ? 6 : resolvedDigit;
-      } else if (kills === null || (isDimmedCard && kills === 1 && /^[|!lI[\]{}]+$/.test(rawLeadToken))) {
+      } else if (kills === null || (isDimmedCard && !hasElimWord && kills === 1 && /^[|!lI[\]{}]+$/.test(rawLeadToken))) {
         kills = hasElimWord && isShortBG ? 6 : 0;
       }
     }
@@ -1618,8 +1618,10 @@ export async function scanSpectatorCanvas(
               detected || null
             );
             const cachedIgns = ignCacheBySlot && detected ? ignCacheBySlot.get(detected) || null : null;
+            const hasGoodCachedIgn =
+              Array.isArray(cachedIgns) && cachedIgns.filter((s) => String(s || '').trim().length >= 2).length >= 2;
             const prefetchedIgns = ignPrefetchByIndex.get(card.index) || null;
-            const needIgnRead = !prefetchedIgns && (extractIgns || !detected || !cachedIgns);
+            const needIgnRead = !prefetchedIgns && (extractIgns || !detected || !hasGoodCachedIgn);
             const readList = needIgnRead
               ? await readSpectatorCardIgnsByBands(w, canvas, ctx, card, kInfo.bands, card.isDimmed)
               : null;
