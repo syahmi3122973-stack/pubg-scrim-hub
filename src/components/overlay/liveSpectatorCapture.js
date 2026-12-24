@@ -1892,6 +1892,7 @@ export function evaluateCaptureSensorHealth({
   bridgeConnected = false,
   mode = 'dual',
   adbAutoScroll = null,
+  isReplayMode = false,
 }) {
   const issues = [];
   const checkSource = (src, label) => {
@@ -2005,12 +2006,18 @@ export function evaluateCaptureSensorHealth({
     });
   }
 
-  if (mode === 'single' && adbAutoScroll?.enabled) {
+  if (isReplayMode) {
+    issues.push({
+      level: 'info',
+      code: 'ADB_PASSIVE_REPLAY',
+      message: 'ADB: PASS (Passive Replay Mode — tiada sambungan emulator diperlukan).',
+    });
+  } else if (mode === 'single' && adbAutoScroll?.enabled) {
     if (!adbAutoScroll.bridgeOnline) {
       issues.push({
         level: 'error',
         code: 'ADB_BRIDGE_OFFLINE',
-        message: 'ADB Bridge tidak aktif (Port 4178) — klik scripts\\Start-ADB-Bridge.bat atau jalankan "npm run adb-bridge" dahulu.',
+        message: 'ADB Bridge tidak aktif (Port 4177) — klik scripts\\Start-ADB-Bridge.bat atau jalankan "npm run adb-bridge" dahulu.',
       });
     } else if (!adbAutoScroll.serial) {
       issues.push({
@@ -2034,7 +2041,11 @@ export function evaluateCaptureSensorHealth({
   if (hasError) overall = 'blocked';
   else if (hasWarn) overall = 'warn';
 
-  const adbOk = mode !== 'single' || !adbAutoScroll?.enabled || (adbAutoScroll.bridgeOnline && Boolean(adbAutoScroll.serial) && !adbAutoScroll.lastError);
+  const adbOk =
+    isReplayMode ||
+    mode !== 'single' ||
+    !adbAutoScroll?.enabled ||
+    (adbAutoScroll.bridgeOnline && Boolean(adbAutoScroll.serial) && !adbAutoScroll.lastError);
   // In single-emulator fallback while B isn't connected yet, allow running with warning if A is OK and ADB (if enabled) is ready
   const canRun = aStatus.level === 'ok' && adbOk && (mode !== 'dual' || bStatus?.level !== 'error' || !sourceB?.streamActive);
 

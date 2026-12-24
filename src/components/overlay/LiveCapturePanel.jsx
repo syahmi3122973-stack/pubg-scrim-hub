@@ -613,8 +613,9 @@ export default function LiveCapturePanel({
         bridgeConnected,
         mode: captureMode,
         adbAutoScroll: adbConfig,
+        isReplayMode: replayState.active,
       }),
-    [sourceMeta, rows, bridgeConnected, captureMode, adbConfig]
+    [sourceMeta, rows, bridgeConnected, captureMode, adbConfig, replayState.active]
   );
 
   const refreshAdbStatus = useCallback(async (autoConnectIfEmpty = false) => {
@@ -751,14 +752,24 @@ export default function LiveCapturePanel({
   const processOneSource = useCallback(async (slotKey) => {
     const video = videoRefs.current[slotKey];
     const stream = streamsRef.current[slotKey];
-    if (!video || !stream || video.readyState < 2 || !video.videoWidth || !video.videoHeight) {
+    const isReplaySrc = slotKey === 'A' && replayActiveRef.current;
+    if (!video || (!stream && !isReplaySrc) || video.readyState < 2 || !video.videoWidth || !video.videoHeight) {
       return null;
     }
 
-    const track = stream.getVideoTracks()[0];
-    if (!track || track.readyState !== 'live') {
-      stopSourceStream(slotKey, `Sumber ${slotKey} terputus (track stopped). Pilih semula tingkap emulator.`);
-      return null;
+    if (!isReplaySrc) {
+      const track = stream.getVideoTracks()[0];
+      if (!track || track.readyState !== 'live') {
+        stopSourceStream(slotKey, `Sumber ${slotKey} terputus (track stopped). Pilih semula tingkap emulator.`);
+        return null;
+      }
+    } else {
+      // Backfill real MP4 dimensions if still 0x0 on early frame
+      setSourceMeta((prev) =>
+        prev.A.width === video.videoWidth && prev.A.height === video.videoHeight
+          ? prev
+          : { ...prev, A: { ...prev.A, width: video.videoWidth, height: video.videoHeight, streamActive: true } }
+      );
     }
 
     let wCanvas = workCanvasRefs.current[slotKey];
@@ -2496,18 +2507,37 @@ export default function LiveCapturePanel({
     vid.srcObject = null;
     vid.src = url;
     vid.playbackRate = 1;
-    vid.onloadedmetadata = () => {
+    const syncReplayDims = (triggerDetect = false) => {
+      const vw = Number(vid.videoWidth) || 0;
+      const vh = Number(vid.videoHeight) || 0;
+      if (vw > 0 && vh > 0) {
+        setSourceMeta((prev) => ({
+          ...prev,
+          A: { ...prev.A, width: vw, height: vh, streamActive: true, label: `Replay: ${file.name}`, lastScanReason: 'REPLAY_READY' },
+        }));
+      }
       setReplayState({
         active: true,
         filename: file.name,
         matchId,
-        playing: false,
-        currentTime: 0,
+        playing: !vid.paused,
+        currentTime: vid.currentTime || 0,
         duration: Number.isFinite(vid.duration) ? vid.duration : 0,
-        speed: 1,
-        sandbox: true,
+        speed: vid.playbackRate || 1,
+        sandbox: replaySandboxRef.current,
       });
+      if (triggerDetect && vw > 0 && vh > 0) {
+        window.setTimeout(() => {
+          runSingleCaptureCycleRef.current?.();
+        }, 120);
+      }
+    };
+    vid.onloadedmetadata = () => {
+      syncReplayDims(false);
       vid.play().catch(() => {});
+    };
+    vid.oncanplay = () => {
+      syncReplayDims(true);
     };
     vid.ontimeupdate = () => {
       setReplayState((p) => (p.active ? { ...p, currentTime: vid.currentTime || 0, playing: !vid.paused } : p));
@@ -2539,6 +2569,7 @@ export default function LiveCapturePanel({
       vid.pause();
       vid.removeAttribute('src');
       vid.onloadedmetadata = null;
+      vid.oncanplay = null;
       vid.ontimeupdate = null;
       vid.onplay = null;
       vid.onpause = null;

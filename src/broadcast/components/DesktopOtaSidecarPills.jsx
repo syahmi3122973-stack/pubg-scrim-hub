@@ -23,6 +23,7 @@ export default function DesktopOtaSidecarPills() {
   const [otaBusy, setOtaBusy] = useState(false);
   const [sidecar, setSidecar] = useState(null);
   const [sidecarBusy, setSidecarBusy] = useState(false);
+  const [sidecarOpen, setSidecarOpen] = useState(false);
 
   const checkOta = useCallback(async () => {
     const inv = getTauriInvoke();
@@ -105,28 +106,62 @@ export default function DesktopOtaSidecarPills() {
 
   const hasWebUpdate = Boolean(otaInfo?.updateAvailable);
   const sidecarOk = Boolean(sidecar?.healthy);
+  const sidecarReason = sidecarOk
+    ? `RapidOCR Sidecar aktif (${sidecar?.url || 'http://127.0.0.1:4178'})`
+    : sidecar?.lastError ||
+      (!sidecar?.pythonPath
+        ? 'Python tidak ditemui di PC (pasang Python 3 + rapidocr_onnxruntime).'
+        : 'Port 127.0.0.1:4178 tidak bertindak balas (semak sama ada rapidocr_onnxruntime dipasang).');
 
   return (
     <>
-      <button
-        type="button"
-        disabled={sidecarBusy}
-        onClick={handleRestartSidecar}
-        title={
-          sidecarOk
-            ? `RapidOCR Sidecar aktif (${sidecar?.url || ':4178'}) — klik untuk restart`
-            : sidecar?.lastError || 'RapidOCR Sidecar offline — klik untuk hidupkan semula'
-        }
-        aria-label="Status & restart RapidOCR Sidecar"
-        className="hidden sm:inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border border-white/[0.10] hover:border-white/[0.24] bg-white/[0.02] hover:bg-white/[0.06] text-[11px] font-semibold text-zinc-300 transition cursor-pointer disabled:opacity-50"
-      >
-        <span
-          className={`w-2 h-2 rounded-full ${
-            sidecarBusy ? 'bg-amber-400 animate-pulse' : sidecarOk ? 'bg-emerald-400' : 'bg-rose-400'
-          }`}
-        />
-        <span>IGN AI</span>
-      </button>
+      <div className="relative hidden sm:inline-flex">
+        <button
+          type="button"
+          onClick={() => setSidecarOpen((v) => !v)}
+          title={`${sidecarReason} — klik untuk lihat butiran / restart`}
+          aria-label="Status & diagnostik RapidOCR Sidecar"
+          className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border border-white/[0.10] hover:border-white/[0.24] bg-white/[0.02] hover:bg-white/[0.06] text-[11px] font-semibold text-zinc-300 transition cursor-pointer"
+        >
+          <span
+            className={`w-2 h-2 rounded-full ${
+              sidecarBusy ? 'bg-amber-400 animate-pulse' : sidecarOk ? 'bg-emerald-400' : 'bg-rose-400'
+            }`}
+          />
+          <span>IGN AI</span>
+        </button>
+        {sidecarOpen && (
+          <div className="absolute right-0 top-full mt-2 w-72 z-50 rounded-xl bg-[#11131A]/95 backdrop-blur-md border border-white/15 p-3 shadow-2xl text-xs space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-white">RapidOCR Sidecar (:4178)</span>
+              <button
+                type="button"
+                onClick={() => setSidecarOpen(false)}
+                className="text-zinc-500 hover:text-white px-1 cursor-pointer"
+                aria-label="Tutup"
+              >
+                ×
+              </button>
+            </div>
+            <div className={sidecarOk ? 'text-emerald-300' : 'text-rose-300'}>
+              {sidecarReason}
+            </div>
+            <div className="text-[10px] font-mono text-zinc-400 space-y-0.5 break-all">
+              <div>Python: {sidecar?.pythonPath || 'tiada'}</div>
+              <div>Script: {sidecar?.scriptPath || 'tiada'}</div>
+              <div>PID: {sidecar?.pid ?? '-'}</div>
+            </div>
+            <button
+              type="button"
+              disabled={sidecarBusy}
+              onClick={handleRestartSidecar}
+              className="w-full h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white font-bold text-[11px] cursor-pointer disabled:opacity-50"
+            >
+              {sidecarBusy ? 'Memulakan semula…' : 'Restart Sidecar'}
+            </button>
+          </div>
+        )}
+      </div>
 
       <button
         type="button"
