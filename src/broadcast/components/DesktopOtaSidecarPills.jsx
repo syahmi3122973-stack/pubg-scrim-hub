@@ -21,6 +21,7 @@ function isDesktopEnv() {
 export default function DesktopOtaSidecarPills() {
   const [otaInfo, setOtaInfo] = useState(null);
   const [otaBusy, setOtaBusy] = useState(false);
+  const [otaMsg, setOtaMsg] = useState('');
   const [sidecar, setSidecar] = useState(null);
   const [sidecarBusy, setSidecarBusy] = useState(false);
   const [sidecarOpen, setSidecarOpen] = useState(false);
@@ -66,26 +67,40 @@ export default function DesktopOtaSidecarPills() {
   const handleApplyOrCheck = async () => {
     const inv = getTauriInvoke();
     setOtaBusy(true);
+    setOtaMsg('Menyemak Web OTA…');
     try {
       if (otaInfo?.updateAvailable) {
+        setOtaMsg(`Memuat turun ${otaInfo?.manifest?.version || 'kemaskini'}…`);
         if (inv) {
           await inv('ota_apply_web_update');
         } else {
           const r = await fetch('http://127.0.0.1:3030/api/ota/apply', { method: 'POST' });
           if (!r.ok) throw new Error(`HTTP ${r.status}`);
         }
+        setOtaMsg('Siap — memuat semula…');
         window.location.reload();
         return;
       }
-      await checkOta();
+      const res = inv
+        ? await inv('ota_check_web_update')
+        : await fetch('http://127.0.0.1:3030/api/ota/check', { method: 'POST' }).then((r) => r.json());
+      if (res) {
+        setOtaInfo(res);
+        setOtaMsg(res.message || (res.updateAvailable ? 'Kemaskini Web OTA tersedia — klik lagi untuk pasang.' : 'Web UI sudah terkini.'));
+      } else {
+        setOtaMsg('Tiada respons dari pelayan OTA.');
+      }
     } catch (err) {
+      const m = err?.message || String(err || 'OTA gagal');
       setOtaInfo((prev) => ({
         ...(prev || {}),
         updateAvailable: false,
-        message: err?.message || String(err || 'OTA gagal'),
+        message: m,
       }));
+      setOtaMsg(m);
     } finally {
       setOtaBusy(false);
+      window.setTimeout(() => setOtaMsg(''), 5000);
     }
   };
 
@@ -163,23 +178,30 @@ export default function DesktopOtaSidecarPills() {
         )}
       </div>
 
-      <button
-        type="button"
-        disabled={otaBusy}
-        onClick={handleApplyOrCheck}
-        title={otaInfo?.message || 'Semak & tarik kemaskini Web OTA pantas (~1–2s)'}
-        aria-label="Refresh Web Update"
-        className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-xs font-semibold transition cursor-pointer disabled:opacity-60 ${
-          hasWebUpdate
-            ? 'bg-[#D7FF00] hover:bg-[#e5ff47] border-[#D7FF00] text-zinc-950 font-black'
-            : 'border-white/[0.10] hover:border-white/[0.24] bg-white/[0.02] hover:bg-white/[0.06] text-zinc-300 hover:text-white'
-        }`}
-      >
-        <RefreshCw className={`w-3.5 h-3.5 ${otaBusy ? 'animate-spin' : ''}`} />
-        <span className="hidden md:inline">
-          {hasWebUpdate ? 'Refresh Web Update' : 'Web OTA'}
-        </span>
-      </button>
+      <div className="relative inline-flex">
+        <button
+          type="button"
+          disabled={otaBusy}
+          onClick={handleApplyOrCheck}
+          title={otaInfo?.message || 'Semak & tarik kemaskini Web OTA pantas (~1–2s)'}
+          aria-label="Refresh Web Update"
+          className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-xs font-semibold transition cursor-pointer disabled:opacity-60 ${
+            hasWebUpdate
+              ? 'bg-[#D7FF00] hover:bg-[#e5ff47] border-[#D7FF00] text-zinc-950 font-black'
+              : 'border-white/[0.10] hover:border-white/[0.24] bg-white/[0.02] hover:bg-white/[0.06] text-zinc-300 hover:text-white'
+          }`}
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${otaBusy ? 'animate-spin' : ''}`} />
+          <span className="hidden md:inline">
+            {hasWebUpdate ? 'Refresh Web Update' : 'Web OTA'}
+          </span>
+        </button>
+        {otaMsg && (
+          <div className="absolute right-0 top-full mt-2 w-64 z-50 rounded-xl bg-[#11131A]/95 backdrop-blur-md border border-white/15 px-3 py-2 shadow-2xl text-[11px] font-medium text-zinc-200">
+            {otaMsg}
+          </div>
+        )}
+      </div>
     </>
   );
 }

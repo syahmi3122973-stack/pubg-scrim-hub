@@ -11,6 +11,7 @@ on:
       - 'package.json'
       - 'package-lock.json'
       - 'vite.config.*'
+      - '.github/workflows/web-ota.yml'
   workflow_dispatch:
 
 permissions:
@@ -57,12 +58,21 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git tag -f web-ota-latest "${{ github.sha }}"
           git push -f origin web-ota-latest
-          gh release delete web-ota-latest --yes 2>/dev/null || true
-          gh release create web-ota-latest web-dist.zip web-manifest.json \
-            --target web-ota-latest \
-            --title "ScrimHub Web OTA (${{ steps.pkg.outputs.version }})" \
-            --notes "Hot Web-Bundle OTA (${{ steps.pkg.outputs.version }}) untuk Desktop Studio, OBS /overlay & Tablet /deck."
+          if gh release view web-ota-latest >/dev/null 2>&1; then
+            gh release upload web-ota-latest web-dist.zip web-manifest.json --clobber
+            gh release edit web-ota-latest \
+              --latest=false \
+              --title "ScrimHub Web OTA (${{ steps.pkg.outputs.version }})" \
+              --notes "Hot Web-Bundle OTA (${{ steps.pkg.outputs.version }}) untuk Desktop Studio, OBS /overlay & Tablet /deck."
+          else
+            gh release create web-ota-latest web-dist.zip web-manifest.json \
+              --target "${{ github.sha }}" \
+              --latest=false \
+              --title "ScrimHub Web OTA (${{ steps.pkg.outputs.version }})" \
+              --notes "Hot Web-Bundle OTA (${{ steps.pkg.outputs.version }}) untuk Desktop Studio, OBS /overlay & Tablet /deck."
+          fi
