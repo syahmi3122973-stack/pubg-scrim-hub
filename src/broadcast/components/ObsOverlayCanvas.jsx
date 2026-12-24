@@ -1,24 +1,39 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import gsap from 'gsap';
 import { Flip } from 'gsap/Flip';
+import { Crown } from 'lucide-react';
+import {
+  computeLiveOverallPts,
+  computeTop4SurvivalProbs,
+  findFirstBloodActor,
+  findMatchElimLeader,
+} from './overlayBroadcastMath';
 
 gsap.registerPlugin(Flip);
 
+// Priority order: WWCD (1) > THRONE_OVERTAKE (2) > FIRST_BLOOD (3) > MOST_KILL (4) > SQUAD_WIPE (5)
 const EVENT_PRIORITY = {
-  WWCD: 0,
-  SQUAD_WIPE: 1,
-  FIRST_BLOOD: 2,
-  KILL_LEADER: 2,
-  HOT_STREAK: 3,
+  WWCD: 1,
+  THRONE_OVERTAKE: 2,
+  FIRST_BLOOD: 3,
+  MOST_KILL: 4,
+  KILL_LEADER: 4,
+  SQUAD_WIPE: 5,
+  HOT_STREAK: 6,
 };
 
 const EVENT_ACCENTS = {
   WWCD: { badge: 'WINNER WINNER CHICKEN DINNER', accent: '#CCFF00', tagBg: '#CCFF00', tagText: '#0A0A0A' },
-  SQUAD_WIPE: { badge: 'SQUAD ELIMINATED', accent: '#FFFFFF', tagBg: '#27272A', tagText: '#FFFFFF' },
-  FIRST_BLOOD: { badge: 'FIRST BLOOD', accent: '#CCFF00', tagBg: '#CCFF00', tagText: '#0A0A0A' },
+  THRONE_OVERTAKE: { badge: 'NEW THRONE LEADER', accent: '#CCFF00', tagBg: '#CCFF00', tagText: '#0A0A0A' },
+  FIRST_BLOOD: { badge: 'FIRST ELIMINATION', accent: '#CCFF00', tagBg: '#CCFF00', tagText: '#0A0A0A' },
+  MOST_KILL: { badge: 'MOST ELIMS', accent: '#CCFF00', tagBg: '#18181B', tagText: '#CCFF00' },
   KILL_LEADER: { badge: 'MATCH KILL LEADER', accent: '#CCFF00', tagBg: '#CCFF00', tagText: '#0A0A0A' },
+  SQUAD_WIPE: { badge: 'SQUAD ELIMINATED', accent: '#FFFFFF', tagBg: '#27272A', tagText: '#FFFFFF' },
   HOT_STREAK: { badge: 'ELIMINATION STREAK', accent: '#CCFF00', tagBg: '#18181B', tagText: '#CCFF00' },
 };
+
+const MOST_ELIMS_COOLDOWN_MS = 60_000;
+const THRONE_OVERTAKE_COOLDOWN_MS = 45_000;
 
 function normalizeAliveMask(mask, aliveCount = 0) {
   if (Array.isArray(mask) && mask.length === 4) {
@@ -43,7 +58,7 @@ function resolveLogoUrl(logoPath, baseOrigin) {
 
 function sortLeaderboard(teams) {
   return [...teams].sort((a, b) => {
-    const ptsDiff = (b.overallPoints ?? 0) - (a.overallPoints ?? 0);
+    const ptsDiff = computeLiveOverallPts(b) - computeLiveOverallPts(a);
     if (ptsDiff !== 0) return ptsDiff;
     const matchDiff = (b.matchPoints ?? 0) - (a.matchPoints ?? 0);
     if (matchDiff !== 0) return matchDiff;
@@ -53,7 +68,7 @@ function sortLeaderboard(teams) {
   });
 }
 
-function AnimatedCounter({ value, className = '', style }) {
+function AnimatedCounter({ value, suffix = '', className = '', style }) {
   const numRef = useRef(null);
   const tweenState = useRef({ val: Number(value) || 0 });
 
@@ -67,17 +82,43 @@ function AnimatedCounter({ value, className = '', style }) {
       ease: 'power2.out',
       onUpdate: () => {
         if (numRef.current) {
-          numRef.current.textContent = String(Math.round(tweenState.current.val));
+          numRef.current.textContent = `${Math.round(tweenState.current.val)}${suffix}`;
         }
       },
     });
     return () => tween.kill();
-  }, [value]);
+  }, [value, suffix]);
 
   return (
     <span ref={numRef} className={className} style={style}>
-      {Math.round(Number(value) || 0)}
+      {Math.round(Number(value) || 0)}{suffix}
     </span>
+  );
+}
+
+function SurvivalBar({ percent, isLeader }) {
+  const barRef = useRef(null);
+  useEffect(() => {
+    if (!barRef.current) return;
+    gsap.to(barRef.current, {
+      width: `${Math.max(0, Math.min(100, Number(percent) || 0))}%`,
+      duration: 0.55,
+      ease: 'power2.out',
+      overwrite: 'auto',
+    });
+  }, [percent]);
+
+  return (
+    <div className="h-[3px] w-full bg-white/10 overflow-hidden">
+      <div
+        ref={barRef}
+        className="h-full"
+        style={{
+          width: `${Math.max(0, Math.min(100, Number(percent) || 0))}%`,
+          backgroundColor: isLeader ? '#CCFF00' : 'rgba(255,255,255,0.45)',
+        }}
+      />
+    </div>
   );
 }
 
@@ -133,6 +174,39 @@ export default function ObsOverlayCanvas() {
   const eventBusyRef = useRef(false);
   const cooldownTimerRef = useRef(null);
   const latestTickRef = useRef(null);
+  const matchTrackersRef = useRef({
+    matchId: '',
+    prevLobbyKills: 0,
+    firstBloodFired: false,
+    currentMvpKills: 0,
+    currentMvpKey: '',
+    lastMvpAtMs: 0,
+    currentThroneSlot: null,
+    currentThroneTag: '',
+    pendingThroneSlot: null,
+    pendingThroneTicks: 0,
+    lastThroneAtMs: 0,
+  });
+  const [confirmedThroneSlot, setConfirmedThroneSlot] = useState(null);
+
+  const resetMatchTrackers = useCallback((nextMatchId = '') => {
+    matchTrackersRef.current = {
+      matchId: nextMatchId,
+      prevLobbyKills: 0,
+      firstBloodFired: false,
+      currentMvpKills: 0,
+      currentMvpKey: '',
+      lastMvpAtMs: 0,
+      currentThroneSlot: null,
+      currentThroneTag: '',
+      pendingThroneSlot: null,
+      pendingThroneTicks: 0,
+      lastThroneAtMs: 0,
+    };
+    seenEventIdsRef.current.clear();
+    eventQueueRef.current = [];
+    setConfirmedThroneSlot(null);
+  }, []);
 
   const httpBaseOrigin = useMemo(() => {
     if (typeof window === 'undefined') return 'http://127.0.0.1:3030';
@@ -193,10 +267,11 @@ export default function ObsOverlayCanvas() {
     for (const ev of incomingEvents) {
       if (!ev || !ev.eventType) continue;
       const eventKey = `${ev.eventType}:${ev.slotNumber ?? ''}:${ev.rowIndex ?? ''}:${ev.label ?? ''}`;
-      if (ev.eventType !== 'KILL_LEADER' && seenEventIdsRef.current.has(eventKey)) {
+      const repeatable = ev.eventType === 'KILL_LEADER' || ev.eventType === 'MOST_KILL' || ev.eventType === 'THRONE_OVERTAKE';
+      if (!repeatable && seenEventIdsRef.current.has(eventKey)) {
         continue;
       }
-      if (ev.eventType !== 'KILL_LEADER') {
+      if (!repeatable) {
         seenEventIdsRef.current.add(eventKey);
         if (seenEventIdsRef.current.size > 300) {
           const first = seenEventIdsRef.current.values().next().value;
@@ -242,6 +317,10 @@ export default function ObsOverlayCanvas() {
           window.location.reload();
           return;
         }
+        if (msg.type === 'RESET_MATCH') {
+          resetMatchTrackers('');
+          return;
+        }
         if (msg.type === 'BROADCAST_TICK') {
           if (sidebarListRef.current) {
             const items = sidebarListRef.current.querySelectorAll('[data-slot-key]');
@@ -251,8 +330,116 @@ export default function ObsOverlayCanvas() {
           }
           latestTickRef.current = msg;
           setTick(msg);
-          if (Array.isArray(msg.events) && msg.events.length > 0) {
-            enqueueEvents(msg.events);
+
+          const board = sortLeaderboard(Array.isArray(msg.leaderboard) ? msg.leaderboard : []);
+          const totalLobbyKills = Number.isFinite(Number(msg.totalConfirmedKills))
+            ? Number(msg.totalConfirmedKills)
+            : board.reduce((sum, t) => sum + (Number(t?.teamKills) || 0), 0);
+          const curMatchId = String(msg.matchId || '');
+          const tr = matchTrackersRef.current;
+
+          // Clean reset on new match or Reset Tracker (kills drop back to 0)
+          if (
+            (curMatchId && tr.matchId && curMatchId !== tr.matchId) ||
+            (totalLobbyKills === 0 && tr.prevLobbyKills > 0)
+          ) {
+            resetMatchTrackers(curMatchId);
+          } else if (curMatchId && !tr.matchId) {
+            tr.matchId = curMatchId;
+          }
+
+          const now = Date.now();
+          const derivedEvents = [];
+
+          // 1) First Blood (0 -> >= 1 total lobby kills, once per match)
+          if (!tr.firstBloodFired && tr.prevLobbyKills === 0 && totalLobbyKills >= 1) {
+            const actor = findFirstBloodActor(board);
+            tr.firstBloodFired = true;
+            derivedEvents.push({
+              eventType: 'FIRST_BLOOD',
+              slotNumber: actor?.slotNumber ?? 0,
+              teamTag: actor?.teamTag || '',
+              teamLogoPath: actor?.teamLogoPath || '',
+              label: actor?.ign && actor.ign !== actor.teamTag ? `${actor.teamTag} · ${actor.ign}` : actor?.teamTag || 'FIRST ELIM',
+            });
+          }
+          tr.prevLobbyKills = totalLobbyKills;
+
+          // 2) Match Elimination Leader (MOST_ELIMS: >= 4 kills, overtake OR +2 self-extend, 60s cooldown)
+          const leader = findMatchElimLeader(board);
+          if (leader && leader.kills >= 4 && now - tr.lastMvpAtMs >= MOST_ELIMS_COOLDOWN_MS) {
+            const isNewLeader = leader.key !== tr.currentMvpKey && leader.kills > tr.currentMvpKills;
+            const isSelfExtend = leader.key === tr.currentMvpKey && leader.kills >= tr.currentMvpKills + 2;
+            if (isNewLeader || isSelfExtend) {
+              tr.currentMvpKey = leader.key;
+              tr.currentMvpKills = leader.kills;
+              tr.lastMvpAtMs = now;
+              derivedEvents.push({
+                eventType: 'MOST_KILL',
+                slotNumber: leader.slotNumber,
+                teamTag: leader.teamTag,
+                teamLogoPath: leader.teamLogoPath,
+                label: `${leader.ign} · ${leader.teamTag} · ${leader.kills} ELIMS`,
+              });
+            }
+          }
+
+          // 3) Live Throne Switch (Top 10 Crown) & Throne Overtake Banner (Top 6, 45s cooldown)
+          //    Hysteresis: require >= 2 consecutive ticks at #1 Overall before confirming switch.
+          if (board.length > 0) {
+            const topTeam = board[0];
+            const secondTeam = board[1] || null;
+            const topSlot = topTeam.slotNumber;
+            const topPts = computeLiveOverallPts(topTeam);
+            const gapPts = secondTeam ? Math.max(0, topPts - computeLiveOverallPts(secondTeam)) : 0;
+
+            if (tr.currentThroneSlot === null) {
+              tr.currentThroneSlot = topSlot;
+              tr.currentThroneTag = topTeam.teamTag || `SLOT ${topSlot}`;
+              setConfirmedThroneSlot(topSlot);
+            } else if (topSlot === tr.currentThroneSlot) {
+              tr.pendingThroneSlot = null;
+              tr.pendingThroneTicks = 0;
+            } else {
+              if (tr.pendingThroneSlot === topSlot) {
+                tr.pendingThroneTicks += 1;
+              } else {
+                tr.pendingThroneSlot = topSlot;
+                tr.pendingThroneTicks = 1;
+              }
+              if (tr.pendingThroneTicks >= 2) {
+                const oldTag = tr.currentThroneTag;
+                tr.currentThroneSlot = topSlot;
+                tr.currentThroneTag = topTeam.teamTag || `SLOT ${topSlot}`;
+                tr.pendingThroneSlot = null;
+                tr.pendingThroneTicks = 0;
+                setConfirmedThroneSlot(topSlot);
+
+                const aliveTeamsCount = Number(msg.teamsAlive ?? board.filter((t) => !t.isEliminated).length);
+                if (
+                  aliveTeamsCount > 0 &&
+                  aliveTeamsCount <= 6 &&
+                  now - tr.lastThroneAtMs >= THRONE_OVERTAKE_COOLDOWN_MS
+                ) {
+                  tr.lastThroneAtMs = now;
+                  derivedEvents.push({
+                    eventType: 'THRONE_OVERTAKE',
+                    slotNumber: topSlot,
+                    teamTag: topTeam.teamTag || '',
+                    teamLogoPath: topTeam.teamLogoPath || '',
+                    label: `${topTeam.teamTag || `SLOT ${topSlot}`} OVERTAKES ${oldTag} (+${gapPts} PTS)`,
+                  });
+                }
+              }
+            }
+          }
+
+          const combined = [
+            ...(Array.isArray(msg.events) ? msg.events : []),
+            ...derivedEvents,
+          ];
+          if (combined.length > 0) {
+            enqueueEvents(combined);
           }
         } else if (msg.type === 'HIDE_ALL_HUD') {
           setHudHidden((prev) => (typeof msg.hidden === 'boolean' ? msg.hidden : !prev));
@@ -315,7 +502,7 @@ export default function ObsOverlayCanvas() {
         }
       }
     };
-  }, [wsUrl, enqueueEvents]);
+  }, [wsUrl, enqueueEvents, resetMatchTrackers]);
 
   // Animate active PMGC event banner (3.5s display + 0.5s cooldown gap)
   useEffect(() => {
@@ -355,6 +542,15 @@ export default function ObsOverlayCanvas() {
     const aliveOnly = sortedLeaderboard.filter((t) => !t.isEliminated && (t.aliveCount ?? 0) > 0);
     return (aliveOnly.length > 0 ? aliveOnly : sortedLeaderboard).slice(0, 4);
   }, [sortedLeaderboard]);
+
+  const top4Probs = useMemo(() => computeTop4SurvivalProbs(top4Teams), [top4Teams]);
+  const top4LeaderPct = useMemo(() => {
+    let maxP = 0;
+    for (const v of top4Probs.values()) {
+      if (v > maxP) maxP = v;
+    }
+    return maxP;
+  }, [top4Probs]);
 
   const rankBySlot = useMemo(() => {
     const map = new Map();
@@ -573,8 +769,11 @@ export default function ObsOverlayCanvas() {
                         eliminated={eliminated}
                       />
 
-                      <span className="truncate text-[12px] font-bold tracking-wider text-white uppercase">
+                      <span className="truncate text-[12px] font-bold tracking-wider text-white uppercase inline-flex items-center gap-1">
                         {team.teamTag || `SLOT ${team.slotNumber}`}
+                        {teamsAlive > 0 && teamsAlive <= 10 && confirmedThroneSlot === team.slotNumber && (
+                          <Crown className="w-3.5 h-3.5 text-[#CCFF00] shrink-0" aria-label="Throne Leader" />
+                        )}
                       </span>
                     </div>
 
@@ -598,7 +797,7 @@ export default function ObsOverlayCanvas() {
                       />
 
                       <AnimatedCounter
-                        value={team.overallPoints ?? 0}
+                        value={computeLiveOverallPts(team)}
                         className="text-right text-[14px] font-extrabold text-[#CCFF00] tabular-nums"
                         style={{ fontFamily: "'JetBrains Mono', monospace" }}
                       />
@@ -620,6 +819,14 @@ export default function ObsOverlayCanvas() {
             <div className="h-[3px] w-full" style={{ backgroundColor: activeStyle.accent }} />
             <div className="flex items-center justify-between gap-6 px-6 py-4">
               <div className="flex items-center gap-4 min-w-0">
+                {activeEvent.teamLogoPath || activeEvent.teamTag ? (
+                  <TeamBadge
+                    tag={activeEvent.teamTag || 'TM'}
+                    logoPath={activeEvent.teamLogoPath}
+                    baseOrigin={httpBaseOrigin}
+                    sizeClass="w-9 h-9"
+                  />
+                ) : null}
                 <span
                   className="px-2.5 py-1 text-[11px] font-extrabold tracking-[0.18em] uppercase rounded-[2px] shrink-0"
                   style={{
@@ -682,70 +889,98 @@ export default function ObsOverlayCanvas() {
               {top4Teams.map((team) => {
                 const overallRank = rankBySlot.get(team.slotNumber) ?? '-';
                 const aliveArr = normalizeAliveMask(team.aliveMask, team.aliveCount ?? 0);
+                const aliveCount = aliveArr.filter(Boolean).length;
                 const eliminated = Boolean(team.isEliminated || (team.aliveCount ?? 0) === 0);
+                const winProb = top4Probs.get(team.slotNumber) ?? 0;
+                const isProbLeader = !eliminated && winProb > 0 && winProb === top4LeaderPct;
 
                 return (
                   <div
                     key={team.slotNumber}
-                    className="flex flex-col justify-between p-4 bg-[#0D0D0D]"
+                    className="flex flex-col justify-between bg-[#0D0D0D]"
                     style={{ opacity: eliminated ? 0.5 : 1 }}
                   >
-                    <div className="flex items-center justify-between gap-3 mb-3">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <TeamBadge
-                          tag={team.teamTag}
-                          logoPath={team.teamLogoPath}
-                          baseOrigin={httpBaseOrigin}
-                          sizeClass="w-9 h-9"
-                          eliminated={eliminated}
-                        />
-                        <div className="min-w-0">
-                          <div
-                            className="text-[20px] font-bold tracking-wider text-white uppercase leading-none truncate"
-                            style={{ fontFamily: "'Oswald', sans-serif" }}
-                          >
-                            {team.teamTag}
-                          </div>
-                          <div className="text-[10px] text-zinc-400 tracking-wider uppercase truncate mt-1">
-                            OVERALL #{overallRank}
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="text-right shrink-0">
-                        <div className="text-[10px] font-semibold tracking-widest text-zinc-400 uppercase">
-                          PTS
-                        </div>
-                        <AnimatedCounter
-                          value={team.overallPoints ?? 0}
-                          className="text-[24px] font-extrabold text-[#CCFF00] leading-none tabular-nums"
-                          style={{ fontFamily: "'JetBrains Mono', monospace" }}
-                        />
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-between pt-2.5 border-t border-white/10">
-                      <div className="flex items-center gap-1.5">
-                        {aliveArr.map((isAlive, idx) => (
-                          <span
-                            key={idx}
-                            className={`w-4 h-2.5 rounded-[1px] ${
-                              isAlive ? 'bg-[#CCFF00]' : 'bg-zinc-700'
-                            }`}
+                    <div className="flex flex-col justify-between p-4">
+                      <div className="flex items-center justify-between gap-3 mb-3">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <TeamBadge
+                            tag={team.teamTag}
+                            logoPath={team.teamLogoPath}
+                            baseOrigin={httpBaseOrigin}
+                            sizeClass="w-9 h-9"
+                            eliminated={eliminated}
                           />
-                        ))}
+                          <div className="min-w-0">
+                            <div
+                              className="text-[20px] font-bold tracking-wider text-white uppercase leading-none truncate"
+                              style={{ fontFamily: "'Oswald', sans-serif" }}
+                            >
+                              {team.teamTag}
+                            </div>
+                            <div className="flex items-center gap-1.5 mt-1">
+                              <span className="text-[10px] text-zinc-400 tracking-wider uppercase truncate">
+                                OVERALL #{overallRank}
+                              </span>
+                              {!eliminated && aliveCount === 1 && (
+                                <span className="px-1 py-[1px] rounded-[2px] bg-white/10 border border-white/15 text-[8px] font-bold tracking-widest text-zinc-200 uppercase">
+                                  LAST MAN
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="text-right shrink-0">
+                          <div className="text-[10px] font-semibold tracking-widest text-zinc-400 uppercase">
+                            PTS
+                          </div>
+                          <AnimatedCounter
+                            value={computeLiveOverallPts(team)}
+                            className="text-[24px] font-extrabold text-[#CCFF00] leading-none tabular-nums"
+                            style={{ fontFamily: "'JetBrains Mono', monospace" }}
+                          />
+                        </div>
                       </div>
-                      <div className="flex items-baseline gap-1.5">
-                        <span className="text-[10px] font-semibold tracking-widest text-zinc-400 uppercase">
-                          ELIMS
-                        </span>
-                        <AnimatedCounter
-                          value={team.teamKills ?? 0}
-                          className="text-[16px] font-bold text-white leading-none tabular-nums"
-                          style={{ fontFamily: "'JetBrains Mono', monospace" }}
-                        />
+
+                      <div className="flex items-center justify-between pt-2.5 border-t border-white/10">
+                        <div className="flex items-center gap-1.5">
+                          {aliveArr.map((isAlive, idx) => (
+                            <span
+                              key={idx}
+                              className={`w-4 h-2.5 rounded-[1px] ${
+                                isAlive ? 'bg-[#CCFF00]' : 'bg-zinc-700'
+                              }`}
+                            />
+                          ))}
+                        </div>
+                        <div className="flex items-center gap-3">
+                          <div className="flex items-baseline gap-1">
+                            <span className="text-[9px] font-semibold tracking-widest text-zinc-400 uppercase">
+                              ELIM
+                            </span>
+                            <AnimatedCounter
+                              value={team.teamKills ?? 0}
+                              className="text-[15px] font-bold text-white leading-none tabular-nums"
+                              style={{ fontFamily: "'JetBrains Mono', monospace" }}
+                            />
+                          </div>
+                          <div className="flex items-baseline gap-1">
+                            <span className="text-[9px] font-semibold tracking-widest text-zinc-400 uppercase">
+                              WWCD
+                            </span>
+                            <AnimatedCounter
+                              value={winProb}
+                              suffix="%"
+                              className={`text-[15px] font-extrabold leading-none tabular-nums ${
+                                isProbLeader ? 'text-[#CCFF00]' : 'text-zinc-200'
+                              }`}
+                              style={{ fontFamily: "'JetBrains Mono', monospace" }}
+                            />
+                          </div>
+                        </div>
                       </div>
                     </div>
+                    <SurvivalBar percent={winProb} isLeader={isProbLeader} />
                   </div>
                 );
               })}
