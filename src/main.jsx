@@ -156,6 +156,25 @@ if (typeof window !== 'undefined') {
     window.addEventListener('error', (e) => maybeRollbackChunkErr(e?.message));
     window.addEventListener('unhandledrejection', (e) => maybeRollbackChunkErr(e?.reason?.message || e?.reason));
 
+    // Always reload Desktop Studio when backend broadcasts FORCE_RELOAD over local WS
+    try {
+      const connectReloadWs = () => {
+        const ws = new WebSocket('ws://127.0.0.1:3030/ws');
+        ws.onmessage = (ev) => {
+          try {
+            const msg = JSON.parse(ev.data);
+            if (msg?.type === 'FORCE_RELOAD') window.location.reload();
+          } catch {
+            // ignore non-JSON frames
+          }
+        };
+        ws.onclose = () => window.setTimeout(connectReloadWs, 5000);
+      };
+      connectReloadWs();
+    } catch {
+      // ignore if WS unavailable
+    }
+
     // Desktop shell loads bundled local assets; never let a cached SW serve stale chunk hashes across updates
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker

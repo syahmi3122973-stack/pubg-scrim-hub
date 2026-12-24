@@ -9,8 +9,30 @@ function getTauriInvoke() {
 function isDesktopEnv() {
   return (
     typeof window !== 'undefined' &&
-    Boolean(window.__SCRIMHUB_DESKTOP__ || window.__TAURI__ || window.__TAURI_INTERNALS__)
+    Boolean(
+      window.__SCRIMHUB_DESKTOP__ ||
+        window.__TAURI__ ||
+        window.__TAURI_INTERNALS__ ||
+        (window.location.hostname === '127.0.0.1' && window.location.port === '3030')
+    )
   );
+}
+
+async function otaCall(cmd, httpPath, method = 'GET') {
+  const inv = getTauriInvoke();
+  if (inv) {
+    try {
+      return await inv(cmd);
+    } catch {
+      // Fallback straight to loopback Axum API if Tauri IPC ACL blocks remote origin
+    }
+  }
+  const r = await fetch(`http://127.0.0.1:3030${httpPath}`, { method });
+  const data = await r.json().catch(() => null);
+  if (!r.ok) {
+    throw new Error(data?.error || `HTTP ${r.status}`);
+  }
+  return data;
 }
 
 /**
@@ -27,11 +49,8 @@ export default function DesktopOtaSidecarPills() {
   const [sidecarOpen, setSidecarOpen] = useState(false);
 
   const checkOta = useCallback(async () => {
-    const inv = getTauriInvoke();
     try {
-      const res = inv
-        ? await inv('ota_check_web_update')
-        : await fetch('http://127.0.0.1:3030/api/ota/check', { method: 'POST' }).then((r) => r.json());
+      const res = await otaCall('ota_check_web_update', '/api/ota/check', 'POST');
       if (res) setOtaInfo(res);
     } catch {
       // Offline scrims silently keep current bundle
@@ -39,11 +58,8 @@ export default function DesktopOtaSidecarPills() {
   }, []);
 
   const pollSidecar = useCallback(async () => {
-    const inv = getTauriInvoke();
     try {
-      const res = inv
-        ? await inv('get_sidecar_status')
-        : await fetch('http://127.0.0.1:3030/api/sidecar/status').then((r) => r.json());
+      const res = await otaCall('get_sidecar_status', '/api/sidecar/status', 'GET');
       if (res) setSidecar(res);
     } catch {
       setSidecar({ running: false, healthy: false });
@@ -65,25 +81,17 @@ export default function DesktopOtaSidecarPills() {
   if (!isDesktopEnv()) return null;
 
   const handleApplyOrCheck = async () => {
-    const inv = getTauriInvoke();
     setOtaBusy(true);
     setOtaMsg('Menyemak Web OTA…');
     try {
       if (otaInfo?.updateAvailable) {
         setOtaMsg(`Memuat turun ${otaInfo?.manifest?.version || 'kemaskini'}…`);
-        if (inv) {
-          await inv('ota_apply_web_update');
-        } else {
-          const r = await fetch('http://127.0.0.1:3030/api/ota/apply', { method: 'POST' });
-          if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        }
+        await otaCall('ota_apply_web_update', '/api/ota/apply', 'POST');
         setOtaMsg('Siap — memuat semula…');
         window.location.reload();
         return;
       }
-      const res = inv
-        ? await inv('ota_check_web_update')
-        : await fetch('http://127.0.0.1:3030/api/ota/check', { method: 'POST' }).then((r) => r.json());
+      const res = await otaCall('ota_check_web_update', '/api/ota/check', 'POST');
       if (res) {
         setOtaInfo(res);
         setOtaMsg(res.message || (res.updateAvailable ? 'Kemaskini Web OTA tersedia — klik lagi untuk pasang.' : 'Web UI sudah terkini.'));
@@ -105,12 +113,9 @@ export default function DesktopOtaSidecarPills() {
   };
 
   const handleRestartSidecar = async () => {
-    const inv = getTauriInvoke();
     setSidecarBusy(true);
     try {
-      const res = inv
-        ? await inv('restart_sidecar')
-        : await fetch('http://127.0.0.1:3030/api/sidecar/restart', { method: 'POST' }).then((r) => r.json());
+      const res = await otaCall('restart_sidecar', '/api/sidecar/restart', 'POST');
       if (res) setSidecar(res);
     } catch {
       await pollSidecar();
