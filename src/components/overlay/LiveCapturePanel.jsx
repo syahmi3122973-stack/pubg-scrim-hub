@@ -1178,11 +1178,24 @@ export default function LiveCapturePanel({
               ? isSubSecond ? 3 : 2
               : 1;
           const jumpDelta = card.totalKills - nextKills;
-          const neededKillFrames = jumpDelta >= 4 ? Math.max(3, baseNeededKillFrames + 1) : baseNeededKillFrames;
+          const readConf = Number.isFinite(Number(card.killConf)) ? Number(card.killConf) : 85;
+          // Fast-confirm clean +1 kills on ALIVE cards (all rows anchored with 'Eliminations', no bracket/empty glitch) so ADB scrolling never drops real kills
+          const fastCleanPlusOne =
+            jumpDelta === 1 &&
+            !card.isEliminated &&
+            !card.isDimmed &&
+            !card.hasFailedKillRow &&
+            Boolean(card.allRowsHaveElimWord) &&
+            readConf >= 75;
+          const neededKillFrames =
+            fastCleanPlusOne
+              ? 1
+              : jumpDelta >= 4
+                ? Math.max(3, baseNeededKillFrames + 1)
+                : baseNeededKillFrames;
           const lowerDrop = nextKills - card.totalKills;
           // Self-correct downward when OCR consistently proves a lower value: 2 frames for big spikes (>=4), 3-4 frames for +1/+2 noise (never wipe >=3 down to 0)
           const neededLowerFrames = lowerDrop >= 4 ? 2 : isSubSecond ? 4 : 3;
-          const readConf = Number.isFinite(Number(card.killConf)) ? Number(card.killConf) : 85;
           const voteWeight = readConf >= 82 ? 1.25 : readConf >= 65 ? 1 : 0.75;
           // Drop very blurry OCR frames (<55% confidence) so one noisy glitch never flips live standings (1 -> 3 -> 1)
           const allowKillVote = readConf >= 55 || nextKills === 0;
@@ -1208,9 +1221,10 @@ export default function LiveCapturePanel({
             }
           } else if (
             allowKillVote &&
+            !card.hasFailedKillRow &&
             card.totalKills < nextKills &&
-            ((!card.isEliminated && !card.isDimmed) || readConf >= 78) &&
-            (card.totalKills >= 1 || nextKills <= 2)
+            (lowerDrop >= 4 || (card.isEliminated && card.allRowsHaveElimWord && readConf >= 85)) &&
+            (card.totalKills >= 1 || nextKills <= 2 || lowerDrop >= 4)
           ) {
             prevSt.pendingKills = null;
             prevSt.pendingKillsCount = 0;

@@ -38,15 +38,16 @@ async function setWorkerParamsCached(worker, { whitelist = '', psm = '7', noDawg
 }
 
 function computeKillStripSignature(data, w, h) {
-  // 48-point quantized luminance signature (<0.01ms) for per-row Tesseract skip cache
-  const sig = new Uint8Array(48);
-  const cols = 12;
-  const rows = 4;
+  // 80-point luminance signature focused on the digit column so thin '1' vs '0' never collide
+  const cols = 16;
+  const rows = 5;
+  const sig = new Uint8Array(cols * rows);
+  const scanW = Math.max(4, Math.round(w * 0.65));
   let k = 0;
   for (let r = 0; r < rows; r += 1) {
     const py = Math.min(h - 1, Math.floor(((r + 0.5) * h) / rows));
     for (let c = 0; c < cols; c += 1) {
-      const px = Math.min(w - 1, Math.floor(((c + 0.5) * w) / cols));
+      const px = Math.min(scanW - 1, Math.floor(((c + 0.5) * scanW) / cols));
       const idx = (py * w + px) * 4;
       sig[k] = Math.max(data[idx], data[idx + 1], data[idx + 2]);
       k += 1;
@@ -55,12 +56,12 @@ function computeKillStripSignature(data, w, h) {
   return sig;
 }
 
-function isKillSigMatch(a, b, maxAvgDiff = 2.4) {
+function isKillSigMatch(a, b, maxAvgDiff = 1.6) {
   if (!a || !b || a.length !== b.length) return false;
   let sum = 0;
   for (let i = 0; i < a.length; i += 1) {
     const d = Math.abs(a[i] - b[i]);
-    if (d > 14) return false;
+    if (d > 8) return false;
     sum += d;
   }
   return sum / a.length <= maxAvgDiff;
@@ -1141,12 +1142,14 @@ export async function readSpectatorCardKills(
   const playerKills = [];
   const rawKillLines = [];
   const rowConfs = [];
+  let hasFailedKillRow = false;
+  let allRowsHaveElimWord = bands.length > 0;
   const kx = rect.x + rect.w * 0.708;
   const kw = rect.w * 0.282;
 
   for (let bandIdx = 0; bandIdx < bands.length; bandIdx += 1) {
     const band = bands[bandIdx];
-    // Measure per-row peak luma & 48-point pixel signature so unchanged rows skip Tesseract in ~0.01ms
+    // Measure per-row peak luma & 80-point digit-focused pixel signature so unchanged rows skip Tesseract safely
     const bx = Math.max(0, Math.round(kx));
     const by = Math.max(0, Math.round(band.y));
     const bw = Math.max(4, Math.min(canvas.width - bx, Math.round(kw * 0.45)));
@@ -1156,10 +1159,11 @@ export async function readSpectatorCardKills(
     const cacheKey = cacheSlotKey ? `${cacheSlotKey}:${bandIdx}` : null;
     if (cacheKey) {
       const hit = rowKillHashCache.get(cacheKey);
-      if (hit && isKillSigMatch(hit.sig, rowSig)) {
+      if (hit && hit.hasElimWord && hit.conf >= 72 && isKillSigMatch(hit.sig, rowSig)) {
         rawKillLines.push(`${hit.rawLine} [px-cache]`);
         playerKills.push(hit.kills);
         rowConfs.push(hit.conf);
+        if (!hit.cleanRow) allRowsHaveElimWord = false;
         sumKills += hit.kills;
         continue;
       }
@@ -1296,11 +1300,20 @@ export async function readSpectatorCardKills(
         kills = hasElimWord && isShortBG ? 6 : 0;
       }
     }
-    if (kills === null) kills = 0;
-    const finalConf = rowConf > 0 ? Math.min(100, Math.round(rowConf)) : 50;
-    if (cacheKey) {
+    let rowFailed = false;
+    if (kills === null || (kills >= 15 && !hasElimWord)) {
+      kills = 0;
+      rowFailed = true;
+      hasFailedKillRow = true;
+    }
+    const hasBracketNoise = /^[§?{}[\]()]/.test(rawLeadToken) || /[§?{}[\]]/.test(rawLeadToken);
+    const cleanRow = Boolean(hasElimWord && !rowFailed && !hasBracketNoise);
+    if (!cleanRow) allRowsHaveElimWord = false;
+    const finalConf = rowFailed ? 35 : rowConf > 0 ? Math.min(100, Math.round(rowConf)) : 50;
+    // Never poison px-cache with empty, clipped, unanchored, or low-confidence reads
+    if (cacheKey && rawLine && hasElimWord && !rowFailed && finalConf >= 72) {
       if (rowKillHashCache.size > 256) rowKillHashCache.clear();
-      rowKillHashCache.set(cacheKey, { sig: rowSig, kills, conf: finalConf, rawLine });
+      rowKillHashCache.set(cacheKey, { sig: rowSig, kills, conf: finalConf, rawLine, hasElimWord: true, cleanRow });
     }
     rawKillLines.push(digitRaw ? `${rawLine} [d:${digitRaw}]` : rawLine);
     playerKills.push(kills);
@@ -1309,7 +1322,7 @@ export async function readSpectatorCardKills(
   }
 
   const avgConf = rowConfs.length > 0 ? Math.round(rowConfs.reduce((a, b) => a + b, 0) / rowConfs.length) : 85;
-  return { totalKills: sumKills, playerKills, bands, rawKillLines, avgConf };
+  return { totalKills: sumKills, playerKills, bands, rawKillLines, avgConf, hasFailedKillRow, allRowsHaveElimWord };
 }
 
 function repairGridAscendingSlots(pixelCards) {
@@ -1633,6 +1646,8 @@ export async function scanSpectatorCanvas(
           card.playerKills = killInfo.playerKills;
           card.rawKillLines = killInfo.rawKillLines;
           card.killConf = killInfo.avgConf;
+          card.hasFailedKillRow = Boolean(killInfo.hasFailedKillRow);
+          card.allRowsHaveElimWord = Boolean(killInfo.allRowsHaveElimWord);
 
           let resolvedSlot = detected;
           const cachedIgns = ignCacheBySlot && resolvedSlot ? ignCacheBySlot.get(resolvedSlot) || null : null;
