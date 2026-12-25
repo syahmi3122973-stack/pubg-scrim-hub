@@ -589,6 +589,11 @@ export default function LiveCapturePanel({
   const adbConfigRef = useRef(adbConfig);
   const captureModeRef = useRef(captureMode);
   const intervalMsRef = useRef(intervalMs);
+  const activeMatchMapName = String(
+    matches?.[activeMatchIdx]?.map || standings?.matches?.[activeMatchIdx]?.map || ''
+  ).trim();
+  const isRondoRecallMode = /rondo/i.test(activeMatchMapName);
+  const rondoRecallModeRef = useRef(isRondoRecallMode);
   const endgameTurboRef = useRef(false);
   const adbZoneRef = useRef('top');
   const adbScrollMemRef = useRef(createAdbScrollMemory('default'));
@@ -612,7 +617,8 @@ export default function LiveCapturePanel({
     adbConfigRef.current = adbConfig;
     captureModeRef.current = captureMode;
     intervalMsRef.current = intervalMs;
-  }, [roomId, eventLog, crops, rows, activeMatchIdx, syncMode, isRunning, adbConfig, captureMode, intervalMs]);
+    rondoRecallModeRef.current = isRondoRecallMode;
+  }, [roomId, eventLog, crops, rows, activeMatchIdx, syncMode, isRunning, adbConfig, captureMode, intervalMs, isRondoRecallMode]);
 
   // Hydrate and isolate detection state per Match (M1, M2, M3...) without leaking between matches
   useEffect(() => {
@@ -1420,10 +1426,22 @@ export default function LiveCapturePanel({
           rpc.committed = rawRP;
           rpc.candidate = rawRP;
           rpc.count = 1;
-        } else if (rawRP > rpc.committed + 2 && curElimSquadCount >= 2) {
-          // Players alive cannot spike sharply upward mid-match (unless recall event; ignore 1-frame OCR glitch)
+        } else if (rawRP > rpc.committed + 2 && curElimSquadCount >= 2 && !rondoRecallModeRef.current) {
+          // Non-recall maps: players alive cannot spike sharply upward mid-match (ignore 1-frame OCR glitch)
           rpc.candidate = rpc.committed;
           rpc.count = 0;
+        } else if (rawRP > rpc.committed && rondoRecallModeRef.current) {
+          // Map Rondo Recall: Remaining XX legitimately climbs when players recall (confirm over 2 frames)
+          if (rpc.candidate !== null && Math.abs(rawRP - rpc.candidate) <= 1) {
+            rpc.count += 1;
+            if (rpc.count >= 2) {
+              rpc.committed = rawRP;
+              rpc.count = 0;
+            }
+          } else {
+            rpc.candidate = rawRP;
+            rpc.count = 1;
+          }
         } else if (Math.abs(rawRP - rpc.committed) >= 8) {
           if (rpc.candidate !== null && Math.abs(rawRP - rpc.candidate) <= 2) {
             rpc.count += 1;
@@ -2136,6 +2154,7 @@ export default function LiveCapturePanel({
             knownRosterCount: knownRosterPlayers,
             stableRemainingPlayers,
             globalTrackedAliveSum,
+            recallMode: rondoRecallModeRef.current,
           });
           Object.assign(updatedState, aliveStep.state);
           nextStability[slotNum] = updatedState;
@@ -2143,7 +2162,24 @@ export default function LiveCapturePanel({
           const nextAliveMask = [0, 1, 2, 3].map((k) => k < nextAliveCount);
           const aliveChanged = prevAliveCount !== null && prevAliveCount !== nextAliveCount;
 
-          if (aliveStep.event === 'ALIVE_DROP_CONFIRMED') {
+          if (aliveStep.event === 'ALIVE_RECALL_CONFIRMED') {
+            recordForensic({
+              category: 'STATUS_OUT',
+              action: 'RONDO_RECALL_CONFIRMED',
+              reasonCode: aliveStep.reason,
+              priority: 'normal',
+              slot: slotNum,
+              teamName: sheetRow?.teamName || '',
+              before: prevAliveCount,
+              after: nextAliveCount,
+              source: slotKey,
+              cardRect: card.rect || (Number.isFinite(card.x) ? { x: card.x, y: card.y, w: card.w, h: card.h } : null),
+              message: `Recall Map Rondo disahkan Slot #${slotNum}: ${prevAliveCount} -> ${nextAliveCount} hidup (${aliveStep.reason})`,
+              details: { rowMaxLumas: rawLumas || [], recallsUsed: aliveStep.state.recallsUsed, maxSquadSize: aliveStep.state.maxSquadSize },
+              captureSnapshot: true,
+            });
+            appendLog('info', `🔄 RONDO RECALL Slot #${String(slotNum).padStart(2, '0')} (${sheetRow?.teamName || 'Team'}): ${prevAliveCount} → ${nextAliveCount} hidup (${aliveStep.reason})`);
+          } else if (aliveStep.event === 'ALIVE_DROP_CONFIRMED') {
             recordForensic({
               category: 'STATUS_OUT',
               action: 'PLAYER_DEATH_CONFIRMED',
@@ -3567,16 +3603,25 @@ export default function LiveCapturePanel({
         const itemKills = Math.max(0, Number(item.kills) || 0);
         const resolvedPlayers = resolveCanonicalCardPlayers(item.players || [], sheetRow?.players);
         const cleanIgns = resolvedPlayers.map((p) => p.ign).filter((s) => s.length >= 2);
-        const needKill = forceAll ? itemKills > sheetKills : itemKills > sheetKills;
+        const needKill = forceAll ? itemKills !== sheetKills : itemKills > sheetKills;
         const needElim = Boolean(item.eliminated && (!sheetRow.eliminated || (!sheetRow.rank && item.elimRank)));
+        const sheetAlive = Number.isFinite(Number(sheetRow.aliveCount)) ? Number(sheetRow.aliveCount) : (sheetRow.eliminated ? 0 : 4);
+        const itemAlive = item.eliminated
+          ? 0
+          : Number.isFinite(Number(item.aliveCount))
+          ? Math.max(0, Math.min(4, Number(item.aliveCount)))
+          : sheetAlive;
+        const needAlive = itemAlive !== sheetAlive;
         const needIgn = Boolean(!String(sheetRow.players || '').trim() && cleanIgns.length > 0);
-        if (needKill || needElim || needIgn || forceAll) {
+        if (needKill || needElim || needAlive || needIgn || forceAll) {
           batch.push({
             slot: Number(item.slot),
             rowId: sheetRow.id,
             kills: Math.max(sheetKills, itemKills),
             newlyEliminated: Boolean(item.eliminated && !sheetRow.eliminated),
             eliminated: Boolean(item.eliminated),
+            aliveCount: itemAlive,
+            aliveMask: [0, 1, 2, 3].map((k) => k < itemAlive),
             elimRank: item.elimRank
               ? item.eliminated
                 ? Math.max(2, Number(item.elimRank))
@@ -4940,6 +4985,31 @@ export default function LiveCapturePanel({
               <span>Auto-Sync Live ke OBS</span>
             </button>
           </div>
+          {isRondoRecallMode && (
+            <span
+              className="px-2.5 py-1 rounded-md bg-cyan-500/15 border border-cyan-400/40 text-[11px] font-bold text-cyan-200 inline-flex items-center gap-1.5"
+              title="Map Rondo dikesan automatik — pemain yang mati boleh direcall maksimum 1× (kematian ke-2 kekal)"
+            >
+              <span>Map Rondo · Recall Aktif (Maks 1×/Pemain)</span>
+            </span>
+          )}
+          {isRunning && syncMode === 'preview' && (
+            <div className="w-full px-3 py-2 rounded-lg bg-amber-500/15 border border-amber-400/50 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold text-amber-200">
+                MOD PREVIEW SAHAJA — Side Ranking, Sheets & OBS tidak sedang dikemas kini!
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setSyncMode('live');
+                  pushTrackedToStandings(true);
+                }}
+                className="px-2.5 py-1 rounded-md bg-emerald-400 hover:bg-emerald-300 text-zinc-950 text-xs font-black cursor-pointer"
+              >
+                Hidupkan Auto-Sync Live Sekarang
+              </button>
+            </div>
+          )}
 
           {engineSource === 'legacy_ocr' && (
             <div className="flex flex-wrap items-center gap-1.5 text-xs text-zinc-400 pl-2">

@@ -2099,6 +2099,7 @@ export function stepSquadAliveState(
     knownRosterCount = 0,
     stableRemainingPlayers = null,
     globalTrackedAliveSum = null,
+    recallMode = false,
   } = {}
 ) {
   const lumas = Array.isArray(rowMaxLumas)
@@ -2116,10 +2117,13 @@ export function stepSquadAliveState(
   const prevConfirmed = Number.isFinite(Number(prevState.confirmedAliveCount))
     ? Number(prevState.confirmedAliveCount)
     : null;
+  const maxSquadRecalls = Math.max(0, maxSquadSize - 1);
 
   const baseState = {
     maxSquadSize,
     confirmedAliveCount: prevConfirmed,
+    recallsUsed: Math.max(0, Number(prevState.recallsUsed) || 0),
+    totalDeathsConfirmed: Math.max(0, Number(prevState.totalDeathsConfirmed) || 0),
     pendingAliveDropTarget: prevState.pendingAliveDropTarget ?? null,
     pendingAliveDropFrames: Number(prevState.pendingAliveDropFrames) || 0,
     pendingAliveRiseTarget: prevState.pendingAliveRiseTarget ?? null,
@@ -2150,6 +2154,7 @@ export function stepSquadAliveState(
   const cardMax = lumas.length > 0 ? Math.max(...lumas) : isDimmed ? 90 : 210;
   let clearAliveRows = 0;
   let clearDeadRows = 0;
+  let recallBrightRows = 0;
   let ultraBrightRows = 0;
   let grayRows = 0;
 
@@ -2158,6 +2163,10 @@ export function stepSquadAliveState(
     const rel = cardMax > 0 ? lum / cardMax : 1;
     if (lum >= 185 && delta >= 100 && rel >= 0.74) {
       ultraBrightRows += 1;
+      recallBrightRows += 1;
+      clearAliveRows += 1;
+    } else if (lum >= 165 && delta >= 80 && rel >= 0.7) {
+      recallBrightRows += 1;
       clearAliveRows += 1;
     } else if (lum >= 150 && delta >= 72 && rel >= 0.68) {
       clearAliveRows += 1;
@@ -2220,6 +2229,7 @@ export function stepSquadAliveState(
     // Global Remaining Physics Guard: if our tracked alive sum is already <= header Remaining,
     // require 3 consecutive frames (instead of 2) before subtracting another player.
     const physicsTight =
+      !recallMode &&
       Number.isFinite(Number(stableRemainingPlayers)) &&
       Number.isFinite(Number(globalTrackedAliveSum)) &&
       Number(stableRemainingPlayers) >= 2 &&
@@ -2233,6 +2243,7 @@ export function stepSquadAliveState(
 
     if (nextFrames >= neededDropFrames) {
       const committed = Math.max(1, Math.min(prevConfirmed - 1, agreedTarget));
+      const diedDelta = Math.max(0, prevConfirmed - committed);
       return {
         aliveCount: committed,
         changed: committed !== prevConfirmed,
@@ -2241,6 +2252,7 @@ export function stepSquadAliveState(
         state: {
           ...baseState,
           confirmedAliveCount: committed,
+          totalDeathsConfirmed: baseState.totalDeathsConfirmed + diedDelta,
           pendingAliveDropTarget: null,
           pendingAliveDropFrames: 0,
           pendingAliveRiseTarget: null,
@@ -2264,10 +2276,61 @@ export function stepSquadAliveState(
     };
   }
 
-  // Case B: Potential dead -> alive BOUNCE (riseCandidate > prevConfirmed)
+  // Case B: Potential dead -> alive RISE (riseCandidate > prevConfirmed)
   if (riseCandidate > prevConfirmed) {
-    // Monotonic Death Lock: in competitive PUBG (non-recall), dead players stay dead.
-    // Allow emergency self-correction ONLY if >= 4 consecutive ULTRA-BRIGHT frames AND global Remaining confirms under-count.
+    // Map Rondo Recall Law: each player can be recalled AT MOST ONCE (2nd death is permanent,
+    // so a squad of size S has at most S - 1 total recalls while >= 1 teammate stays alive).
+    const remainingRecallBudget = Math.max(0, maxSquadRecalls - baseState.recallsUsed);
+    const maxRecallableLivesLeft = Math.max(0, 2 * maxSquadSize - 1 - baseState.totalDeathsConfirmed);
+    if (
+      recallMode &&
+      prevConfirmed >= 1 &&
+      recallBrightRows > prevConfirmed &&
+      remainingRecallBudget > 0 &&
+      maxRecallableLivesLeft > 0
+    ) {
+      const nextRecallFrames = baseState.pendingAliveRiseFrames + 1;
+      const desiredDelta = Math.min(
+        recallBrightRows - prevConfirmed,
+        remainingRecallBudget,
+        maxRecallableLivesLeft
+      );
+      const targetRecall = Math.min(maxSquadSize, prevConfirmed + Math.max(1, desiredDelta));
+      if (nextRecallFrames >= 2) {
+        const usedNow = Math.max(1, targetRecall - prevConfirmed);
+        return {
+          aliveCount: targetRecall,
+          changed: targetRecall !== prevConfirmed,
+          event: 'ALIVE_RECALL_CONFIRMED',
+          reason: `RONDO_RECALL_${baseState.recallsUsed + usedNow}OF${maxSquadRecalls}`,
+          state: {
+            ...baseState,
+            confirmedAliveCount: targetRecall,
+            recallsUsed: baseState.recallsUsed + usedNow,
+            pendingAliveDropTarget: null,
+            pendingAliveDropFrames: 0,
+            pendingAliveRiseTarget: null,
+            pendingAliveRiseFrames: 0,
+          },
+        };
+      }
+      return {
+        aliveCount: prevConfirmed,
+        changed: false,
+        event: 'ALIVE_RECALL_PENDING',
+        reason: `RONDO_RECALL_HOLD_${nextRecallFrames}OF2`,
+        state: {
+          ...baseState,
+          pendingAliveDropTarget: null,
+          pendingAliveDropFrames: 0,
+          pendingAliveRiseTarget: targetRecall,
+          pendingAliveRiseFrames: nextRecallFrames,
+        },
+      };
+    }
+
+    // Non-recall maps (or Rondo after recall quota exhausted -> 2nd death is permanent!):
+    // Strict Monotonic Death Lock. Emergency self-correction ONLY on >= 4 ultra-bright frames + physics gap.
     const hasUltraBrightEvidence = ultraBrightRows > prevConfirmed;
     const physicsAllowsRise =
       !Number.isFinite(Number(stableRemainingPlayers)) ||
@@ -2297,7 +2360,10 @@ export function stepSquadAliveState(
         aliveCount: prevConfirmed,
         changed: false,
         event: 'ALIVE_SPIKE_BLOCKED',
-        reason: `MONOTONIC_HOLD_${nextRiseFrames}OF4`,
+        reason:
+          recallMode && remainingRecallBudget === 0
+            ? `RONDO_RECALL_EXHAUSTED_HOLD_${nextRiseFrames}OF4`
+            : `MONOTONIC_HOLD_${nextRiseFrames}OF4`,
         state: {
           ...baseState,
           pendingAliveDropTarget: null,
@@ -2312,7 +2378,12 @@ export function stepSquadAliveState(
       aliveCount: prevConfirmed,
       changed: false,
       event: 'ALIVE_SPIKE_BLOCKED',
-      reason: physicsAllowsRise ? 'MONOTONIC_NOT_ULTRA_BRIGHT' : 'MONOTONIC_PHYSICS_CAP',
+      reason:
+        recallMode && remainingRecallBudget === 0
+          ? 'RONDO_RECALL_EXHAUSTED'
+          : physicsAllowsRise
+          ? 'MONOTONIC_NOT_ULTRA_BRIGHT'
+          : 'MONOTONIC_PHYSICS_CAP',
       state: {
         ...baseState,
         pendingAliveDropTarget: null,
