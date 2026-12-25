@@ -757,6 +757,7 @@ export function normalizeOverlayConfig(raw) {
       ...[
         'ingameRankTextAlign',
         'ingameTeamTextAlign',
+        'ingameHeaderTeamAlign',
         'ingameElmTextAlign',
         'ingamePtsTextAlign',
       ].reduce((acc, key) => {

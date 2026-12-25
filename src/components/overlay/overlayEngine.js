@@ -2615,6 +2615,12 @@ export function getMaster1HudStyle(st = {}, rowCount = 19) {
     align: {
       rank: resolveAlign(st.ingameRankTextAlign, 'center'),
       team: resolveAlign(st.ingameTeamTextAlign, 'left'),
+      headerTeam: resolveAlign(
+        st.ingameHeaderTeamAlign,
+        st.ingameShowLogo !== false || Boolean(st.ingameShowFlag)
+          ? 'center'
+          : resolveAlign(st.ingameTeamTextAlign, 'left')
+      ),
       elm: resolveAlign(st.ingameElmTextAlign, 'center'),
       pts: resolveAlign(st.ingamePtsTextAlign, 'center'),
     },
@@ -2843,9 +2849,10 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
   ctx.textAlign = rankPos.align;
   ctx.fillText('RANK', rankPos.x, hdrMidY, rankPos.maxW);
   if (teamBoxW > 0) {
-    const teamHdrPos = showTeam
-      ? teamPos
-      : alignedTextPos(teamX, teamBoxW, 'center', 2, 2);
+    const defaultHdrTeamAlign =
+      effectiveShowLogo || showFlag ? 'center' : resolveAlign(st.ingameTeamTextAlign, 'left');
+    const hdrTeamAlign = resolveAlign(st.ingameHeaderTeamAlign, defaultHdrTeamAlign);
+    const teamHdrPos = alignedTextPos(teamX, teamBoxW, hdrTeamAlign, 6, 6);
     ctx.textAlign = teamHdrPos.align;
     ctx.fillText('TEAM', teamHdrPos.x, hdrMidY, teamHdrPos.maxW);
   }

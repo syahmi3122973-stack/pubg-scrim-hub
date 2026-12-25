@@ -6204,6 +6204,7 @@ export default function OverlayMotionStudioView({
                 patchStandings({
                   ingameRankTextAlign: 'center',
                   ingameTeamTextAlign: 'left',
+                  ingameHeaderTeamAlign: '',
                   ingameElmTextAlign: 'center',
                   ingamePtsTextAlign: 'center',
                 })
@@ -6253,6 +6254,47 @@ export default function OverlayMotionStudioView({
               );
             })}
           </div>
+          {(() => {
+            const defaultHdrAlign =
+              showLogo || showFlag ? 'center' : st.ingameTeamTextAlign || 'left';
+            const curHdrAlign = st.ingameHeaderTeamAlign || defaultHdrAlign;
+            return (
+              <div className="flex items-center justify-between gap-2 rounded-md bg-[#0A0A0C] border border-white/[0.08] px-2 py-1">
+                <span className="text-[10px] font-bold text-zinc-300">
+                  Header TEAM
+                  <span className="ml-1 font-normal text-[9px] text-zinc-500">
+                    (Kotak Flag+Logo+Nama)
+                  </span>
+                </span>
+                <div className="inline-flex items-center gap-0.5 shrink-0">
+                  {[
+                    { val: 'left', Icon: AlignLeft, title: 'Kiri' },
+                    { val: 'center', Icon: AlignCenter, title: 'Tengah' },
+                    { val: 'right', Icon: AlignRight, title: 'Kanan' },
+                  ].map(({ val, Icon: AlignIcon, title }) => {
+                    const active = curHdrAlign === val;
+                    return (
+                      <button
+                        key={val}
+                        type="button"
+                        title={`Header TEAM: ${title}`}
+                        aria-label={`Susunan Header TEAM ${title}`}
+                        aria-pressed={active}
+                        onClick={() => patchStandings({ ingameHeaderTeamAlign: val })}
+                        className={`p-1 rounded transition cursor-pointer ${
+                          active
+                            ? 'bg-[#D7FF00] text-zinc-950'
+                            : 'text-zinc-400 hover:text-white hover:bg-white/10'
+                        }`}
+                      >
+                        <AlignIcon className="w-3 h-3" />
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })()}
         </div>
 
         {/* Font Size per Text Column + Header */}
