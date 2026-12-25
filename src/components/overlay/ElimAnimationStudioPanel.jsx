@@ -135,17 +135,21 @@ export default function ElimAnimationStudioPanel({
   const [inspectorTab, setInspectorTab] = useState('shapes');
   const [selectedAnimLayer, setSelectedAnimLayer] = useState('elim');
   const [sampleTeam, setSampleTeam] = useState('DIY REVENANT');
-  const [sampleKills, setSampleKills] = useState(11);
+  const [sampleKills, setSampleKills] = useState(5);
   const [sampleRank, setSampleRank] = useState(7);
+  const [sampleTier, setSampleTier] = useState('DOMINATING');
+  const [sampleFlag, setSampleFlag] = useState('🇹🇷');
+  const [sampleCountryCode, setSampleCountryCode] = useState('TUR');
   const [useSampleLogo, setUseSampleLogo] = useState(false);
 
-  const durationMs = Math.max(2500, Number(elimSource?.durationMs) || 6000);
+  const isFlarePreset = (elimSource?.animPreset || 'pmgc-crimson') === 'crimson-flare-5phase';
+  const durationMs = isFlarePreset ? 3910 : Math.max(2500, Number(elimSource?.durationMs) || 6000);
   const slamMs = Math.max(250, Number(elimSource?.slamMs) || 620);
   const morphStartMs = Math.max(slamMs + 150, Number(elimSource?.morphStartMs) || 2750);
   const morphDurMs = Math.max(200, Number(elimSource?.morphDurationMs) || 750);
   const exitMs = Math.max(180, Number(elimSource?.exitMs) || 550);
 
-  const [scrubMs, setScrubMs] = useState(() => Math.min(4200, durationMs - 700));
+  const [scrubMs, setScrubMs] = useState(() => Math.min(2500, durationMs - 700));
   const [isPlayingLoop, setIsPlayingLoop] = useState(false);
   const [autoLoop, setAutoLoop] = useState(true);
 
@@ -191,9 +195,27 @@ export default function ElimAnimationStudioPanel({
         kills: Math.max(0, Number(sampleKills) || 0),
         rank: Math.max(1, Number(sampleRank) || 7),
         logoUrl: sampleLogoUrl,
+        ...(isFlarePreset
+          ? {
+              tierText: sampleTier,
+              countryFlag: sampleFlag,
+              countryCode: sampleCountryCode,
+            }
+          : {}),
       },
     }),
-    [durationMs, scrubMs, sampleTeam, sampleKills, sampleRank, sampleLogoUrl]
+    [
+      durationMs,
+      scrubMs,
+      sampleTeam,
+      sampleKills,
+      sampleRank,
+      sampleLogoUrl,
+      isFlarePreset,
+      sampleTier,
+      sampleFlag,
+      sampleCountryCode,
+    ]
   );
 
   const patchElim = (patch, opts = { immediateRemote: true }) => {
@@ -217,13 +239,21 @@ export default function ElimAnimationStudioPanel({
     onUpdateSceneSource?.(targetScene.id, elimSource.id, fresh, { immediateRemote: true });
   };
 
-  const phaseCheckpoints = [
-    { label: '1. Slam', ms: Math.round(slamMs * 0.55) },
-    { label: '2. Eliminated', ms: Math.round((slamMs + morphStartMs) * 0.5) },
-    { label: '3. Morph', ms: Math.round(morphStartMs + morphDurMs * 0.5) },
-    { label: '4. Kills & Rank', ms: Math.min(durationMs - exitMs - 150, Math.round(morphStartMs + morphDurMs + 450)) },
-    { label: '5. Keluar', ms: Math.max(0, Math.round(durationMs - exitMs * 0.45)) },
-  ];
+  const phaseCheckpoints = isFlarePreset
+    ? [
+        { label: '1. Intro & Flare', ms: 180 },
+        { label: '2. Banner Tier', ms: 750 },
+        { label: '3. Wipe & 2-Panel', ms: 1480 },
+        { label: '4. Hold', ms: 2500 },
+        { label: '5. Invert & Exit', ms: 3260 },
+      ]
+    : [
+        { label: '1. Slam', ms: Math.round(slamMs * 0.55) },
+        { label: '2. Eliminated', ms: Math.round((slamMs + morphStartMs) * 0.5) },
+        { label: '3. Morph', ms: Math.round(morphStartMs + morphDurMs * 0.5) },
+        { label: '4. Kills & Rank', ms: Math.min(durationMs - exitMs - 150, Math.round(morphStartMs + morphDurMs + 450)) },
+        { label: '5. Keluar', ms: Math.max(0, Math.round(durationMs - exitMs * 0.45)) },
+      ];
 
   if (!targetScene) {
     return (
@@ -513,6 +543,55 @@ export default function ElimAnimationStudioPanel({
                   {useSampleLogo ? 'Logo Team: ON' : 'Badge Kotak: ON'}
                 </button>
               </div>
+
+              {isFlarePreset && (
+                <div className="grid grid-cols-3 gap-2">
+                  <label className="bg-[#121217] border border-white/[0.07] rounded-xl px-2.5 py-1.5 block">
+                    <span className="block text-[9px] font-bold uppercase text-zinc-400">Tier Text</span>
+                    <input
+                      type="text"
+                      maxLength={24}
+                      value={sampleTier}
+                      onChange={(e) => {
+                        const v = e.target.value.toUpperCase();
+                        setSampleTier(v);
+                        patchElim({ flareTierText: v }, { immediateRemote: false });
+                      }}
+                      placeholder="DOMINATING"
+                      className="w-full bg-transparent text-xs font-bold text-white focus:outline-none"
+                    />
+                  </label>
+                  <label className="bg-[#121217] border border-white/[0.07] rounded-xl px-2.5 py-1.5 block">
+                    <span className="block text-[9px] font-bold uppercase text-zinc-400">Bendera (Emoji/URL)</span>
+                    <input
+                      type="text"
+                      value={sampleFlag}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        setSampleFlag(v);
+                        patchElim({ flareCountryFlag: v }, { immediateRemote: false });
+                      }}
+                      placeholder="🇹🇷"
+                      className="w-full bg-transparent text-xs font-bold text-white focus:outline-none"
+                    />
+                  </label>
+                  <label className="bg-[#121217] border border-white/[0.07] rounded-xl px-2.5 py-1.5 block">
+                    <span className="block text-[9px] font-bold uppercase text-zinc-400">Kod Negara</span>
+                    <input
+                      type="text"
+                      maxLength={4}
+                      value={sampleCountryCode}
+                      onChange={(e) => {
+                        const v = e.target.value.toUpperCase();
+                        setSampleCountryCode(v);
+                        patchElim({ flareCountryCode: v }, { immediateRemote: false });
+                      }}
+                      placeholder="TUR"
+                      className="w-full bg-transparent text-xs font-mono font-bold text-white focus:outline-none"
+                    />
+                  </label>
+                </div>
+              )}
             </section>
           </div>
 
@@ -566,7 +645,13 @@ export default function ElimAnimationStudioPanel({
                           <button
                             key={pr.id}
                             type="button"
-                            onClick={() => patchElim({ animPreset: pr.id, pmgcCrimsonSeeded: true })}
+                            onClick={() => {
+                            patchElim({ animPreset: pr.id, pmgcCrimsonSeeded: true });
+                            if (pr.id === 'crimson-flare-5phase') {
+                              setScrubMs(0);
+                              setIsPlayingLoop(true);
+                            }
+                          }}
                             className={`px-2.5 py-2 rounded-xl border text-left text-[11px] font-bold transition cursor-pointer ${
                               active
                                 ? 'bg-[#D7FF00]/15 border-[#D7FF00]/55 text-[#D7FF00]'

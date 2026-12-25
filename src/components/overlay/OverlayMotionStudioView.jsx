@@ -12336,6 +12336,72 @@ export default function OverlayMotionStudioView({
                       jadual Standings apabila status ditukar ke <strong>OUT</strong>.
                     </p>
                   </div>
+                ) : selectedSourceObj.animPreset === 'crimson-flare-5phase' ? (
+                  <div className="rounded-lg bg-[#121216] border border-white/[0.08] p-2.5 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-medium text-zinc-200">
+                        Esports Flare · 5-Fasa (~3.91s)
+                      </span>
+                      <span className="font-mono text-[10px] font-bold text-[#FF6B00]">
+                        GSAP GPU
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      <label className="col-span-3 sm:col-span-1 bg-[#0A0A0C] border border-white/[0.08] rounded-md px-2 py-1 block">
+                        <span className="block text-[9px] uppercase text-zinc-400">Tier Text</span>
+                        <input
+                          type="text"
+                          maxLength={24}
+                          value={selectedSourceObj.flareTierText || ''}
+                          placeholder="Auto"
+                          onChange={(e) =>
+                            handleUpdateSource(
+                              selectedSourceObj.id,
+                              { flareTierText: e.target.value.toUpperCase() },
+                              { immediateRemote: false }
+                            )
+                          }
+                          className="w-full bg-transparent text-[11px] font-bold text-white focus:outline-none"
+                        />
+                      </label>
+                      <label className="bg-[#0A0A0C] border border-white/[0.08] rounded-md px-2 py-1 block">
+                        <span className="block text-[9px] uppercase text-zinc-400">Bendera</span>
+                        <input
+                          type="text"
+                          value={selectedSourceObj.flareCountryFlag || ''}
+                          placeholder="🇹🇷 / URL"
+                          onChange={(e) =>
+                            handleUpdateSource(
+                              selectedSourceObj.id,
+                              { flareCountryFlag: e.target.value },
+                              { immediateRemote: false }
+                            )
+                          }
+                          className="w-full bg-transparent text-[11px] font-bold text-white focus:outline-none"
+                        />
+                      </label>
+                      <label className="bg-[#0A0A0C] border border-white/[0.08] rounded-md px-2 py-1 block">
+                        <span className="block text-[9px] uppercase text-zinc-400">Negara</span>
+                        <input
+                          type="text"
+                          maxLength={4}
+                          value={selectedSourceObj.flareCountryCode || ''}
+                          placeholder="TUR"
+                          onChange={(e) =>
+                            handleUpdateSource(
+                              selectedSourceObj.id,
+                              { flareCountryCode: e.target.value.toUpperCase() },
+                              { immediateRemote: false }
+                            )
+                          }
+                          className="w-full bg-transparent text-[11px] font-mono font-bold text-white focus:outline-none"
+                        />
+                      </label>
+                    </div>
+                    <p className="text-[10px] text-zinc-400 leading-relaxed">
+                      Biarkan <strong>Tier Text</strong> kosong untuk auto mengikut bilangan kill (cth. 5+ → <strong>DOMINATING</strong>).
+                    </p>
+                  </div>
                 ) : (
                   <div className="rounded-lg bg-[#121216] border border-white/[0.08] p-2.5 space-y-2.5">
                   <div className="flex items-center justify-between gap-2">

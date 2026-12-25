@@ -1,0 +1,800 @@
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import gsap from 'gsap';
+
+const TOTAL_SEC = 3.91;
+const STAGE_W = 1920;
+const CARD_W = 560;
+const CARD_H = 112;
+const LEFT_TOP = 14; // stepped edge: Right Panel is 14px taller on top
+const LEFT_H = CARD_H - LEFT_TOP;
+const RIGHT_SPLIT_PCT = 65; // Left Panel ~65%, Right Panel ~35%
+const FONT_STACK = "'Oswald', 'Teko', 'Impact', 'Arial Narrow', sans-serif";
+
+function defaultTierForKills(kills) {
+  const n = Math.max(0, Number(kills) || 0);
+  if (n >= 5) return 'DOMINATING';
+  if (n === 4) return 'RAMPAGE';
+  if (n === 3) return 'TRIPLE KILL';
+  return 'ELIMINATED';
+}
+
+function isImageUrl(val) {
+  return typeof val === 'string' && /^(https?:\/\/|data:image\/|\/)/i.test(val.trim());
+}
+
+/**
+ * Esports 5-Phase Crimson-Orange Elimination Notification (~3.91s) over transparent background.
+ * Uses GPU-accelerated `transform`, `opacity`, and `clip-path` ONLY via GSAP Timeline.
+ */
+export default function ElimKillFlareBanner({
+  killCount = '5',
+  tierText = '',
+  teamLogoUrl = '',
+  teamTag = '',
+  countryFlag = '',
+  countryCode = '',
+  xPct = 50,
+  yPct = 18.5,
+  scale = 1,
+  opacity = 1,
+  previewElapsedMs = null,
+  replayKey = 0,
+  staticGuide = false,
+  onComplete = null,
+}) {
+  const hostRef = useRef(null);
+  const rootRef = useRef(null);
+  const tlRef = useRef(null);
+  const onCompleteRef = useRef(onComplete);
+  const [stageRatio, setStageRatio] = useState(1);
+
+  useEffect(() => {
+    onCompleteRef.current = onComplete;
+  });
+
+  useEffect(() => {
+    const el = hostRef.current;
+    if (!el) return undefined;
+    const measure = () => {
+      const w = el.clientWidth || STAGE_W;
+      setStageRatio(w / STAGE_W);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const killsStr = String(killCount ?? '0');
+  const resolvedTier = String(tierText || '').trim().toUpperCase() || defaultTierForKills(killCount);
+  const resolvedCode = String(countryCode || '').trim().toUpperCase().slice(0, 4);
+  const resolvedTag = String(teamTag || '').trim().toUpperCase().slice(0, 8) || 'TEAM';
+  const flagIsImg = isImageUrl(countryFlag);
+  const isScrubMode = Number.isFinite(previewElapsedMs);
+
+  const logoSrc = useMemo(() => {
+    const s = String(teamLogoUrl || '').trim();
+    return s || '';
+  }, [teamLogoUrl]);
+
+  // Build deterministic 5-phase GSAP timeline once per replay/mode
+  useLayoutEffect(() => {
+    const scope = rootRef.current;
+    if (!scope) return undefined;
+
+    const q = (sel) => scope.querySelector(sel);
+    const ctx = gsap.context(() => {
+      if (tlRef.current) {
+        tlRef.current.kill();
+        tlRef.current = null;
+      }
+
+      const p1Num = q('[data-kf="p1-num"]');
+      const flare = q('[data-kf="flare"]');
+      const shardRed = q('[data-kf="shard-red"]');
+      const shardOrange = q('[data-kf="shard-orange"]');
+      const p2Banner = q('[data-kf="p2-banner"]');
+      const p2Text = q('[data-kf="p2-text"]');
+      const p2Stripe = q('[data-kf="p2-stripe"]');
+      const leftPanel = q('[data-kf="left-panel"]');
+      const leftTopLine = q('[data-kf="left-top-line"]');
+      const crimsonBlock = q('[data-kf="crimson-block"]');
+      const crimsonOrangeBar = q('[data-kf="crimson-orange-bar"]');
+      const lNum = q('[data-kf="l-num"]');
+      const lElims = q('[data-kf="l-elims"]');
+      const lTier = q('[data-kf="l-tier"]');
+      const rLogoWrap = q('[data-kf="r-logo-wrap"]');
+      const rFlagWrap = q('[data-kf="r-flag-wrap"]');
+      const invertLayer = q('[data-kf="invert-layer"]');
+      const orangeWipe = q('[data-kf="orange-wipe"]');
+
+      const allEls = [
+        p1Num, flare, shardRed, shardOrange, p2Banner, p2Text, p2Stripe,
+        leftPanel, leftTopLine, crimsonBlock, crimsonOrangeBar,
+        lNum, lElims, lTier, rLogoWrap, rFlagWrap, invertLayer, orangeWipe,
+      ].filter(Boolean);
+
+      // Clean reset baseline (GPU props only)
+      gsap.set(allEls, { clearProps: 'transform,opacity,clipPath' });
+      gsap.set(p1Num, { opacity: 0, scale: 2.35, transformOrigin: '50% 50%' });
+      gsap.set(flare, { opacity: 0, scaleX: 0.08, scaleY: 0.5, transformOrigin: '50% 50%' });
+      gsap.set(shardRed, { opacity: 0, x: 0, y: 0, scaleX: 0.15, transformOrigin: '100% 50%' });
+      gsap.set(shardOrange, { opacity: 0, x: 0, y: 0, scaleX: 0.15, transformOrigin: '0% 50%' });
+      gsap.set(p2Banner, { opacity: 0, xPercent: -24, clipPath: 'inset(0% 100% 0% 0%)' });
+      gsap.set(p2Text, { opacity: 0, x: -24 });
+      gsap.set(p2Stripe, { opacity: 0, scaleY: 0.2, transformOrigin: '50% 50%' });
+
+      gsap.set(leftPanel, { opacity: 0 });
+      gsap.set(leftTopLine, { scaleX: 0, transformOrigin: '0% 50%' });
+      gsap.set(crimsonBlock, { opacity: 0, clipPath: 'inset(0% 100% 0% 0%)' });
+      gsap.set(crimsonOrangeBar, { opacity: 1 });
+      gsap.set(lNum, { opacity: 0, y: 18, scale: 1.08 });
+      gsap.set(lElims, { opacity: 0, clipPath: 'inset(100% 0% 0% 0%)' });
+      gsap.set(lTier, { opacity: 0, clipPath: 'inset(100% 0% 0% 0%)' });
+      gsap.set(rLogoWrap, { opacity: 0, scale: 0.78 });
+      gsap.set(rFlagWrap, { opacity: 0, y: -8 });
+
+      gsap.set(invertLayer, {
+        opacity: 0,
+        clipPath: 'polygon(0% 100%, 0% 100%, 0% 100%)',
+      });
+      gsap.set(orangeWipe, { opacity: 0, clipPath: 'inset(0% 100% 0% 0%)' });
+
+      if (staticGuide) {
+        gsap.set(leftPanel, { opacity: 1 });
+        gsap.set(leftTopLine, { scaleX: 1 });
+        gsap.set(crimsonBlock, { opacity: 1, clipPath: `inset(0% 0% 0% ${RIGHT_SPLIT_PCT}%)` });
+        gsap.set(lNum, { opacity: 1, y: 0, scale: 1 });
+        gsap.set(lElims, { opacity: 1, clipPath: 'inset(0% 0% 0% 0%)' });
+        gsap.set(lTier, { opacity: 1, clipPath: 'inset(0% 0% 0% 0%)' });
+        gsap.set(rLogoWrap, { opacity: 1, scale: 1 });
+        gsap.set(rFlagWrap, { opacity: 1, y: 0 });
+        return;
+      }
+
+      const tl = gsap.timeline({
+        paused: isScrubMode,
+        onComplete: () => {
+          gsap.set(allEls, { opacity: 0, clearProps: 'transform,clipPath' });
+          if (!isScrubMode) {
+            onCompleteRef.current?.();
+          }
+        },
+      });
+
+      // ── PHASE 1: Intro Nombor & Anamorphic Flare (0.00s – 0.45s) ──
+      tl.to(p1Num, { opacity: 1, duration: 0.06, ease: 'none' }, 0);
+      tl.to(p1Num, { scale: 1, duration: 0.34, ease: 'expo.out' }, 0);
+      tl.to(
+        flare,
+        { opacity: 1, scaleX: 1.32, scaleY: 1, duration: 0.16, ease: 'power4.out' },
+        0.04
+      );
+      tl.to(
+        flare,
+        { opacity: 0.34, scaleX: 0.92, scaleY: 0.65, duration: 0.25, ease: 'power3.out' },
+        0.2
+      );
+
+      // ── PHASE 2: Burst Shards & [tierText] Banner (0.45s – 1.05s) ──
+      tl.to(
+        shardRed,
+        { opacity: 1, x: -175, y: -42, scaleX: 1, duration: 0.24, ease: 'expo.out' },
+        0.45
+      );
+      tl.to(shardRed, { opacity: 0, x: -240, duration: 0.26, ease: 'power2.in' }, 0.7);
+      tl.to(
+        shardOrange,
+        { opacity: 1, x: 185, y: 10, scaleX: 1, duration: 0.26, ease: 'expo.out' },
+        0.45
+      );
+      tl.to(shardOrange, { opacity: 0, x: 255, duration: 0.24, ease: 'power2.in' }, 0.72);
+
+      // Banner slides fast from left over fading [killCount], holds ~200ms (0.85s – 1.05s)
+      tl.to(p1Num, { opacity: 0.12, scale: 0.86, duration: 0.24, ease: 'power3.out' }, 0.48);
+      tl.to(flare, { opacity: 0, duration: 0.18, ease: 'power2.out' }, 0.52);
+      tl.set(p2Banner, { opacity: 1 }, 0.48);
+      tl.to(
+        p2Banner,
+        {
+          xPercent: 0,
+          clipPath: 'inset(0% 0% 0% 0%)',
+          duration: 0.28,
+          ease: 'power4.out',
+        },
+        0.48
+      );
+      tl.to(p2Stripe, { opacity: 1, scaleY: 1, duration: 0.2, ease: 'expo.out' }, 0.58);
+      tl.to(p2Text, { opacity: 1, x: 0, duration: 0.24, ease: 'expo.out' }, 0.56);
+      tl.to(p1Num, { opacity: 0, duration: 0.12, ease: 'none' }, 0.74);
+
+      // ── PHASE 3: Crimson Wipe -> Same-Block Shrink to 2-Panel Card (1.05s – 1.85s) ──
+      // Step A (~170ms): Solid #E61919 block w/ #FF6B00 bottom bar sweeps L->R
+      tl.set(crimsonBlock, { opacity: 1 }, 1.05);
+      tl.to(
+        crimsonBlock,
+        { clipPath: 'inset(0% 0% 0% 0%)', duration: 0.17, ease: 'power4.out' },
+        1.05
+      );
+      // Reveal dark Left Panel directly underneath BEFORE red block shrinks (zero dark gap!)
+      tl.set(leftPanel, { opacity: 1 }, 1.2);
+      tl.set(p2Banner, { opacity: 0 }, 1.22);
+
+      // Step B (~150ms): SAME crimsonBlock pulls its left edge rightward to ~35% Right Panel
+      tl.to(
+        crimsonBlock,
+        {
+          clipPath: `inset(0% 0% 0% ${RIGHT_SPLIT_PCT}%)`,
+          duration: 0.16,
+          ease: 'power4.out',
+        },
+        1.22
+      );
+      tl.to(leftTopLine, { scaleX: 1, duration: 0.24, ease: 'expo.out' }, 1.24);
+
+      // Step C (~450ms): Staggered Left Panel stats + Right Panel logo & flag
+      tl.to(lNum, { opacity: 1, y: 0, scale: 1, duration: 0.28, ease: 'expo.out' }, 1.36);
+      tl.to(
+        lElims,
+        { opacity: 1, clipPath: 'inset(0% 0% 0% 0%)', duration: 0.26, ease: 'power4.out' },
+        1.42
+      );
+      tl.to(
+        lTier,
+        { opacity: 1, clipPath: 'inset(0% 0% 0% 0%)', duration: 0.26, ease: 'power4.out' },
+        1.5
+      );
+      tl.to(rLogoWrap, { opacity: 1, scale: 1, duration: 0.3, ease: 'expo.out' }, 1.44);
+      tl.to(rFlagWrap, { opacity: 1, y: 0, duration: 0.24, ease: 'power3.out' }, 1.54);
+
+      // ── PHASE 4: Static Flicker-Free Hold (1.85s – 3.15s | 1.30s) ──
+      tl.to({}, { duration: 1.3 }, 1.85);
+
+      // ── PHASE 5: Diagonal Color-Invert & Orange Wipe Exit (3.15s – 3.91s) ──
+      // Step A (~180ms): True 45° diagonal white wipe bottom-left -> top-right inverts Left Panel
+      tl.set(invertLayer, { opacity: 1 }, 3.15);
+      tl.to(
+        invertLayer,
+        {
+          clipPath: 'polygon(0% 100%, 210% 100%, 0% -110%)',
+          duration: 0.18,
+          ease: 'power4.out',
+        },
+        3.15
+      );
+      tl.to([rLogoWrap, rFlagWrap], { opacity: 0, duration: 0.14, ease: 'power2.out' }, 3.15);
+
+      // Step B (~260ms): Solid #FF6B00 orange block wipes L->R over entire card
+      tl.set(orangeWipe, { opacity: 1 }, 3.31);
+      tl.to(
+        orangeWipe,
+        { clipPath: 'inset(0% 0% 0% 0%)', duration: 0.26, ease: 'power4.out' },
+        3.31
+      );
+      // Cleanly hide panels behind full orange cover
+      tl.set([leftPanel, invertLayer, crimsonBlock, rLogoWrap, rFlagWrap], { opacity: 0 }, 3.57);
+
+      // Step C (~240ms + fade tail to 3.91s): Left edge chases right edge into thin slanted line
+      tl.to(
+        orangeWipe,
+        { clipPath: 'inset(0% 0% 0% 96.5%)', duration: 0.2, ease: 'power4.in' },
+        3.59
+      );
+      tl.to(
+        orangeWipe,
+        { clipPath: 'inset(0% 0% 0% 100%)', opacity: 0, duration: 0.12, ease: 'power2.in' },
+        3.79
+      );
+      tl.to({}, { duration: 0.01 }, TOTAL_SEC);
+
+      tlRef.current = tl;
+
+      if (isScrubMode) {
+        const clampedSec = Math.max(0, Math.min(TOTAL_SEC, previewElapsedMs / 1000));
+        tl.pause(clampedSec, false);
+      } else {
+        tl.play(0);
+      }
+    }, scope);
+
+    return () => {
+      if (tlRef.current) {
+        tlRef.current.kill();
+        tlRef.current = null;
+      }
+      ctx.revert();
+    };
+    // Re-build timeline on replay or scrub-mode switch; scrub ticks handled below
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [replayKey, isScrubMode, staticGuide]);
+
+  // Smooth deterministic scrub without rebuilding timeline on every frame
+  useEffect(() => {
+    if (!isScrubMode || staticGuide || !tlRef.current) return;
+    const clampedSec = Math.max(0, Math.min(TOTAL_SEC, previewElapsedMs / 1000));
+    tlRef.current.pause(clampedSec, false);
+  }, [isScrubMode, staticGuide, previewElapsedMs]);
+
+  const effectiveScale = Math.max(0.05, stageRatio * (Number(scale) || 1));
+
+  return (
+    <div
+      ref={hostRef}
+      className="pointer-events-none select-none overflow-hidden"
+      style={{
+        position: 'absolute',
+        inset: 0,
+        background: 'transparent',
+        zIndex: 25,
+      }}
+      aria-hidden="true"
+    >
+      <div
+        ref={rootRef}
+        style={{
+          position: 'absolute',
+          left: `${Number.isFinite(Number(xPct)) ? Number(xPct) : 50}%`,
+          top: `${Number.isFinite(Number(yPct)) ? Number(yPct) : 18.5}%`,
+          width: CARD_W,
+          height: CARD_H,
+          opacity: Math.max(0, Math.min(1, Number.isFinite(Number(opacity)) ? Number(opacity) : 1)),
+          transform: `translate(-50%, -50%) scale(${effectiveScale})`,
+          transformOrigin: '50% 50%',
+          fontFamily: FONT_STACK,
+        }}
+      >
+        {/* ── PHASE 1: Horizontal Red-White Anamorphic Flare ── */}
+        <div
+          data-kf="flare"
+          style={{
+            position: 'absolute',
+            left: '-22%',
+            right: '-22%',
+            top: '50%',
+            height: 22,
+            marginTop: -11,
+            background:
+              'linear-gradient(90deg, rgba(230,25,25,0) 0%, rgba(230,25,25,0.85) 28%, rgba(255,255,255,0.98) 50%, rgba(230,25,25,0.85) 72%, rgba(230,25,25,0) 100%)',
+            filter: 'blur(3px)',
+            boxShadow: '0 0 26px rgba(230,25,25,0.8)',
+            willChange: 'transform, opacity',
+          }}
+        />
+
+        {/* ── PHASE 1: Center Slam [killCount] ── */}
+        <div
+          data-kf="p1-num"
+          style={{
+            position: 'absolute',
+            inset: 0,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            fontSize: 108,
+            fontWeight: 900,
+            fontStyle: 'italic',
+            lineHeight: 1,
+            color: '#FFFFFF',
+            textShadow: '0 0 24px rgba(230,25,25,0.95), 0 0 56px rgba(230,25,25,0.55)',
+            willChange: 'transform, opacity',
+          }}
+        >
+          {killsStr}
+        </div>
+
+        {/* ── Shared Uniform skewX(-16deg) Broadcast Coordinate Frame ── */}
+        <div
+          data-kf="skew-frame"
+          style={{
+            position: 'absolute',
+            inset: 0,
+            transform: 'skewX(-16deg)',
+            transformOrigin: '50% 50%',
+          }}
+        >
+          {/* PHASE 2: Sharp Burst Shards */}
+          <div
+            data-kf="shard-red"
+            style={{
+              position: 'absolute',
+              left: '26%',
+              top: '30%',
+              width: 148,
+              height: 18,
+              background: 'linear-gradient(90deg, rgba(230,25,25,0.1) 0%, #E61919 100%)',
+              willChange: 'transform, opacity',
+            }}
+          />
+          <div
+            data-kf="shard-orange"
+            style={{
+              position: 'absolute',
+              right: '24%',
+              top: '48%',
+              width: 164,
+              height: 12,
+              background: 'linear-gradient(90deg, #FF6B00 0%, rgba(255,107,0,0.15) 100%)',
+              willChange: 'transform, opacity',
+            }}
+          />
+
+          {/* PHASE 2: Dark Black-Red [tierText] Banner + White Right Stripe */}
+          <div
+            data-kf="p2-banner"
+            style={{
+              position: 'absolute',
+              left: '6%',
+              right: '6%',
+              top: LEFT_TOP + 12,
+              height: LEFT_H - 24,
+              background: 'linear-gradient(90deg, #0D0505 0%, #5E0A0A 82%, #8F1111 100%)',
+              borderTop: '2px solid #E61919',
+              borderBottom: '2px solid rgba(255,107,0,0.65)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              overflow: 'hidden',
+              boxShadow: '0 14px 36px rgba(0,0,0,0.6)',
+              willChange: 'transform, opacity, clip-path',
+            }}
+          >
+            <div
+              data-kf="p2-text"
+              style={{
+                transform: 'skewX(16deg)',
+                fontSize: 40,
+                fontWeight: 900,
+                fontStyle: 'italic',
+                letterSpacing: '0.12em',
+                color: '#FFFFFF',
+                textTransform: 'uppercase',
+                whiteSpace: 'nowrap',
+                textShadow: '0 2px 10px rgba(0,0,0,0.6)',
+                willChange: 'transform, opacity',
+              }}
+            >
+              {resolvedTier}
+            </div>
+            <div
+              data-kf="p2-stripe"
+              style={{
+                position: 'absolute',
+                right: 0,
+                top: 0,
+                bottom: 0,
+                width: 14,
+                backgroundColor: '#FFFFFF',
+                willChange: 'transform, opacity',
+              }}
+            />
+          </div>
+
+          {/* ── FINAL CARD: Left Panel (~65% width, lower stepped top) ── */}
+          <div
+            data-kf="left-panel"
+            style={{
+              position: 'absolute',
+              left: 0,
+              top: LEFT_TOP,
+              width: `${RIGHT_SPLIT_PCT + 1}%`, // +1% tuck under Right Panel prevents seam gap
+              height: LEFT_H,
+              background: 'linear-gradient(125deg, #0D0505 0%, #5E0A0A 100%)',
+              boxShadow: '0 16px 40px rgba(0,0,0,0.65)',
+              overflow: 'hidden',
+              willChange: 'opacity',
+            }}
+          >
+            {/* Thin #E61919 top accent line */}
+            <div
+              data-kf="left-top-line"
+              style={{
+                position: 'absolute',
+                left: 0,
+                right: 0,
+                top: 0,
+                height: 3,
+                backgroundColor: '#E61919',
+                willChange: 'transform',
+              }}
+            />
+            {/* Unwarped content */}
+            <div
+              style={{
+                position: 'absolute',
+                inset: 0,
+                transform: 'skewX(16deg)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'flex-start',
+                gap: 18,
+                paddingLeft: 38,
+                paddingRight: 20,
+              }}
+            >
+              <span
+                data-kf="l-num"
+                style={{
+                  fontSize: 74,
+                  fontWeight: 900,
+                  fontStyle: 'italic',
+                  lineHeight: 0.92,
+                  color: '#FFFFFF',
+                  fontVariantNumeric: 'tabular-nums',
+                  textShadow: '0 3px 14px rgba(0,0,0,0.55)',
+                  willChange: 'transform, opacity',
+                }}
+              >
+                {killsStr}
+              </span>
+              <div
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  justifyContent: 'center',
+                  lineHeight: 1,
+                  minWidth: 0,
+                }}
+              >
+                <span
+                  data-kf="l-elims"
+                  style={{
+                    fontSize: 38,
+                    fontWeight: 900,
+                    fontStyle: 'italic',
+                    letterSpacing: '0.04em',
+                    color: '#FFFFFF',
+                    lineHeight: 0.95,
+                    willChange: 'clip-path, opacity',
+                  }}
+                >
+                  ELIMS
+                </span>
+                <span
+                  data-kf="l-tier"
+                  style={{
+                    fontSize: 15,
+                    fontWeight: 800,
+                    fontStyle: 'italic',
+                    letterSpacing: '0.12em',
+                    color: '#E61919',
+                    marginTop: 5,
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    willChange: 'clip-path, opacity',
+                  }}
+                >
+                  {resolvedTier}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* ── PHASE 5 Step A: Diagonal White Color-Invert Layer (exact Left Panel footprint) ── */}
+          <div
+            data-kf="invert-layer"
+            style={{
+              position: 'absolute',
+              left: 0,
+              top: LEFT_TOP,
+              width: `${RIGHT_SPLIT_PCT + 1}%`,
+              height: LEFT_H,
+              backgroundColor: '#FFFFFF',
+              overflow: 'hidden',
+              willChange: 'clip-path, opacity',
+            }}
+          >
+            <div
+              style={{
+                position: 'absolute',
+                inset: 0,
+                transform: 'skewX(16deg)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'flex-start',
+                gap: 18,
+                paddingLeft: 38,
+                paddingRight: 20,
+              }}
+            >
+              <span
+                style={{
+                  fontSize: 74,
+                  fontWeight: 900,
+                  fontStyle: 'italic',
+                  lineHeight: 0.92,
+                  color: '#E61919',
+                  fontVariantNumeric: 'tabular-nums',
+                }}
+              >
+                {killsStr}
+              </span>
+              <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1 }}>
+                <span
+                  style={{
+                    fontSize: 38,
+                    fontWeight: 900,
+                    fontStyle: 'italic',
+                    letterSpacing: '0.04em',
+                    color: '#E61919',
+                    lineHeight: 0.95,
+                  }}
+                >
+                  ELIMS
+                </span>
+                <span
+                  style={{
+                    fontSize: 15,
+                    fontWeight: 800,
+                    fontStyle: 'italic',
+                    letterSpacing: '0.12em',
+                    color: '#0D0505',
+                    marginTop: 5,
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {resolvedTier}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* ── PHASE 3 Step A & B: Single Solid #E61919 Block (NEVER swapped!) ──
+               Sweeps 0%->100%, then shrinks left edge rightward to become Right Panel (~35%) */}
+          <div
+            data-kf="crimson-block"
+            style={{
+              position: 'absolute',
+              left: 0,
+              top: 0,
+              width: '100%',
+              height: CARD_H,
+              backgroundColor: '#E61919',
+              boxShadow: '0 16px 38px rgba(0,0,0,0.58)',
+              overflow: 'hidden',
+              willChange: 'clip-path, opacity',
+            }}
+          >
+            {/* #FF6B00 bottom-right accent line attached to the same block */}
+            <div
+              data-kf="crimson-orange-bar"
+              style={{
+                position: 'absolute',
+                left: 0,
+                right: 0,
+                bottom: 0,
+                height: 5,
+                backgroundColor: '#FF6B00',
+              }}
+            />
+          </div>
+
+          {/* ── Right Panel Content Overlay (positioned inside right 35%, unwarped) ── */}
+          <div
+            style={{
+              position: 'absolute',
+              left: `${RIGHT_SPLIT_PCT}%`,
+              right: 0,
+              top: 0,
+              height: CARD_H,
+              pointerEvents: 'none',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <div
+              style={{
+                position: 'absolute',
+                top: 8,
+                right: 12,
+                transform: 'skewX(16deg)',
+              }}
+            >
+              <div
+                data-kf="r-flag-wrap"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 5,
+                  willChange: 'transform, opacity',
+                }}
+              >
+                {countryFlag ? (
+                  flagIsImg ? (
+                    <img
+                      src={countryFlag}
+                      alt={resolvedCode || 'Flag'}
+                      style={{
+                        width: 18,
+                        height: 12,
+                        objectFit: 'cover',
+                        borderRadius: 1,
+                        boxShadow: '0 1px 4px rgba(0,0,0,0.5)',
+                      }}
+                    />
+                  ) : (
+                    <span style={{ fontSize: 13, lineHeight: 1 }}>{countryFlag}</span>
+                  )
+                ) : null}
+                {resolvedCode ? (
+                  <span
+                    style={{
+                      fontSize: 11,
+                      fontWeight: 800,
+                      fontStyle: 'italic',
+                      letterSpacing: '0.08em',
+                      color: '#FFFFFF',
+                      lineHeight: 1,
+                    }}
+                  >
+                    {resolvedCode}
+                  </span>
+                ) : null}
+              </div>
+            </div>
+
+            <div
+              style={{
+                transform: 'skewX(16deg)',
+                marginTop: resolvedCode || countryFlag ? 10 : 0,
+              }}
+            >
+              <div
+                data-kf="r-logo-wrap"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  willChange: 'transform, opacity',
+                }}
+              >
+                {logoSrc ? (
+                  <img
+                    src={logoSrc}
+                    alt={resolvedTag}
+                    style={{
+                      maxWidth: 96,
+                      maxHeight: 68,
+                      objectFit: 'contain',
+                      filter: 'drop-shadow(0 4px 10px rgba(0,0,0,0.45))',
+                    }}
+                  />
+                ) : (
+                  <span
+                    style={{
+                      fontSize: 30,
+                      fontWeight: 900,
+                      fontStyle: 'italic',
+                      letterSpacing: '0.06em',
+                      color: '#FFFFFF',
+                      lineHeight: 1,
+                      textShadow: '0 2px 10px rgba(0,0,0,0.4)',
+                    }}
+                  >
+                    {resolvedTag}
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* ── PHASE 5 Step B & C: Solid #FF6B00 Orange Wipe Exit ── */}
+          <div
+            data-kf="orange-wipe"
+            style={{
+              position: 'absolute',
+              left: 0,
+              top: 0,
+              width: '100%',
+              height: CARD_H,
+              backgroundColor: '#FF6B00',
+              willChange: 'clip-path, opacity',
+            }}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}

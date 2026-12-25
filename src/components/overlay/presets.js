@@ -28,6 +28,11 @@ export const ELIM_ANIM_PRESETS = [
     label: 'PMGC Official (Tukar Warna)',
     desc: 'Slam teks ELIMINATED → Banner berlogo → Glide X ELIMS & #Rank',
   },
+  {
+    id: 'crimson-flare-5phase',
+    label: 'Esports Flare · 5-Fasa (3.9s)',
+    desc: 'Slam nombor + flare → Tier banner → Kad 2-panel stepped → Invert & wipe oren',
+  },
   { id: 'pmgc-slam', label: 'Custom Banner · Split Slam', desc: 'Kilat putih kiri-kanan atas PNG custom' },
   { id: 'slide-drop', label: 'Custom Banner · Broadcast Drop', desc: 'Turun licin dari atas + naik keluar' },
   { id: 'kinetic-pop', label: 'Custom Banner · Kinetic Pop', desc: 'Lonjakan skala elastik + kilat neon' },
@@ -207,7 +212,8 @@ export function normalizeSceneSource(src, idx = 0) {
     const animPreset = ELIM_ANIM_PRESETS.some((p) => p.id === src?.animPreset)
       ? src.animPreset
       : 'pmgc-crimson';
-    const defaultYPct = animPreset === 'pmgc-crimson' ? 18.5 : 11.3;
+    const defaultYPct =
+      animPreset === 'pmgc-crimson' || animPreset === 'crimson-flare-5phase' ? 18.5 : 11.3;
     const optHex = (val) => (/^#[0-9a-f]{6}$/i.test(String(val || '').trim()) ? String(val).trim() : '');
     const primaryColor = optHex(src?.primaryColor) || '#CF1C27';
     const badgeShape = ['rect', 'rounded', 'circle', 'hex', 'none'].includes(src?.badgeShape)
@@ -258,6 +264,13 @@ export function normalizeSceneSource(src, idx = 0) {
         ? { fontWeightStyle: src.fontWeightStyle }
         : {}),
       ...(src?.pmgcCrimsonSeeded ? { pmgcCrimsonSeeded: true } : {}),
+      ...(src?.flareTierText ? { flareTierText: String(src.flareTierText).trim().slice(0, 24) } : {}),
+      ...(src?.flareCountryFlag
+        ? { flareCountryFlag: String(src.flareCountryFlag).trim().slice(0, 300) }
+        : {}),
+      ...(src?.flareCountryCode
+        ? { flareCountryCode: String(src.flareCountryCode).trim().toUpperCase().slice(0, 4) }
+        : {}),
       xPct: clampNum(src?.xPct, 4, 96, 50),
       yPct: clampNum(src?.yPct, 4, 96, defaultYPct),
       scale: clampNum(src?.scale, 0.35, 2.5, 1),
