@@ -215,7 +215,7 @@ function loadSavedCrops() {
   };
 }
 
-function drawCalibrationOverlay(overlayCanvas, crop, lastScan) {
+function drawCalibrationOverlay(overlayCanvas, crop, lastScan, trackedMap = null, stabilityMap = null) {
   if (!overlayCanvas) return;
   const ctx = overlayCanvas.getContext('2d');
   const { width, height } = overlayCanvas;
@@ -322,13 +322,38 @@ function drawCalibrationOverlay(overlayCanvas, crop, lastScan) {
     ctx.setLineDash([]);
 
     if (card && isOcc) {
-      const label = `#${card.slot || '?'} • ${card.totalKills ?? 0}K${isElim ? ' • OUT' : ''}`;
+      const slotNum = Number(card.slot) || 0;
+      const tr = slotNum && trackedMap ? trackedMap[slotNum] : null;
+      const st = slotNum && stabilityMap ? stabilityMap[slotNum] : null;
+      const rawLumas = Array.isArray(card.rowMaxLumas) ? card.rowMaxLumas.slice(0, 4) : [];
+      const squadSize = Math.max(
+        1,
+        Math.min(
+          4,
+          Number(st?.maxSquadSize) ||
+            (rawLumas.length > 0 ? rawLumas.length : Number(tr?.players?.length) || 4)
+        )
+      );
+      const aliveCount =
+        isElim || tr?.eliminated
+          ? 0
+          : Number.isFinite(Number(st?.confirmedAliveCount))
+          ? Math.max(0, Math.min(squadSize, Number(st.confirmedAliveCount)))
+          : Number.isFinite(Number(tr?.aliveCount))
+          ? Math.max(0, Math.min(squadSize, Number(tr.aliveCount)))
+          : rawLumas.length > 0
+          ? Math.max(0, Math.min(squadSize, rawLumas.filter((v) => Number(v) >= 150).length))
+          : card.isDimmed
+          ? 0
+          : squadSize;
+      const deadCount = Math.max(0, squadSize - aliveCount);
+      const label = `#${card.slot || '?'} • ${card.totalKills ?? 0}K • A${aliveCount} - D${deadCount}${isElim ? ' • OUT' : ''}`;
       ctx.font = 'bold 12px ui-monospace, SFMono-Regular, monospace';
-      const tw = ctx.measureText(label).width + 12;
-      ctx.fillStyle = isElim ? 'rgba(159, 18, 57, 0.92)' : 'rgba(6, 78, 59, 0.9)';
+      const tw = ctx.measureText(label).width + 14;
+      ctx.fillStyle = isElim ? 'rgba(159, 18, 57, 0.94)' : 'rgba(6, 78, 59, 0.92)';
       ctx.fillRect(rect.x + 4, rect.y + 4, tw, 20);
       ctx.fillStyle = '#FFFFFF';
-      ctx.fillText(label, rect.x + 10, rect.y + 18);
+      ctx.fillText(label, rect.x + 11, rect.y + 18);
     }
   }
 }
@@ -663,8 +688,8 @@ export default function LiveCapturePanel({
     } catch {
       // ignore storage errors
     }
-    drawCalibrationOverlay(overlayRefs.current.A, crops.A, lastScanRefs.current.A);
-    drawCalibrationOverlay(overlayRefs.current.B, crops.B, lastScanRefs.current.B);
+    drawCalibrationOverlay(overlayRefs.current.A, crops.A, lastScanRefs.current.A, trackedSlotsRef.current, stabilityRef.current);
+    drawCalibrationOverlay(overlayRefs.current.B, crops.B, lastScanRefs.current.B, trackedSlotsRef.current, stabilityRef.current);
   }, [crops]);
 
   const appendLog = useCallback((kind, msg) => {
@@ -1004,7 +1029,7 @@ export default function LiveCapturePanel({
         ov.width = wCanvas.width;
         ov.height = wCanvas.height;
       }
-      drawCalibrationOverlay(ov, crop, scan);
+      drawCalibrationOverlay(ov, crop, scan, trackedSlotsRef.current, stabilityRef.current);
     }
 
     // Track freeze duration (pause counter when local MP4 Replay video is intentionally paused)
@@ -2237,6 +2262,12 @@ export default function LiveCapturePanel({
       elimCountRef.current = nextElimTotal;
       trackedSlotsRef.current = nextTracked;
       setTrackedSlots(nextTracked);
+      if (overlayRefs.current.A && lastScanRefs.current.A) {
+        drawCalibrationOverlay(overlayRefs.current.A, cropsRef.current.A, lastScanRefs.current.A, nextTracked, nextStability);
+      }
+      if (overlayRefs.current.B && lastScanRefs.current.B) {
+        drawCalibrationOverlay(overlayRefs.current.B, cropsRef.current.B, lastScanRefs.current.B, nextTracked, nextStability);
+      }
       const updatedStore = {
         ...perMatchStoreRef.current,
         [String(targetMatchIdx)]: {
