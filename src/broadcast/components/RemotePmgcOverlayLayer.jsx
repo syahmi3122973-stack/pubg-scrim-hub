@@ -6,6 +6,7 @@ import {
   StatusPillView,
   Top4EndgameHudView,
   animateBroadcastBanner,
+  animateTop4HudIntro,
 } from './ObsOverlayCanvas';
 import {
   computeLiveOverallPts,
@@ -117,6 +118,8 @@ export default function RemotePmgcOverlayLayer({
   const [confirmedThroneSlot, setConfirmedThroneSlot] = useState(null);
 
   const bannerRef = useRef(null);
+  const top4Ref = useRef(null);
+  const top4IntroPlayedRef = useRef(false);
   const queueRef = useRef([]);
   const busyRef = useRef(false);
   const cooldownRef = useRef(null);
@@ -331,13 +334,15 @@ export default function RemotePmgcOverlayLayer({
     if (!activeEvent || pinnedBannerEvent) return undefined;
     const el = bannerRef.current;
     if (!el) return undefined;
+    const wk = EVENT_TYPE_TO_WIDGET_KEY[activeEvent.eventType];
+    const wStyle = (wk && widgetsRef.current?.[wk]) || {};
     const tl = animateBroadcastBanner(el, () => {
       setActiveEvent(null);
       cooldownRef.current = setTimeout(() => {
         busyRef.current = false;
         pumpQueue();
       }, 500);
-    });
+    }, wStyle);
     return () => tl?.kill();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeEvent, pinnedBannerEvent]);
@@ -358,16 +363,31 @@ export default function RemotePmgcOverlayLayer({
     return new Map(list.map((t, i) => [t.slotNumber, i + 1]));
   }, [snapshot.leaderboard, top4Teams]);
 
+  const showTop4 =
+    isIngameScene &&
+    (pinnedWidgetKey === 'top4Endgame' ||
+      (widgets.top4Endgame.enabled &&
+        snapshot.teamsAlive > 0 &&
+        snapshot.teamsAlive <= 4 &&
+        top4Teams.length > 0));
+
+  // Play Top 4 Slam intro once when entering Top 4 mode (NO outro — stays locked!)
+  useEffect(() => {
+    if (showTop4 && !top4IntroPlayedRef.current && top4Ref.current) {
+      top4IntroPlayedRef.current = true;
+      const tl = animateTop4HudIntro(top4Ref.current, widgetsRef.current?.top4Endgame || {});
+      return () => tl?.kill();
+    }
+    if (!showTop4) {
+      top4IntroPlayedRef.current = false;
+    }
+    return undefined;
+  }, [showTop4]);
+
   if (!isIngameScene) return null;
 
   const showStatusPill =
     widgets.statusPill.enabled || pinnedWidgetKey === 'statusPill';
-  const showTop4 =
-    pinnedWidgetKey === 'top4Endgame' ||
-    (widgets.top4Endgame.enabled &&
-      snapshot.teamsAlive > 0 &&
-      snapshot.teamsAlive <= 4 &&
-      top4Teams.length > 0);
   const showCrown =
     widgets.throneCrown.enabled &&
     (pinnedWidgetKey === 'throneCrown' ||
@@ -439,6 +459,7 @@ export default function RemotePmgcOverlayLayer({
 
         {showTop4 && (
           <section
+            ref={top4Ref}
             className="absolute bottom-7 left-1/2 w-[1120px]"
             style={{ zIndex: widgets.top4Endgame.zIndex ?? 30 }}
           >

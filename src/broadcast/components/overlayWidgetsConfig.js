@@ -1,6 +1,6 @@
 /**
- * Unified Canva-style configuration schema, deep-merge defaults, and real-time
- * cross-tab / OBS WebSocket sync helpers for all 8 PMGC Live Overlay widgets.
+ * Unified Canva-style & Animation Studio configuration schema, deep-merge defaults,
+ * and real-time cross-tab / OBS WebSocket sync helpers for all 8 PMGC Live Overlay widgets.
  * Pure JS (zero DOM/framework imports required for math/merge helpers).
  */
 
@@ -18,10 +18,10 @@ export const OVERLAY_WIDGET_KEYS = [
 export const OVERLAY_WIDGET_META = {
   statusPill: {
     key: 'statusPill',
-    label: 'Status Bar (Atas)',
+    label: 'Status Bar Live (Alive/Teams)',
     shortLabel: 'Status Bar',
     kind: 'hud',
-    badge: 'LIVE STANDINGS',
+    badge: 'LIVE',
     eventType: null,
   },
   liveSidebar: {
@@ -34,31 +34,31 @@ export const OVERLAY_WIDGET_META = {
   },
   top4Endgame: {
     key: 'top4Endgame',
-    label: 'Top 4 Endgame',
+    label: 'HUD Top 4 Survival %',
     shortLabel: 'Top 4',
     kind: 'hud',
-    badge: 'TOP 4 ENDGAME COMPARISON',
+    badge: 'TOP 4 ENDGAME',
     eventType: null,
   },
   firstBlood: {
     key: 'firstBlood',
-    label: 'First Blood',
+    label: 'Banner First Blood',
     shortLabel: 'First Blood',
     kind: 'banner',
-    badge: 'FIRST ELIMINATION',
+    badge: 'FIRST BLOOD',
     eventType: 'FIRST_BLOOD',
   },
   mostKillLeader: {
     key: 'mostKillLeader',
-    label: 'Most Elims Leader',
+    label: 'Kad Most Kill Leader',
     shortLabel: 'Most Elims',
     kind: 'banner',
-    badge: 'MOST ELIMS',
+    badge: 'KILL LEADER',
     eventType: 'MOST_KILL',
   },
   throneCrown: {
     key: 'throneCrown',
-    label: 'Throne Crown (Top 10)',
+    label: 'Mahkota Throne (Top 10)',
     shortLabel: 'Crown',
     kind: 'icon',
     badge: 'THRONE CROWN',
@@ -66,18 +66,18 @@ export const OVERLAY_WIDGET_META = {
   },
   throneOvertake: {
     key: 'throneOvertake',
-    label: 'Throne Overtake (Top 6)',
+    label: 'Banner Throne Overtake (Top 6)',
     shortLabel: 'Throne',
     kind: 'banner',
-    badge: 'NEW THRONE LEADER',
+    badge: 'NEW LEADER',
     eventType: 'THRONE_OVERTAKE',
   },
   squadWipe: {
     key: 'squadWipe',
-    label: 'Squad Wipe',
+    label: 'Squad Wipe (OBS /overlay)',
     shortLabel: 'Squad Wipe',
     kind: 'banner',
-    badge: 'SQUAD ELIMINATED',
+    badge: 'SQUAD WIPE',
     eventType: 'SQUAD_WIPE',
   },
 };
@@ -135,122 +135,118 @@ export function computeWidgetZIndicesFromSources(sources = []) {
   return updates;
 }
 
+const COMMON_VISUAL_DEFAULTS = {
+  bgColor: '#0B0D12',
+  bgColor2: '#161B26',
+  bgOpacity: 0.9,
+  textColor: '#FFFFFF',
+  accentColor: '#250B3B',
+  badgeBgColor: '',
+  badgeTextColor: '',
+  wingBgColor: '',
+  barBgColor: '#090B10',
+  borderColor: '#FFFFFF',
+  borderWidth: 1,
+  borderOpacity: 0.14,
+  padX: 16,
+  padY: 10,
+  textAlign: 'left',
+  borderRadius: 0,
+  bannerShape: 'skewed',
+  bannerSkewPx: 18,
+  surfaceStyle: 'faceted',
+  fontWeightStyle: 'italic',
+  showWing: true,
+  showTeamBar: true,
+  showSheen: true,
+  showSlamFlash: true,
+  showShutterBars: true,
+  durationMs: 6000,
+  slamMs: 620,
+  morphStartMs: 2750,
+  morphDurationMs: 750,
+  exitMs: 550,
+  stage2Text: '',
+  barSubText: '',
+  scale: 1,
+  x: 0,
+  y: 0,
+};
+
 export const DEFAULT_OVERLAY_WIDGETS = {
   statusPill: {
+    ...COMMON_VISUAL_DEFAULTS,
     enabled: true,
     zIndex: 25,
-    bgColor: '#0B0D12',
-    bgOpacity: 0.86,
-    textColor: '#FFFFFF',
-    accentColor: '#250B3B',
-    badgeBgColor: '',
-    badgeTextColor: '',
-    borderColor: '#FFFFFF',
-    borderWidth: 1,
-    borderOpacity: 0.11,
+    bgOpacity: 0.88,
+    bannerShape: 'rect',
+    bannerSkewPx: 0,
+    surfaceStyle: 'solid',
+    fontWeightStyle: 'normal',
     padX: 14,
     padY: 8,
-    textAlign: 'left',
     displayFont: 'default',
     numberFont: 'default',
     fontSize: 18,
-    borderRadius: 0,
-    scale: 1,
-    x: 0,
-    y: 0,
+    stage1Text: 'LIVE',
+    wingBottomText: '',
   },
   liveSidebar: {
+    ...COMMON_VISUAL_DEFAULTS,
     enabled: true,
     zIndex: 20,
-    bgColor: '#0B0D12',
     bgOpacity: 0.78,
-    textColor: '#FFFFFF',
-    accentColor: '#250B3B',
-    badgeBgColor: '',
-    badgeTextColor: '',
-    borderColor: '#FFFFFF',
-    borderWidth: 1,
-    borderOpacity: 0.11,
+    bannerShape: 'rect',
+    bannerSkewPx: 0,
+    surfaceStyle: 'solid',
+    fontWeightStyle: 'normal',
     padX: 14,
     padY: 8,
-    textAlign: 'left',
     displayFont: 'default',
     numberFont: 'default',
     fontSize: 13,
-    borderRadius: 0,
-    scale: 1,
-    x: 0,
-    y: 0,
+    stage1Text: 'OVERALL STANDINGS',
+    wingBottomText: '',
   },
   top4Endgame: {
+    ...COMMON_VISUAL_DEFAULTS,
     enabled: true,
     zIndex: 30,
-    bgColor: '#0B0D12',
-    bgOpacity: 0.86,
-    textColor: '#FFFFFF',
-    accentColor: '#250B3B',
-    badgeBgColor: '',
-    badgeTextColor: '',
-    borderColor: '#FFFFFF',
-    borderWidth: 1,
-    borderOpacity: 0.11,
+    bgOpacity: 0.88,
+    bannerShape: 'rect',
+    bannerSkewPx: 0,
+    surfaceStyle: 'faceted',
+    fontWeightStyle: 'normal',
     padX: 16,
     padY: 12,
-    textAlign: 'left',
     headerBgColor: '#090B10',
     leaderBarColor: '#FFFFFF',
     lastManColor: '#FFFFFF',
     displayFont: 'default',
     numberFont: 'default',
     fontSize: 18,
-    borderRadius: 0,
-    scale: 1,
-    x: 0,
-    y: 0,
+    stage1Text: 'TOP 4 ENDGAME',
+    wingBottomText: 'ENDGAME',
   },
   firstBlood: {
+    ...COMMON_VISUAL_DEFAULTS,
     enabled: true,
     zIndex: 45,
-    bgColor: '#0B0D12',
-    bgOpacity: 0.88,
-    textColor: '#FFFFFF',
-    accentColor: '#250B3B',
-    badgeBgColor: '',
-    badgeTextColor: '',
-    borderColor: '#FFFFFF',
-    borderWidth: 1,
-    borderOpacity: 0.11,
-    padX: 14,
-    padY: 8,
-    textAlign: 'left',
+    accentColor: '#CF1C27',
     fontFamily: 'default',
-    fontSize: 22,
-    borderRadius: 0,
-    scale: 1,
-    x: 0,
-    y: 0,
+    fontSize: 28,
+    stage1Text: 'FIRST BLOOD',
+    wingBottomText: 'FIRST',
   },
   mostKillLeader: {
+    ...COMMON_VISUAL_DEFAULTS,
     enabled: true,
     zIndex: 42,
-    bgColor: '#0B0D12',
-    bgOpacity: 0.88,
-    textColor: '#FFFFFF',
     accentColor: '#250B3B',
-    badgeBgColor: '',
-    badgeTextColor: '',
-    borderColor: '#FFFFFF',
-    borderWidth: 1,
-    borderOpacity: 0.11,
-    padX: 14,
-    padY: 8,
-    textAlign: 'left',
     fontFamily: 'default',
-    fontSize: 22,
-    borderRadius: 0,
-    scale: 1,
-    x: 0,
-    y: 0,
+    fontSize: 28,
+    stage1Text: 'KILL LEADER',
+    wingBottomText: 'MVP',
   },
   throneCrown: {
     enabled: true,
@@ -261,48 +257,24 @@ export const DEFAULT_OVERLAY_WIDGETS = {
     y: 0,
   },
   throneOvertake: {
+    ...COMMON_VISUAL_DEFAULTS,
     enabled: true,
     zIndex: 48,
-    bgColor: '#0B0D12',
-    bgOpacity: 0.88,
-    textColor: '#FFFFFF',
-    accentColor: '#250B3B',
-    badgeBgColor: '',
-    badgeTextColor: '',
-    borderColor: '#FFFFFF',
-    borderWidth: 1,
-    borderOpacity: 0.11,
-    padX: 14,
-    padY: 8,
-    textAlign: 'left',
+    accentColor: '#78350F',
     fontFamily: 'default',
-    fontSize: 22,
-    borderRadius: 0,
-    scale: 1,
-    x: 0,
-    y: 0,
+    fontSize: 28,
+    stage1Text: 'NEW LEADER',
+    wingBottomText: 'THRONE',
   },
   squadWipe: {
+    ...COMMON_VISUAL_DEFAULTS,
     enabled: true,
     zIndex: 40,
-    bgColor: '#0B0D12',
-    bgOpacity: 0.88,
-    textColor: '#FFFFFF',
     accentColor: '#7F1D1D',
-    badgeBgColor: '',
-    badgeTextColor: '',
-    borderColor: '#FFFFFF',
-    borderWidth: 1,
-    borderOpacity: 0.11,
-    padX: 14,
-    padY: 8,
-    textAlign: 'left',
     fontFamily: 'default',
-    fontSize: 22,
-    borderRadius: 0,
-    scale: 1,
-    x: 0,
-    y: 0,
+    fontSize: 28,
+    stage1Text: 'SQUAD WIPE',
+    wingBottomText: 'OUT',
   },
 };
 
@@ -360,9 +332,19 @@ function normHex(val, fallback) {
   return HEX6_RE.test(s) ? s.toUpperCase() : fallback;
 }
 
+function normOptHex(val) {
+  const s = String(val ?? '').trim();
+  return HEX6_RE.test(s) ? s.toUpperCase() : '';
+}
+
 function normFont(val, fallback) {
   const s = String(val ?? '').trim();
   return s ? s.slice(0, 48) : fallback;
+}
+
+function normText(val, fallback, maxLen = 40) {
+  if (val === undefined || val === null) return fallback;
+  return String(val).slice(0, maxLen);
 }
 
 /**
@@ -392,21 +374,44 @@ export function mergeOverlayWidgets(raw) {
       enabled: r.enabled !== false,
       zIndex: Math.round(clamp(r.zIndex, 0, 120, def.zIndex)),
       bgColor: normHex(r.bgColor, def.bgColor),
+      bgColor2: normHex(r.bgColor2, def.bgColor2),
       bgOpacity: Number(clamp(r.bgOpacity, 0, 1, def.bgOpacity).toFixed(2)),
       textColor: normHex(r.textColor, def.textColor),
       accentColor: normHex(r.accentColor, def.accentColor),
-      badgeBgColor: HEX6_RE.test(String(r.badgeBgColor || '').trim())
-        ? String(r.badgeBgColor).trim().toUpperCase()
-        : '',
-      badgeTextColor: HEX6_RE.test(String(r.badgeTextColor || '').trim())
-        ? String(r.badgeTextColor).trim().toUpperCase()
-        : '',
-      borderColor: normHex(r.borderColor, '#FFFFFF'),
-      borderWidth: Math.round(clamp(r.borderWidth, 0, 6, 1)),
-      borderOpacity: Number(clamp(r.borderOpacity, 0, 1, 0.11).toFixed(2)),
-      padX: Math.round(clamp(r.padX, 4, 48, key === 'top4Endgame' ? 16 : 14)),
-      padY: Math.round(clamp(r.padY, 2, 32, key === 'top4Endgame' ? 12 : 8)),
-      textAlign: ['left', 'center', 'right'].includes(r.textAlign) ? r.textAlign : 'left',
+      badgeBgColor: normOptHex(r.badgeBgColor),
+      badgeTextColor: normOptHex(r.badgeTextColor),
+      wingBgColor: normOptHex(r.wingBgColor),
+      barBgColor: normHex(r.barBgColor, def.barBgColor),
+      borderColor: normHex(r.borderColor, def.borderColor),
+      borderWidth: Math.round(clamp(r.borderWidth, 0, 6, def.borderWidth)),
+      borderOpacity: Number(clamp(r.borderOpacity, 0, 1, def.borderOpacity).toFixed(2)),
+      padX: Math.round(clamp(r.padX, 4, 48, def.padX)),
+      padY: Math.round(clamp(r.padY, 2, 32, def.padY)),
+      textAlign: ['left', 'center', 'right'].includes(r.textAlign) ? r.textAlign : def.textAlign,
+      bannerShape: ['skewed', 'rect', 'rounded'].includes(r.bannerShape)
+        ? r.bannerShape
+        : def.bannerShape,
+      bannerSkewPx: Math.round(clamp(r.bannerSkewPx, 0, 36, def.bannerSkewPx)),
+      surfaceStyle: ['faceted', 'gradient', 'solid'].includes(r.surfaceStyle)
+        ? r.surfaceStyle
+        : def.surfaceStyle,
+      fontWeightStyle: ['normal', 'italic'].includes(r.fontWeightStyle)
+        ? r.fontWeightStyle
+        : def.fontWeightStyle,
+      showWing: r.showWing !== false,
+      showTeamBar: r.showTeamBar !== false,
+      showSheen: r.showSheen !== false,
+      showSlamFlash: r.showSlamFlash !== false,
+      showShutterBars: r.showShutterBars !== false,
+      durationMs: Math.round(clamp(r.durationMs, 2500, 12000, def.durationMs)),
+      slamMs: Math.round(clamp(r.slamMs, 250, 1500, def.slamMs)),
+      morphStartMs: Math.round(clamp(r.morphStartMs, 800, 9500, def.morphStartMs)),
+      morphDurationMs: Math.round(clamp(r.morphDurationMs, 200, 2500, def.morphDurationMs)),
+      exitMs: Math.round(clamp(r.exitMs, 180, 1500, def.exitMs)),
+      stage1Text: normText(r.stage1Text, def.stage1Text, 32),
+      stage2Text: normText(r.stage2Text, def.stage2Text, 36),
+      wingBottomText: normText(r.wingBottomText, def.wingBottomText, 16),
+      barSubText: normText(r.barSubText, def.barSubText, 36),
       fontSize: Math.round(clamp(r.fontSize, 10, 48, def.fontSize)),
       borderRadius: Math.round(clamp(r.borderRadius, 0, 28, def.borderRadius)),
       scale: Number(clamp(r.scale, 0.5, 1.8, def.scale).toFixed(2)),
@@ -417,7 +422,7 @@ export function mergeOverlayWidgets(raw) {
     if (key === 'top4Endgame') {
       out[key] = {
         ...common,
-        headerBgColor: normHex(r.headerBgColor, '#090B10'),
+        headerBgColor: normHex(r.headerBgColor, def.headerBgColor),
         leaderBarColor: normHex(r.leaderBarColor, def.leaderBarColor),
         lastManColor: normHex(r.lastManColor, def.lastManColor),
         displayFont: normFont(r.displayFont, def.displayFont),
@@ -448,6 +453,16 @@ export function hexToRgba(hex, opacity = 0.95) {
   const b = n & 255;
   const a = clamp(opacity, 0, 1, 0.95);
   return `rgba(${r}, ${g}, ${b}, ${a})`;
+}
+
+/** Darken/lighten a hex color by factor (0..2). */
+export function shadeHex(hex, factor = 0.55) {
+  const clean = normHex(hex, '#250B3B').slice(1);
+  const n = parseInt(clean, 16);
+  const r = Math.max(0, Math.min(255, Math.round(((n >> 16) & 255) * factor)));
+  const g = Math.max(0, Math.min(255, Math.round(((n >> 8) & 255) * factor)));
+  const b = Math.max(0, Math.min(255, Math.round((n & 255) * factor)));
+  return `#${[r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('').toUpperCase()}`;
 }
 
 /** Choose readable dark or light text against a solid accent fill. */

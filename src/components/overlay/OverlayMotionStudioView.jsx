@@ -14734,6 +14734,10 @@ export default function OverlayMotionStudioView({
                     onSetBackdrop={setBackdrop}
                     onUpdateSceneSource={handleUpdateSceneSource}
                     onSwitchToStage={() => setActiveTab('properties')}
+                    pinnedWidgetKey={pmgcPinnedWidgetKey}
+                    onChangeOverlayWidgets={handleChangePmgcWidgets}
+                    onTogglePinWidget={handleTogglePinPmgcWidget}
+                    onTestTriggerWidget={handleTestTriggerPmgcWidget}
                     onTriggerRealNotice={(sample) => {
                       const rowObj = {
                         id: sample?.id || 'anim-studio-test',

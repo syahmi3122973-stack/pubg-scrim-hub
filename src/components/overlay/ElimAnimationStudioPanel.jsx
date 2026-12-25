@@ -15,6 +15,7 @@ import {
   Type,
 } from 'lucide-react';
 import OverlayStage from './OverlayStage';
+import PmgcAnimStudioSection from './PmgcAnimStudioSection';
 import { OVERLAY_FONT_PRESETS } from './overlayEngine';
 import { ELIM_ANIM_PRESETS, normalizeSceneSource } from './presets';
 
@@ -79,6 +80,10 @@ export default function ElimAnimationStudioPanel({
   onUpdateSceneSource,
   onSwitchToStage,
   onTriggerRealNotice,
+  pinnedWidgetKey = null,
+  onChangeOverlayWidgets = null,
+  onTogglePinWidget = null,
+  onTestTriggerWidget = null,
 }) {
   const scenes = useMemo(
     () => (Array.isArray(config?.scenes) ? config.scenes : []),
@@ -128,6 +133,7 @@ export default function ElimAnimationStudioPanel({
   }, [config, existingElimSource, targetScene, scenes, elimSource]);
 
   const [inspectorTab, setInspectorTab] = useState('shapes');
+  const [selectedAnimLayer, setSelectedAnimLayer] = useState('elim');
   const [sampleTeam, setSampleTeam] = useState('DIY REVENANT');
   const [sampleKills, setSampleKills] = useState(11);
   const [sampleRank, setSampleRank] = useState(7);
@@ -297,7 +303,44 @@ export default function ElimAnimationStudioPanel({
           </div>
         </div>
 
-        {/* Main Workspace: Live Stage + Scrubber (Left) & 4-Tab Inspector (Right) */}
+        {/* Layer Switcher: Notifikasi Eliminated + all PMGC layers */}
+        <div className="flex items-center gap-1.5 flex-wrap">
+          {[
+            { id: 'elim', label: 'Notifikasi Eliminated' },
+            { id: 'firstBlood', label: 'First Blood' },
+            { id: 'mostKillLeader', label: 'Most Kill Leader' },
+            { id: 'throneOvertake', label: 'Throne Overtake' },
+            { id: 'top4Endgame', label: 'HUD Top 4 %' },
+            { id: 'squadWipe', label: 'Squad Wipe' },
+            { id: 'statusPill', label: 'Status Bar' },
+            { id: 'throneCrown', label: 'Mahkota Throne' },
+          ].map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setSelectedAnimLayer(item.id)}
+              className={`px-2.5 py-1.5 rounded-lg border text-xs font-bold cursor-pointer transition ${
+                selectedAnimLayer === item.id
+                  ? 'bg-[#D7FF00] border-[#D7FF00] text-zinc-950'
+                  : 'bg-[#0A0A0D] border-white/[0.08] text-zinc-300 hover:border-white/25 hover:text-white'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+
+        {selectedAnimLayer !== 'elim' ? (
+          <PmgcAnimStudioSection
+            widgetKey={selectedAnimLayer}
+            config={config}
+            pinnedWidgetKey={pinnedWidgetKey}
+            onChangeOverlayWidgets={onChangeOverlayWidgets}
+            onTogglePinWidget={onTogglePinWidget}
+            onTestTriggerWidget={onTestTriggerWidget}
+          />
+        ) : (
+        /* Main Workspace: Live Stage + Scrubber (Left) & 4-Tab Inspector (Right) */
         <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_440px] gap-4 items-start">
           {/* Left: Live 16:9 Stage Preview + Timeline Controls + Sample Data */}
           <div className="space-y-3 min-w-0">
@@ -943,6 +986,7 @@ export default function ElimAnimationStudioPanel({
             </section>
           </div>
         </div>
+        )}
       </div>
     </div>
   );

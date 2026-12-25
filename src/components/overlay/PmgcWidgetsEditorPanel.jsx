@@ -127,10 +127,14 @@ export default function PmgcWidgetsEditorPanel({
           {titleOverride || meta.label}
         </span>
         <div className="flex items-center gap-1 shrink-0">
-          {isBanner && WIDGET_SAMPLE_EVENTS[activeKey] && (
+          {(isBanner || isTop4) && (
             <button
               type="button"
-              onClick={() => onTestTrigger(WIDGET_SAMPLE_EVENTS[activeKey])}
+              onClick={() =>
+                onTestTrigger(
+                  isTop4 ? { eventType: 'TOP4_INTRO' } : WIDGET_SAMPLE_EVENTS[activeKey]
+                )
+              }
               className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[10px] font-bold text-white cursor-pointer"
             >
               Test
