@@ -284,20 +284,10 @@ export default function RemotePmgcOverlayLayer({
       }
     }
 
-    // 3) Squad Wipe (newly eliminated team)
+    // Keep prevElimSlots synced silently — `OverlayStage` already renders `Notifikasi Eliminated` on remote OBS
     for (const team of leaderboard) {
-      if (team.isEliminated && !tr.prevElimSlots.has(team.slotNumber)) {
-        tr.prevElimSlots.add(team.slotNumber);
-        derived.push({
-          eventType: 'SQUAD_WIPE',
-          slotNumber: team.slotNumber,
-          teamTag: team.teamTag,
-          teamLogoPath: team.teamLogoPath,
-          label: `${team.teamTag} ELIMINATED #${team.slotNumber}`,
-        });
-      } else if (!team.isEliminated && tr.prevElimSlots.has(team.slotNumber)) {
-        tr.prevElimSlots.delete(team.slotNumber);
-      }
+      if (team.isEliminated) tr.prevElimSlots.add(team.slotNumber);
+      else tr.prevElimSlots.delete(team.slotNumber);
     }
 
     // 4) Time + tick gated Throne Switch / Overtake (Top 10 Crown, Top 6 Banner)

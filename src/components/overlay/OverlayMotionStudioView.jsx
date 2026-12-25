@@ -10817,8 +10817,6 @@ export default function OverlayMotionStudioView({
                   inspectorFocus === 'source' && !editingSponsorImgId && selectedSourceObj
                     ? isPmgcWidgetSourceType(selectedSourceObj.type)
                       ? PMGC_LAYER_SPEC_BY_TYPE[selectedSourceObj.type].widgetKey
-                      : selectedSourceObj.type === 'elim-notification'
-                      ? 'squadWipe'
                       : null
                     : null
                 }
@@ -12566,20 +12564,6 @@ export default function OverlayMotionStudioView({
                     <Trash2 className="w-3.5 h-3.5" />
                     Padam
                   </button>
-                </div>
-
-                <div className="pt-2 border-t border-white/[0.08]">
-                  <PmgcWidgetsEditorPanel
-                    singleLayerMode
-                    titleOverride="Gaya Squad Wipe (OBS /overlay)"
-                    overlayWidgets={config.overlayWidgets}
-                    standings={config.standings}
-                    selectedWidgetKey="squadWipe"
-                    pinnedWidgetKey={pmgcPinnedWidgetKey}
-                    onTogglePinWidget={handleTogglePinPmgcWidget}
-                    onTestTrigger={handleTestTriggerPmgcWidget}
-                    onChangeWidgets={handleChangePmgcWidgets}
-                  />
                 </div>
               </div>
             ) : isPmgcWidgetSourceType(selectedSourceObj.type) ? (

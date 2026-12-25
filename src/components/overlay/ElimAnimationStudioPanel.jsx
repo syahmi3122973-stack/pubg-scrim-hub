@@ -311,7 +311,6 @@ export default function ElimAnimationStudioPanel({
             { id: 'mostKillLeader', label: 'Most Kill Leader' },
             { id: 'throneOvertake', label: 'Throne Overtake' },
             { id: 'top4Endgame', label: 'HUD Top 4 %' },
-            { id: 'squadWipe', label: 'Squad Wipe' },
             { id: 'statusPill', label: 'Status Bar' },
             { id: 'throneCrown', label: 'Mahkota Throne' },
           ].map((item) => (
