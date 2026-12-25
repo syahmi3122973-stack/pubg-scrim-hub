@@ -278,6 +278,7 @@ export default function RemotePmgcOverlayLayer({
           eventType: 'MOST_KILL',
           slotNumber: leader.slotNumber,
           killCount: leader.kills,
+          playerIgn: leader.ign,
           teamTag: leader.teamTag,
           teamLogoPath: leader.teamLogoPath,
           label: `${leader.ign} · ${leader.teamTag} · ${leader.kills} ELIMS`,

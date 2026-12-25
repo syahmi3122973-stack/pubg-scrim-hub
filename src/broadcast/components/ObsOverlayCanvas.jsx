@@ -575,6 +575,14 @@ function extractKillCount(ev) {
   return m ? m[1] : '5';
 }
 
+function extractIgnFromEvent(ev) {
+  if (ev?.playerIgn) return String(ev.playerIgn).trim();
+  if (ev?.ign) return String(ev.ign).trim();
+  const parts = String(ev?.label || '').split('·').map((p) => p.trim()).filter(Boolean);
+  if (parts.length > 0 && !/ELIM/i.test(parts[0])) return parts[0];
+  return String(ev?.teamTag || 'MVP').trim();
+}
+
 /** Shared editable PMGC Event Banner (used by live /overlay, remote OBS, Studio & Animation Studio). */
 export const PmgcEventBannerView = React.forwardRef(function PmgcEventBannerView(
   {
@@ -622,6 +630,7 @@ export const PmgcEventBannerView = React.forwardRef(function PmgcEventBannerView
         inline
         killCount={extractKillCount(event)}
         tierText={customTier}
+        playerIgn={extractIgnFromEvent(event)}
         teamLogoUrl={logoUrl}
         teamTag={event?.teamTag || 'MVP'}
         countryFlag={event?.countryFlag || ''}
@@ -1941,6 +1950,7 @@ export default function ObsOverlayCanvas() {
                 eventType: 'MOST_KILL',
                 slotNumber: leader.slotNumber,
                 killCount: leader.kills,
+                playerIgn: leader.ign,
                 teamTag: leader.teamTag,
                 teamLogoPath: leader.teamLogoPath,
                 label: `${leader.ign} · ${leader.teamTag} · ${leader.kills} ELIMS`,

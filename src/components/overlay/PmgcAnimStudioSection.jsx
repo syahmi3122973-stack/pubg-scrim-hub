@@ -108,7 +108,7 @@ export default function PmgcAnimStudioSection({
   const [sampleIgn, setSampleIgn] = useState('MBDK | jinbei');
   const [sampleSlot, setSampleSlot] = useState(WIDGET_SAMPLE_EVENTS[widgetKey]?.slotNumber || 7);
   const [sampleKillCount, setSampleKillCount] = useState(5);
-  const [sampleTier, setSampleTier] = useState('DOMINATING');
+  const sampleTier = 'DOMINATING';
   const [sampleFlag, setSampleFlag] = useState('🇹🇷');
   const [sampleCountryCode, setSampleCountryCode] = useState('TUR');
 
@@ -202,6 +202,7 @@ export default function PmgcAnimStudioSection({
       ...(isMostKill
         ? {
             killCount: Math.max(0, Number(sampleKillCount) || 0),
+            playerIgn: sampleIgn,
             tierText: sampleTier,
             countryFlag: sampleFlag,
             countryCode: sampleCountryCode,
@@ -405,9 +406,31 @@ export default function PmgcAnimStudioSection({
               ))}
             </div>
             {isMostKill && (
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+              <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 pt-1">
+                <label className="bg-[#121217] border border-white/[0.07] rounded-lg px-2 py-1 block col-span-2 sm:col-span-2">
+                  <span className="block text-[9px] font-bold uppercase text-zinc-400">IGN Pemain</span>
+                  <input
+                    type="text"
+                    maxLength={28}
+                    value={sampleIgn}
+                    onChange={(e) => setSampleIgn(e.target.value)}
+                    placeholder="MBDK | jinbei"
+                    className="w-full bg-transparent text-xs font-bold text-white focus:outline-none"
+                  />
+                </label>
                 <label className="bg-[#121217] border border-white/[0.07] rounded-lg px-2 py-1 block">
-                  <span className="block text-[9px] font-bold uppercase text-zinc-400">Kill Count</span>
+                  <span className="block text-[9px] font-bold uppercase text-zinc-400">Team (RC)</span>
+                  <input
+                    type="text"
+                    maxLength={12}
+                    value={sampleTeam}
+                    onChange={(e) => setSampleTeam(e.target.value.toUpperCase())}
+                    placeholder="RC"
+                    className="w-full bg-transparent text-xs font-bold text-white focus:outline-none"
+                  />
+                </label>
+                <label className="bg-[#121217] border border-white/[0.07] rounded-lg px-2 py-1 block">
+                  <span className="block text-[9px] font-bold uppercase text-zinc-400">Kills</span>
                   <input
                     type="number"
                     min={0}
@@ -415,21 +438,6 @@ export default function PmgcAnimStudioSection({
                     value={sampleKillCount}
                     onChange={(e) => setSampleKillCount(Math.max(0, Number(e.target.value) || 0))}
                     className="w-full bg-transparent text-xs font-mono font-bold text-white focus:outline-none"
-                  />
-                </label>
-                <label className="bg-[#121217] border border-white/[0.07] rounded-lg px-2 py-1 block">
-                  <span className="block text-[9px] font-bold uppercase text-zinc-400">Tier Text</span>
-                  <input
-                    type="text"
-                    maxLength={24}
-                    value={sampleTier}
-                    onChange={(e) => {
-                      const v = e.target.value.toUpperCase();
-                      setSampleTier(v);
-                      patch({ stage1Text: v }, false);
-                    }}
-                    placeholder="DOMINATING"
-                    className="w-full bg-transparent text-xs font-bold text-white focus:outline-none"
                   />
                 </label>
                 <label className="bg-[#121217] border border-white/[0.07] rounded-lg px-2 py-1 block">

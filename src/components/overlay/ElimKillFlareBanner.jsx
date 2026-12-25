@@ -3,11 +3,10 @@ import gsap from 'gsap';
 
 const TOTAL_SEC = 3.91;
 const STAGE_W = 1920;
-const CARD_W = 560;
+const LEFT_W = 340; // Fixed width for [killCount] + ELIMS + team logo/tag (RC)
 const CARD_H = 112;
 const LEFT_TOP = 14; // stepped edge: Right Panel is 14px taller on top
 const LEFT_H = CARD_H - LEFT_TOP;
-const RIGHT_SPLIT_PCT = 65; // Left Panel ~65%, Right Panel ~35%
 const FONT_STACK = "'Oswald', 'Teko', 'Impact', 'Arial Narrow', sans-serif";
 
 function defaultTierForKills(kills) {
@@ -29,6 +28,7 @@ function isImageUrl(val) {
 export default function ElimKillFlareBanner({
   killCount = '5',
   tierText = '',
+  playerIgn = '',
   teamLogoUrl = '',
   teamTag = '',
   countryFlag = '',
@@ -74,7 +74,12 @@ export default function ElimKillFlareBanner({
   const killsStr = String(killCount ?? '0');
   const resolvedTier = String(tierText || '').trim().toUpperCase() || defaultTierForKills(killCount);
   const resolvedCode = String(countryCode || '').trim().toUpperCase().slice(0, 4);
-  const resolvedTag = String(teamTag || '').trim().toUpperCase().slice(0, 8) || 'TEAM';
+  const resolvedTag = String(teamTag || '').trim().toUpperCase().slice(0, 12) || 'TEAM';
+  const resolvedIgn = String(playerIgn || '').trim().toUpperCase() || resolvedTag;
+  const ignFontPx = resolvedIgn.length > 20 ? 24 : resolvedIgn.length > 15 ? 28 : 32;
+  const rightW = Math.max(260, Math.min(520, Math.round(resolvedIgn.length * (ignFontPx * 0.62) + 84)));
+  const cardW = LEFT_W + rightW;
+  const rightSplitPct = (LEFT_W / cardW) * 100;
   const flagIsImg = isImageUrl(countryFlag);
   const isScrubMode = Number.isFinite(previewElapsedMs);
 
@@ -149,7 +154,7 @@ export default function ElimKillFlareBanner({
       if (staticGuide) {
         gsap.set(leftPanel, { opacity: 1 });
         gsap.set(leftTopLine, { scaleX: 1 });
-        gsap.set(crimsonBlock, { opacity: 1, clipPath: `inset(0% 0% 0% ${RIGHT_SPLIT_PCT}%)` });
+        gsap.set(crimsonBlock, { opacity: 1, clipPath: `inset(0% 0% 0% ${rightSplitPct}%)` });
         gsap.set(lNum, { opacity: 1, y: 0, scale: 1 });
         gsap.set(lElims, { opacity: 1, clipPath: 'inset(0% 0% 0% 0%)' });
         gsap.set(lTier, { opacity: 1, clipPath: 'inset(0% 0% 0% 0%)' });
@@ -226,11 +231,11 @@ export default function ElimKillFlareBanner({
       tl.set(leftPanel, { opacity: 1 }, 1.2);
       tl.set(p2Banner, { opacity: 0 }, 1.22);
 
-      // Step B (~150ms): SAME crimsonBlock pulls its left edge rightward to ~35% Right Panel
+      // Step B (~150ms): SAME crimsonBlock pulls its left edge rightward to Right Panel
       tl.to(
         crimsonBlock,
         {
-          clipPath: `inset(0% 0% 0% ${RIGHT_SPLIT_PCT}%)`,
+          clipPath: `inset(0% 0% 0% ${rightSplitPct}%)`,
           duration: 0.16,
           ease: 'power4.out',
         },
@@ -310,9 +315,9 @@ export default function ElimKillFlareBanner({
       }
       ctx.revert();
     };
-    // Re-build timeline on replay or scrub-mode switch; scrub ticks handled below
+    // Re-build timeline on replay, scrub-mode switch, or width ratio change; scrub ticks handled below
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [replayKey, isScrubMode, staticGuide]);
+  }, [replayKey, isScrubMode, staticGuide, rightSplitPct]);
 
   // Smooth deterministic scrub without rebuilding timeline on every frame
   useEffect(() => {
@@ -333,7 +338,7 @@ export default function ElimKillFlareBanner({
           inline
             ? {
                 position: 'relative',
-                width: CARD_W,
+                width: cardW,
                 height: CARD_H,
                 opacity: safeOpacity,
                 fontFamily: FONT_STACK,
@@ -344,7 +349,7 @@ export default function ElimKillFlareBanner({
                 position: 'absolute',
                 left: `${Number.isFinite(Number(xPct)) ? Number(xPct) : 50}%`,
                 top: `${Number.isFinite(Number(yPct)) ? Number(yPct) : 18.5}%`,
-                width: CARD_W,
+                width: cardW,
                 height: CARD_H,
                 opacity: safeOpacity,
                 transform: `translate(-50%, -50%) scale(${effectiveScale})`,
@@ -479,14 +484,14 @@ export default function ElimKillFlareBanner({
             />
           </div>
 
-          {/* ── FINAL CARD: Left Panel (~65% width, lower stepped top) ── */}
+          {/* ── FINAL CARD: Left Panel (fixed width, lower stepped top — [killCount] + ELIMS + Team/RC) ── */}
           <div
             data-kf="left-panel"
             style={{
               position: 'absolute',
               left: 0,
               top: LEFT_TOP,
-              width: `${RIGHT_SPLIT_PCT + 1}%`, // +1% tuck under Right Panel prevents seam gap
+              width: `${rightSplitPct + 1}%`, // +1% tuck under Right Panel prevents seam gap
               height: LEFT_H,
               background: 'linear-gradient(125deg, #0D0505 0%, #5E0A0A 100%)',
               boxShadow: '0 16px 40px rgba(0,0,0,0.65)',
@@ -562,19 +567,32 @@ export default function ElimKillFlareBanner({
                 <span
                   data-kf="l-tier"
                   style={{
-                    fontSize: 15,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    fontSize: 16,
                     fontWeight: 800,
                     fontStyle: 'italic',
-                    letterSpacing: '0.12em',
+                    letterSpacing: '0.1em',
                     color: '#E61919',
                     marginTop: 5,
                     whiteSpace: 'nowrap',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
                     willChange: 'clip-path, opacity',
                   }}
                 >
-                  {resolvedTier}
+                  {logoSrc ? (
+                    <img
+                      src={logoSrc}
+                      alt={resolvedTag}
+                      style={{
+                        width: 18,
+                        height: 18,
+                        objectFit: 'contain',
+                        filter: 'drop-shadow(0 1px 4px rgba(0,0,0,0.5))',
+                      }}
+                    />
+                  ) : null}
+                  <span>{resolvedTag}</span>
                 </span>
               </div>
             </div>
@@ -587,7 +605,7 @@ export default function ElimKillFlareBanner({
               position: 'absolute',
               left: 0,
               top: LEFT_TOP,
-              width: `${RIGHT_SPLIT_PCT + 1}%`,
+              width: `${rightSplitPct + 1}%`,
               height: LEFT_H,
               backgroundColor: '#FFFFFF',
               overflow: 'hidden',
@@ -634,16 +652,19 @@ export default function ElimKillFlareBanner({
                 </span>
                 <span
                   style={{
-                    fontSize: 15,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    fontSize: 16,
                     fontWeight: 800,
                     fontStyle: 'italic',
-                    letterSpacing: '0.12em',
+                    letterSpacing: '0.1em',
                     color: '#0D0505',
                     marginTop: 5,
                     whiteSpace: 'nowrap',
                   }}
                 >
-                  {resolvedTier}
+                  {resolvedTag}
                 </span>
               </div>
             </div>
@@ -679,11 +700,11 @@ export default function ElimKillFlareBanner({
             />
           </div>
 
-          {/* ── Right Panel Content Overlay (positioned inside right 35%, unwarped) ── */}
+          {/* ── Right Panel Content Overlay (auto-sized for full IGN, unwarped) ── */}
           <div
             style={{
               position: 'absolute',
-              left: `${RIGHT_SPLIT_PCT}%`,
+              left: `${rightSplitPct}%`,
               right: 0,
               top: 0,
               height: CARD_H,
@@ -691,6 +712,8 @@ export default function ElimKillFlareBanner({
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
+              paddingLeft: 24,
+              paddingRight: 24,
             }}
           >
             <div
@@ -759,32 +782,20 @@ export default function ElimKillFlareBanner({
                   willChange: 'transform, opacity',
                 }}
               >
-                {logoSrc ? (
-                  <img
-                    src={logoSrc}
-                    alt={resolvedTag}
-                    style={{
-                      maxWidth: 96,
-                      maxHeight: 68,
-                      objectFit: 'contain',
-                      filter: 'drop-shadow(0 4px 10px rgba(0,0,0,0.45))',
-                    }}
-                  />
-                ) : (
-                  <span
-                    style={{
-                      fontSize: 30,
-                      fontWeight: 900,
-                      fontStyle: 'italic',
-                      letterSpacing: '0.06em',
-                      color: '#FFFFFF',
-                      lineHeight: 1,
-                      textShadow: '0 2px 10px rgba(0,0,0,0.4)',
-                    }}
-                  >
-                    {resolvedTag}
-                  </span>
-                )}
+                <span
+                  style={{
+                    fontSize: ignFontPx,
+                    fontWeight: 900,
+                    fontStyle: 'italic',
+                    letterSpacing: '0.04em',
+                    color: '#FFFFFF',
+                    lineHeight: 1,
+                    whiteSpace: 'nowrap',
+                    textShadow: '0 2px 10px rgba(0,0,0,0.45)',
+                  }}
+                >
+                  {resolvedIgn}
+                </span>
               </div>
             </div>
           </div>
