@@ -1,6 +1,15 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import gsap from 'gsap';
 import { resolveFontFamilyByName } from './overlayEngine';
+import { hexToRgba, shadeHex } from '../../broadcast/components/overlayWidgetsConfig';
+
+function surfaceBackground(c1Hex, c2Hex, opacity, surfaceStyle = 'faceted') {
+  const c1 = hexToRgba(c1Hex, opacity);
+  if (surfaceStyle === 'solid') return c1;
+  const c2 = hexToRgba(c2Hex || shadeHex(c1Hex, 0.52), opacity);
+  if (surfaceStyle === 'gradient') return `linear-gradient(125deg, ${c1} 0%, ${c2} 100%)`;
+  return `linear-gradient(125deg, rgba(255,255,255,0.16) 0%, rgba(255,255,255,0) 38%), linear-gradient(125deg, ${c1} 0%, ${c2} 100%)`;
+}
 
 const TOTAL_SEC = 3.9;
 const STAGE_W = 1920;
@@ -70,12 +79,28 @@ export default function UnstoppableBanner({
   const subFont = ws.subFontFamily && ws.subFontFamily !== 'default' ? resolveFontFamilyByName(ws.subFontFamily) : mainFont;
   const fStyle = ws.fontWeightStyle === 'normal' ? 'normal' : 'italic';
   const showLogo = ws.showLogo !== false;
+  const showFlare = ws.showShutterBars !== false;
+  const showShards = ws.showSlamFlash !== false;
   const accentCol = ws.accentColor || '#E61919';
+  const leftBgHex = ws.wingBgColor || accentCol;
+  const rightBg1 = ws.bgColor || '#0D0505';
+  const rightBg2 = ws.bgColor2 || '#4A0808';
+  const bottomAccentHex = ws.barBgColor && ws.barBgColor !== '#090B10' ? ws.barBgColor : '#FF6B00';
+  const bgAlpha = Number.isFinite(Number(ws.bgOpacity)) ? Number(ws.bgOpacity) : 0.98;
+  const surfStyle = ws.surfaceStyle || 'faceted';
+  const borderCol = hexToRgba(ws.borderColor || '#FFFFFF', Number.isFinite(Number(ws.borderOpacity)) ? Number(ws.borderOpacity) : 0.14);
+  const borderW = Number.isFinite(Number(ws.borderWidth)) ? Math.max(0, Number(ws.borderWidth)) : 0;
+  const borderCss = borderW > 0 ? `${borderW}px solid ${borderCol}` : 'none';
+  const cardRadius = ws.bannerShape === 'rounded' ? Math.max(8, Number(ws.borderRadius ?? 8)) : Number(ws.borderRadius ?? 0);
   const textCol = ws.textColor || '#FFFFFF';
+  const labelCol = ws.badgeTextColor || (accentCol.toUpperCase() === '#E61919' ? '#FF5A5A' : '#FFFFFF');
   const numFontPx = Number(ws.numberFontSize) > 0 ? Number(ws.numberFontSize) : 74;
   const subFontPx = Number(ws.subFontSize) > 0 ? Number(ws.subFontSize) : 15;
   const elimsFontPx = Math.max(20, Math.min(48, Math.round(subFontPx * 2.4)));
-  const skewDeg = ws.bannerShape === 'rect' || ws.bannerShape === 'rounded' ? 0 : -Math.max(0, Math.min(24, Number(ws.bannerSkewPx ?? 16)));
+  const skewDeg =
+    ws.bannerShape === 'rect' || ws.bannerShape === 'rounded'
+      ? 0
+      : -Math.max(0, Math.min(26, Math.round(Number(ws.bannerSkewPx ?? 18) * 0.8)));
   const logoSrc = String(teamLogoUrl || '').trim();
   const isScrubMode = Number.isFinite(previewElapsedMs);
 
@@ -387,10 +412,11 @@ export default function UnstoppableBanner({
           top: '50%',
           height: 22,
           marginTop: -11,
+          visibility: showFlare ? 'visible' : 'hidden',
           background:
             'linear-gradient(90deg, rgba(230,25,25,0) 0%, rgba(230,25,25,0.85) 28%, rgba(255,255,255,0.98) 50%, rgba(230,25,25,0.85) 72%, rgba(230,25,25,0) 100%)',
           filter: 'blur(3px)',
-          boxShadow: '0 0 26px rgba(230,25,25,0.82)',
+          boxShadow: `0 0 26px ${hexToRgba(accentCol, 0.82)}`,
           willChange: 'transform, opacity',
         }}
       />
@@ -446,7 +472,8 @@ export default function UnstoppableBanner({
             top: '20%',
             width: 158,
             height: 16,
-            background: 'linear-gradient(90deg, #E61919 0%, rgba(230,25,25,0.12) 100%)',
+            visibility: showShards ? 'visible' : 'hidden',
+            background: `linear-gradient(90deg, ${accentCol} 0%, ${hexToRgba(accentCol, 0.12)} 100%)`,
             clipPath: 'polygon(0% 0%, 100% 35%, 88% 100%, 0% 100%)',
             willChange: 'transform, opacity',
           }}
@@ -459,7 +486,8 @@ export default function UnstoppableBanner({
             bottom: '18%',
             width: 164,
             height: 14,
-            background: 'linear-gradient(90deg, rgba(255,107,0,0.12) 0%, #FF6B00 100%)',
+            visibility: showShards ? 'visible' : 'hidden',
+            background: `linear-gradient(90deg, ${hexToRgba(bottomAccentHex, 0.12)} 0%, ${bottomAccentHex} 100%)`,
             clipPath: 'polygon(12% 0%, 100% 0%, 100% 100%, 0% 72%)',
             willChange: 'transform, opacity',
           }}
@@ -542,7 +570,7 @@ export default function UnstoppableBanner({
           />
         </div>
 
-        {/* ── FINAL CARD: Right Panel (~65% width, Stat Card #0D0505 -> #4A0808) ── */}
+        {/* ── FINAL CARD: Right Panel (~65% width, Stat Card) ── */}
         <div
           data-us="right-panel"
           style={{
@@ -551,13 +579,15 @@ export default function UnstoppableBanner({
             right: 0,
             top: RIGHT_TOP,
             height: RIGHT_H,
-            background: 'linear-gradient(125deg, #0D0505 0%, #4A0808 100%)',
+            background: surfaceBackground(rightBg1, rightBg2, bgAlpha, surfStyle),
+            border: borderCss,
+            borderRadius: `${cardRadius}px`,
             boxShadow: '0 16px 40px rgba(0,0,0,0.65)',
             overflow: 'hidden',
             willChange: 'opacity',
           }}
         >
-          {/* Thin #E61919 top accent line */}
+          {/* Thin top accent line */}
           <div
             data-us="right-top-line"
             style={{
@@ -566,7 +596,7 @@ export default function UnstoppableBanner({
               right: 0,
               top: 0,
               height: 3,
-              backgroundColor: '#E61919',
+              backgroundColor: accentCol,
               willChange: 'transform',
             }}
           />
@@ -647,9 +677,10 @@ export default function UnstoppableBanner({
                   fontWeight: 800,
                   fontStyle: fStyle,
                   letterSpacing: '0.12em',
-                  color: accentCol,
+                  color: labelCol,
                   marginTop: 5,
                   whiteSpace: 'nowrap',
+                  textShadow: '0 1px 6px rgba(0,0,0,0.75)',
                   willChange: 'clip-path, opacity',
                 }}
               >
@@ -668,7 +699,9 @@ export default function UnstoppableBanner({
             top: 0,
             width: `${RIGHT_SPLIT_PCT}%`,
             height: CARD_H,
-            backgroundColor: accentCol,
+            background: surfaceBackground(leftBgHex, shadeHex(leftBgHex, 0.72), bgAlpha, surfStyle),
+            border: borderCss,
+            borderRadius: `${cardRadius}px`,
             boxShadow: '0 16px 38px rgba(0,0,0,0.58)',
             overflow: 'hidden',
             display: 'flex',
@@ -677,7 +710,7 @@ export default function UnstoppableBanner({
             willChange: 'transform, opacity',
           }}
         >
-          {/* #FF6B00 bottom accent line */}
+          {/* Bottom accent line */}
           <div
             style={{
               position: 'absolute',
@@ -685,31 +718,32 @@ export default function UnstoppableBanner({
               right: 0,
               bottom: 0,
               height: 5,
-              backgroundColor: '#FF6B00',
+              backgroundColor: bottomAccentHex,
             }}
           />
 
-          {/* Top-right teamMeta badge */}
+          {/* Top-right teamMeta badge (readable 19px!) */}
           {resolvedMeta ? (
             <div
               style={{
                 position: 'absolute',
-                top: 8,
+                top: 7,
                 right: 14,
-                transform: 'skewX(16deg)',
+                transform: `skewX(${-skewDeg}deg)`,
               }}
             >
               <span
                 data-us="l-meta-wrap"
                 style={{
                   display: 'inline-block',
-                  fontSize: 11,
-                  fontWeight: 800,
-                  fontStyle: 'italic',
-                  letterSpacing: '0.08em',
-                  color: '#FFFFFF',
+                  fontFamily: subFont,
+                  fontSize: 19,
+                  fontWeight: 900,
+                  fontStyle: fStyle,
+                  letterSpacing: '0.06em',
+                  color: ws.badgeTextColor || textCol,
                   lineHeight: 1,
-                  opacity: 0.95,
+                  textShadow: '0 1px 5px rgba(0,0,0,0.72)',
                   willChange: 'transform, opacity',
                 }}
               >
@@ -721,8 +755,8 @@ export default function UnstoppableBanner({
           {/* Centered Team Logo / fallback tag */}
           <div
             style={{
-              transform: 'skewX(16deg)',
-              marginTop: resolvedMeta ? 8 : 0,
+              transform: `skewX(${-skewDeg}deg)`,
+              marginTop: resolvedMeta ? 12 : 0,
             }}
           >
             <div
@@ -774,7 +808,7 @@ export default function UnstoppableBanner({
             right: '-2%',
             top: 0,
             height: CARD_H,
-            backgroundColor: '#E61919',
+            backgroundColor: accentCol,
             willChange: 'clip-path, opacity',
           }}
         />
@@ -786,7 +820,7 @@ export default function UnstoppableBanner({
             right: '-2%',
             top: 0,
             height: CARD_H,
-            backgroundColor: '#FF6B00',
+            backgroundColor: bottomAccentHex,
             willChange: 'clip-path, opacity',
           }}
         />

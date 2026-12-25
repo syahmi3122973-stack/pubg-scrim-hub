@@ -1,6 +1,15 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import gsap from 'gsap';
 import { resolveFontFamilyByName } from './overlayEngine';
+import { hexToRgba, shadeHex } from '../../broadcast/components/overlayWidgetsConfig';
+
+function surfaceBackground(c1Hex, c2Hex, opacity, surfaceStyle = 'faceted') {
+  const c1 = hexToRgba(c1Hex, opacity);
+  if (surfaceStyle === 'solid') return c1;
+  const c2 = hexToRgba(c2Hex || shadeHex(c1Hex, 0.52), opacity);
+  if (surfaceStyle === 'gradient') return `linear-gradient(125deg, ${c1} 0%, ${c2} 100%)`;
+  return `linear-gradient(125deg, rgba(255,255,255,0.16) 0%, rgba(255,255,255,0) 38%), linear-gradient(125deg, ${c1} 0%, ${c2} 100%)`;
+}
 
 const TOTAL_SEC = 3.91;
 const STAGE_W = 1920;
@@ -84,15 +93,30 @@ export default function ElimKillFlareBanner({
   const subFont = ws.subFontFamily && ws.subFontFamily !== 'default' ? resolveFontFamilyByName(ws.subFontFamily) : mainFont;
   const fStyle = ws.fontWeightStyle === 'normal' ? 'normal' : 'italic';
   const showLogo = ws.showLogo !== false;
+  const showFlare = ws.showShutterBars !== false;
+  const showShards = ws.showSlamFlash !== false;
   const numFontPx = Number(ws.numberFontSize) > 0 ? Number(ws.numberFontSize) : 74;
   const subFontPx = Number(ws.subFontSize) > 0 ? Number(ws.subFontSize) : 16;
   const elimsFontPx = Math.max(20, Math.min(48, Math.round(subFontPx * 2.25)));
   const accentCol = ws.accentColor && ws.accentColor !== '#250B3B' ? ws.accentColor : '#E61919';
+  const rightBgHex = ws.wingBgColor || accentCol;
+  const leftBg1 = ws.bgColor || '#0D0505';
+  const leftBg2 = ws.bgColor2 || '#5E0A0A';
+  const bottomAccentHex = ws.barBgColor && ws.barBgColor !== '#090B10' ? ws.barBgColor : '#FF6B00';
+  const bgAlpha = Number.isFinite(Number(ws.bgOpacity)) ? Number(ws.bgOpacity) : 0.96;
+  const surfStyle = ws.surfaceStyle || 'faceted';
+  const borderCol = hexToRgba(ws.borderColor || '#FFFFFF', Number.isFinite(Number(ws.borderOpacity)) ? Number(ws.borderOpacity) : 0.14);
+  const borderW = Number.isFinite(Number(ws.borderWidth)) ? Math.max(0, Number(ws.borderWidth)) : 0;
+  const borderCss = borderW > 0 ? `${borderW}px solid ${borderCol}` : 'none';
   const textCol = ws.textColor || '#FFFFFF';
+  const labelCol = ws.badgeTextColor || (accentCol.toUpperCase() === '#E61919' ? '#FF5A5A' : accentCol);
   const baseIgnPx = resolvedIgn.length > 20 ? 24 : resolvedIgn.length > 15 ? 28 : 32;
   const ignFontPx = Number(ws.fontSize) > 0 && Number(ws.fontSize) !== 28 ? Number(ws.fontSize) : baseIgnPx;
-  const skewDeg = ws.bannerShape === 'rect' || ws.bannerShape === 'rounded' ? 0 : -Math.max(0, Math.min(24, Number(ws.bannerSkewPx ?? 16)));
-  const cardRadius = ws.bannerShape === 'rounded' ? Math.max(6, Number(ws.borderRadius ?? 8)) : Number(ws.borderRadius ?? 0);
+  const skewDeg =
+    ws.bannerShape === 'rect' || ws.bannerShape === 'rounded'
+      ? 0
+      : -Math.max(0, Math.min(26, Math.round(Number(ws.bannerSkewPx ?? 18) * 0.8)));
+  const cardRadius = ws.bannerShape === 'rounded' ? Math.max(8, Number(ws.borderRadius ?? 8)) : Number(ws.borderRadius ?? 0);
   const rightW = Math.max(260, Math.min(540, Math.round(resolvedIgn.length * (ignFontPx * 0.62) + 84)));
   const cardW = LEFT_W + rightW;
   const rightSplitPct = (LEFT_W / cardW) * 100;
@@ -384,6 +408,7 @@ export default function ElimKillFlareBanner({
             top: '50%',
             height: 22,
             marginTop: -11,
+            visibility: showFlare ? 'visible' : 'hidden',
             background:
               'linear-gradient(90deg, rgba(230,25,25,0) 0%, rgba(230,25,25,0.85) 28%, rgba(255,255,255,0.98) 50%, rgba(230,25,25,0.85) 72%, rgba(230,25,25,0) 100%)',
             filter: 'blur(3px)',
@@ -432,7 +457,8 @@ export default function ElimKillFlareBanner({
               top: '30%',
               width: 148,
               height: 18,
-              background: 'linear-gradient(90deg, rgba(230,25,25,0.1) 0%, #E61919 100%)',
+              visibility: showShards ? 'visible' : 'hidden',
+              background: `linear-gradient(90deg, ${hexToRgba(accentCol, 0.1)} 0%, ${accentCol} 100%)`,
               willChange: 'transform, opacity',
             }}
           />
@@ -444,7 +470,8 @@ export default function ElimKillFlareBanner({
               top: '48%',
               width: 164,
               height: 12,
-              background: 'linear-gradient(90deg, #FF6B00 0%, rgba(255,107,0,0.15) 100%)',
+              visibility: showShards ? 'visible' : 'hidden',
+              background: `linear-gradient(90deg, ${bottomAccentHex} 0%, ${hexToRgba(bottomAccentHex, 0.15)} 100%)`,
               willChange: 'transform, opacity',
             }}
           />
@@ -510,7 +537,9 @@ export default function ElimKillFlareBanner({
               top: LEFT_TOP,
               width: `${rightSplitPct + 1}%`, // +1% tuck under Right Panel prevents seam gap
               height: LEFT_H,
-              background: 'linear-gradient(125deg, #0D0505 0%, #5E0A0A 100%)',
+              background: surfaceBackground(leftBg1, leftBg2, bgAlpha, surfStyle),
+              border: borderCss,
+              borderRadius: `${cardRadius}px`,
               boxShadow: '0 16px 40px rgba(0,0,0,0.65)',
               overflow: 'hidden',
               willChange: 'opacity',
@@ -594,9 +623,10 @@ export default function ElimKillFlareBanner({
                     fontWeight: 800,
                     fontStyle: fStyle,
                     letterSpacing: '0.1em',
-                    color: accentCol,
+                    color: labelCol,
                     marginTop: 5,
                     whiteSpace: 'nowrap',
+                    textShadow: '0 1px 6px rgba(0,0,0,0.75)',
                     willChange: 'clip-path, opacity',
                   }}
                 >
@@ -700,7 +730,8 @@ export default function ElimKillFlareBanner({
               top: 0,
               width: '100%',
               height: CARD_H,
-              backgroundColor: accentCol,
+              background: surfaceBackground(rightBgHex, shadeHex(rightBgHex, 0.72), bgAlpha, surfStyle),
+              border: borderCss,
               borderRadius: `${cardRadius}px`,
               boxShadow: '0 16px 38px rgba(0,0,0,0.58)',
               overflow: 'hidden',
@@ -716,7 +747,7 @@ export default function ElimKillFlareBanner({
                 right: 0,
                 bottom: 0,
                 height: 5,
-                backgroundColor: '#FF6B00',
+                backgroundColor: bottomAccentHex,
               }}
             />
           </div>
@@ -740,9 +771,9 @@ export default function ElimKillFlareBanner({
             <div
               style={{
                 position: 'absolute',
-                top: 8,
-                right: 12,
-                transform: 'skewX(16deg)',
+                top: 6,
+                right: 14,
+                transform: `skewX(${-skewDeg}deg)`,
               }}
             >
               <div
@@ -760,26 +791,28 @@ export default function ElimKillFlareBanner({
                       src={countryFlag}
                       alt={resolvedCode || 'Flag'}
                       style={{
-                        width: 18,
-                        height: 12,
+                        width: 22,
+                        height: 15,
                         objectFit: 'cover',
                         borderRadius: 1,
                         boxShadow: '0 1px 4px rgba(0,0,0,0.5)',
                       }}
                     />
                   ) : (
-                    <span style={{ fontSize: 13, lineHeight: 1 }}>{countryFlag}</span>
+                    <span style={{ fontSize: 16, lineHeight: 1 }}>{countryFlag}</span>
                   )
                 ) : null}
                 {resolvedCode ? (
                   <span
                     style={{
-                      fontSize: 11,
-                      fontWeight: 800,
-                      fontStyle: 'italic',
-                      letterSpacing: '0.08em',
-                      color: '#FFFFFF',
+                      fontFamily: subFont,
+                      fontSize: 16,
+                      fontWeight: 900,
+                      fontStyle: fStyle,
+                      letterSpacing: '0.07em',
+                      color: ws.badgeTextColor || textCol,
                       lineHeight: 1,
+                      textShadow: '0 1px 4px rgba(0,0,0,0.65)',
                     }}
                   >
                     {resolvedCode}
@@ -790,8 +823,8 @@ export default function ElimKillFlareBanner({
 
             <div
               style={{
-                transform: 'skewX(16deg)',
-                marginTop: resolvedCode || countryFlag ? 10 : 0,
+                transform: `skewX(${-skewDeg}deg)`,
+                marginTop: resolvedCode || countryFlag ? 12 : 0,
               }}
             >
               <div
@@ -822,7 +855,7 @@ export default function ElimKillFlareBanner({
             </div>
           </div>
 
-          {/* ── PHASE 5 Step B & C: Solid #FF6B00 Orange Wipe Exit ── */}
+          {/* ── PHASE 5 Step B & C: Solid Orange Wipe Exit ── */}
           <div
             data-kf="orange-wipe"
             style={{
@@ -831,7 +864,7 @@ export default function ElimKillFlareBanner({
               top: 0,
               width: '100%',
               height: CARD_H,
-              backgroundColor: '#FF6B00',
+              backgroundColor: bottomAccentHex,
               willChange: 'clip-path, opacity',
             }}
           />
