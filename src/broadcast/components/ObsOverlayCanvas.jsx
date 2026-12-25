@@ -328,7 +328,6 @@ export function animateBroadcastBanner(containerEl, onComplete, widgetStyle = {}
   const body = containerEl.querySelector('[data-anim-body]');
   const bar = containerEl.querySelector('[data-anim-bar]');
   const pill = containerEl.querySelector('[data-anim-pill]');
-  const s1 = containerEl.querySelector('[data-anim-s1]');
   const s2 = containerEl.querySelector('[data-anim-s2]');
   const logo = containerEl.querySelector('[data-anim-logo]');
   const wing = containerEl.querySelector('[data-anim-wing]');
@@ -354,57 +353,64 @@ export function animateBroadcastBanner(containerEl, onComplete, widgetStyle = {}
 
   const tl = gsap.timeline({ paused: !autoPlay, onComplete });
 
-  // Initial state at t = 0 (keep inner S1 & pill hidden during giant split-text slam so text NEVER overlaps!)
+  // Initial state at t = 0:
+  // - Single unified Stage 1 text node (`splitTop` unmasks to full 0-100% once halves meet -> 0 seam, 0 jump!)
+  // - White shutter bars stay BEHIND text and overlap the accent body expansion -> ZERO dark frame behind black text!
   tl.set(root, { opacity: 1, scaleX: 1, scaleY: 1, transformOrigin: 'center center' }, 0);
-  if (body) tl.set(body, { scaleX: 0.25, x: 0, opacity: 0, transformOrigin: 'center center' }, 0);
+  if (body) tl.set(body, { scaleX: 0.35, x: 0, opacity: 1, transformOrigin: 'center center' }, 0);
   if (bar) tl.set(bar, { opacity: 0, width: 460, x: 0 }, 0);
   if (pill) tl.set(pill, { opacity: 0 }, 0);
-  if (s1) tl.set(s1, { opacity: 0, x: 0 }, 0);
   if (s2) tl.set(s2, { opacity: 0, x: 38, scale: 1.16 }, 0);
   if (logo) tl.set(logo, { x: 0, scale: 1, opacity: 0 }, 0);
   if (wing) tl.set(wing, { opacity: 0, x: -146 }, 0);
   if (sheen) tl.set(sheen, { xPercent: -140, opacity: 0 }, 0);
   if (flash) tl.set(flash, { opacity: 0 }, 0);
-  if (shTop) tl.set(shTop, { x: 240, opacity: 0 }, 0);
-  if (shBot) tl.set(shBot, { x: -240, opacity: 0 }, 0);
-  if (splitWrap) tl.set(splitWrap, { scale: 1.78, opacity: 1 }, 0);
-  if (splitTop) tl.set(splitTop, { x: 230 }, 0);
-  if (splitBot) tl.set(splitBot, { x: -230 }, 0);
+  if (shTop) tl.set(shTop, { x: 240, opacity: 0.94 }, 0);
+  if (shBot) tl.set(shBot, { x: -240, opacity: 0.94 }, 0);
+  if (splitWrap) tl.set(splitWrap, { scale: 1.78, x: 0, opacity: 1, transformOrigin: 'center center' }, 0);
+  if (splitTop) tl.set(splitTop, { x: 220, opacity: 1, clipPath: 'inset(0 0 50% 0)' }, 0);
+  if (splitBot) tl.set(splitBot, { x: -220, opacity: 1, clipPath: 'inset(50% 0 0 0)' }, 0);
 
-  // FASA 1: Shutter bars L↔R + giant 1.78× split text snap (swap cleanly to inner S1 at lock-in)
-  const slamHalf = slam * 0.58;
-  const snapStart = slam * 0.5;
+  // FASA 1: Shutter bars L↔R + unified split text snap -> unmask 1 node -> yellow/accent box overlaps bars!
+  const slamHalf = slam * 0.56;
+  const snapStart = slam * 0.44;
+  const boxStart = Math.max(0.06, slam * 0.22); // ~140ms earlier so NO dark gap ever shows behind text!
   if (showShutter && shTop && shBot) {
-    tl.to(shTop, { x: 0, opacity: 0.9, duration: slamHalf * 0.45, ease: 'expo.out' }, 0);
-    tl.to(shBot, { x: 0, opacity: 0.9, duration: slamHalf * 0.45, ease: 'expo.out' }, 0);
-    tl.to([shTop, shBot], { opacity: 0, duration: slamHalf * 0.55, ease: 'power2.out' }, slamHalf * 0.45);
+    tl.to(shTop, { x: 0, duration: slamHalf * 0.72, ease: 'expo.out' }, 0);
+    tl.to(shBot, { x: 0, duration: slamHalf * 0.72, ease: 'expo.out' }, 0);
+    // Keep white bars fully bright behind text until the yellow/accent box has fully covered them
+    tl.to([shTop, shBot], { opacity: 0, duration: slam * 0.26, ease: 'power2.out' }, slam * 0.68);
+  } else if (shTop && shBot) {
+    tl.set([shTop, shBot], { opacity: 0 }, 0);
+  }
+  if (body) {
+    tl.to(body, { scaleX: 1, opacity: 1, duration: slam * 0.52, ease: 'expo.out' }, boxStart);
   }
   if (splitTop && splitBot) {
     tl.to(splitTop, { x: 0, duration: slamHalf, ease: 'expo.out' }, 0);
     tl.to(splitBot, { x: 0, duration: slamHalf, ease: 'expo.out' }, 0);
+    // Seamless single-node unmask the exact instant halves join at x=0 (no seam line, no weight flicker!)
+    tl.set(splitTop, { clipPath: 'inset(0 0 0% 0)' }, slamHalf);
+    tl.set(splitBot, { opacity: 0 }, slamHalf);
   }
   if (splitWrap) {
+    // Lands strictly at scale=1, x=0 matching Stage 2 font size/tracking/center -> 0px jump on F & D!
     tl.to(splitWrap, { scale: 1, duration: slam - snapStart, ease: 'expo.out' }, snapStart);
-    tl.set(splitWrap, { opacity: 0 }, slam);
   }
-  if (body) {
-    tl.to(body, { scaleX: 1, opacity: 1, duration: slam * 0.52, ease: 'expo.out' }, slam * 0.48);
-  }
-  if (s1) tl.set(s1, { opacity: 1 }, slam);
-  if (pill) tl.to(pill, { opacity: 1, duration: 0.2, ease: 'power2.out' }, slam);
-  if (logo) tl.to(logo, { opacity: 1, duration: 0.2, ease: 'power2.out' }, slam);
+  if (pill) tl.to(pill, { opacity: 1, duration: 0.18, ease: 'power2.out' }, slam);
+  if (logo) tl.to(logo, { opacity: 1, duration: 0.18, ease: 'power2.out' }, slam);
   if (bar) {
-    tl.to(bar, { opacity: 1, duration: slam * 0.35, ease: 'power2.out' }, slam * 0.7);
+    tl.to(bar, { opacity: 1, duration: slam * 0.32, ease: 'power2.out' }, slam * 0.66);
   }
   if (showFlash && flash) {
-    tl.fromTo(flash, { opacity: 0.55 }, { opacity: 0, duration: Math.max(0.18, slam * 0.44), ease: 'power2.out' }, snapStart);
+    tl.fromTo(flash, { opacity: 0.55 }, { opacity: 0, duration: Math.max(0.18, slam * 0.42), ease: 'power2.out' }, slam * 0.58);
   }
   if (showSheen && sheen) {
     tl.fromTo(sheen, { xPercent: -140, opacity: 0.92 }, { xPercent: 280, opacity: 0.92, duration: 0.52, ease: 'power2.inOut' }, slam + 0.02);
     tl.set(sheen, { opacity: 0 }, slam + 0.56);
   }
 
-  // FASA 2: Morph (body shifts -58px left, logo glides R→L +10% pop, cross-wipe S1→S2, wing out, bar -182px)
+  // FASA 2: Morph (body shifts -58px left, logo glides R→L +10% pop, cross-wipe unified S1→S2, wing out, bar -182px)
   const shiftX = showWing ? -58 : 0;
   if (body) tl.to(body, { x: shiftX, duration: morphDur, ease: 'power2.inOut' }, morphStart);
   if (bar) tl.to(bar, { x: shiftX - (showWing ? 91 : 0), width: showWing ? 278 : 460, duration: morphDur, ease: 'power2.inOut' }, morphStart);
@@ -414,7 +420,9 @@ export function animateBroadcastBanner(containerEl, onComplete, widgetStyle = {}
     tl.to(logo, { scale: 1, duration: morphDur * 0.5, ease: 'power1.in' }, morphStart + morphDur * 0.5);
   }
   if (pill) tl.to(pill, { opacity: 0, duration: morphDur * 0.4, ease: 'power2.out' }, morphStart);
-  if (s1) tl.to(s1, { opacity: 0, x: -42, duration: morphDur * 0.44, ease: 'power2.in' }, morphStart);
+  if (splitWrap) {
+    tl.to(splitWrap, { opacity: 0, x: shiftX - 42, duration: morphDur * 0.44, ease: 'power2.in' }, morphStart);
+  }
   if (s2) {
     tl.to(
       s2,
@@ -481,29 +489,34 @@ export function animateTop4HudIntro(containerEl, widgetStyle = {}, onComplete = 
   const showShutter = widgetStyle?.showShutterBars !== false;
 
   const tl = gsap.timeline({ paused: !autoPlay, onComplete });
-  tl.set(body, { scaleX: 0.25, opacity: 0, transformOrigin: 'center center' }, 0);
+  tl.set(body, { scaleX: 0.35, opacity: 1, transformOrigin: 'center center' }, 0);
   if (flash) tl.set(flash, { opacity: 0 }, 0);
   if (sheen) tl.set(sheen, { xPercent: -140, opacity: 0 }, 0);
-  if (shTop) tl.set(shTop, { x: 260, opacity: 0 }, 0);
-  if (shBot) tl.set(shBot, { x: -260, opacity: 0 }, 0);
+  if (shTop) tl.set(shTop, { x: 260, opacity: 0.94 }, 0);
+  if (shBot) tl.set(shBot, { x: -260, opacity: 0.94 }, 0);
   if (splitWrap) tl.set(splitWrap, { scale: 1.78, opacity: 1 }, 0);
-  if (splitTop) tl.set(splitTop, { x: 260 }, 0);
-  if (splitBot) tl.set(splitBot, { x: -260 }, 0);
+  if (splitTop) tl.set(splitTop, { x: 260, opacity: 1, clipPath: 'inset(0 0 50% 0)' }, 0);
+  if (splitBot) tl.set(splitBot, { x: -260, opacity: 1, clipPath: 'inset(50% 0 0 0)' }, 0);
 
   if (showShutter && shTop && shBot) {
-    tl.to(shTop, { x: 0, opacity: 0.9, duration: slamHalf * 0.45, ease: 'expo.out' }, 0);
-    tl.to(shBot, { x: 0, opacity: 0.9, duration: slamHalf * 0.45, ease: 'expo.out' }, 0);
-    tl.to([shTop, shBot], { opacity: 0, duration: slamHalf * 0.55, ease: 'power2.out' }, slamHalf * 0.45);
+    tl.to(shTop, { x: 0, duration: slamHalf * 0.72, ease: 'expo.out' }, 0);
+    tl.to(shBot, { x: 0, duration: slamHalf * 0.72, ease: 'expo.out' }, 0);
+    tl.to([shTop, shBot], { opacity: 0, duration: slam * 0.26, ease: 'power2.out' }, slam * 0.68);
+  } else if (shTop && shBot) {
+    tl.set([shTop, shBot], { opacity: 0 }, 0);
   }
+  // Start expanding body ~140ms earlier so there is ZERO dark gap behind text
+  tl.to(body, { scaleX: 1, opacity: 1, duration: slam * 0.52, ease: 'expo.out' }, Math.max(0.06, slam * 0.22));
   if (splitTop && splitBot) {
     tl.to(splitTop, { x: 0, duration: slamHalf, ease: 'expo.out' }, 0);
     tl.to(splitBot, { x: 0, duration: slamHalf, ease: 'expo.out' }, 0);
+    tl.set(splitTop, { clipPath: 'inset(0 0 0% 0)' }, slamHalf);
+    tl.set(splitBot, { opacity: 0 }, slamHalf);
   }
   if (splitWrap) {
     tl.to(splitWrap, { scale: 1, duration: slam - snapStart, ease: 'expo.out' }, snapStart);
-    tl.set(splitWrap, { opacity: 0 }, slam);
+    tl.to(splitWrap, { opacity: 0, duration: 0.16, ease: 'power2.out' }, slam);
   }
-  tl.to(body, { scaleX: 1, opacity: 1, duration: slam * 0.52, ease: 'expo.out' }, slam * 0.48);
   if (showFlash && flash) {
     tl.fromTo(flash, { opacity: 0.55 }, { opacity: 0, duration: Math.max(0.18, slam * 0.44), ease: 'power2.out' }, snapStart);
   }
@@ -657,32 +670,20 @@ export const PmgcEventBannerView = React.forwardRef(function PmgcEventBannerView
             </span>
           </div>
 
-          {/* Stage 1 Text (hidden during giant Slam & static Stage 2 — ZERO overlap!) */}
-          <div
-            data-anim-s1
-            className={`absolute inset-0 flex items-center justify-center pointer-events-none ${
-              v.showLogo ? 'pl-[84px] pr-[80px]' : 'pl-[84px] pr-8'
-            }`}
-            style={{ opacity: 0 }}
-          >
-            <span
-              className="font-extrabold uppercase tracking-[0.05em] truncate leading-none"
-              style={{ color: v.tagText, fontSize: `${Math.max(18, Math.min(34, v.fontSize + 4))}px` }}
-            >
-              {copy.stage1Text}
-            </span>
-          </div>
-
-          {/* Stage 2 Text (re-centers symmetrically when logo is OFF!) */}
+          {/* Stage 2 Text (exact matching typography lock & symmetrical recenter when logo is OFF!) */}
           <div
             data-anim-s2
-            className={`absolute inset-0 flex items-center justify-center pointer-events-none ${
+            className={`absolute inset-0 flex items-center justify-center pointer-events-none z-10 ${
               v.showLogo ? 'pl-[92px] pr-[34px]' : 'px-9'
             }`}
           >
             <span
-              className="font-extrabold uppercase tracking-[0.04em] truncate drop-shadow leading-none"
-              style={{ color: v.textColor, fontSize: `${Math.max(18, Math.min(34, v.fontSize + 4))}px` }}
+              className="font-extrabold uppercase truncate drop-shadow leading-none"
+              style={{
+                color: v.textColor,
+                fontSize: `${Math.max(18, Math.min(34, v.fontSize + 4))}px`,
+                letterSpacing: '0.05em',
+              }}
             >
               {copy.stage2Text}
             </span>
@@ -749,48 +750,48 @@ export const PmgcEventBannerView = React.forwardRef(function PmgcEventBannerView
           </div>
         )}
 
-        {/* FASA 1 Kinetic White Shutter Bars (hidden statically) */}
+        {/* FASA 1 Kinetic White Shutter Bars — rendered BEHIND body/text so black text NEVER hits a dark frame! */}
         <div
           data-anim-shutter-top
-          className="pointer-events-none absolute top-[2px] left-1/2 -translate-x-1/2 w-[540px] h-[14px] bg-white opacity-0"
+          className="pointer-events-none absolute top-[1px] left-1/2 -translate-x-1/2 w-[460px] h-[36px] bg-white opacity-0 -z-10"
           style={{ clipPath: skewCss }}
         />
         <div
           data-anim-shutter-bot
-          className="pointer-events-none absolute top-[54px] left-1/2 -translate-x-1/2 w-[540px] h-[12px] bg-white opacity-0"
+          className="pointer-events-none absolute top-[35px] left-1/2 -translate-x-1/2 w-[460px] h-[37px] bg-white opacity-0 -z-10"
           style={{ clipPath: skewCss }}
         />
 
-        {/* FASA 1 Giant 1.78× Split Text Overlay (hidden statically) */}
+        {/* Unified Stage 1 / Split-Slam Text Layer (unclipped sibling locked to exact 460x72 center box -> 0px jump, 0 seam!) */}
         <div
           data-anim-split-wrap
-          className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-0"
-          style={{ top: '-16px', fontFamily: v.fontFamily, fontStyle: v.fontStyle }}
+          className="pointer-events-none absolute top-0 left-1/2 -translate-x-1/2 w-[460px] h-[72px] flex items-center justify-center z-20"
+          style={{ opacity: 0, fontFamily: v.fontFamily, fontStyle: v.fontStyle }}
         >
-          <div className="relative w-[560px] h-[72px] flex items-center justify-center">
-            <span
-              data-anim-split-top
-              className="absolute font-extrabold uppercase tracking-[0.06em] whitespace-nowrap drop-shadow-lg"
-              style={{
-                color: v.tagText,
-                fontSize: '46px',
-                clipPath: 'inset(0 0 50% 0)',
-              }}
-            >
-              {copy.stage1Text}
-            </span>
-            <span
-              data-anim-split-bot
-              className="absolute font-extrabold uppercase tracking-[0.06em] whitespace-nowrap drop-shadow-lg"
-              style={{
-                color: v.tagText,
-                fontSize: '46px',
-                clipPath: 'inset(50% 0 0 0)',
-              }}
-            >
-              {copy.stage1Text}
-            </span>
-          </div>
+          <span
+            data-anim-split-top
+            className="absolute font-extrabold uppercase whitespace-nowrap leading-none"
+            style={{
+              color: v.tagText,
+              fontSize: `${Math.max(18, Math.min(34, v.fontSize + 4))}px`,
+              letterSpacing: '0.05em',
+              clipPath: 'inset(0 0 50% 0)',
+            }}
+          >
+            {copy.stage1Text}
+          </span>
+          <span
+            data-anim-split-bot
+            className="absolute font-extrabold uppercase whitespace-nowrap leading-none"
+            style={{
+              color: v.tagText,
+              fontSize: `${Math.max(18, Math.min(34, v.fontSize + 4))}px`,
+              letterSpacing: '0.05em',
+              clipPath: 'inset(50% 0 0 0)',
+            }}
+          >
+            {copy.stage1Text}
+          </span>
         </div>
       </div>
     </div>
