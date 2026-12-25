@@ -331,7 +331,7 @@ function drawCalibrationOverlay(overlayCanvas, crop, lastScan, trackedMap = null
         Math.min(
           4,
           Number(st?.maxSquadSize) ||
-            (rawLumas.length > 0 ? rawLumas.length : Number(tr?.players?.length) || 4)
+            (rawLumas.length > 0 ? rawLumas.length : 4)
         )
       );
       const aliveCount =
@@ -347,7 +347,9 @@ function drawCalibrationOverlay(overlayCanvas, crop, lastScan, trackedMap = null
           ? 0
           : squadSize;
       const deadCount = Math.max(0, squadSize - aliveCount);
-      const label = `#${card.slot || '?'} • ${card.totalKills ?? 0}K • A${aliveCount} - D${deadCount}${isElim ? ' • OUT' : ''}`;
+      const displayKills =
+        tr && Number.isFinite(Number(tr.kills)) ? Number(tr.kills) : Number(card.totalKills) || 0;
+      const label = `#${card.slot || '?'} • ${displayKills}K • A${aliveCount} - D${deadCount}${isElim ? ' • OUT' : ''}`;
       ctx.font = 'bold 12px ui-monospace, SFMono-Regular, monospace';
       const tw = ctx.measureText(label).width + 14;
       ctx.fillStyle = isElim ? 'rgba(159, 18, 57, 0.94)' : 'rgba(6, 78, 59, 0.92)';

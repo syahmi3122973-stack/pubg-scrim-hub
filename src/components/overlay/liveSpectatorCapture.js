@@ -1365,18 +1365,58 @@ export async function readSpectatorCardKills(
 
   for (let bandIdx = 0; bandIdx < bands.length; bandIdx += 1) {
     const band = bands[bandIdx];
-    // Sample real per-row brightest IGN pixel luma (guards 1-alive / 3-dead squads)
-    const lx0 = Math.max(0, Math.round(rect.x + rect.w * (isDimmedCard && bandIdx === 3 ? 0.22 : 0.14)));
+    // Sample real per-row brightness from the fixed-width "/X Eliminations" strip (0.71..0.98*w)
+    // combined with the top-16 brightest pixels of the IGN strip so short names ("Kid", "DBest",
+    // "VPZapan") NEVER fall below the 96th percentile into black background.
+    const killX0 = Math.max(0, Math.round(rect.x + rect.w * 0.71));
+    const killW0 = Math.max(8, Math.min(canvas.width - killX0, Math.round(rect.w * 0.275)));
     const ly0 = Math.max(0, Math.round(band.y));
-    const lw0 = Math.max(6, Math.min(canvas.width - lx0, Math.round(rect.w * 0.52)));
     const lh0 = Math.max(2, Math.min(canvas.height - ly0, Math.round(band.h)));
-    const lData = ctx.getImageData(lx0, ly0, lw0, lh0).data;
-    const lumaSamples = [];
-    for (let i = 0; i < lData.length; i += 16) {
-      lumaSamples.push(Math.max(lData[i], lData[i + 1], lData[i + 2]));
+    const kData = ctx.getImageData(killX0, ly0, killW0, lh0).data;
+    const topKillLumas = [];
+    for (let i = 0; i < kData.length; i += 4) {
+      const lum = Math.max(kData[i], kData[i + 1], kData[i + 2]);
+      if (topKillLumas.length < 24) {
+        topKillLumas.push(lum);
+        if (topKillLumas.length === 24) topKillLumas.sort((a, b) => a - b);
+      } else if (lum > topKillLumas[0]) {
+        topKillLumas[0] = lum;
+        for (let k = 0; k < 23 && topKillLumas[k] > topKillLumas[k + 1]; k += 1) {
+          const tmp = topKillLumas[k];
+          topKillLumas[k] = topKillLumas[k + 1];
+          topKillLumas[k + 1] = tmp;
+        }
+      }
     }
-    lumaSamples.sort((a, b) => a - b);
-    const rowPeakLuma = lumaSamples.length > 0 ? lumaSamples[Math.floor(lumaSamples.length * 0.96)] : (isDimmedCard ? 90 : 210);
+    const killMeanTop =
+      topKillLumas.length > 0
+        ? topKillLumas.reduce((s, v) => s + v, 0) / topKillLumas.length
+        : isDimmedCard
+        ? 90
+        : 210;
+    const ignX0 = Math.max(0, Math.round(rect.x + rect.w * (isDimmedCard && bandIdx === 3 ? 0.22 : 0.14)));
+    const ignW0 = Math.max(6, Math.min(canvas.width - ignX0, Math.round(rect.w * 0.52)));
+    const iData = ctx.getImageData(ignX0, ly0, ignW0, lh0).data;
+    const topIgnLumas = [];
+    for (let i = 0; i < iData.length; i += 8) {
+      const lum = Math.max(iData[i], iData[i + 1], iData[i + 2]);
+      if (topIgnLumas.length < 18) {
+        topIgnLumas.push(lum);
+        if (topIgnLumas.length === 18) topIgnLumas.sort((a, b) => a - b);
+      } else if (lum > topIgnLumas[0]) {
+        topIgnLumas[0] = lum;
+        for (let k = 0; k < 17 && topIgnLumas[k] > topIgnLumas[k + 1]; k += 1) {
+          const tmp = topIgnLumas[k];
+          topIgnLumas[k] = topIgnLumas[k + 1];
+          topIgnLumas[k + 1] = tmp;
+        }
+      }
+    }
+    const ignMeanTop =
+      topIgnLumas.length > 0
+        ? topIgnLumas.reduce((s, v) => s + v, 0) / topIgnLumas.length
+        : killMeanTop;
+    const rowPeakLuma = Math.max(killMeanTop, ignMeanTop);
     rowMaxLumas.push(Math.round(rowPeakLuma));
 
     const rowUid = matchedByRow[bandIdx]?.playerUid || `row_${bandIdx}`;
@@ -2065,9 +2105,12 @@ export function stepSquadAliveState(
     ? rowMaxLumas.slice(0, 4).map((v) => Number(v)).filter((v) => Number.isFinite(v))
     : [];
   const prevMaxSquad = Number.isFinite(Number(prevState.maxSquadSize)) ? Number(prevState.maxSquadSize) : 0;
+  // Lock squad size strictly from actual on-screen players in THIS match (e.g. Trio = 3 -> A1-D2,
+  // Duo = 2 -> A1-D1). Only fall back to Sheets roster count if zero on-screen rows were ever seen.
+  const observedSize = Math.max(prevMaxSquad, lumas.length);
   const maxSquadSize = Math.max(
     1,
-    Math.min(4, Math.max(prevMaxSquad, lumas.length, Math.min(4, Number(knownRosterCount) || 0)) || 4)
+    Math.min(4, observedSize > 0 ? observedSize : Math.min(4, Number(knownRosterCount) || 0) || 4)
   );
 
   const prevConfirmed = Number.isFinite(Number(prevState.confirmedAliveCount))
