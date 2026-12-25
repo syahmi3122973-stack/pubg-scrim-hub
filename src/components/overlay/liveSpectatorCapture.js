@@ -2035,6 +2035,268 @@ export async function scanSpectatorCanvas(
  * Evaluates live source + setup readiness for the Sensor notification bar so the admin
  * immediately knows BEFORE and DURING a match whether the setup can run safely or what failed.
  */
+/**
+ * Mathematical Per-Squad Alive State Machine (Anti Hidup-Mati Flicker):
+ *  1) Relative + background-aware Schmitt trigger per player row (tahan awan/smoke di latar lutsinar):
+ *     - Bright Alive : luma >= 150 && delta >= 72 && luma >= cardMaxLuma * 0.68
+ *     - Dead         : luma <= 125 || delta <= 52 || luma <  cardMaxLuma * 0.56
+ *     - Gray zone    : kekalkan status sedia ada (elak kelipan ambang tunggal)
+ *  2) Missing-band scroll cutoff guard: jangan turunkan aliveCount jika baris terpotong semasa tatal.
+ *  3) 2-frame consecutive death confirmation (`pendingDropFrames >= 2`; 3 frame jika jumlah pemain hidup
+ *     global sudah <= header `Remaining` supaya awan tidak menyebabkan "over-kill").
+ *  4) Monotonic Death Lock: pemain yang sudah sah mati TIDAK BOLEH hidup semula daripada 1–3 frame kabur.
+ *     Pemulihan kecemasan (self-correct) hanya dibenarkan apabila >= 4 frame berturut-turut amat terang
+ *     (luma >= 185 & delta >= 100) DAN fizik global (`sumAlive < Remaining`) mengesahkan kekurangan kiraan.
+ */
+export function stepSquadAliveState(
+  prevState = {},
+  {
+    eliminated = false,
+    reviveAlive = false,
+    isDimmed = false,
+    rowMaxLumas = null,
+    bgMedian = 25,
+    knownRosterCount = 0,
+    stableRemainingPlayers = null,
+    globalTrackedAliveSum = null,
+  } = {}
+) {
+  const lumas = Array.isArray(rowMaxLumas)
+    ? rowMaxLumas.slice(0, 4).map((v) => Number(v)).filter((v) => Number.isFinite(v))
+    : [];
+  const prevMaxSquad = Number.isFinite(Number(prevState.maxSquadSize)) ? Number(prevState.maxSquadSize) : 0;
+  const maxSquadSize = Math.max(
+    1,
+    Math.min(4, Math.max(prevMaxSquad, lumas.length, Math.min(4, Number(knownRosterCount) || 0)) || 4)
+  );
+
+  const prevConfirmed = Number.isFinite(Number(prevState.confirmedAliveCount))
+    ? Number(prevState.confirmedAliveCount)
+    : null;
+
+  const baseState = {
+    maxSquadSize,
+    confirmedAliveCount: prevConfirmed,
+    pendingAliveDropTarget: prevState.pendingAliveDropTarget ?? null,
+    pendingAliveDropFrames: Number(prevState.pendingAliveDropFrames) || 0,
+    pendingAliveRiseTarget: prevState.pendingAliveRiseTarget ?? null,
+    pendingAliveRiseFrames: Number(prevState.pendingAliveRiseFrames) || 0,
+  };
+
+  // 1. Eliminated squad -> hard lock 0 alive
+  if (eliminated) {
+    const changed = prevConfirmed !== null && prevConfirmed !== 0;
+    return {
+      aliveCount: 0,
+      changed,
+      event: changed ? 'ALIVE_WIPE_ZERO' : null,
+      reason: 'SQUAD_ELIMINATED',
+      state: {
+        ...baseState,
+        confirmedAliveCount: 0,
+        pendingAliveDropTarget: null,
+        pendingAliveDropFrames: 0,
+        pendingAliveRiseTarget: null,
+        pendingAliveRiseFrames: 0,
+      },
+    };
+  }
+
+  // Classify each visible player row with background-aware + teammate-relative Schmitt thresholds
+  const bg = Number.isFinite(Number(bgMedian)) ? Number(bgMedian) : 25;
+  const cardMax = lumas.length > 0 ? Math.max(...lumas) : isDimmed ? 90 : 210;
+  let clearAliveRows = 0;
+  let clearDeadRows = 0;
+  let ultraBrightRows = 0;
+  let grayRows = 0;
+
+  for (const lum of lumas) {
+    const delta = lum - bg;
+    const rel = cardMax > 0 ? lum / cardMax : 1;
+    if (lum >= 185 && delta >= 100 && rel >= 0.74) {
+      ultraBrightRows += 1;
+      clearAliveRows += 1;
+    } else if (lum >= 150 && delta >= 72 && rel >= 0.68) {
+      clearAliveRows += 1;
+    } else if (lum <= 125 || delta <= 52 || rel < 0.56) {
+      clearDeadRows += 1;
+    } else {
+      grayRows += 1;
+    }
+  }
+
+  // Initial seed (first time seeing this slot, or recovering from false OUT -> ALIVE)
+  if (prevConfirmed === null || reviveAlive || prevConfirmed === 0) {
+    const initialAlive =
+      lumas.length > 0
+        ? Math.max(1, Math.min(maxSquadSize, clearAliveRows + grayRows || maxSquadSize))
+        : isDimmed
+        ? 1
+        : maxSquadSize;
+    return {
+      aliveCount: initialAlive,
+      changed: prevConfirmed !== null && prevConfirmed !== initialAlive,
+      event: reviveAlive ? 'ALIVE_REVIVE_RESET' : null,
+      reason: reviveAlive ? 'REVIVE_ALIVE_COMMIT' : 'INITIAL_SEED',
+      state: {
+        ...baseState,
+        confirmedAliveCount: initialAlive,
+        pendingAliveDropTarget: null,
+        pendingAliveDropFrames: 0,
+        pendingAliveRiseTarget: null,
+        pendingAliveRiseFrames: 0,
+      },
+    };
+  }
+
+  // If no luma bands or visible rows are truncated mid-scroll, hold firm (never drop on partial card)
+  if (lumas.length === 0 || lumas.length < Math.min(maxSquadSize, prevConfirmed)) {
+    return {
+      aliveCount: prevConfirmed,
+      changed: false,
+      event: null,
+      reason: 'PARTIAL_BAND_HOLD',
+      state: {
+        ...baseState,
+        pendingAliveDropTarget: null,
+        pendingAliveDropFrames: 0,
+        pendingAliveRiseTarget: null,
+        pendingAliveRiseFrames: 0,
+      },
+    };
+  }
+
+  // Estimate candidate alive count:
+  // - For downward drops, treat gray rows conservatively as still alive (must be CLEARLY dead to drop)
+  // - For upward rises, require CLEARLY bright rows (never count gray rows as revived)
+  const dropCandidate = Math.max(1, Math.min(maxSquadSize, lumas.length - clearDeadRows));
+  const riseCandidate = Math.max(1, Math.min(maxSquadSize, clearAliveRows));
+
+  // Case A: Potential player DEATH (dropCandidate < prevConfirmed)
+  if (dropCandidate < prevConfirmed) {
+    // Global Remaining Physics Guard: if our tracked alive sum is already <= header Remaining,
+    // require 3 consecutive frames (instead of 2) before subtracting another player.
+    const physicsTight =
+      Number.isFinite(Number(stableRemainingPlayers)) &&
+      Number.isFinite(Number(globalTrackedAliveSum)) &&
+      Number(stableRemainingPlayers) >= 2 &&
+      Number(globalTrackedAliveSum) <= Number(stableRemainingPlayers);
+    const neededDropFrames = physicsTight ? 3 : 2;
+
+    const prevTarget = baseState.pendingAliveDropTarget;
+    const nextFrames = prevTarget !== null ? baseState.pendingAliveDropFrames + 1 : 1;
+    // Conservative confirmed target across consecutive frames (e.g. frame1=3, frame2=2 -> both agree <=3)
+    const agreedTarget = prevTarget !== null ? Math.max(prevTarget, dropCandidate) : dropCandidate;
+
+    if (nextFrames >= neededDropFrames) {
+      const committed = Math.max(1, Math.min(prevConfirmed - 1, agreedTarget));
+      return {
+        aliveCount: committed,
+        changed: committed !== prevConfirmed,
+        event: 'ALIVE_DROP_CONFIRMED',
+        reason: physicsTight ? 'CONFIRMED_3F_PHYSICS_TIGHT' : 'CONFIRMED_2F_DEATH',
+        state: {
+          ...baseState,
+          confirmedAliveCount: committed,
+          pendingAliveDropTarget: null,
+          pendingAliveDropFrames: 0,
+          pendingAliveRiseTarget: null,
+          pendingAliveRiseFrames: 0,
+        },
+      };
+    }
+
+    return {
+      aliveCount: prevConfirmed,
+      changed: false,
+      event: 'ALIVE_DROP_PENDING',
+      reason: `HOLD_${nextFrames}OF${neededDropFrames}`,
+      state: {
+        ...baseState,
+        pendingAliveDropTarget: agreedTarget,
+        pendingAliveDropFrames: nextFrames,
+        pendingAliveRiseTarget: null,
+        pendingAliveRiseFrames: 0,
+      },
+    };
+  }
+
+  // Case B: Potential dead -> alive BOUNCE (riseCandidate > prevConfirmed)
+  if (riseCandidate > prevConfirmed) {
+    // Monotonic Death Lock: in competitive PUBG (non-recall), dead players stay dead.
+    // Allow emergency self-correction ONLY if >= 4 consecutive ULTRA-BRIGHT frames AND global Remaining confirms under-count.
+    const hasUltraBrightEvidence = ultraBrightRows > prevConfirmed;
+    const physicsAllowsRise =
+      !Number.isFinite(Number(stableRemainingPlayers)) ||
+      !Number.isFinite(Number(globalTrackedAliveSum)) ||
+      Number(globalTrackedAliveSum) < Number(stableRemainingPlayers);
+
+    if (hasUltraBrightEvidence && physicsAllowsRise) {
+      const nextRiseFrames = baseState.pendingAliveRiseFrames + 1;
+      const targetRise = Math.min(maxSquadSize, ultraBrightRows);
+      if (nextRiseFrames >= 4) {
+        return {
+          aliveCount: targetRise,
+          changed: targetRise !== prevConfirmed,
+          event: 'ALIVE_SELF_CORRECT_RISE',
+          reason: 'ULTRA_BRIGHT_4F_PHYSICS_HEAL',
+          state: {
+            ...baseState,
+            confirmedAliveCount: targetRise,
+            pendingAliveDropTarget: null,
+            pendingAliveDropFrames: 0,
+            pendingAliveRiseTarget: null,
+            pendingAliveRiseFrames: 0,
+          },
+        };
+      }
+      return {
+        aliveCount: prevConfirmed,
+        changed: false,
+        event: 'ALIVE_SPIKE_BLOCKED',
+        reason: `MONOTONIC_HOLD_${nextRiseFrames}OF4`,
+        state: {
+          ...baseState,
+          pendingAliveDropTarget: null,
+          pendingAliveDropFrames: 0,
+          pendingAliveRiseTarget: targetRise,
+          pendingAliveRiseFrames: nextRiseFrames,
+        },
+      };
+    }
+
+    return {
+      aliveCount: prevConfirmed,
+      changed: false,
+      event: 'ALIVE_SPIKE_BLOCKED',
+      reason: physicsAllowsRise ? 'MONOTONIC_NOT_ULTRA_BRIGHT' : 'MONOTONIC_PHYSICS_CAP',
+      state: {
+        ...baseState,
+        pendingAliveDropTarget: null,
+        pendingAliveDropFrames: 0,
+        pendingAliveRiseTarget: null,
+        pendingAliveRiseFrames: 0,
+      },
+    };
+  }
+
+  // Case C: Stable (no change) — clear any 1-frame pending glitches
+  const cancelledPending = baseState.pendingAliveDropFrames > 0;
+  return {
+    aliveCount: prevConfirmed,
+    changed: false,
+    event: cancelledPending ? 'ALIVE_GLITCH_CANCELLED' : null,
+    reason: cancelledPending ? 'GLITCH_RECOVERED' : 'STABLE',
+    state: {
+      ...baseState,
+      pendingAliveDropTarget: null,
+      pendingAliveDropFrames: 0,
+      pendingAliveRiseTarget: null,
+      pendingAliveRiseFrames: 0,
+    },
+  };
+}
+
 export function evaluateCaptureSensorHealth({
   sourceA,
   sourceB,

@@ -40,6 +40,7 @@ import {
   resetSpectatorKillCache,
   scanSpectatorCanvas,
   sendAdbScrollSwipe,
+  stepSquadAliveState,
 } from './liveSpectatorCapture';
 import { computeOverallPlayerMvpList, computeStandingsSorted, getActiveSheetRows } from './overlayEngine';
 import RustOnnxEnginePanel from './RustOnnxEnginePanel';
@@ -1996,15 +1997,93 @@ export default function LiveCapturePanel({
           const prevAliveCount = Number.isFinite(Number(nextTracked[slotNum]?.aliveCount))
             ? Number(nextTracked[slotNum].aliveCount)
             : null;
-          const nextAliveCount = nextEliminated
-            ? 0
-            : rawLumas && rawLumas.length > 0
-            ? Math.max(1, Math.min(4, rawLumas.slice(0, 4).filter((v) => Number(v) >= 135).length))
-            : card.isDimmed
-            ? 0
-            : 4;
+          const globalTrackedAliveSum = Object.values(nextTracked).reduce((acc, item) => {
+            if (!item || item.eliminated) return acc;
+            const c = Number(item.aliveCount);
+            return acc + (Number.isFinite(c) ? Math.max(0, Math.min(4, c)) : 0);
+          }, 0);
+          const knownRosterPlayers = String(sheetRow?.players || '')
+            .split(',')
+            .map((s) => s.trim())
+            .filter((s) => s.length >= 2).length;
+          const aliveStep = stepSquadAliveState(updatedState, {
+            eliminated: nextEliminated,
+            reviveAlive: reviveAliveCommit,
+            isDimmed: Boolean(card.isDimmed),
+            rowMaxLumas: rawLumas,
+            bgMedian: card.bgMedian,
+            knownRosterCount: knownRosterPlayers,
+            stableRemainingPlayers,
+            globalTrackedAliveSum,
+          });
+          Object.assign(updatedState, aliveStep.state);
+          nextStability[slotNum] = updatedState;
+          const nextAliveCount = aliveStep.aliveCount;
           const nextAliveMask = [0, 1, 2, 3].map((k) => k < nextAliveCount);
           const aliveChanged = prevAliveCount !== null && prevAliveCount !== nextAliveCount;
+
+          if (aliveStep.event === 'ALIVE_DROP_CONFIRMED') {
+            recordForensic({
+              category: 'STATUS_OUT',
+              action: 'PLAYER_DEATH_CONFIRMED',
+              reasonCode: aliveStep.reason,
+              priority: 'normal',
+              slot: slotNum,
+              teamName: sheetRow?.teamName || '',
+              before: prevAliveCount,
+              after: nextAliveCount,
+              source: slotKey,
+              cardRect: card.rect || (Number.isFinite(card.x) ? { x: card.x, y: card.y, w: card.w, h: card.h } : null),
+              message: `Pemain mati disahkan Slot #${slotNum}: ${prevAliveCount} -> ${nextAliveCount} hidup (${aliveStep.reason})`,
+              details: { rowMaxLumas: rawLumas || [], bgMedian: card.bgMedian, stableRemainingPlayers, globalTrackedAliveSum },
+              captureSnapshot: true,
+            });
+          } else if (aliveStep.event === 'ALIVE_SPIKE_BLOCKED') {
+            recordForensic({
+              category: 'SIDE_RANKING',
+              action: 'SIDE_RANKING_BLOCKED',
+              reasonCode: 'ALIVE_SPIKE_BLOCKED',
+              priority: 'low',
+              slot: slotNum,
+              teamName: sheetRow?.teamName || '',
+              before: prevAliveCount,
+              after: nextAliveCount,
+              source: slotKey,
+              message: `Kelipan hidup-mati disekat Slot #${slotNum} (kekal ${nextAliveCount} hidup, ${aliveStep.reason})`,
+              details: { rowMaxLumas: rawLumas || [], bgMedian: card.bgMedian, reason: aliveStep.reason },
+              captureSnapshot: false,
+            });
+          } else if (aliveStep.event === 'ALIVE_SELF_CORRECT_RISE') {
+            recordForensic({
+              category: 'SIDE_RANKING',
+              action: 'SIDE_RANKING_SELF_CORRECT',
+              reasonCode: 'ALIVE_SELF_CORRECT_RISE',
+              priority: 'normal',
+              slot: slotNum,
+              teamName: sheetRow?.teamName || '',
+              before: prevAliveCount,
+              after: nextAliveCount,
+              source: slotKey,
+              message: `Pembetulan sendiri Alive Slot #${slotNum}: ${prevAliveCount} -> ${nextAliveCount} hidup (4 frame sangat terang + fizik Remaining)`,
+              details: { rowMaxLumas: rawLumas || [], bgMedian: card.bgMedian, stableRemainingPlayers, globalTrackedAliveSum },
+              captureSnapshot: false,
+            });
+          } else if (aliveStep.event === 'ALIVE_GLITCH_CANCELLED') {
+            recordForensic({
+              category: 'SIDE_RANKING',
+              action: 'SIDE_RANKING_SELF_CORRECT',
+              reasonCode: 'ALIVE_GLITCH_CANCELLED',
+              priority: 'low',
+              slot: slotNum,
+              teamName: sheetRow?.teamName || '',
+              before: prevAliveCount,
+              after: nextAliveCount,
+              source: slotKey,
+              message: `Amaran mati 1-frame dibatalkan sendiri Slot #${slotNum} (kembali cerah, kekal ${nextAliveCount} hidup)`,
+              details: { rowMaxLumas: rawLumas || [], bgMedian: card.bgMedian },
+              captureSnapshot: false,
+            });
+          }
 
           nextTracked[slotNum] = {
             slot: slotNum,
