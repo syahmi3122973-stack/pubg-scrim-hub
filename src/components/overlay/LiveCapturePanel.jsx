@@ -2270,11 +2270,15 @@ export default function LiveCapturePanel({
                   stableRemainingPlayers <= Math.min(100, stableRemainingTeams * 4)))
                 ? stableRemainingPlayers
                 : null;
+            const observeMatchId =
+              replayActiveRef.current && replayMatchIdRef.current
+                ? replayMatchIdRef.current
+                : forensicRecorderRef.current?.matchId || `match-${targetMatchIdx + 1}`;
             const r = await fetch('http://127.0.0.1:3030/api/engine/observe', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
-                matchId: replayActiveRef.current && replayMatchIdRef.current ? replayMatchIdRef.current : `match-${targetMatchIdx + 1}`,
+                matchId: observeMatchId,
                 zone: adbZoneRef.current || 'top',
                 sweepSeq: adbPageStepRef.current || 0,
                 simNowMs,

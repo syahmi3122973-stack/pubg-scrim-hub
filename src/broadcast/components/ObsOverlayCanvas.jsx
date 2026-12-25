@@ -571,7 +571,7 @@ function resolveEffectiveAnimStyle(ev, widgets) {
   return 'morph';
 }
 
-function isStandaloneFlareEvent(ev, widgets) {
+export function isStandaloneFlareEvent(ev, widgets) {
   const mode = resolveEffectiveAnimStyle(ev, widgets);
   return mode === 'flare' || mode === 'unstoppable';
 }

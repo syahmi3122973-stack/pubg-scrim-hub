@@ -1262,6 +1262,7 @@ export default function OverlayMotionStudioView({
   const [presetSavedFlash, setPresetSavedFlash] = useState(false);
   const [pmgcPinnedWidgetKey, setPmgcPinnedWidgetKey] = useState(null);
   const [pmgcTestEvent, setPmgcTestEvent] = useState(null);
+  const [pmgcResetSignal, setPmgcResetSignal] = useState(0);
   const [newPresetName, setNewPresetName] = useState('');
   const [newProfileGateName, setNewProfileGateName] = useState('');
   const [newProfileGateBase, setNewProfileGateBase] = useState('blank');
@@ -2140,6 +2141,8 @@ export default function OverlayMotionStudioView({
         setPmgcPinnedWidgetKey(msg.widgetKey || null);
       } else if (msg.type === 'PMGC_WIDGET_TEST' && msg.event) {
         setPmgcTestEvent({ ...msg.event, _ts: Date.now() });
+      } else if (msg.type === 'PMGC_RESET_TRACKERS') {
+        setPmgcResetSignal((n) => n + 1);
       } else if (
         msg.type === 'TOGGLE_LOOP' &&
         msg.payload &&
@@ -2911,6 +2914,7 @@ export default function OverlayMotionStudioView({
           activeSceneId={route.lockedSceneId || config.activeSceneId}
           pinnedWidgetKey={pmgcPinnedWidgetKey}
           testEvent={pmgcTestEvent}
+          resetSignal={pmgcResetSignal}
           onClearPin={() => setPmgcPinnedWidgetKey(null)}
           onClearTestEvent={() => setPmgcTestEvent(null)}
         />
@@ -11243,7 +11247,11 @@ export default function OverlayMotionStudioView({
                 )}
                 <button
                   type="button"
-                  onClick={() => broadcastOverlayWidgetsMsg('OVERLAY_RESET_TRACKERS', {})}
+                  onClick={() => {
+                    setPmgcResetSignal((n) => n + 1);
+                    broadcastOverlayWidgetsMsg('OVERLAY_RESET_TRACKERS', {});
+                    sendRemoteSyncMessage(remoteChannelRef.current, { type: 'PMGC_RESET_TRACKERS' });
+                  }}
                   title="Reset semula trigger First Blood, UNSTOPPABLE, Most Kill Leader & Throne Overtake tanpa memadam skor Sheets"
                   className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#0A0A0C] border border-white/[0.12] hover:border-[#D7FF00]/60 text-[10px] font-bold text-zinc-300 hover:text-white transition cursor-pointer"
                 >
@@ -11294,20 +11302,44 @@ export default function OverlayMotionStudioView({
                 onUpdateSource={handleUpdateSource}
                 elimNoticeEvent={elimNotice}
               />
-              <PmgcWidgetPreviewLayer
-                widgets={config.overlayWidgets}
-                pinnedWidgetKey={pmgcPinnedWidgetKey}
-                studioSelectedWidgetKey={
+              {(() => {
+                const studioSelectedPmgcKey =
                   inspectorFocus === 'source' && !editingSponsorImgId && selectedSourceObj
                     ? isPmgcWidgetSourceType(selectedSourceObj.type)
                       ? PMGC_LAYER_SPEC_BY_TYPE[selectedSourceObj.type].widgetKey
                       : null
-                    : null
-                }
-                testEvent={pmgcTestEvent}
-                onUpdateWidgetOffset={handleUpdatePmgcWidgetOffset}
-                onCloseTestEvent={() => setPmgcTestEvent(null)}
-              />
+                    : null;
+                const activeEditWidgetKey = pmgcPinnedWidgetKey || studioSelectedPmgcKey || null;
+                const suppressLiveBanner = Boolean(
+                  pmgcTestEvent ||
+                    (activeEditWidgetKey &&
+                      activeEditWidgetKey !== 'statusPill' &&
+                      activeEditWidgetKey !== 'liveSidebar' &&
+                      activeEditWidgetKey !== 'top4Endgame')
+                );
+                return (
+                  <>
+                    <RemotePmgcOverlayLayer
+                      mode="stage"
+                      config={config}
+                      activeSceneId={config.activeSceneId}
+                      pinnedWidgetKey={pmgcPinnedWidgetKey}
+                      suppressedWidgetKey={activeEditWidgetKey}
+                      suppressBanner={suppressLiveBanner}
+                      resetSignal={pmgcResetSignal}
+                      onClearPin={() => handleTogglePinPmgcWidget(null)}
+                    />
+                    <PmgcWidgetPreviewLayer
+                      widgets={config.overlayWidgets}
+                      pinnedWidgetKey={pmgcPinnedWidgetKey}
+                      studioSelectedWidgetKey={studioSelectedPmgcKey}
+                      testEvent={pmgcTestEvent}
+                      onUpdateWidgetOffset={handleUpdatePmgcWidgetOffset}
+                      onCloseTestEvent={() => setPmgcTestEvent(null)}
+                    />
+                  </>
+                );
+              })()}
             </div>
           </div>
 

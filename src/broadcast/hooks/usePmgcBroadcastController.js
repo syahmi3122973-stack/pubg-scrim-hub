@@ -63,11 +63,15 @@ export function usePmgcBroadcastController({ widgets, onLiveActivityPinClear = n
   const [confirmedThroneSlot, setConfirmedThroneSlot] = useState(null);
 
   const trackersRef = useRef(createEmptyTracker(''));
+  const hasColdSeededRef = useRef(false);
   const seenEventIdsRef = useRef(new Set());
   const eventQueueRef = useRef([]);
   const eventBusyRef = useRef(false);
   const cooldownTimerRef = useRef(null);
   const retryTimerRef = useRef(null);
+  const hysteresisTimerRef = useRef(null);
+  const latestSnapshotRef = useRef(null);
+  const processSnapshotRef = useRef(null);
   const widgetsRef = useRef(widgets);
   const onPinClearRef = useRef(onLiveActivityPinClear);
   const pumpRef = useRef(null);
@@ -161,6 +165,10 @@ export function usePmgcBroadcastController({ widgets, onLiveActivityPinClear = n
     trackersRef.current = createEmptyTracker(nextMatchId);
     seenEventIdsRef.current.clear();
     eventQueueRef.current = [];
+    if (hysteresisTimerRef.current) {
+      clearTimeout(hysteresisTimerRef.current);
+      hysteresisTimerRef.current = null;
+    }
     setPmgcWaiting(false);
     setConfirmedThroneSlot(null);
   }, []);
@@ -190,8 +198,10 @@ export function usePmgcBroadcastController({ widgets, onLiveActivityPinClear = n
 
       const activeTr = trackersRef.current;
 
-      // Cold-open baseline seeding (prevents stale banners firing on remote OBS refresh)
-      if (seedBaselineOnColdOpen && !activeTr.initialized) {
+      // Cold-open baseline seeding ONLY once on initial mount (prevents stale banners on OBS refresh,
+      // while ensuring Match 2 -> Match 3 switch or manual Reset Trackers NEVER swallows First Blood).
+      if (seedBaselineOnColdOpen && !hasColdSeededRef.current && !activeTr.initialized) {
+        hasColdSeededRef.current = true;
         activeTr.initialized = true;
         activeTr.prevLobbyKills = totalLobbyKills;
         activeTr.prevTeamsAlive = teamsAlive;
@@ -202,6 +212,7 @@ export function usePmgcBroadcastController({ widgets, onLiveActivityPinClear = n
         setConfirmedThroneSlot(activeTr.currentThroneSlot);
         return;
       }
+      hasColdSeededRef.current = true;
       activeTr.initialized = true;
 
       const hasSquadWipeEvent =
@@ -291,14 +302,53 @@ export function usePmgcBroadcastController({ widgets, onLiveActivityPinClear = n
 
       const toEnqueue = [...(Array.isArray(rawEvents) ? rawEvents : []), ...derivedEvents];
       if (toEnqueue.length > 0) enqueueEvents(toEnqueue);
+
+      // Schedule a 1-shot follow-up evaluation if UNSTOPPABLE (1.5s) or THRONE_OVERTAKE (2.5s)
+      // is pending its time-hysteresis gate, so single-update standings snapshots never miss firing.
+      latestSnapshotRef.current = {
+        matchId,
+        leaderboard,
+        teamsAlive,
+        totalLobbyKills,
+        seedBaselineOnColdOpen: false,
+        hasPinnedPreview,
+      };
+      if (hysteresisTimerRef.current) {
+        clearTimeout(hysteresisTimerRef.current);
+        hysteresisTimerRef.current = null;
+      }
+      const trAfter = trackersRef.current;
+      let nextDueMs = Infinity;
+      if (!trAfter.hasTriggeredUnstoppable && trAfter.pendingUnstoppableTicks >= 1 && trAfter.pendingUnstoppableSinceMs > 0) {
+        const rem = Math.max(80, 1550 - (nowMs - trAfter.pendingUnstoppableSinceMs));
+        nextDueMs = Math.min(nextDueMs, rem);
+      }
+      if (trAfter.pendingThroneSlot !== null && trAfter.pendingThroneTicks >= 1 && trAfter.pendingThroneSinceMs > 0) {
+        const rem = Math.max(80, 2550 - (nowMs - trAfter.pendingThroneSinceMs));
+        nextDueMs = Math.min(nextDueMs, rem);
+      }
+      if (Number.isFinite(nextDueMs) && nextDueMs <= 5000) {
+        hysteresisTimerRef.current = setTimeout(() => {
+          hysteresisTimerRef.current = null;
+          const snap = latestSnapshotRef.current;
+          if (snap) {
+            processSnapshotRef.current?.({ ...snap, nowMs: Date.now() });
+          }
+        }, nextDueMs);
+      }
     },
     [enqueueEvents, resetTrackers]
   );
 
   useEffect(() => {
+    processSnapshotRef.current = processSnapshot;
+  }, [processSnapshot]);
+
+  useEffect(() => {
     return () => {
       if (cooldownTimerRef.current) clearTimeout(cooldownTimerRef.current);
       if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+      if (hysteresisTimerRef.current) clearTimeout(hysteresisTimerRef.current);
       releaseBanner('PMGC', Date.now(), 0);
       setPmgcWaiting(false);
     };

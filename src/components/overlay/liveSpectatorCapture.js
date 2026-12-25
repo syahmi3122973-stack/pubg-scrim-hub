@@ -1261,9 +1261,13 @@ export function packKillBatchBinary(ctx, cards = []) {
       }
       const kw = Math.max(6, dx1 - dx0 + 1);
       const luma = new Uint8Array(kw * bh);
+      // Contrast-stretch raw luma [minRowLuma..maxRowLuma] -> [0..255] so dimmed/eliminated
+      // cards aren't near-black (0.07..0.28) when evaluated by Rust pubg_digits_v2.onnx.
+      const dynRange = Math.max(20, maxRowLuma - minRowLuma);
       for (let y = 0; y < bh; y += 1) {
         for (let x = 0; x < kw; x += 1) {
-          luma[y * kw + x] = fullLuma[y * scanW + (dx0 + x)];
+          const rawV = fullLuma[y * scanW + (dx0 + x)];
+          luma[y * kw + x] = Math.max(0, Math.min(255, Math.round(((rawV - minRowLuma) * 255) / dynRange)));
         }
       }
       crops.push({ slot: Number(card.slot) & 0xff, row: r & 0xff, w: kw, h: bh, luma });

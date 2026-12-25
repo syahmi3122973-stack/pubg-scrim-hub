@@ -7,6 +7,7 @@ import {
   Top4EndgameHudView,
   animateBroadcastBanner,
   animateTop4HudIntro,
+  isStandaloneFlareEvent,
 } from './ObsOverlayCanvas';
 import {
   computeLiveOverallPts,
@@ -110,12 +111,18 @@ function standingsToLeaderboard(standings) {
 export default function RemotePmgcOverlayLayer({
   config,
   activeSceneId,
+  mode = 'fullscreen',
   pinnedWidgetKey = null,
+  suppressedWidgetKey = null,
+  suppressBanner = false,
   testEvent = null,
+  resetSignal = 0,
   onClearPin = null,
   onClearTestEvent = null,
 }) {
-  const [viewportScale, setViewportScale] = useState(1);
+  const isStageMode = mode === 'stage';
+  const stageHostRef = useRef(null);
+  const [viewportScale, setViewportScale] = useState(isStageMode ? 0.5 : 1);
 
   const bannerRef = useRef(null);
   const top4Ref = useRef(null);
@@ -160,6 +167,21 @@ export default function RemotePmgcOverlayLayer({
   );
 
   useEffect(() => {
+    if (isStageMode) {
+      const el = stageHostRef.current;
+      if (!el || typeof ResizeObserver === 'undefined') return undefined;
+      const updateStageScale = () => {
+        const w = el.clientWidth || 960;
+        setViewportScale(w / 1920);
+      };
+      const ro = new ResizeObserver((entries) => {
+        const w = entries[0]?.contentRect?.width || el.clientWidth || 960;
+        setViewportScale(w / 1920);
+      });
+      ro.observe(el);
+      updateStageScale();
+      return () => ro.disconnect();
+    }
     const updateScale = () => {
       const vw = window.innerWidth || 1920;
       const vh = window.innerHeight || 1080;
@@ -168,7 +190,15 @@ export default function RemotePmgcOverlayLayer({
     updateScale();
     window.addEventListener('resize', updateScale);
     return () => window.removeEventListener('resize', updateScale);
-  }, []);
+  }, [isStageMode]);
+
+  // Trigger tracker reset when parent bumps resetSignal (Stage Reset Trackers button / remote sync)
+  useEffect(() => {
+    if (resetSignal > 0) {
+      resetTrackers(snapshot.matchKey);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resetSignal]);
 
   // Listen for manual OVERLAY_RESET_TRACKERS control signal
   useEffect(() => {
@@ -204,20 +234,13 @@ export default function RemotePmgcOverlayLayer({
     });
   }, [isIngameScene, snapshot, pinnedWidgetKey, processSnapshot]);
 
-  const pinnedBannerEvent = pinnedWidgetKey ? WIDGET_SAMPLE_EVENTS[pinnedWidgetKey] || null : null;
-  const displayedEvent = pinnedBannerEvent || activeEvent;
-  const isDisplayedMostKill =
-    displayedEvent?.eventType === 'MOST_KILL' ||
-    displayedEvent?.eventType === 'KILL_LEADER' ||
-    displayedEvent?.eventType === 'UNSTOPPABLE';
+  const pinnedBannerEvent = !isStageMode && pinnedWidgetKey ? WIDGET_SAMPLE_EVENTS[pinnedWidgetKey] || null : null;
+  const displayedEvent = suppressBanner ? null : pinnedBannerEvent || activeEvent;
+  const isDisplayedStandalone = Boolean(displayedEvent && isStandaloneFlareEvent(displayedEvent, widgets));
 
   useEffect(() => {
     if (!activeEvent || pinnedBannerEvent) return undefined;
-    if (
-      activeEvent.eventType === 'MOST_KILL' ||
-      activeEvent.eventType === 'KILL_LEADER' ||
-      activeEvent.eventType === 'UNSTOPPABLE'
-    ) {
+    if (isStandaloneFlareEvent(activeEvent, widgetsRef.current)) {
       return undefined; // Driven by standalone 5-phase GSAP banner + onComplete
     }
     const el = bannerRef.current;
@@ -247,7 +270,8 @@ export default function RemotePmgcOverlayLayer({
 
   const showTop4 =
     isIngameScene &&
-    (pinnedWidgetKey === 'top4Endgame' ||
+    suppressedWidgetKey !== 'top4Endgame' &&
+    ((!isStageMode && pinnedWidgetKey === 'top4Endgame') ||
       (widgets.top4Endgame.enabled &&
         snapshot.teamsAlive > 0 &&
         snapshot.teamsAlive <= 4 &&
@@ -269,7 +293,8 @@ export default function RemotePmgcOverlayLayer({
   if (!isIngameScene) return null;
 
   const showStatusPill =
-    widgets.statusPill.enabled || pinnedWidgetKey === 'statusPill';
+    suppressedWidgetKey !== 'statusPill' &&
+    (widgets.statusPill.enabled || (!isStageMode && pinnedWidgetKey === 'statusPill'));
   const showCrown = false; // Replaced by UNSTOPPABLE banner via activeEvent / pinnedWidgetKey
   const crownedTeam =
     snapshot.leaderboard.find((t) => t.slotNumber === confirmedThroneSlot) ||
@@ -277,12 +302,23 @@ export default function RemotePmgcOverlayLayer({
     null;
 
   return (
-    <div className="fixed inset-0 flex items-center justify-center overflow-hidden select-none pointer-events-none z-20">
+    <div
+      ref={isStageMode ? stageHostRef : undefined}
+      className={
+        isStageMode
+          ? 'pointer-events-none absolute inset-0 overflow-hidden select-none z-[15]'
+          : 'fixed inset-0 flex items-center justify-center overflow-hidden select-none pointer-events-none z-20'
+      }
+    >
       <div
-        className="relative w-[1920px] h-[1080px] shrink-0 overflow-hidden"
+        className={
+          isStageMode
+            ? 'relative w-[1920px] h-[1080px] origin-top-left overflow-hidden'
+            : 'relative w-[1920px] h-[1080px] shrink-0 overflow-hidden'
+        }
         style={{
           transform: viewportScale === 1 ? 'none' : `scale(${viewportScale})`,
-          transformOrigin: 'center center',
+          transformOrigin: isStageMode ? 'top left' : 'center center',
         }}
       >
         {showStatusPill && (
@@ -332,10 +368,10 @@ export default function RemotePmgcOverlayLayer({
               ref={bannerRef}
               event={displayedEvent}
               widgets={widgets}
-              staticGuide={isDisplayedMostKill && Boolean(pinnedBannerEvent)}
+              staticGuide={isDisplayedStandalone && Boolean(pinnedBannerEvent)}
               replayKey={displayedEvent?._uid || 0}
               onComplete={
-                isDisplayedMostKill && !pinnedBannerEvent
+                isDisplayedStandalone && !pinnedBannerEvent
                   ? finishActiveEvent
                   : null
               }
