@@ -82,7 +82,7 @@ export function getCountryFlagDataUrl(code = '', emoji = '') {
   if (!resolvedCode || !FLAG_SVG_BODY[resolvedCode]) return '';
   const cached = dataUrlCache.get(resolvedCode);
   if (cached) return cached;
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 16" shape-rendering="geometricPrecision">${FLAG_SVG_BODY[resolvedCode]}</svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="16" viewBox="0 0 24 16" shape-rendering="geometricPrecision">${FLAG_SVG_BODY[resolvedCode]}</svg>`;
   const url = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
   dataUrlCache.set(resolvedCode, url);
   return url;

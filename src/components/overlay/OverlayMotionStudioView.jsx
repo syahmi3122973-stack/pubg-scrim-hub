@@ -6402,27 +6402,37 @@ export default function OverlayMotionStudioView({
             </span>
           </div>
           <div className="space-y-1.5">
-            {[
-              { label: 'Logo Team', key: 'ingameShowLogo', value: showLogo },
-              { label: 'Logo Negara (Emoji + Kod)', key: 'ingameShowFlag', value: showFlag },
-              {
-                label: 'Slideshow Logo & Negara',
-                key: 'ingameLogoFlagSlideshow',
-                value: logoFlagSlideshow,
-                disabled: !(showLogo && showFlag),
-              },
-              { label: 'Team (Nama / Tag)', key: 'ingameShowTeam', value: showTeam },
-              { label: 'Alive (4 Mini Bar)', key: 'ingameShowAlive', value: showAlive },
-              { label: 'PTS (Mata)', key: 'ingameShowPts', value: showPts },
-              { label: 'ELM Total (Semua Match)', key: 'ingameShowTotalElm', value: showTotalElm },
-              { label: 'ELM Current (Match Semasa)', key: 'ingameShowMatchElm', value: showMatchElm },
-              {
-                label: 'Legend Bawah (Alive / Dead)',
-                key: 'ingameShowLegend',
-                value: showLegend,
-                disabled: !showAlive,
-              },
-            ].map((item) => (
+            {(() => {
+              const allRowsCount = (st.rows || []).filter((r) => r && !r.hidden).length;
+              const flaggedCount = (st.rows || []).filter(
+                (r) => r && !r.hidden && (String(r.countryCode || '').trim() || String(r.countryFlag || '').trim())
+              ).length;
+              return [
+                { label: 'Logo Team', key: 'ingameShowLogo', value: showLogo },
+                {
+                  label: `Logo Negara (Flag + Kod) · ${flaggedCount}/${allRowsCount}`,
+                  key: 'ingameShowFlag',
+                  value: showFlag,
+                },
+                {
+                  label: 'Slideshow Logo & Negara',
+                  key: 'ingameLogoFlagSlideshow',
+                  value: logoFlagSlideshow,
+                  disabled: !(showLogo && showFlag),
+                },
+                { label: 'Team (Nama / Tag)', key: 'ingameShowTeam', value: showTeam },
+                { label: 'Alive (4 Mini Bar)', key: 'ingameShowAlive', value: showAlive },
+                { label: 'PTS (Mata)', key: 'ingameShowPts', value: showPts },
+                { label: 'ELM Total (Semua Match)', key: 'ingameShowTotalElm', value: showTotalElm },
+                { label: 'ELM Current (Match Semasa)', key: 'ingameShowMatchElm', value: showMatchElm },
+                {
+                  label: 'Legend Bawah (Alive / Dead)',
+                  key: 'ingameShowLegend',
+                  value: showLegend,
+                  disabled: !showAlive,
+                },
+              ];
+            })().map((item) => (
               <div
                 key={item.key}
                 className={`flex items-center justify-between gap-2 ${
@@ -8744,21 +8754,12 @@ export default function OverlayMotionStudioView({
                                             updateStandingsRow(
                                               row.id,
                                               { countryFlag: preset.flag, countryCode: preset.code },
-                                              { immediateRemote: true }
+                                              {
+                                                immediateRemote: true,
+                                                flushNow: true,
+                                                extraStandingsPatch: { ingameShowFlag: true },
+                                              }
                                             );
-                                            // Auto-enable Side Ranking flag display when operator picks a country in Sheets
-                                            if (!config?.standings?.ingameShowFlag) {
-                                              updateConfig(
-                                                (cur) => ({
-                                                  ...(cur || config),
-                                                  standings: {
-                                                    ...(cur || config).standings,
-                                                    ingameShowFlag: true,
-                                                  },
-                                                }),
-                                                { immediateRemote: true }
-                                              );
-                                            }
                                           }
                                         }}
                                         className="min-w-0 flex-1 h-full bg-transparent text-[10px] font-mono font-bold text-center text-zinc-200 focus:outline-none focus:bg-[#D7FF00]/10 disabled:opacity-50 cursor-pointer"
