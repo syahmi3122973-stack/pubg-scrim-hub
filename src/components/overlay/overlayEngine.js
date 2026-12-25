@@ -1,4 +1,5 @@
 import { diyEliminatedBanner, diyIngameStandingsFrame, getPlacementPoints } from './presets';
+import { getCountryFlagDataUrl } from './countryFlags';
 
 /**
  * Returns true if a Sheets row holds a customized team (not an empty placeholder like "TEAM 1" / "SQUAD 22").
@@ -2993,7 +2994,33 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         const fcx = flagBoxX + flagBoxW / 2;
-        if (flagEmoji && flagCode) {
+        const flagSvgUrl = getCountryFlagDataUrl(flagCode, flagEmoji);
+        const flagImg = flagSvgUrl ? getCachedImage(flagSvgUrl) : null;
+        if (flagImg && flagCode) {
+          const fw = Math.max(16, Math.min(22, flagBoxW - 4));
+          const fh = Math.round((fw * 2) / 3);
+          const fxPos = fcx - fw / 2;
+          const fyPos = rowTop + Math.max(2, Math.round(rowH * 0.17));
+          ctx.shadowBlur = 0;
+          ctx.drawImage(flagImg, fxPos, fyPos, fw, fh);
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+          ctx.lineWidth = 0.75;
+          ctx.strokeRect(fxPos, fyPos, fw, fh);
+          const codePx = Math.max(8, Math.min(10, Math.round(rowH * 0.25)));
+          ctx.fillStyle = isDimmed ? 'rgba(161, 161, 170, 0.7)' : 'rgba(255, 255, 255, 0.94)';
+          ctx.font = `700 ${codePx}px ${fontFamily}`;
+          ctx.fillText(flagCode, fcx, rowTop + rowH * 0.8, flagBoxW);
+        } else if (flagImg) {
+          const fw = Math.max(18, Math.min(24, flagBoxW - 2));
+          const fh = Math.round((fw * 2) / 3);
+          const fxPos = fcx - fw / 2;
+          const fyPos = ry - fh / 2;
+          ctx.shadowBlur = 0;
+          ctx.drawImage(flagImg, fxPos, fyPos, fw, fh);
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+          ctx.lineWidth = 0.75;
+          ctx.strokeRect(fxPos, fyPos, fw, fh);
+        } else if (flagEmoji && flagCode) {
           const emojiPx = Math.max(12, Math.min(18, Math.round(rowH * 0.42)));
           const codePx = Math.max(8, Math.min(10, Math.round(rowH * 0.25)));
           ctx.shadowBlur = 0;

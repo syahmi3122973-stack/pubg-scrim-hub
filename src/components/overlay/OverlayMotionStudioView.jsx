@@ -96,6 +96,7 @@ const AiVisionModelManagerTab = React.lazy(() => import('../../broadcast/compone
 import DesktopOtaSidecarPills from '../../broadcast/components/DesktopOtaSidecarPills';
 const DiagnosticsPanel = React.lazy(() => import('../../broadcast/components/DiagnosticsPanel'));
 import { parseWhatsAppTeamImport } from '../../utils/waImport';
+import { COUNTRY_FLAG_PRESETS, getCountryFlagDataUrl } from './countryFlags';
 import {
   ELEMENT_BOXES,
   OVERLAY_FONT_PRESETS,
@@ -326,41 +327,6 @@ const MASTER1_ACCENT_PRESETS = [
   { label: 'Hijau', hex: '#064E3B' },
   { label: 'Emas Gelap', hex: '#78350F' },
   { label: 'Hitam', hex: '#18181B' },
-];
-
-const COUNTRY_FLAG_PRESETS = [
-  { code: 'MAS', flag: '🇲🇾', label: 'Malaysia' },
-  { code: 'INA', flag: '🇮🇩', label: 'Indonesia' },
-  { code: 'THA', flag: '🇹🇭', label: 'Thailand' },
-  { code: 'SGP', flag: '🇸🇬', label: 'Singapore' },
-  { code: 'PHL', flag: '🇵🇭', label: 'Philippines' },
-  { code: 'VIE', flag: '🇻🇳', label: 'Vietnam' },
-  { code: 'CAM', flag: '🇰🇭', label: 'Cambodia' },
-  { code: 'BRU', flag: '🇧🇳', label: 'Brunei' },
-  { code: 'MYA', flag: '🇲🇲', label: 'Myanmar' },
-  { code: 'LAO', flag: '🇱🇦', label: 'Laos' },
-  { code: 'TUR', flag: '🇹🇷', label: 'Turkey' },
-  { code: 'UZB', flag: '🇺🇿', label: 'Uzbekistan' },
-  { code: 'KAZ', flag: '🇰🇿', label: 'Kazakhstan' },
-  { code: 'CHN', flag: '🇨🇳', label: 'China' },
-  { code: 'KOR', flag: '🇰🇷', label: 'South Korea' },
-  { code: 'JPN', flag: '🇯🇵', label: 'Japan' },
-  { code: 'IND', flag: '🇮🇳', label: 'India' },
-  { code: 'PAK', flag: '🇵🇰', label: 'Pakistan' },
-  { code: 'UAE', flag: '🇦🇪', label: 'UAE' },
-  { code: 'KSA', flag: '🇸🇦', label: 'Saudi Arabia' },
-  { code: 'BRA', flag: '🇧🇷', label: 'Brazil' },
-  { code: 'RUS', flag: '🇷🇺', label: 'Russia' },
-  { code: 'UKR', flag: '🇺🇦', label: 'Ukraine' },
-  { code: 'USA', flag: '🇺🇸', label: 'USA' },
-  { code: 'MGL', flag: '🇲🇳', label: 'Mongolia' },
-  { code: 'NEP', flag: '🇳🇵', label: 'Nepal' },
-  { code: 'BAN', flag: '🇧🇩', label: 'Bangladesh' },
-  { code: 'TPE', flag: '🇹🇼', label: 'Chinese Taipei' },
-  { code: 'HKG', flag: '🇭🇰', label: 'Hong Kong' },
-  { code: 'MEX', flag: '🇲🇽', label: 'Mexico' },
-  { code: 'EU', flag: '🇪🇺', label: 'Europe' },
-  { code: 'INT', flag: '🌍', label: 'International' },
 ];
 
 const MASTER1_COLUMN_SLOTS = [
@@ -8559,7 +8525,7 @@ export default function OverlayMotionStudioView({
                             Logo
                           </th>
                         )}
-                        <th rowSpan={2} className="w-[74px] py-1.5 px-1 text-center border-r border-white/[0.08]">
+                        <th rowSpan={2} className="w-[88px] py-1.5 px-1 text-center border-r border-white/[0.08]">
                           Flag
                         </th>
                         <th rowSpan={2} className="min-w-[155px] py-1.5 px-2 text-left border-r border-white/[0.08]">
@@ -8686,6 +8652,7 @@ export default function OverlayMotionStudioView({
                                 {(() => {
                                   const curCode = String(row.countryCode || '').trim().toUpperCase();
                                   const curFlag = String(row.countryFlag || '').trim();
+                                  const flagSvgUrl = getCountryFlagDataUrl(curCode, curFlag);
                                   const matchedPreset = COUNTRY_FLAG_PRESETS.find(
                                     (p) => (curCode && p.code === curCode) || (!curCode && curFlag && p.flag === curFlag)
                                   );
@@ -8695,52 +8662,74 @@ export default function OverlayMotionStudioView({
                                     ? '__CUSTOM__'
                                     : '';
                                   return (
-                                    <select
-                                      disabled={isLocked}
-                                      aria-label={`Pilih negara slot ${slotNum}`}
-                                      title={
-                                        matchedPreset
-                                          ? `${matchedPreset.flag} ${matchedPreset.label} (${matchedPreset.code})`
-                                          : curFlag || curCode
-                                          ? `${curFlag} ${curCode}`.trim()
-                                          : 'Pilih bendera & kod negara'
-                                      }
-                                      value={selectVal}
-                                      onChange={(e) => {
-                                        const val = e.target.value;
-                                        if (!val) {
-                                          updateStandingsRow(
-                                            row.id,
-                                            { countryFlag: '', countryCode: '' },
-                                            { immediateRemote: true }
-                                          );
-                                          return;
+                                    <div className="flex items-center justify-center gap-1 px-1 h-8">
+                                      {flagSvgUrl ? (
+                                        <img
+                                          src={flagSvgUrl}
+                                          alt={curCode || 'Flag'}
+                                          className="w-[18px] h-[12px] rounded-[1px] shrink-0 object-cover border border-white/20"
+                                        />
+                                      ) : null}
+                                      <select
+                                        disabled={isLocked}
+                                        aria-label={`Pilih negara slot ${slotNum}`}
+                                        title={
+                                          matchedPreset
+                                            ? `${matchedPreset.label} (${matchedPreset.code})`
+                                            : curFlag || curCode
+                                            ? `${curFlag} ${curCode}`.trim()
+                                            : 'Pilih bendera & kod negara'
                                         }
-                                        const preset = COUNTRY_FLAG_PRESETS.find((p) => p.code === val);
-                                        if (preset) {
-                                          updateStandingsRow(
-                                            row.id,
-                                            { countryFlag: preset.flag, countryCode: preset.code },
-                                            { immediateRemote: true }
-                                          );
-                                        }
-                                      }}
-                                      className="w-full h-8 px-1 bg-transparent text-[11px] font-bold text-center text-zinc-200 focus:outline-none focus:bg-[#D7FF00]/10 focus:ring-2 focus:ring-inset focus:ring-[#D7FF00] disabled:opacity-50 cursor-pointer"
-                                    >
-                                      <option value="" className="bg-zinc-950 text-zinc-400">
-                                        —
-                                      </option>
-                                      {selectVal === '__CUSTOM__' && (
-                                        <option value="__CUSTOM__" className="bg-zinc-950 text-[#D7FF00]">
-                                          {`${curFlag} ${curCode}`.trim()}
+                                        value={selectVal}
+                                        onChange={(e) => {
+                                          const val = e.target.value;
+                                          if (!val) {
+                                            updateStandingsRow(
+                                              row.id,
+                                              { countryFlag: '', countryCode: '' },
+                                              { immediateRemote: true }
+                                            );
+                                            return;
+                                          }
+                                          const preset = COUNTRY_FLAG_PRESETS.find((p) => p.code === val);
+                                          if (preset) {
+                                            updateStandingsRow(
+                                              row.id,
+                                              { countryFlag: preset.flag, countryCode: preset.code },
+                                              { immediateRemote: true }
+                                            );
+                                            // Auto-enable Side Ranking flag display when operator picks a country in Sheets
+                                            if (!config?.standings?.ingameShowFlag) {
+                                              updateConfig(
+                                                (cur) => ({
+                                                  ...(cur || config),
+                                                  standings: {
+                                                    ...(cur || config).standings,
+                                                    ingameShowFlag: true,
+                                                  },
+                                                }),
+                                                { immediateRemote: true }
+                                              );
+                                            }
+                                          }
+                                        }}
+                                        className="min-w-0 flex-1 h-full bg-transparent text-[10px] font-mono font-bold text-center text-zinc-200 focus:outline-none focus:bg-[#D7FF00]/10 disabled:opacity-50 cursor-pointer"
+                                      >
+                                        <option value="" className="bg-zinc-950 text-zinc-400">
+                                          —
                                         </option>
-                                      )}
-                                      {COUNTRY_FLAG_PRESETS.map((p) => (
-                                        <option key={p.code} value={p.code} className="bg-zinc-950 text-white">
-                                          {`${p.flag} ${p.code}`}
-                                        </option>
-                                      ))}
-                                    </select>
+                                        {selectVal === '__CUSTOM__' && (
+                                          <option value="__CUSTOM__" className="bg-zinc-950 text-[#D7FF00]">
+                                            {curCode || curFlag}
+                                          </option>
+                                        )}
+                                        {COUNTRY_FLAG_PRESETS.map((p) => (
+                                          <option key={p.code} value={p.code} className="bg-zinc-950 text-white">
+                                            {`${p.code} · ${p.label}`}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    </div>
                                   );
                                 })()}
                               </td>
