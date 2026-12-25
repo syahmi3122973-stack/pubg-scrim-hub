@@ -123,10 +123,11 @@ export default function ElimKillFlareBanner({
   const flagIsImg = isImageUrl(countryFlag);
   const isScrubMode = Number.isFinite(previewElapsedMs);
 
-  const logoSrc = useMemo(() => {
-    const s = String(teamLogoUrl || '').trim();
-    return s || '';
-  }, [teamLogoUrl]);
+  const [logoFailed, setLogoFailed] = useState(false);
+  const [flagFailed, setFlagFailed] = useState(false);
+  const logoSrc = useMemo(() => String(teamLogoUrl || '').trim(), [teamLogoUrl]);
+  useEffect(() => { setLogoFailed(false); }, [logoSrc]);
+  useEffect(() => { setFlagFailed(false); }, [countryFlag]);
 
   // Build deterministic 5-phase GSAP timeline once per replay/mode
   useLayoutEffect(() => {
@@ -630,10 +631,11 @@ export default function ElimKillFlareBanner({
                     willChange: 'clip-path, opacity',
                   }}
                 >
-                  {showLogo && logoSrc ? (
+                  {showLogo && logoSrc && !logoFailed ? (
                     <img
                       src={logoSrc}
                       alt={resolvedTag}
+                      onError={() => setLogoFailed(true)}
                       style={{
                         width: 18,
                         height: 18,
@@ -786,10 +788,11 @@ export default function ElimKillFlareBanner({
                 }}
               >
                 {countryFlag ? (
-                  flagIsImg ? (
+                  flagIsImg && !flagFailed ? (
                     <img
                       src={countryFlag}
                       alt={resolvedCode || 'Flag'}
+                      onError={() => setFlagFailed(true)}
                       style={{
                         width: 22,
                         height: 15,

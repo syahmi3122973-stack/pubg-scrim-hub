@@ -7,11 +7,8 @@ import ElimKillFlareBanner from '../../components/overlay/ElimKillFlareBanner';
 import {
   computeLiveOverallPts,
   computeTop4SurvivalProbs,
-  findFirstBloodActor,
-  findMatchElimLeader,
-  findTopKillTeam,
-  stepThroneHysteresis,
 } from './overlayBroadcastMath';
+import { usePmgcBroadcastController } from '../hooks/usePmgcBroadcastController';
 import UnstoppableBanner from '../../components/overlay/UnstoppableBanner';
 import {
   EVENT_TYPE_TO_WIDGET_KEY,
@@ -32,17 +29,7 @@ import {
 
 gsap.registerPlugin(Flip);
 
-// Priority order: WWCD (1) > THRONE_OVERTAKE (2) > FIRST_BLOOD (3) > UNSTOPPABLE (3) > MOST_KILL (4) > SQUAD_WIPE (5)
-const EVENT_PRIORITY = {
-  WWCD: 1,
-  THRONE_OVERTAKE: 2,
-  FIRST_BLOOD: 3,
-  UNSTOPPABLE: 3,
-  MOST_KILL: 4,
-  KILL_LEADER: 4,
-  SQUAD_WIPE: 5,
-  HOT_STREAK: 6,
-};
+// Remove unused duplicate priority/cooldown constants (centralized in usePmgcBroadcastController)
 
 const FALLBACK_EVENT_ACCENTS = {
   WWCD: { badge: 'WINNER WINNER CHICKEN DINNER', accent: '#CCFF00', tagBg: '#CCFF00', tagText: '#0A0A0A' },
@@ -53,9 +40,6 @@ const FALLBACK_EVENT_ACCENTS = {
   SQUAD_WIPE: { badge: 'SQUAD ELIMINATED', accent: '#FFFFFF', tagBg: '#27272A', tagText: '#FFFFFF' },
   HOT_STREAK: { badge: 'ELIMINATION STREAK', accent: '#CCFF00', tagBg: '#18181B', tagText: '#CCFF00' },
 };
-
-const MOST_ELIMS_COOLDOWN_MS = 60_000;
-const THRONE_OVERTAKE_COOLDOWN_MS = 45_000;
 
 function resolveWidgetFont(fontName) {
   const key = String(fontName || 'default').trim();
@@ -1695,7 +1679,6 @@ export default function ObsOverlayCanvas() {
   const [hudHidden, setHudHidden] = useState(false);
   const [sidebarHidden, setSidebarHidden] = useState(false);
   const [forceShowOverall, setForceShowOverall] = useState(false);
-  const [activeEvent, setActiveEvent] = useState(null);
   const [viewportScale, setViewportScale] = useState(1);
   const [overlayWidgets, setOverlayWidgets] = useState(() => loadOverlayWidgetsLocal());
   const [pinnedWidgetKey, setPinnedWidgetKey] = useState(null);
@@ -1709,10 +1692,6 @@ export default function ObsOverlayCanvas() {
   const flipStateRef = useRef(null);
   const prevStatsRef = useRef(new Map());
   const rowRefs = useRef(new Map());
-  const seenEventIdsRef = useRef(new Set());
-  const eventQueueRef = useRef([]);
-  const eventBusyRef = useRef(false);
-  const cooldownTimerRef = useRef(null);
   const latestTickRef = useRef(null);
   const overlayWidgetsRef = useRef(overlayWidgets);
   const pinnedWidgetKeyRef = useRef(pinnedWidgetKey);
@@ -1723,45 +1702,26 @@ export default function ObsOverlayCanvas() {
     pinnedWidgetKeyRef.current = pinnedWidgetKey;
   }, [pinnedWidgetKey]);
 
-  const matchTrackersRef = useRef({
-    matchId: '',
-    prevLobbyKills: 0,
-    prevTeamsAlive: null,
-    firstBloodFired: false,
-    hasTriggeredUnstoppable: false,
-    currentMvpKills: 0,
-    currentMvpKey: '',
-    lastMvpAtMs: 0,
-    currentThroneSlot: null,
-    currentThroneTag: '',
-    pendingThroneSlot: null,
-    pendingThroneTicks: 0,
-    pendingThroneSinceMs: 0,
-    lastThroneAtMs: 0,
-  });
-  const [confirmedThroneSlot, setConfirmedThroneSlot] = useState(null);
-
-  const resetMatchTrackers = useCallback((nextMatchId = '') => {
-    matchTrackersRef.current = {
-      matchId: nextMatchId,
-      prevLobbyKills: 0,
-      prevTeamsAlive: null,
-      firstBloodFired: false,
-      hasTriggeredUnstoppable: false,
-      currentMvpKills: 0,
-      currentMvpKey: '',
-      lastMvpAtMs: 0,
-      currentThroneSlot: null,
-      currentThroneTag: '',
-      pendingThroneSlot: null,
-      pendingThroneTicks: 0,
-      pendingThroneSinceMs: 0,
-      lastThroneAtMs: 0,
-    };
-    seenEventIdsRef.current.clear();
-    eventQueueRef.current = [];
-    setConfirmedThroneSlot(null);
+  const handleAutoUnpin = useCallback(() => {
+    if (!pinnedWidgetKeyRef.current) return;
+    setPinnedWidgetKey(null);
+    broadcastOverlayWidgetsMsg('OVERLAY_WIDGETS_PIN', {
+      widgetKey: null,
+      reason: 'LIVE_ACTIVITY',
+    });
   }, []);
+
+  const {
+    activeEvent,
+    confirmedThroneSlot,
+    enqueueEvents,
+    finishActiveEvent,
+    resetTrackers: resetMatchTrackers,
+    processSnapshot,
+  } = usePmgcBroadcastController({
+    widgets: overlayWidgets,
+    onLiveActivityPinClear: handleAutoUnpin,
+  });
 
   const httpBaseOrigin = useMemo(() => {
     if (typeof window === 'undefined') return 'http://127.0.0.1:3030';
@@ -1808,46 +1768,6 @@ export default function ObsOverlayCanvas() {
     };
   }, []);
 
-  const pumpEventQueue = useCallback(() => {
-    if (eventBusyRef.current || eventQueueRef.current.length === 0) return;
-    eventQueueRef.current.sort((a, b) => (a._priority ?? 99) - (b._priority ?? 99));
-    const next = eventQueueRef.current.shift();
-    if (!next) return;
-    eventBusyRef.current = true;
-    setActiveEvent(next);
-  }, []);
-
-  const enqueueEvents = useCallback((incomingEvents, { bypassEnabledCheck = false } = {}) => {
-    if (!Array.isArray(incomingEvents) || incomingEvents.length === 0) return;
-    const widgetsNow = overlayWidgetsRef.current;
-    for (const ev of incomingEvents) {
-      if (!ev || !ev.eventType) continue;
-      const widgetKey = EVENT_TYPE_TO_WIDGET_KEY[ev.eventType];
-      if (!bypassEnabledCheck && widgetKey && widgetsNow?.[widgetKey]?.enabled === false) {
-        continue;
-      }
-      const eventKey = `${ev.eventType}:${ev.slotNumber ?? ''}:${ev.rowIndex ?? ''}:${ev.label ?? ''}`;
-      const repeatable =
-        bypassEnabledCheck ||
-        ev.eventType === 'KILL_LEADER' ||
-        ev.eventType === 'MOST_KILL' ||
-        ev.eventType === 'THRONE_OVERTAKE';
-      if (!repeatable && seenEventIdsRef.current.has(eventKey)) {
-        continue;
-      }
-      if (!repeatable) {
-        seenEventIdsRef.current.add(eventKey);
-        if (seenEventIdsRef.current.size > 300) {
-          const first = seenEventIdsRef.current.values().next().value;
-          seenEventIdsRef.current.delete(first);
-        }
-      }
-      const priority = EVENT_PRIORITY[ev.eventType] ?? 9;
-      eventQueueRef.current.push({ ...ev, _priority: priority, _uid: `${eventKey}:${Date.now()}:${Math.random()}` });
-    }
-    pumpEventQueue();
-  }, [pumpEventQueue]);
-
   const handleWidgetControlMsg = useCallback((msg) => {
     if (!msg || typeof msg !== 'object') return;
     if (msg.type === 'OVERLAY_WIDGETS_SYNC' && msg.overlayWidgets) {
@@ -1858,8 +1778,10 @@ export default function ObsOverlayCanvas() {
       setPinnedWidgetKey(msg.widgetKey || null);
     } else if (msg.type === 'OVERLAY_WIDGETS_TEST' && msg.event) {
       enqueueEvents([msg.event], { bypassEnabledCheck: true });
+    } else if (msg.type === 'OVERLAY_RESET_TRACKERS') {
+      resetMatchTrackers(latestTickRef.current?.matchId || '');
     }
-  }, [enqueueEvents]);
+  }, [enqueueEvents, resetMatchTrackers]);
 
   // Listen to BroadcastChannel + localStorage storage events for instant same-origin sync
   useEffect(() => {
@@ -1933,7 +1855,8 @@ export default function ObsOverlayCanvas() {
           msg.type === 'DECK_ACK' &&
           (msg.command === 'OVERLAY_WIDGETS_SYNC' ||
             msg.command === 'OVERLAY_WIDGETS_PIN' ||
-            msg.command === 'OVERLAY_WIDGETS_TEST')
+            msg.command === 'OVERLAY_WIDGETS_TEST' ||
+            msg.command === 'OVERLAY_RESET_TRACKERS')
         ) {
           handleWidgetControlMsg(msg.payload);
           return;
@@ -1953,132 +1876,18 @@ export default function ObsOverlayCanvas() {
             ? Number(msg.totalConfirmedKills)
             : board.reduce((sum, t) => sum + (Number(t?.teamKills) || 0), 0);
           const curMatchId = String(msg.matchId || '');
-          const tr = matchTrackersRef.current;
-
-          // Clean reset on new match or Reset Tracker (kills drop back to 0)
-          if (
-            (curMatchId && tr.matchId && curMatchId !== tr.matchId) ||
-            (totalLobbyKills === 0 && tr.prevLobbyKills > 0)
-          ) {
-            resetMatchTrackers(curMatchId);
-          } else if (curMatchId && !tr.matchId) {
-            tr.matchId = curMatchId;
-          }
-
+          // Delegate tracker state, hysteresis, deduplication, auto-unpin & priority queue to shared hook
           const now = Number.isFinite(Number(msg.simNowMs)) ? Number(msg.simNowMs) : Date.now();
           const aliveTeamsCount = Number(msg.teamsAlive ?? board.filter((t) => !t.isEliminated).length);
-          const hasSquadWipeEvent =
-            Array.isArray(msg.events) && msg.events.some((ev) => ev?.eventType === 'SQUAD_WIPE');
-          const hasKillProgress = totalLobbyKills > tr.prevLobbyKills;
-          const hasElimProgress =
-            tr.prevTeamsAlive !== null && aliveTeamsCount > 0 && aliveTeamsCount < tr.prevTeamsAlive;
-
-          // Auto-unpin preview on real live match activity so dummy previews never stick during broadcast
-          if (pinnedWidgetKeyRef.current && (hasKillProgress || hasElimProgress || hasSquadWipeEvent)) {
-            setPinnedWidgetKey(null);
-            broadcastOverlayWidgetsMsg('OVERLAY_WIDGETS_PIN', {
-              widgetKey: null,
-              reason: 'LIVE_ACTIVITY',
-            });
-          }
-          const prevAliveBeforeTick = tr.prevTeamsAlive;
-          if (aliveTeamsCount > 0) {
-            tr.prevTeamsAlive = aliveTeamsCount;
-          }
-
-          const derivedEvents = [];
-
-          // 1b) UNSTOPPABLE (one-shot when teamsAlive transitions from >15 to <=15; highest kills > 0)
-          if (
-            !tr.hasTriggeredUnstoppable &&
-            prevAliveBeforeTick !== null &&
-            prevAliveBeforeTick > 15 &&
-            aliveTeamsCount > 0 &&
-            aliveTeamsCount <= 15
-          ) {
-            const topKiller = findTopKillTeam(board);
-            if (topKiller) {
-              tr.hasTriggeredUnstoppable = true;
-              derivedEvents.push({
-                eventType: 'UNSTOPPABLE',
-                slotNumber: topKiller.slotNumber,
-                killCount: topKiller.teamKills,
-                teamTag: topKiller.teamTag,
-                teamMeta: `#${topKiller.slotNumber}`,
-                teamLogoPath: topKiller.teamLogoPath,
-                label: `${topKiller.teamTag} · ${topKiller.teamKills} ELIMS`,
-              });
-            }
-          }
-
-          // 1) First Blood (0 -> >= 1 total lobby kills, once per match)
-          if (!tr.firstBloodFired && tr.prevLobbyKills === 0 && totalLobbyKills >= 1) {
-            const actor = findFirstBloodActor(board);
-            tr.firstBloodFired = true;
-            derivedEvents.push({
-              eventType: 'FIRST_BLOOD',
-              slotNumber: actor?.slotNumber ?? 0,
-              teamTag: actor?.teamTag || '',
-              teamLogoPath: actor?.teamLogoPath || '',
-              label: actor?.ign && actor.ign !== actor.teamTag ? `${actor.teamTag} · ${actor.ign}` : actor?.teamTag || 'FIRST ELIM',
-            });
-          }
-          tr.prevLobbyKills = totalLobbyKills;
-
-          // 2) Match Elimination Leader (MOST_ELIMS: >= 4 kills, overtake OR +2 self-extend, 60s cooldown)
-          const leader = findMatchElimLeader(board);
-          if (leader && leader.kills >= 4 && now - tr.lastMvpAtMs >= MOST_ELIMS_COOLDOWN_MS) {
-            const isNewLeader = leader.key !== tr.currentMvpKey && leader.kills > tr.currentMvpKills;
-            const isSelfExtend = leader.key === tr.currentMvpKey && leader.kills >= tr.currentMvpKills + 2;
-            if (isNewLeader || isSelfExtend) {
-              tr.currentMvpKey = leader.key;
-              tr.currentMvpKills = leader.kills;
-              tr.lastMvpAtMs = now;
-              derivedEvents.push({
-                eventType: 'MOST_KILL',
-                slotNumber: leader.slotNumber,
-                killCount: leader.kills,
-                playerIgn: leader.ign,
-                teamTag: leader.teamTag,
-                teamLogoPath: leader.teamLogoPath,
-                label: `${leader.ign} · ${leader.teamTag} · ${leader.kills} ELIMS`,
-              });
-            }
-          }
-
-          // 3) Live Throne Switch (Top 10 Crown) & Throne Overtake Banner (Top 6, 45s cooldown)
-          //    Time + tick gated hysteresis: >= 2 consecutive ticks AND >= 2500ms at #1 Overall.
-          if (board.length > 0) {
-            const topTeam = board[0];
-            const secondTeam = board[1] || null;
-            const res = stepThroneHysteresis(tr, topTeam, secondTeam, now);
-            if (res.initial || res.switched) {
-              setConfirmedThroneSlot(res.confirmedSlot);
-            }
-            if (
-              res.switched &&
-              aliveTeamsCount > 0 &&
-              aliveTeamsCount <= 6 &&
-              now - tr.lastThroneAtMs >= THRONE_OVERTAKE_COOLDOWN_MS
-            ) {
-              tr.lastThroneAtMs = now;
-              derivedEvents.push({
-                eventType: 'THRONE_OVERTAKE',
-                slotNumber: topTeam.slotNumber,
-                teamTag: topTeam.teamTag || '',
-                teamLogoPath: topTeam.teamLogoPath || '',
-                label: `${res.newTag} OVERTAKES ${res.oldTag} (+${res.gapPts} PTS)`,
-              });
-            }
-          }
-
-          const combined = [
-            ...(Array.isArray(msg.events) ? msg.events : []),
-            ...derivedEvents,
-          ];
-          if (combined.length > 0) {
-            enqueueEvents(combined);
-          }
+          processSnapshot({
+            matchId: curMatchId,
+            leaderboard: board,
+            teamsAlive: aliveTeamsCount,
+            totalLobbyKills,
+            nowMs: now,
+            rawEvents: msg.events,
+            hasPinnedPreview: Boolean(pinnedWidgetKeyRef.current),
+          });
         } else if (msg.type === 'HIDE_ALL_HUD') {
           setHudHidden((prev) => (typeof msg.hidden === 'boolean' ? msg.hidden : !prev));
         } else if (msg.type === 'TOGGLE_SIDEBAR') {
@@ -2131,7 +1940,6 @@ export default function ObsOverlayCanvas() {
     return () => {
       closed = true;
       if (reconnectTimer) clearTimeout(reconnectTimer);
-      if (cooldownTimerRef.current) clearTimeout(cooldownTimerRef.current);
       if (ws) {
         try {
           ws.close();
@@ -2140,7 +1948,7 @@ export default function ObsOverlayCanvas() {
         }
       }
     };
-  }, [wsUrl, enqueueEvents, resetMatchTrackers, handleWidgetControlMsg]);
+  }, [wsUrl, enqueueEvents, processSnapshot, handleWidgetControlMsg, resetMatchTrackers]);
 
   const pinnedBannerEvent = pinnedWidgetKey ? WIDGET_SAMPLE_EVENTS[pinnedWidgetKey] || null : null;
   const displayedEvent = pinnedBannerEvent || activeEvent;
@@ -2155,17 +1963,13 @@ export default function ObsOverlayCanvas() {
     const wk = EVENT_TYPE_TO_WIDGET_KEY[activeEvent.eventType];
     const wStyle = (wk && overlayWidgetsRef.current?.[wk]) || {};
     const tl = animateBroadcastBanner(el, () => {
-      setActiveEvent(null);
-      cooldownTimerRef.current = setTimeout(() => {
-        eventBusyRef.current = false;
-        pumpEventQueue();
-      }, 500);
+      finishActiveEvent();
     }, wStyle);
 
     return () => {
       tl?.kill();
     };
-  }, [activeEvent, pinnedBannerEvent, pumpEventQueue]);
+  }, [activeEvent, pinnedBannerEvent, finishActiveEvent]);
 
   const sortedLeaderboard = useMemo(() => {
     const raw = tick?.leaderboard || [];
@@ -2356,13 +2160,7 @@ export default function ObsOverlayCanvas() {
               replayKey={displayedEvent?._uid || 0}
               onComplete={
                 isStandaloneFlareEvent(displayedEvent, overlayWidgets) && !pinnedBannerEvent
-                  ? () => {
-                      setActiveEvent(null);
-                      cooldownTimerRef.current = setTimeout(() => {
-                        eventBusyRef.current = false;
-                        pumpEventQueue();
-                      }, 500);
-                    }
+                  ? finishActiveEvent
                   : null
               }
             />

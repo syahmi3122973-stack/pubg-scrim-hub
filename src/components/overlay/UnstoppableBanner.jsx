@@ -102,6 +102,8 @@ export default function UnstoppableBanner({
       ? 0
       : -Math.max(0, Math.min(26, Math.round(Number(ws.bannerSkewPx ?? 18) * 0.8)));
   const logoSrc = String(teamLogoUrl || '').trim();
+  const [logoFailed, setLogoFailed] = useState(false);
+  useEffect(() => { setLogoFailed(false); }, [logoSrc]);
   const isScrubMode = Number.isFinite(previewElapsedMs);
 
   useLayoutEffect(() => {
@@ -768,10 +770,11 @@ export default function UnstoppableBanner({
                 willChange: 'transform, opacity',
               }}
             >
-              {showLogo && logoSrc ? (
+              {showLogo && logoSrc && !logoFailed ? (
                 <img
                   src={logoSrc}
                   alt={resolvedTag}
+                  onError={() => setLogoFailed(true)}
                   style={{
                     maxWidth: 96,
                     maxHeight: 68,

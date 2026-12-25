@@ -141,6 +141,66 @@ export function findTopKillTeam(leaderboard = []) {
 }
 
 /**
+ * Multi-tick + time gated hysteresis for the UNSTOPPABLE (15-team) trigger.
+ * Prevents 1-frame OCR dips (e.g. 16 -> 15 -> 16) from prematurely locking `hasTriggeredUnstoppable`.
+ * Requires `hasSeenAbove15 === true` AND `teamsAlive > 0 && teamsAlive <= 15` to hold for BOTH
+ * >= minTicks consecutive ticks AND >= minElapsedMs (defaults: 2 ticks AND 1500ms).
+ */
+export function stepUnstoppableHysteresis(
+  tracker,
+  teamsAlive,
+  leaderboard,
+  nowMs,
+  { minTicks = 2, minElapsedMs = 1500 } = {}
+) {
+  if (!tracker || tracker.hasTriggeredUnstoppable) return { fired: false, event: null };
+  const alive = Number(teamsAlive);
+  if (!Number.isFinite(alive) || alive <= 0) return { fired: false, event: null };
+
+  if (alive > 15) {
+    tracker.hasSeenAbove15 = true;
+    tracker.pendingUnstoppableTicks = 0;
+    tracker.pendingUnstoppableSinceMs = 0;
+    return { fired: false, event: null };
+  }
+
+  // Late-join safety: only fire after we genuinely saw > 15 teams in this match
+  if (!tracker.hasSeenAbove15) {
+    return { fired: false, event: null };
+  }
+
+  if ((tracker.pendingUnstoppableTicks || 0) >= 1) {
+    tracker.pendingUnstoppableTicks += 1;
+  } else {
+    tracker.pendingUnstoppableTicks = 1;
+    tracker.pendingUnstoppableSinceMs = nowMs;
+  }
+
+  const elapsedMs = Math.max(0, nowMs - (tracker.pendingUnstoppableSinceMs || nowMs));
+  if (tracker.pendingUnstoppableTicks >= minTicks && elapsedMs >= minElapsedMs) {
+    const topKiller = findTopKillTeam(leaderboard);
+    if (!topKiller) return { fired: false, event: null };
+    tracker.hasTriggeredUnstoppable = true;
+    tracker.pendingUnstoppableTicks = 0;
+    tracker.pendingUnstoppableSinceMs = 0;
+    return {
+      fired: true,
+      event: {
+        eventType: 'UNSTOPPABLE',
+        slotNumber: topKiller.slotNumber,
+        killCount: topKiller.teamKills,
+        teamTag: topKiller.teamTag,
+        teamMeta: `#${topKiller.slotNumber}`,
+        teamLogoPath: topKiller.teamLogoPath,
+        label: `${topKiller.teamTag} · ${topKiller.teamKills} ELIMS`,
+      },
+    };
+  }
+
+  return { fired: false, event: null };
+}
+
+/**
  * Time + tick gated Throne Switch hysteresis.
  * Requires the challenger to hold #1 Overall for BOTH >= minTicks consecutive ticks
  * AND >= minElapsedMs (defaults: 2 ticks AND 2500ms) so fast 2x replay ticks never flicker.

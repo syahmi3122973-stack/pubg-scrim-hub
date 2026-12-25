@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { diyEliminatedBanner, getStageOutputSize, resolveConfigForScene } from './presets';
+import { claimBanner, releaseBanner } from '../../broadcast/components/overlayQueueArbiter';
 import {
   STAGE_HEIGHT,
   STAGE_WIDTH,
@@ -270,9 +271,16 @@ export default function OverlayStage({
 
       if (activeElimRef.current.notice && now - activeElimRef.current.startPerf >= elimDuration) {
         activeElimRef.current = { key: 0, startPerf: 0, notice: null };
+        releaseBanner('ELIM', Date.now(), 500);
       }
       const layerAllowsElim = activeLayer === 'all' || activeLayer === 'scene' || activeLayer === 'loop';
-      if (!activeElimRef.current.notice && canShowElim && layerAllowsElim && elimQueueRef.current.length > 0) {
+      if (
+        !activeElimRef.current.notice &&
+        canShowElim &&
+        layerAllowsElim &&
+        elimQueueRef.current.length > 0 &&
+        claimBanner('ELIM', Date.now())
+      ) {
         const nextNotice = elimQueueRef.current.shift();
         if (nextNotice) {
           activeElimRef.current = {
@@ -280,6 +288,8 @@ export default function OverlayStage({
             startPerf: now,
             notice: nextNotice,
           };
+        } else {
+          releaseBanner('ELIM', Date.now(), 0);
         }
       }
 

@@ -860,6 +860,11 @@ export default function PmgcAnimStudioSection({
 
         {activeTab === 'timing' && (isBanner || isTop4) && (
           <div className="space-y-2.5">
+            {isBanner && (effectiveAnimMode === 'flare' || effectiveAnimMode === 'unstoppable') && (
+              <p className="text-[11px] text-zinc-400 rounded-md bg-[#121216] border border-white/[0.08] px-2.5 py-2">
+                Timeline 5-fasa terkunci ({effectiveAnimMode === 'flare' ? '3.91s' : '3.90s'}) — slider fasa tersuai di bawah hanya memberi kesan pada gaya <strong>PMGC Morph</strong>.
+              </p>
+            )}
             <SliderItem label="Kelajuan Masuk (Slam)" value={style.slamMs} min={250} max={1500} step={20} unit="ms" onChange={(v) => patch({ slamMs: v }, false)} />
             {hasOutro && (
               <>

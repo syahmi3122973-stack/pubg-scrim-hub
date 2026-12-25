@@ -10766,6 +10766,15 @@ export default function OverlayMotionStudioView({
                     Dipin ke OBS · Unpin
                   </button>
                 )}
+                <button
+                  type="button"
+                  onClick={() => broadcastOverlayWidgetsMsg('OVERLAY_RESET_TRACKERS', {})}
+                  title="Reset semula trigger First Blood, UNSTOPPABLE, Most Kill Leader & Throne Overtake tanpa memadam skor Sheets"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#0A0A0C] border border-white/[0.12] hover:border-[#D7FF00]/60 text-[10px] font-bold text-zinc-300 hover:text-white transition cursor-pointer"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  Reset Trackers
+                </button>
                 <label className="inline-flex items-center gap-1.5 text-xs text-zinc-400 cursor-pointer">
                   <input
                     type="checkbox"

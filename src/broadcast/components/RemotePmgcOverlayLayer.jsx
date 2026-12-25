@@ -11,30 +11,30 @@ import {
 import {
   computeLiveOverallPts,
   computeTop4SurvivalProbs,
-  findFirstBloodActor,
-  findMatchElimLeader,
-  findTopKillTeam,
-  stepThroneHysteresis,
 } from './overlayBroadcastMath';
+import { usePmgcBroadcastController } from '../hooks/usePmgcBroadcastController';
 import {
   EVENT_TYPE_TO_WIDGET_KEY,
+  OVERLAY_WIDGETS_CHANNEL,
   SAMPLE_TOP4_TEAMS,
   WIDGET_SAMPLE_EVENTS,
   mergeOverlayWidgets,
 } from './overlayWidgetsConfig';
 
-const EVENT_PRIORITY = {
-  WWCD: 1,
-  THRONE_OVERTAKE: 2,
-  FIRST_BLOOD: 3,
-  UNSTOPPABLE: 3,
-  MOST_KILL: 4,
-  KILL_LEADER: 4,
-  SQUAD_WIPE: 5,
-};
+function isOffLocalhost() {
+  if (typeof window === 'undefined') return false;
+  const h = window.location.hostname;
+  return h !== '127.0.0.1' && h !== 'localhost' && h !== '::1';
+}
 
-const MOST_ELIMS_COOLDOWN_MS = 60_000;
-const THRONE_OVERTAKE_COOLDOWN_MS = 45_000;
+function sanitizeRemoteAssetUrl(url) {
+  const s = String(url || '').trim();
+  if (!s) return '';
+  if (isOffLocalhost() && /^https?:\/\/(?:127\.0\.0\.1|localhost|0\.0\.0\.0)(?::\d+)?\//i.test(s)) {
+    return '';
+  }
+  return s;
+}
 
 function standingsToLeaderboard(standings) {
   const rows = Array.isArray(standings?.rows) ? standings.rows : [];
@@ -71,7 +71,7 @@ function standingsToLeaderboard(standings) {
       id,
       slotNumber: Number(r.slot) || i + 1,
       teamTag: teamTag || `SLOT ${Number(r.slot) || i + 1}`,
-      teamLogoPath: r.logoUrl ? String(r.logoUrl) : '',
+      teamLogoPath: r.logoUrl ? sanitizeRemoteAssetUrl(String(r.logoUrl)) : '',
       teamKills: Math.max(0, Number(score.kills) || 0),
       overallPoints: ov ? ov.totalPts : Math.max(0, Number(score.kills) || 0),
       isEliminated,
@@ -115,34 +115,12 @@ export default function RemotePmgcOverlayLayer({
   onClearPin = null,
   onClearTestEvent = null,
 }) {
-  const [activeEvent, setActiveEvent] = useState(null);
   const [viewportScale, setViewportScale] = useState(1);
-  const [confirmedThroneSlot, setConfirmedThroneSlot] = useState(null);
 
   const bannerRef = useRef(null);
   const top4Ref = useRef(null);
   const top4IntroPlayedRef = useRef(false);
-  const queueRef = useRef([]);
-  const busyRef = useRef(false);
-  const cooldownRef = useRef(null);
   const widgetsRef = useRef(mergeOverlayWidgets(config?.overlayWidgets));
-  const trackersRef = useRef({
-    initialized: false,
-    matchKey: '',
-    prevLobbyKills: 0,
-    prevTeamsAlive: 0,
-    prevElimSlots: new Set(),
-    firstBloodFired: false,
-    currentMvpKills: 0,
-    currentMvpKey: '',
-    lastMvpAtMs: 0,
-    currentThroneSlot: null,
-    currentThroneTag: '',
-    pendingThroneSlot: null,
-    pendingThroneTicks: 0,
-    pendingThroneSinceMs: 0,
-    lastThroneAtMs: 0,
-  });
 
   const widgets = useMemo(
     () => mergeOverlayWidgets(config?.overlayWidgets),
@@ -151,6 +129,18 @@ export default function RemotePmgcOverlayLayer({
   useEffect(() => {
     widgetsRef.current = widgets;
   }, [widgets]);
+
+  const {
+    activeEvent,
+    confirmedThroneSlot,
+    enqueueEvents,
+    finishActiveEvent,
+    resetTrackers,
+    processSnapshot,
+  } = usePmgcBroadcastController({
+    widgets,
+    onLiveActivityPinClear: () => onClearPin?.(),
+  });
 
   const activeScene = useMemo(() => {
     const scenes = Array.isArray(config?.scenes) ? config.scenes : [];
@@ -180,170 +170,39 @@ export default function RemotePmgcOverlayLayer({
     return () => window.removeEventListener('resize', updateScale);
   }, []);
 
-  const pumpQueue = () => {
-    if (busyRef.current || queueRef.current.length === 0) return;
-    queueRef.current.sort((a, b) => (a._priority ?? 9) - (b._priority ?? 9));
-    const next = queueRef.current.shift();
-    if (!next) return;
-    busyRef.current = true;
-    setActiveEvent(next);
-  };
-
-  const enqueue = (events, { bypassEnabled = false } = {}) => {
-    if (!Array.isArray(events) || events.length === 0) return;
-    const wNow = widgetsRef.current;
-    for (const ev of events) {
-      if (!ev?.eventType) continue;
-      const wk = EVENT_TYPE_TO_WIDGET_KEY[ev.eventType];
-      if (!bypassEnabled && wk && wNow[wk]?.enabled === false) continue;
-      queueRef.current.push({
-        ...ev,
-        _priority: EVENT_PRIORITY[ev.eventType] ?? 9,
-        _uid: `${ev.eventType}:${Date.now()}:${Math.random()}`,
-      });
-    }
-    pumpQueue();
-  };
+  // Listen for manual OVERLAY_RESET_TRACKERS control signal
+  useEffect(() => {
+    if (typeof BroadcastChannel === 'undefined') return undefined;
+    const ch = new BroadcastChannel(OVERLAY_WIDGETS_CHANNEL);
+    ch.onmessage = (e) => {
+      if (e?.data?.type === 'OVERLAY_RESET_TRACKERS') {
+        resetTrackers(snapshot.matchKey);
+      }
+    };
+    return () => ch.close();
+  }, [resetTrackers, snapshot.matchKey]);
 
   // Forward remote Test Trigger clicks from Studio (Cloudflare / Supabase)
   useEffect(() => {
     if (!testEvent || !isIngameScene) return;
-    enqueue([testEvent], { bypassEnabled: true });
+    enqueueEvents([testEvent], { bypassEnabledCheck: true });
     onClearTestEvent?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [testEvent, isIngameScene]);
 
-  // Derive PMGC live events from synced `config.standings` updates
+  // Delegate PMGC live event derivation, hysteresis, deduplication & arbiter to shared hook
   useEffect(() => {
     if (!isIngameScene || snapshot.leaderboard.length === 0) return;
-    const tr = trackersRef.current;
-    const { leaderboard, teamsAlive, totalLobbyKills, matchKey } = snapshot;
-
-    // Seed baseline cleanly on cold open or match switch so stale banners don't fire
-    if (!tr.initialized || tr.matchKey !== matchKey || (totalLobbyKills === 0 && tr.prevLobbyKills > 0)) {
-      const elimSet = new Set(leaderboard.filter((t) => t.isEliminated).map((t) => t.slotNumber));
-      trackersRef.current = {
-        initialized: true,
-        matchKey,
-        prevLobbyKills: totalLobbyKills,
-        prevTeamsAlive: teamsAlive,
-        prevElimSlots: elimSet,
-        firstBloodFired: totalLobbyKills > 0,
-        hasTriggeredUnstoppable: false,
-        currentMvpKills: 0,
-        currentMvpKey: '',
-        lastMvpAtMs: 0,
-        currentThroneSlot: leaderboard[0]?.slotNumber ?? null,
-        currentThroneTag: leaderboard[0]?.teamTag || '',
-        pendingThroneSlot: null,
-        pendingThroneTicks: 0,
-        pendingThroneSinceMs: 0,
-        lastThroneAtMs: 0,
-      };
-      setConfirmedThroneSlot(leaderboard[0]?.slotNumber ?? null);
-      return;
-    }
-
-    const now = Date.now();
-    const derived = [];
-
-    // Auto-unpin dummy preview when live match progresses
-    if (pinnedWidgetKey && (totalLobbyKills > tr.prevLobbyKills || teamsAlive < tr.prevTeamsAlive)) {
-      onClearPin?.();
-    }
-
-    // 1) First Blood (0 -> >= 1 total lobby kills)
-    if (!tr.firstBloodFired && tr.prevLobbyKills === 0 && totalLobbyKills >= 1) {
-      const actor = findFirstBloodActor(leaderboard);
-      tr.firstBloodFired = true;
-      derived.push({
-        eventType: 'FIRST_BLOOD',
-        slotNumber: actor?.slotNumber ?? 0,
-        teamTag: actor?.teamTag || '',
-        teamLogoPath: actor?.teamLogoPath || '',
-        label:
-          actor?.ign && actor.ign !== actor.teamTag
-            ? `${actor.teamTag} · ${actor.ign}`
-            : actor?.teamTag || 'FIRST ELIM',
-      });
-    }
-
-    // 1b) UNSTOPPABLE (one-shot when teamsAlive transitions from >15 to <=15; highest kills > 0)
-    if (
-      !tr.hasTriggeredUnstoppable &&
-      tr.prevTeamsAlive !== null &&
-      tr.prevTeamsAlive > 15 &&
-      teamsAlive > 0 &&
-      teamsAlive <= 15
-    ) {
-      const topKiller = findTopKillTeam(leaderboard);
-      if (topKiller) {
-        tr.hasTriggeredUnstoppable = true;
-        derived.push({
-          eventType: 'UNSTOPPABLE',
-          slotNumber: topKiller.slotNumber,
-          killCount: topKiller.teamKills,
-          teamTag: topKiller.teamTag,
-          teamMeta: `#${topKiller.slotNumber}`,
-          teamLogoPath: topKiller.teamLogoPath,
-          label: `${topKiller.teamTag} · ${topKiller.teamKills} ELIMS`,
-        });
-      }
-    }
-
-    // 2) Match Elimination Leader (>= 4 kills, overtake OR +2 self-extend, 60s cooldown)
-    const leader = findMatchElimLeader(leaderboard);
-    if (leader && leader.kills >= 4 && now - tr.lastMvpAtMs >= MOST_ELIMS_COOLDOWN_MS) {
-      const isNew = leader.key !== tr.currentMvpKey && leader.kills > tr.currentMvpKills;
-      const isExtend = leader.key === tr.currentMvpKey && leader.kills >= tr.currentMvpKills + 2;
-      if (isNew || isExtend) {
-        tr.currentMvpKey = leader.key;
-        tr.currentMvpKills = leader.kills;
-        tr.lastMvpAtMs = now;
-        derived.push({
-          eventType: 'MOST_KILL',
-          slotNumber: leader.slotNumber,
-          killCount: leader.kills,
-          playerIgn: leader.ign,
-          teamTag: leader.teamTag,
-          teamLogoPath: leader.teamLogoPath,
-          label: `${leader.ign} · ${leader.teamTag} · ${leader.kills} ELIMS`,
-        });
-      }
-    }
-
-    // Keep prevElimSlots synced silently — `OverlayStage` already renders `Notifikasi Eliminated` on remote OBS
-    for (const team of leaderboard) {
-      if (team.isEliminated) tr.prevElimSlots.add(team.slotNumber);
-      else tr.prevElimSlots.delete(team.slotNumber);
-    }
-
-    // 4) Time + tick gated Throne Switch / Overtake (Top 10 Crown, Top 6 Banner)
-    const throneRes = stepThroneHysteresis(tr, leaderboard[0], leaderboard[1] || null, now);
-    if (throneRes.initial || throneRes.switched) {
-      setConfirmedThroneSlot(throneRes.confirmedSlot);
-    }
-    if (
-      throneRes.switched &&
-      teamsAlive > 0 &&
-      teamsAlive <= 6 &&
-      now - tr.lastThroneAtMs >= THRONE_OVERTAKE_COOLDOWN_MS
-    ) {
-      tr.lastThroneAtMs = now;
-      derived.push({
-        eventType: 'THRONE_OVERTAKE',
-        slotNumber: leaderboard[0].slotNumber,
-        teamTag: leaderboard[0].teamTag,
-        teamLogoPath: leaderboard[0].teamLogoPath,
-        label: `${throneRes.newTag} OVERTAKES ${throneRes.oldTag} (+${throneRes.gapPts} PTS)`,
-      });
-    }
-
-    tr.prevLobbyKills = totalLobbyKills;
-    tr.prevTeamsAlive = teamsAlive;
-    if (derived.length > 0) enqueue(derived);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isIngameScene, snapshot]);
+    processSnapshot({
+      matchId: snapshot.matchKey,
+      leaderboard: snapshot.leaderboard,
+      teamsAlive: snapshot.teamsAlive,
+      totalLobbyKills: snapshot.totalLobbyKills,
+      nowMs: Date.now(),
+      seedBaselineOnColdOpen: true,
+      hasPinnedPreview: Boolean(pinnedWidgetKey),
+    });
+  }, [isIngameScene, snapshot, pinnedWidgetKey, processSnapshot]);
 
   const pinnedBannerEvent = pinnedWidgetKey ? WIDGET_SAMPLE_EVENTS[pinnedWidgetKey] || null : null;
   const displayedEvent = pinnedBannerEvent || activeEvent;
@@ -366,17 +225,11 @@ export default function RemotePmgcOverlayLayer({
     const wk = EVENT_TYPE_TO_WIDGET_KEY[activeEvent.eventType];
     const wStyle = (wk && widgetsRef.current?.[wk]) || {};
     const tl = animateBroadcastBanner(el, () => {
-      setActiveEvent(null);
-      cooldownRef.current = setTimeout(() => {
-        busyRef.current = false;
-        pumpQueue();
-      }, 500);
+      finishActiveEvent();
     }, wStyle);
     return () => tl?.kill();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeEvent, pinnedBannerEvent]);
-
-  useEffect(() => () => cooldownRef.current && clearTimeout(cooldownRef.current), []);
+  }, [activeEvent, pinnedBannerEvent, finishActiveEvent]);
 
   const top4Teams = useMemo(() => {
     const aliveOnly = snapshot.leaderboard.filter((t) => !t.isEliminated && t.aliveCount > 0);
@@ -483,13 +336,7 @@ export default function RemotePmgcOverlayLayer({
               replayKey={displayedEvent?._uid || 0}
               onComplete={
                 isDisplayedMostKill && !pinnedBannerEvent
-                  ? () => {
-                      setActiveEvent(null);
-                      cooldownRef.current = setTimeout(() => {
-                        busyRef.current = false;
-                        pumpQueue();
-                      }, 500);
-                    }
+                  ? finishActiveEvent
                   : null
               }
             />
