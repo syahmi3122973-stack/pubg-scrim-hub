@@ -721,6 +721,7 @@ export function normalizeOverlayConfig(raw) {
         'ingameHeaderElmBgColor',
         'ingameHeaderPtsBgColor',
         'ingameHeaderTextColor',
+        'ingameAliveBarColor',
       ].reduce((acc, key) => {
         if (raw.standings[key]) acc[key] = String(raw.standings[key]).slice(0, 16);
         return acc;
@@ -728,6 +729,9 @@ export function normalizeOverlayConfig(raw) {
       ...[
         ['ingameRankW', 24, 100, 34],
         ['ingameTeamW', 90, 360, 170],
+        ['ingameAliveW', 34, 120, 50],
+        ['ingameAliveBarW', 0, 16, 0],
+        ['ingameAliveBarH', 0, 28, 0],
         ['ingameElmW', 36, 130, 64],
         ['ingamePtsW', 36, 130, 64],
         ['ingameRowH', 0, 54, 0],
@@ -756,6 +760,12 @@ export function normalizeOverlayConfig(raw) {
       }, {}),
       ...(typeof raw.standings.ingameShowLogo === 'boolean'
         ? { ingameShowLogo: raw.standings.ingameShowLogo }
+        : {}),
+      ...(typeof raw.standings.ingameShowTotalElm === 'boolean'
+        ? { ingameShowTotalElm: raw.standings.ingameShowTotalElm }
+        : {}),
+      ...(typeof raw.standings.ingameShowMatchElm === 'boolean'
+        ? { ingameShowMatchElm: raw.standings.ingameShowMatchElm }
         : {}),
       ...(typeof raw.standings.allowAdminLogoEdit === 'boolean'
         ? { allowAdminLogoEdit: raw.standings.allowAdminLogoEdit }

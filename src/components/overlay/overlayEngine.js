@@ -1952,6 +1952,7 @@ export function computeStandingsSorted(standings) {
       const id = r?.id || `row-${idx + 1}`;
       let rankNum = r?.rank === '' || r?.rank === null || r?.rank === undefined ? 0 : Number(r.rank);
       let kills = 0;
+      let matchKills = 0;
       let bonusPts = 0;
       let placePts = 0;
       let wwcd = 0;
@@ -1961,6 +1962,7 @@ export function computeStandingsSorted(standings) {
 
       if (matches) {
         const activeScore = matches[activeIdx]?.scores?.[id];
+        matchKills = Math.max(0, Number(activeScore?.kills) || 0);
         const activeRankRaw = activeScore?.rank;
         rankNum =
           activeRankRaw === '' || activeRankRaw === null || activeRankRaw === undefined
@@ -2000,6 +2002,7 @@ export function computeStandingsSorted(standings) {
         }
       } else {
         kills = Math.max(0, Number(r?.kills) || 0);
+        matchKills = kills;
         bonusPts = Number(r?.bonusPts) || 0;
         placePts = getPlacementPoints(rankNum);
         wwcd = rankNum === 1 ? 1 : 0;
@@ -2033,6 +2036,7 @@ export function computeStandingsSorted(standings) {
         wwcd: isDisqualified ? 0 : wwcd,
         placePts: isDisqualified ? 0 : placePts,
         kills: isDisqualified ? 0 : kills,
+        matchKills: isDisqualified ? 0 : matchKills,
         bonusPts: isDisqualified ? 0 : bonusPts,
         totalPts,
         eliminated: isDisqualified ? true : eliminated,
@@ -2263,7 +2267,12 @@ function getMaster1HudLayout(st, rowCount) {
   const rankW = clamp(Math.round(Number(st?.ingameRankW) || 34), 24, 100);
   const teamBoxW = clamp(Math.round(Number(st?.ingameTeamW) || 170), 90, 360);
   const aliveW = clamp(Math.round(Number(st?.ingameAliveW) || 50), 34, 120);
-  const elmW = clamp(Math.round(Number(st?.ingameElmW) || 64), 36, 130);
+  const showTotalElm = st?.ingameShowTotalElm !== false;
+  const showMatchElm = Boolean(st?.ingameShowMatchElm);
+  const singleElmW = clamp(Math.round(Number(st?.ingameElmW) || 64), 36, 130);
+  const matchElmW = showMatchElm ? singleElmW : 0;
+  const totalElmW = showTotalElm ? singleElmW : 0;
+  const elmW = matchElmW + totalElmW;
   const ptsW = clamp(Math.round(Number(st?.ingamePtsW) || 64), 36, 130);
   const tblW = rankW + teamBoxW + aliveW + elmW + ptsW;
   const tblLeft = STAGE_WIDTH - tblW;
@@ -2284,7 +2293,26 @@ function getMaster1HudLayout(st, rowCount) {
   const rowsTop = hdrTop + hdrH;
   const rowsBot = rowsTop + count * rowH;
   const totalH = hdrH + count * rowH;
-  return { count, rankW, teamBoxW, aliveW, elmW, ptsW, tblW, tblLeft, rowH, hdrH, hdrTop, rowsTop, rowsBot, totalH };
+  return {
+    count,
+    rankW,
+    teamBoxW,
+    aliveW,
+    showTotalElm,
+    showMatchElm,
+    matchElmW,
+    totalElmW,
+    elmW,
+    ptsW,
+    tblW,
+    tblLeft,
+    rowH,
+    hdrH,
+    hdrTop,
+    rowsTop,
+    rowsBot,
+    totalH,
+  };
 }
 
 const loadedGoogleFonts = new Set();
@@ -2623,8 +2651,23 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
   const elmAlpha = hudStyle.alpha.elm;
   const ptsAlpha = hudStyle.alpha.pts;
   const { dividerPx, dividerOpacity, fontFamily } = hudStyle;
-  const { rankW, teamBoxW, aliveW, elmW, ptsW, tblW, tblLeft, rowH, hdrH, hdrTop, rowsTop, rowsBot } =
-    hudStyle.layout;
+  const {
+    rankW,
+    teamBoxW,
+    aliveW,
+    showTotalElm,
+    showMatchElm,
+    matchElmW,
+    totalElmW,
+    ptsW,
+    tblW,
+    tblLeft,
+    rowH,
+    hdrH,
+    hdrTop,
+    rowsTop,
+    rowsBot,
+  } = hudStyle.layout;
 
   const logoW = showLogo
     ? Math.max(22, Math.min(48, Math.round(rowH), Math.round(teamBoxW * 0.35)))
@@ -2633,8 +2676,9 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
   const teamColX = teamX + logoW;
   const teamColW = Math.max(32, teamBoxW - logoW);
   const aliveX = teamX + teamBoxW;
-  const elmX = aliveX + aliveW;
-  const ptsX = elmX + elmW;
+  const matchElmX = aliveX + aliveW;
+  const totalElmX = matchElmX + matchElmW;
+  const ptsX = totalElmX + totalElmW;
 
   const resolveFontPx = (val, min, max, autoPx) => {
     const n = Number(val);
@@ -2674,7 +2718,7 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
     ctx.restore();
   };
 
-  // Header bar (RANK | TEAM | ALIVE | ELM | PTS)
+  // Header bar (RANK | TEAM | ALIVE | [M.ELM] | [T.ELM] | PTS)
   if (hdrAlpha > 0.01) {
     ctx.fillStyle = `rgba(${hdrRankR}, ${hdrRankG}, ${hdrRankB}, ${hdrAlpha})`;
     fillSnappedRect(tblLeft, hdrTop, rankW, hdrH);
@@ -2682,8 +2726,14 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
     fillSnappedRect(teamX, hdrTop, teamBoxW, hdrH);
     ctx.fillStyle = `rgba(${hdrTeamR}, ${hdrTeamG}, ${hdrTeamB}, ${hdrAlpha})`;
     fillSnappedRect(aliveX, hdrTop, aliveW, hdrH);
-    ctx.fillStyle = `rgba(${hdrElmR}, ${hdrElmG}, ${hdrElmB}, ${hdrAlpha})`;
-    fillSnappedRect(elmX, hdrTop, elmW, hdrH);
+    if (showMatchElm) {
+      ctx.fillStyle = `rgba(${hdrElmR}, ${hdrElmG}, ${hdrElmB}, ${hdrAlpha})`;
+      fillSnappedRect(matchElmX, hdrTop, matchElmW, hdrH);
+    }
+    if (showTotalElm) {
+      ctx.fillStyle = `rgba(${hdrElmR}, ${hdrElmG}, ${hdrElmB}, ${hdrAlpha})`;
+      fillSnappedRect(totalElmX, hdrTop, totalElmW, hdrH);
+    }
     ctx.fillStyle = `rgba(${hdrPtsR}, ${hdrPtsG}, ${hdrPtsB}, ${hdrAlpha})`;
     fillSnappedRect(ptsX, hdrTop, ptsW, hdrH);
   }
@@ -2697,10 +2747,12 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
     return { x: boxX + boxW / 2, maxW: usableW, align: 'center' };
   };
   const teamPadLeft = showLogo ? 4 : 10;
+  const elmAlign = resolveAlign(st.ingameElmTextAlign, 'center');
   const rankPos = alignedTextPos(tblLeft, rankW, resolveAlign(st.ingameRankTextAlign, 'center'), 4, 4);
   const teamPos = alignedTextPos(teamColX, teamColW, resolveAlign(st.ingameTeamTextAlign, 'left'), teamPadLeft, 6);
   const alivePos = alignedTextPos(aliveX, aliveW, 'center', 2, 2);
-  const elmPos = alignedTextPos(elmX, elmW, resolveAlign(st.ingameElmTextAlign, 'center'), 6, 6);
+  const matchElmPos = showMatchElm ? alignedTextPos(matchElmX, matchElmW, elmAlign, 4, 4) : null;
+  const totalElmPos = showTotalElm ? alignedTextPos(totalElmX, totalElmW, elmAlign, 4, 4) : null;
   const ptsPos = alignedTextPos(ptsX, ptsW, resolveAlign(st.ingamePtsTextAlign, 'center'), 6, 6);
 
   ctx.save();
@@ -2716,8 +2768,14 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
   ctx.fillText('TEAM', teamPos.x, hdrMidY, teamPos.maxW);
   ctx.textAlign = alivePos.align;
   ctx.fillText('ALIVE', alivePos.x, hdrMidY, alivePos.maxW);
-  ctx.textAlign = elmPos.align;
-  ctx.fillText('ELM', elmPos.x, hdrMidY, elmPos.maxW);
+  if (matchElmPos) {
+    ctx.textAlign = matchElmPos.align;
+    ctx.fillText(showTotalElm ? 'M.ELM' : 'ELM', matchElmPos.x, hdrMidY, matchElmPos.maxW);
+  }
+  if (totalElmPos) {
+    ctx.textAlign = totalElmPos.align;
+    ctx.fillText(showMatchElm ? 'T.ELM' : 'ELM', totalElmPos.x, hdrMidY, totalElmPos.maxW);
+  }
   ctx.textAlign = ptsPos.align;
   ctx.fillText('PTS', ptsPos.x, hdrMidY, ptsPos.maxW);
   ctx.restore();
@@ -2785,12 +2843,13 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
       fillSnappedRect(aliveX, rowTop, aliveW, rowH, isSliding);
     }
 
-    // 3. ELM Box
-    if (elmAlpha > 0.01) {
+    // 3. ELM Box(es): Current Match &/or Total Tournament
+    if (elmAlpha > 0.01 && (showMatchElm || showTotalElm)) {
       ctx.fillStyle = isDimmed
         ? `rgba(${Math.round(elmBgR * 0.45)}, ${Math.round(elmBgG * 0.45)}, ${Math.round(elmBgB * 0.45)}, ${Math.min(1, elmAlpha + 0.06)})`
         : `rgba(${elmBgR}, ${elmBgG}, ${elmBgB}, ${elmAlpha})`;
-      fillSnappedRect(elmX, rowTop, elmW, rowH, isSliding);
+      if (showMatchElm) fillSnappedRect(matchElmX, rowTop, matchElmW, rowH, isSliding);
+      if (showTotalElm) fillSnappedRect(totalElmX, rowTop, totalElmW, rowH, isSliding);
     }
 
     // 4. PTS Box
@@ -2908,17 +2967,25 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
       ctx.restore();
     }
 
-    // ELM & PTS (tabular condensed PMGC style)
-    ctx.textAlign = elmPos.align;
-    ctx.font = elmFont;
-    ctx.shadowColor = isDarkHexColor(elmTextColor) ? 'transparent' : 'rgba(0, 0, 0, 0.85)';
-    ctx.shadowBlur = isDarkHexColor(elmTextColor) ? 0 : textShadowBlur;
-    ctx.fillStyle = row.disqualified
-      ? 'rgba(251, 113, 133, 0.78)'
-      : isDimmed
-      ? 'rgba(161, 161, 170, 0.58)'
-      : elmTextColor;
-    ctx.fillText(row.disqualified ? '-' : padMasterStat(row.kills), elmPos.x, ry, elmPos.maxW);
+    // ELM (Current Match &/or Total Tournament) & PTS (tabular condensed PMGC style)
+    if (matchElmPos || totalElmPos) {
+      ctx.font = elmFont;
+      ctx.shadowColor = isDarkHexColor(elmTextColor) ? 'transparent' : 'rgba(0, 0, 0, 0.85)';
+      ctx.shadowBlur = isDarkHexColor(elmTextColor) ? 0 : textShadowBlur;
+      ctx.fillStyle = row.disqualified
+        ? 'rgba(251, 113, 133, 0.78)'
+        : isDimmed
+        ? 'rgba(161, 161, 170, 0.58)'
+        : elmTextColor;
+      if (matchElmPos) {
+        ctx.textAlign = matchElmPos.align;
+        ctx.fillText(row.disqualified ? '-' : padMasterStat(row.matchKills), matchElmPos.x, ry, matchElmPos.maxW);
+      }
+      if (totalElmPos) {
+        ctx.textAlign = totalElmPos.align;
+        ctx.fillText(row.disqualified ? '-' : padMasterStat(row.kills), totalElmPos.x, ry, totalElmPos.maxW);
+      }
+    }
 
     ctx.textAlign = ptsPos.align;
     ctx.font = ptsFont;
