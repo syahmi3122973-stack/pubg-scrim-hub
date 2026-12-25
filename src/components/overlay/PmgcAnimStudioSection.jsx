@@ -96,6 +96,7 @@ export default function PmgcAnimStudioSection({
   const style = widgets[widgetKey];
   const def = DEFAULT_OVERLAY_WIDGETS[widgetKey];
   const isBanner = meta?.kind === 'banner';
+  const isMostKill = widgetKey === 'mostKillLeader';
   const isTop4 = widgetKey === 'top4Endgame';
   const isStatus = widgetKey === 'statusPill';
   const isCrown = widgetKey === 'throneCrown';
@@ -106,8 +107,14 @@ export default function PmgcAnimStudioSection({
   const [sampleTeam, setSampleTeam] = useState(WIDGET_SAMPLE_EVENTS[widgetKey]?.teamTag || 'MBDK');
   const [sampleIgn, setSampleIgn] = useState('MBDK | jinbei');
   const [sampleSlot, setSampleSlot] = useState(WIDGET_SAMPLE_EVENTS[widgetKey]?.slotNumber || 7);
+  const [sampleKillCount, setSampleKillCount] = useState(5);
+  const [sampleTier, setSampleTier] = useState('DOMINATING');
+  const [sampleFlag, setSampleFlag] = useState('🇹🇷');
+  const [sampleCountryCode, setSampleCountryCode] = useState('TUR');
 
-  const durationMs = isTop4
+  const durationMs = isMostKill
+    ? 3910
+    : isTop4
     ? Math.max(1200, (Number(style?.slamMs) || 620) + 1200)
     : Math.max(2500, Number(style?.durationMs) || 6000);
   const slamMs = Math.max(250, Number(style?.slamMs) || 620);
@@ -192,16 +199,24 @@ export default function PmgcAnimStudioSection({
       ...base,
       slotNumber: Math.max(1, Number(sampleSlot) || 7),
       teamTag: (sampleTeam || 'MBDK').toUpperCase(),
+      ...(isMostKill
+        ? {
+            killCount: Math.max(0, Number(sampleKillCount) || 0),
+            tierText: sampleTier,
+            countryFlag: sampleFlag,
+            countryCode: sampleCountryCode,
+          }
+        : {}),
       label:
         widgetKey === 'firstBlood'
           ? `${sampleTeam} · ${sampleIgn}`
           : widgetKey === 'mostKillLeader'
-          ? `${sampleIgn} · ${sampleTeam} · 7 ELIMS`
+          ? `${sampleIgn} · ${sampleTeam} · ${sampleKillCount} ELIMS`
           : widgetKey === 'throneOvertake'
           ? `${sampleTeam} OVERTAKES MBDK (+3 PTS)`
           : `${sampleTeam} ELIMINATED #${sampleSlot}`,
     };
-  }, [widgetKey, sampleTeam, sampleIgn, sampleSlot]);
+  }, [widgetKey, isMostKill, sampleTeam, sampleIgn, sampleSlot, sampleKillCount, sampleTier, sampleFlag, sampleCountryCode]);
 
   const sampleProbs = useMemo(() => computeTop4SurvivalProbs(SAMPLE_TOP4_TEAMS), []);
   const sampleRankMap = useMemo(
@@ -210,7 +225,15 @@ export default function PmgcAnimStudioSection({
   );
   const sampleLeaderPct = useMemo(() => Math.max(...Array.from(sampleProbs.values()), 0), [sampleProbs]);
 
-  const checkpoints = isTop4
+  const checkpoints = isMostKill
+    ? [
+        { label: '1. Intro & Flare', ms: 180 },
+        { label: '2. Banner Tier', ms: 750 },
+        { label: '3. Wipe & 2-Panel', ms: 1480 },
+        { label: '4. Hold', ms: 2500 },
+        { label: '5. Invert & Exit', ms: 3260 },
+      ]
+    : isTop4
     ? [
         { label: '1. Slam', ms: Math.round(slamMs * 0.55) },
         { label: '2. Flash & Lock', ms: Math.round(slamMs * 0.92) },
@@ -381,6 +404,57 @@ export default function PmgcAnimStudioSection({
                 </button>
               ))}
             </div>
+            {isMostKill && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+                <label className="bg-[#121217] border border-white/[0.07] rounded-lg px-2 py-1 block">
+                  <span className="block text-[9px] font-bold uppercase text-zinc-400">Kill Count</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={50}
+                    value={sampleKillCount}
+                    onChange={(e) => setSampleKillCount(Math.max(0, Number(e.target.value) || 0))}
+                    className="w-full bg-transparent text-xs font-mono font-bold text-white focus:outline-none"
+                  />
+                </label>
+                <label className="bg-[#121217] border border-white/[0.07] rounded-lg px-2 py-1 block">
+                  <span className="block text-[9px] font-bold uppercase text-zinc-400">Tier Text</span>
+                  <input
+                    type="text"
+                    maxLength={24}
+                    value={sampleTier}
+                    onChange={(e) => {
+                      const v = e.target.value.toUpperCase();
+                      setSampleTier(v);
+                      patch({ stage1Text: v }, false);
+                    }}
+                    placeholder="DOMINATING"
+                    className="w-full bg-transparent text-xs font-bold text-white focus:outline-none"
+                  />
+                </label>
+                <label className="bg-[#121217] border border-white/[0.07] rounded-lg px-2 py-1 block">
+                  <span className="block text-[9px] font-bold uppercase text-zinc-400">Bendera</span>
+                  <input
+                    type="text"
+                    value={sampleFlag}
+                    onChange={(e) => setSampleFlag(e.target.value)}
+                    placeholder="🇹🇷 / URL"
+                    className="w-full bg-transparent text-xs font-bold text-white focus:outline-none"
+                  />
+                </label>
+                <label className="bg-[#121217] border border-white/[0.07] rounded-lg px-2 py-1 block">
+                  <span className="block text-[9px] font-bold uppercase text-zinc-400">Kod Negara</span>
+                  <input
+                    type="text"
+                    maxLength={4}
+                    value={sampleCountryCode}
+                    onChange={(e) => setSampleCountryCode(e.target.value.toUpperCase())}
+                    placeholder="TUR"
+                    className="w-full bg-transparent text-xs font-mono font-bold text-white focus:outline-none"
+                  />
+                </label>
+              </div>
+            )}
           </div>
         )}
       </div>

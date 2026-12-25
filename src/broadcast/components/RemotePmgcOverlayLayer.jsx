@@ -277,6 +277,7 @@ export default function RemotePmgcOverlayLayer({
         derived.push({
           eventType: 'MOST_KILL',
           slotNumber: leader.slotNumber,
+          killCount: leader.kills,
           teamTag: leader.teamTag,
           teamLogoPath: leader.teamLogoPath,
           label: `${leader.ign} · ${leader.teamTag} · ${leader.kills} ELIMS`,
@@ -319,9 +320,14 @@ export default function RemotePmgcOverlayLayer({
 
   const pinnedBannerEvent = pinnedWidgetKey ? WIDGET_SAMPLE_EVENTS[pinnedWidgetKey] || null : null;
   const displayedEvent = pinnedBannerEvent || activeEvent;
+  const isDisplayedMostKill =
+    displayedEvent?.eventType === 'MOST_KILL' || displayedEvent?.eventType === 'KILL_LEADER';
 
   useEffect(() => {
     if (!activeEvent || pinnedBannerEvent) return undefined;
+    if (activeEvent.eventType === 'MOST_KILL' || activeEvent.eventType === 'KILL_LEADER') {
+      return undefined; // Driven by ElimKillFlareBanner + onComplete
+    }
     const el = bannerRef.current;
     if (!el) return undefined;
     const wk = EVENT_TYPE_TO_WIDGET_KEY[activeEvent.eventType];
@@ -443,6 +449,19 @@ export default function RemotePmgcOverlayLayer({
               ref={bannerRef}
               event={displayedEvent}
               widgets={widgets}
+              staticGuide={isDisplayedMostKill && Boolean(pinnedBannerEvent)}
+              replayKey={displayedEvent?._uid || 0}
+              onComplete={
+                isDisplayedMostKill && !pinnedBannerEvent
+                  ? () => {
+                      setActiveEvent(null);
+                      cooldownRef.current = setTimeout(() => {
+                        busyRef.current = false;
+                        pumpQueue();
+                      }, 500);
+                    }
+                  : null
+              }
             />
           </div>
         )}

@@ -3,6 +3,7 @@ import gsap from 'gsap';
 import { Flip } from 'gsap/Flip';
 import { Crown } from 'lucide-react';
 import { resolveFontFamilyByName } from '../../components/overlay/overlayEngine';
+import ElimKillFlareBanner from '../../components/overlay/ElimKillFlareBanner';
 import {
   computeLiveOverallPts,
   computeTop4SurvivalProbs,
@@ -562,14 +563,38 @@ export function resetBroadcastBanner(containerEl) {
   }
 }
 
+function isMostKillEvent(ev) {
+  const et = ev?.eventType;
+  return et === 'MOST_KILL' || et === 'KILL_LEADER';
+}
+
+function extractKillCount(ev) {
+  const direct = ev?.killCount ?? ev?.kills;
+  if (Number.isFinite(Number(direct)) && Number(direct) >= 0) return String(Math.round(Number(direct)));
+  const m = String(ev?.label || '').match(/(\d+)\s*ELIM/i);
+  return m ? m[1] : '5';
+}
+
 /** Shared editable PMGC Event Banner (used by live /overlay, remote OBS, Studio & Animation Studio). */
 export const PmgcEventBannerView = React.forwardRef(function PmgcEventBannerView(
-  { event, widgets, baseOrigin = 'http://127.0.0.1:3030', previewElapsedMs = null, style, className = '', onPointerDown },
+  {
+    event,
+    widgets,
+    baseOrigin = 'http://127.0.0.1:3030',
+    previewElapsedMs = null,
+    staticGuide = false,
+    replayKey = 0,
+    onComplete = null,
+    style,
+    className = '',
+    onPointerDown,
+  },
   ref
 ) {
   const localRef = useRef(null);
   const v = resolveBannerVisual(event?.eventType, widgets);
   const copy = splitBannerContent(event, v.raw);
+  const isMostKill = isMostKillEvent(event);
   const setRefs = (node) => {
     localRef.current = node;
     if (typeof ref === 'function') ref(node);
@@ -578,14 +603,44 @@ export const PmgcEventBannerView = React.forwardRef(function PmgcEventBannerView
 
   // Optional deterministic scrub mode for Animation Studio
   useEffect(() => {
-    if (previewElapsedMs === null || previewElapsedMs === undefined) return undefined;
+    if (isMostKill || previewElapsedMs === null || previewElapsedMs === undefined) return undefined;
     const el = localRef.current;
     if (!el) return undefined;
     const tl = animateBroadcastBanner(el, null, v.raw, { includeOutro: true, autoPlay: false });
     tl?.pause(Math.max(0, previewElapsedMs / 1000));
     return () => tl?.kill();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [previewElapsedMs, v.raw?.durationMs, v.raw?.slamMs, v.raw?.morphStartMs, v.raw?.morphDurationMs, v.raw?.exitMs, v.showWing, v.showSheen, v.showSlamFlash, v.showShutterBars]);
+  }, [isMostKill, previewElapsedMs, v.raw?.durationMs, v.raw?.slamMs, v.raw?.morphStartMs, v.raw?.morphDurationMs, v.raw?.exitMs, v.showWing, v.showSheen, v.showSlamFlash, v.showShutterBars]);
+
+  if (isMostKill) {
+    const customTier =
+      event?.tierText ||
+      (v.raw?.stage1Text && v.raw.stage1Text !== 'KILL LEADER' ? v.raw.stage1Text : '');
+    const logoUrl = resolveLogoUrl(event?.teamLogoPath || event?.teamLogoUrl || '', baseOrigin);
+    return (
+      <ElimKillFlareBanner
+        inline
+        killCount={extractKillCount(event)}
+        tierText={customTier}
+        teamLogoUrl={logoUrl}
+        teamTag={event?.teamTag || 'MVP'}
+        countryFlag={event?.countryFlag || ''}
+        countryCode={event?.countryCode || ''}
+        opacity={v.raw?.opacity ?? 1}
+        previewElapsedMs={previewElapsedMs}
+        staticGuide={staticGuide}
+        replayKey={replayKey}
+        onComplete={onComplete}
+        onPointerDown={onPointerDown}
+        className={className}
+        style={{
+          transform: `translate(calc(-50% + ${v.x}px), ${v.y}px) scale(${v.scale})`,
+          transformOrigin: 'center center',
+          ...style,
+        }}
+      />
+    );
+  }
 
   const skewCss = v.skewPx > 0 ? `polygon(${v.skewPx}px 0, 100% 0, calc(100% - ${v.skewPx}px) 100%, 0 100%)` : undefined;
   const shiftStatic = v.showWing ? -58 : 0;
@@ -1291,6 +1346,9 @@ export function PmgcWidgetPreviewLayer({
         resetBroadcastBanner(top4El);
       };
     }
+    if (isMostKillEvent(testEvent)) {
+      return undefined; // Driven directly by ElimKillFlareBanner's 5-phase GSAP timeline + onComplete
+    }
     const el = previewBannerRef.current;
     if (el) {
       const wk = EVENT_TYPE_TO_WIDGET_KEY[testEvent.eventType];
@@ -1476,6 +1534,9 @@ export function PmgcWidgetPreviewLayer({
                 ref={previewBannerRef}
                 event={activeBannerEvent}
                 widgets={merged}
+                staticGuide={isMostKillEvent(activeBannerEvent) && !testEvent}
+                replayKey={testEvent?._ts || 0}
+                onComplete={isMostKillEvent(activeBannerEvent) && testEvent ? () => onCloseTestEvent?.() : null}
                 style={{ transform: 'none' }}
                 onPointerDown={(e) => startDrag(activeBannerKey, e, 'move')}
                 className="outline outline-2 outline-dashed outline-[#D7FF00]/80"
@@ -1879,6 +1940,7 @@ export default function ObsOverlayCanvas() {
               derivedEvents.push({
                 eventType: 'MOST_KILL',
                 slotNumber: leader.slotNumber,
+                killCount: leader.kills,
                 teamTag: leader.teamTag,
                 teamLogoPath: leader.teamLogoPath,
                 label: `${leader.ign} · ${leader.teamTag} · ${leader.kills} ELIMS`,
@@ -1988,6 +2050,7 @@ export default function ObsOverlayCanvas() {
   // Animate active PMGC event banner using shared Eliminated-style motion DNA
   useEffect(() => {
     if (!activeEvent || pinnedBannerEvent) return undefined;
+    if (isMostKillEvent(activeEvent)) return undefined; // Driven by ElimKillFlareBanner + onComplete
     const el = bannerRef.current;
     if (!el) return undefined;
 
@@ -2191,6 +2254,19 @@ export default function ObsOverlayCanvas() {
               event={displayedEvent}
               widgets={overlayWidgets}
               baseOrigin={httpBaseOrigin}
+              staticGuide={isMostKillEvent(displayedEvent) && Boolean(pinnedBannerEvent)}
+              replayKey={displayedEvent?._uid || 0}
+              onComplete={
+                isMostKillEvent(displayedEvent) && !pinnedBannerEvent
+                  ? () => {
+                      setActiveEvent(null);
+                      cooldownTimerRef.current = setTimeout(() => {
+                        eventBusyRef.current = false;
+                        pumpEventQueue();
+                      }, 500);
+                    }
+                  : null
+              }
             />
           </div>
         )}

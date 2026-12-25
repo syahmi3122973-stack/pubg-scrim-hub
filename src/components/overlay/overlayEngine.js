@@ -4006,7 +4006,6 @@ function renderPmgcCrimsonElimNotification(ctx, notice, elapsedMs, durationMs = 
 export function renderElimNotificationGuide(ctx, src, sampleNotice = null) {
   const notice = sampleNotice || { rank: 7, teamName: 'DIY REVENANT', kills: 11 };
   const preset = src?.animPreset || 'pmgc-crimson';
-  if (preset === 'crimson-flare-5phase') return; // Rendered by DOM/GSAP ElimKillFlareBanner
   if (preset === 'pmgc-crimson') {
     const dur = Math.max(2000, Number(src?.durationMs) || 6000);
     const morphEnd = clamp(Number(src?.morphStartMs) || 2750, 400, dur - 800) +
@@ -4051,7 +4050,6 @@ export function renderEliminatedNotification(
 ) {
   if (!notice || elapsedMs < 0 || elapsedMs > durationMs) return;
   const preset = src?.animPreset || 'pmgc-crimson';
-  if (preset === 'crimson-flare-5phase') return; // Rendered by DOM/GSAP ElimKillFlareBanner
   if (preset === 'pmgc-crimson') {
     renderPmgcCrimsonElimNotification(ctx, notice, elapsedMs, durationMs, src);
     return;

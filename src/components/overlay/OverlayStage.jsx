@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { diyEliminatedBanner, getStageOutputSize, resolveConfigForScene } from './presets';
-import ElimKillFlareBanner from './ElimKillFlareBanner';
 import {
   STAGE_HEIGHT,
   STAGE_WIDTH,
@@ -57,9 +56,7 @@ export default function OverlayStage({
   const [dragState, setDragState] = useState(null);
   const [hoveredTarget, setHoveredTarget] = useState(null);
   const [armedSideRankKey, setArmedSideRankKey] = useState(null);
-  const [activeFlareElim, setActiveFlareElim] = useState(null);
   const armedSideRankElRef = useRef(null);
-  const activeFlareKeyRef = useRef(0);
   const stageResolution = config?.stageResolution;
   const outputSize = useMemo(() => getStageOutputSize({ stageResolution }), [stageResolution]);
 
@@ -237,8 +234,7 @@ export default function OverlayStage({
         ? elimSrc.visible !== false
         : !activeScene?.elimNotificationSeeded && isInGameStandingsScene;
 
-      const elimIsFlare = elimSrc?.animPreset === 'crimson-flare-5phase';
-      const elimDuration = elimIsFlare ? 3910 : Math.max(2000, Number(elimSrc?.durationMs) || 6000);
+      const elimDuration = Math.max(2000, Number(elimSrc?.durationMs) || 6000);
       const elimOverride = !isObs ? elimPreviewOverrideRef.current : null;
 
       // Enqueue unseen elimination notices strictly in chronological press order without interrupting active playback
@@ -274,10 +270,6 @@ export default function OverlayStage({
 
       if (activeElimRef.current.notice && now - activeElimRef.current.startPerf >= elimDuration) {
         activeElimRef.current = { key: 0, startPerf: 0, notice: null };
-        if (activeFlareKeyRef.current !== 0) {
-          activeFlareKeyRef.current = 0;
-          setActiveFlareElim(null);
-        }
       }
       const layerAllowsElim = activeLayer === 'all' || activeLayer === 'scene' || activeLayer === 'loop';
       if (!activeElimRef.current.notice && canShowElim && layerAllowsElim && elimQueueRef.current.length > 0) {
@@ -288,20 +280,6 @@ export default function OverlayStage({
             startPerf: now,
             notice: nextNotice,
           };
-          if (elimIsFlare) {
-            const matchedRow = !nextNotice.logoUrl
-              ? (cfg?.standings?.rows || []).find((r) => r?.id === nextNotice.teamId)
-              : null;
-            const enrichedNotice =
-              matchedRow?.logoUrl && !nextNotice.logoUrl
-                ? { ...nextNotice, logoUrl: matchedRow.logoUrl }
-                : nextNotice;
-            activeFlareKeyRef.current = nextNotice.triggeredAt;
-            setActiveFlareElim({ key: nextNotice.triggeredAt, notice: enrichedNotice });
-          } else if (activeFlareKeyRef.current !== 0) {
-            activeFlareKeyRef.current = 0;
-            setActiveFlareElim(null);
-          }
         }
       }
 
@@ -860,84 +838,6 @@ export default function OverlayStage({
           className="w-full h-full block object-contain pointer-events-none"
         />
       </div>
-
-      {(() => {
-        const scList = config?.scenes || [];
-        const scId = activeSceneId || config?.activeSceneId;
-        const scObj = scList.find((s) => s.id === scId) || scList[0] || null;
-        const elSrc = Array.isArray(scObj?.sources)
-          ? scObj.sources.find((s) => s?.type === 'elim-notification')
-          : null;
-        if (elSrc?.animPreset !== 'crimson-flare-5phase') return null;
-        const layerOk = layer === 'all' || layer === 'scene' || layer === 'loop';
-        if (!layerOk) return null;
-        const canShow = elSrc.visible !== false;
-        const ov = !isObs ? elimPreviewOverride : null;
-        if (!canShow && !ov) return null;
-
-        const posProps = {
-          xPct: Number.isFinite(Number(elSrc.xPct)) ? Number(elSrc.xPct) : 50,
-          yPct: Number.isFinite(Number(elSrc.yPct)) ? Number(elSrc.yPct) : 18.5,
-          scale: Number.isFinite(Number(elSrc.scale)) ? Number(elSrc.scale) : 1,
-          opacity: Number.isFinite(Number(elSrc.opacity)) ? Number(elSrc.opacity) : 1,
-        };
-
-        if (ov?.notice) {
-          const n = ov.notice;
-          return (
-            <ElimKillFlareBanner
-              killCount={n.kills ?? 5}
-              tierText={n.tierText || elSrc.flareTierText || ''}
-              teamLogoUrl={n.logoUrl || ''}
-              teamTag={n.teamTag || n.teamName || 'TEAM'}
-              countryFlag={n.countryFlag || elSrc.flareCountryFlag || ''}
-              countryCode={n.countryCode || elSrc.flareCountryCode || ''}
-              previewElapsedMs={Math.max(0, Math.min(3910, Number(ov.elapsedMs) || 0))}
-              {...posProps}
-            />
-          );
-        }
-
-        if (activeFlareElim?.notice) {
-          const n = activeFlareElim.notice;
-          return (
-            <ElimKillFlareBanner
-              key={`kf-live-${activeFlareElim.key}`}
-              replayKey={activeFlareElim.key}
-              killCount={n.kills ?? 0}
-              tierText={n.tierText || elSrc.flareTierText || ''}
-              teamLogoUrl={n.logoUrl || ''}
-              teamTag={n.teamTag || n.teamName || 'TEAM'}
-              countryFlag={n.countryFlag || elSrc.flareCountryFlag || ''}
-              countryCode={n.countryCode || elSrc.flareCountryCode || ''}
-              onComplete={() => {
-                if (activeFlareKeyRef.current === activeFlareElim.key) {
-                  activeFlareKeyRef.current = 0;
-                  setActiveFlareElim(null);
-                  activeElimRef.current = { key: 0, startPerf: 0, notice: null };
-                }
-              }}
-              {...posProps}
-            />
-          );
-        }
-
-        if (!isObs && selectedLayerKey === elSrc.id) {
-          return (
-            <ElimKillFlareBanner
-              staticGuide
-              killCount={5}
-              tierText={elSrc.flareTierText || 'DOMINATING'}
-              teamTag="DIY"
-              countryFlag={elSrc.flareCountryFlag || ''}
-              countryCode={elSrc.flareCountryCode || 'TUR'}
-              {...posProps}
-            />
-          );
-        }
-
-        return null;
-      })()}
 
       {!isObs && dragState?.snapped && (
         <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-50">

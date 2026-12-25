@@ -40,6 +40,10 @@ export default function ElimKillFlareBanner({
   previewElapsedMs = null,
   replayKey = 0,
   staticGuide = false,
+  inline = false,
+  style = null,
+  className = '',
+  onPointerDown = null,
   onComplete = null,
 }) {
   const hostRef = useRef(null);
@@ -53,6 +57,7 @@ export default function ElimKillFlareBanner({
   });
 
   useEffect(() => {
+    if (inline) return undefined;
     const el = hostRef.current;
     if (!el) return undefined;
     const measure = () => {
@@ -64,7 +69,7 @@ export default function ElimKillFlareBanner({
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [inline]);
 
   const killsStr = String(killCount ?? '0');
   const resolvedTier = String(tierText || '').trim().toUpperCase() || defaultTierForKills(killCount);
@@ -317,32 +322,36 @@ export default function ElimKillFlareBanner({
   }, [isScrubMode, staticGuide, previewElapsedMs]);
 
   const effectiveScale = Math.max(0.05, stageRatio * (Number(scale) || 1));
+  const safeOpacity = Math.max(0, Math.min(1, Number.isFinite(Number(opacity)) ? Number(opacity) : 1));
 
-  return (
-    <div
-      ref={hostRef}
-      className="pointer-events-none select-none overflow-hidden"
-      style={{
-        position: 'absolute',
-        inset: 0,
-        background: 'transparent',
-        zIndex: 25,
-      }}
-      aria-hidden="true"
-    >
+  const cardInner = (
       <div
         ref={rootRef}
-        style={{
-          position: 'absolute',
-          left: `${Number.isFinite(Number(xPct)) ? Number(xPct) : 50}%`,
-          top: `${Number.isFinite(Number(yPct)) ? Number(yPct) : 18.5}%`,
-          width: CARD_W,
-          height: CARD_H,
-          opacity: Math.max(0, Math.min(1, Number.isFinite(Number(opacity)) ? Number(opacity) : 1)),
-          transform: `translate(-50%, -50%) scale(${effectiveScale})`,
-          transformOrigin: '50% 50%',
-          fontFamily: FONT_STACK,
-        }}
+        className={inline ? className : undefined}
+        onPointerDown={inline ? onPointerDown : undefined}
+        style={
+          inline
+            ? {
+                position: 'relative',
+                width: CARD_W,
+                height: CARD_H,
+                opacity: safeOpacity,
+                fontFamily: FONT_STACK,
+                background: 'transparent',
+                ...style,
+              }
+            : {
+                position: 'absolute',
+                left: `${Number.isFinite(Number(xPct)) ? Number(xPct) : 50}%`,
+                top: `${Number.isFinite(Number(yPct)) ? Number(yPct) : 18.5}%`,
+                width: CARD_W,
+                height: CARD_H,
+                opacity: safeOpacity,
+                transform: `translate(-50%, -50%) scale(${effectiveScale})`,
+                transformOrigin: '50% 50%',
+                fontFamily: FONT_STACK,
+              }
+        }
       >
         {/* ── PHASE 1: Horizontal Red-White Anamorphic Flare ── */}
         <div
@@ -795,6 +804,25 @@ export default function ElimKillFlareBanner({
           />
         </div>
       </div>
+  );
+
+  if (inline) {
+    return cardInner;
+  }
+
+  return (
+    <div
+      ref={hostRef}
+      className="pointer-events-none select-none overflow-hidden"
+      style={{
+        position: 'absolute',
+        inset: 0,
+        background: 'transparent',
+        zIndex: 25,
+      }}
+      aria-hidden="true"
+    >
+      {cardInner}
     </div>
   );
 }
