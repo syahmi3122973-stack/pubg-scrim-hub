@@ -2291,7 +2291,28 @@ function getMaster1HudLayout(st, rowCount) {
   const mediaW = logoFlagSlideshow ? Math.max(logoSlotW, flagSlotW) : logoSlotW + flagSlotW;
 
   const rankW = clamp(Math.round(Number(st?.ingameRankW) || 34), 24, 100);
-  const teamBoxW = showTeam ? Math.max(rawTeamW, mediaW + 48) : mediaW > 0 ? mediaW + 6 : 0;
+  const rawRankTeamGap = st?.ingameRankTeamGap;
+  const rankTeamGap =
+    rawRankTeamGap !== null &&
+    rawRankTeamGap !== undefined &&
+    rawRankTeamGap !== '' &&
+    Number.isFinite(Number(rawRankTeamGap))
+      ? clamp(Math.round(Number(rawRankTeamGap)), 0, 36)
+      : 10;
+  const rawTeamAliveGap = st?.ingameTeamAliveGap;
+  const teamAliveGap =
+    rawTeamAliveGap !== null &&
+    rawTeamAliveGap !== undefined &&
+    rawTeamAliveGap !== '' &&
+    Number.isFinite(Number(rawTeamAliveGap))
+      ? clamp(Math.round(Number(rawTeamAliveGap)), 0, 36)
+      : 12;
+  const effectiveRightGap = showAlive ? teamAliveGap : 6;
+  const teamBoxW = showTeam
+    ? Math.max(rawTeamW, rankTeamGap + mediaW + 48 + effectiveRightGap)
+    : mediaW > 0
+    ? rankTeamGap + mediaW + effectiveRightGap
+    : 0;
   const aliveW = showAlive ? clamp(Math.round(Number(st?.ingameAliveW) || 50), 34, 120) : 0;
   const ptsW = showPts ? clamp(Math.round(Number(st?.ingamePtsW) || 64), 36, 130) : 0;
   const singleElmW = clamp(Math.round(Number(st?.ingameElmW) || 64), 36, 130);
@@ -2319,6 +2340,8 @@ function getMaster1HudLayout(st, rowCount) {
   return {
     count,
     rankW,
+    rankTeamGap,
+    teamAliveGap,
     teamBoxW,
     logoSlotW,
     flagSlotW,
@@ -2669,6 +2692,8 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
   const { dividerPx, dividerOpacity, fontFamily } = hudStyle;
   const {
     rankW,
+    rankTeamGap,
+    teamAliveGap,
     teamBoxW,
     logoSlotW,
     flagSlotW,
@@ -2699,10 +2724,12 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
   const aliveBarHex = resolveHexColor(st.ingameAliveBarColor, '#38BDF8');
   const [abR, abG, abB] = parseMasterAccentRgb(aliveBarHex);
 
-  // PMGC column order: RANK | TEAM ([Flag] [Logo] [Tag]) | ALIVE | PTS | [M.ELM] | [T.ELM]
+  // PMGC column order: RANK | [gap] [Flag] [Logo] [Tag] [gap] | ALIVE | PTS | [M.ELM] | [T.ELM]
   const teamX = tblLeft + rankW;
-  const teamColX = teamX + (logoFlagSlideshow ? mediaW : flagSlotW + logoSlotW) + (showTeam ? 0 : 0);
-  const teamColW = showTeam ? Math.max(24, teamBoxW - (teamColX - teamX)) : 0;
+  const mediaStartX = teamX + rankTeamGap;
+  const teamColX = mediaStartX + (logoFlagSlideshow ? mediaW : flagSlotW + logoSlotW);
+  const teamRightPad = showAlive ? teamAliveGap : 6;
+  const teamColW = showTeam ? Math.max(24, teamBoxW - (teamColX - teamX) - teamRightPad) : 0;
   const aliveX = teamX + teamBoxW;
   const ptsX = aliveX + aliveW;
   const matchElmX = ptsX + ptsW;
@@ -2804,11 +2831,11 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
     if (align === 'right') return { x: boxX + boxW - padR, maxW: usableW, align: 'right' };
     return { x: boxX + boxW / 2, maxW: usableW, align: 'center' };
   };
-  const teamPadLeft = effectiveShowLogo || showFlag ? 4 : 10;
+  const teamPadLeft = effectiveShowLogo || showFlag ? 6 : 2;
   const elmAlign = resolveAlign(st.ingameElmTextAlign, 'center');
   const rankPos = alignedTextPos(tblLeft, rankW, resolveAlign(st.ingameRankTextAlign, 'center'), 4, 4);
   const teamPos = showTeam
-    ? alignedTextPos(teamColX, teamColW, resolveAlign(st.ingameTeamTextAlign, 'left'), teamPadLeft, 6)
+    ? alignedTextPos(teamColX, teamColW, resolveAlign(st.ingameTeamTextAlign, 'left'), teamPadLeft, 2)
     : null;
   const alivePos = showAlive ? alignedTextPos(aliveX, aliveW, 'center', 2, 2) : null;
   const ptsPos = showPts ? alignedTextPos(ptsX, ptsW, resolveAlign(st.ingamePtsTextAlign, 'center'), 6, 6) : null;
@@ -2828,7 +2855,8 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
     const defaultHdrTeamAlign =
       effectiveShowLogo || showFlag ? 'center' : resolveAlign(st.ingameTeamTextAlign, 'left');
     const hdrTeamAlign = resolveAlign(st.ingameHeaderTeamAlign, defaultHdrTeamAlign);
-    const teamHdrPos = alignedTextPos(teamX, teamBoxW, hdrTeamAlign, 6, 6);
+    const hdrContentW = Math.max(24, teamBoxW - rankTeamGap - (showAlive ? teamAliveGap : 0));
+    const teamHdrPos = alignedTextPos(teamX + rankTeamGap, hdrContentW, hdrTeamAlign, 4, 4);
     ctx.textAlign = teamHdrPos.align;
     ctx.fillText('TEAM', teamHdrPos.x, hdrMidY, teamHdrPos.maxW);
   }
@@ -2971,9 +2999,9 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
           : 1
         : 1;
 
-      const flagBoxX = logoFlagSlideshow ? teamX + 2 : teamX + 2;
+      const flagBoxX = mediaStartX + 2;
       const flagBoxW = logoFlagSlideshow ? Math.max(20, mediaW - 4) : Math.max(20, flagSlotW - 4);
-      const logoBoxCx = logoFlagSlideshow ? teamX + mediaW / 2 : teamX + flagSlotW + logoSlotW / 2;
+      const logoBoxCx = logoFlagSlideshow ? mediaStartX + mediaW / 2 : mediaStartX + flagSlotW + logoSlotW / 2;
       const logoBoxMax = logoFlagSlideshow ? mediaW - 4 : logoSlotW - 2;
 
       if (hasFlag && flagDrawAlpha > 0.02) {

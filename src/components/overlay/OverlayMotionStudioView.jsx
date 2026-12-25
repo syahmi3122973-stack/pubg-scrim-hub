@@ -6095,6 +6095,8 @@ export default function OverlayMotionStudioView({
                   ingameAliveBarW: 0,
                   ingameAliveBarH: 0,
                   ingameAliveBarColor: '',
+                  ingameRankTeamGap: null,
+                  ingameTeamAliveGap: null,
                   ingameElmW: 0,
                   ingamePtsW: 0,
                   ingameRowH: 0,
@@ -6277,6 +6279,81 @@ export default function OverlayMotionStudioView({
               </div>
             </div>
           </div>
+          {/* PMGC Column Gaps: RANK -> Flag/Logo & Team -> ALIVE */}
+          {(() => {
+            const rawLeftGap = st.ingameRankTeamGap;
+            const leftGapVal =
+              rawLeftGap !== null && rawLeftGap !== undefined && rawLeftGap !== '' && Number.isFinite(Number(rawLeftGap))
+                ? Math.max(0, Math.min(36, Math.round(Number(rawLeftGap))))
+                : 10;
+            const rawRightGap = st.ingameTeamAliveGap;
+            const rightGapVal =
+              rawRightGap !== null && rawRightGap !== undefined && rawRightGap !== '' && Number.isFinite(Number(rawRightGap))
+                ? Math.max(0, Math.min(36, Math.round(Number(rawRightGap))))
+                : 12;
+            const hasCustomGap =
+              (rawLeftGap !== null && rawLeftGap !== undefined && rawLeftGap !== '') ||
+              (rawRightGap !== null && rawRightGap !== undefined && rawRightGap !== '');
+            return (
+              <div className="pt-1.5 border-t border-white/[0.06] space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-300">
+                    Jarak Ruang PMGC (Gap)
+                  </span>
+                  {hasCustomGap && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        patchStandings({ ingameRankTeamGap: null, ingameTeamAliveGap: null }, true)
+                      }
+                      className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[9px] font-bold text-zinc-200 cursor-pointer"
+                      title="Reset jarak ruang ke default PMGC (10px • 12px)"
+                    >
+                      PMGC Default
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-x-2.5">
+                  <div>
+                    <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
+                      <span>RANK → Flag</span>
+                      <span className="font-mono tabular-nums text-[#D7FF00]">{leftGapVal}px</span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="Jarak ruang antara RANK dan Flag atau Logo"
+                      min={0}
+                      max={36}
+                      step={1}
+                      value={leftGapVal}
+                      onChange={(e) =>
+                        patchStandings({ ingameRankTeamGap: Number(e.target.value) }, false)
+                      }
+                      className="w-full accent-[#D7FF00]"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
+                      <span>Team → ALIVE</span>
+                      <span className="font-mono tabular-nums text-[#D7FF00]">{rightGapVal}px</span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="Jarak ruang antara Tag Team dan ALIVE"
+                      min={0}
+                      max={36}
+                      step={1}
+                      value={rightGapVal}
+                      onChange={(e) =>
+                        patchStandings({ ingameTeamAliveGap: Number(e.target.value) }, false)
+                      }
+                      className="w-full accent-[#D7FF00]"
+                    />
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
           <div>
             <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
               <span>Tinggi Baris (Row Height)</span>

@@ -755,6 +755,17 @@ export function normalizeOverlayConfig(raw) {
         return acc;
       }, {}),
       ...[
+        ['ingameRankTeamGap', 0, 36, 10],
+        ['ingameTeamAliveGap', 0, 36, 12],
+      ].reduce((acc, [key, min, max, fallback]) => {
+        const rv = raw.standings[key];
+        if (rv !== null && rv !== undefined && rv !== '') {
+          const num = Number(rv);
+          if (Number.isFinite(num)) acc[key] = Math.round(clampNum(num, min, max, fallback));
+        }
+        return acc;
+      }, {}),
+      ...[
         'ingameRankTextAlign',
         'ingameTeamTextAlign',
         'ingameHeaderTeamAlign',
