@@ -1,11 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import gsap from 'gsap';
 import { Crown } from 'lucide-react';
 import { computeStandingsSorted } from '../../components/overlay/overlayEngine';
 import {
   PmgcEventBannerView,
   StatusPillView,
   Top4EndgameHudView,
+  animateBroadcastBanner,
 } from './ObsOverlayCanvas';
 import {
   computeLiveOverallPts,
@@ -331,19 +331,14 @@ export default function RemotePmgcOverlayLayer({
     if (!activeEvent || pinnedBannerEvent) return undefined;
     const el = bannerRef.current;
     if (!el) return undefined;
-    const tl = gsap.timeline({
-      onComplete: () => {
-        setActiveEvent(null);
-        cooldownRef.current = setTimeout(() => {
-          busyRef.current = false;
-          pumpQueue();
-        }, 500);
-      },
+    const tl = animateBroadcastBanner(el, () => {
+      setActiveEvent(null);
+      cooldownRef.current = setTimeout(() => {
+        busyRef.current = false;
+        pumpQueue();
+      }, 500);
     });
-    tl.fromTo(el, { y: 28, opacity: 0 }, { y: 0, opacity: 1, duration: 0.4, ease: 'power3.out' })
-      .to(el, { duration: 2.7 })
-      .to(el, { y: -14, opacity: 0, duration: 0.4, ease: 'power2.in' });
-    return () => tl.kill();
+    return () => tl?.kill();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeEvent, pinnedBannerEvent]);
 

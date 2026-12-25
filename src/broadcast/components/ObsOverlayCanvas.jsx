@@ -220,7 +220,98 @@ function resolveBannerVisual(eventType, widgets) {
   };
 }
 
-/** Shared editable PMGC Event Banner (used by live /overlay AND Studio Pin Preview). */
+/**
+ * Shared PMGC broadcast animation inspired by `Notifikasi Eliminated` motion DNA:
+ *   1) Center-out shutter wipe-in (`expo.out`) + badge/text split snap
+ *   2) Brief white impact flash at lock-in
+ *   3) Diagonal specular sheen glint across the card
+ *   4) Signature horizontal slit collapse exit (`expo.in`)
+ * Targets the inner `[data-anim-shell]` so it never overwrites the user's Canva X/Y/scale.
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function animateBroadcastBanner(containerEl, onComplete) {
+  if (!containerEl) return null;
+  const shell = containerEl.querySelector('[data-anim-shell]') || containerEl;
+  const flash = containerEl.querySelector('[data-anim-flash]');
+  const sheen = containerEl.querySelector('[data-anim-sheen]');
+  const badge = containerEl.querySelector('[data-anim-badge]');
+  const text = containerEl.querySelector('[data-anim-text]');
+
+  const tl = gsap.timeline({ onComplete });
+
+  tl.set(shell, {
+    opacity: 0,
+    scaleX: 0.72,
+    scaleY: 1,
+    clipPath: 'inset(0% 42% 0% 42%)',
+    transformOrigin: 'center center',
+  });
+  if (flash) tl.set(flash, { opacity: 0 });
+  if (sheen) tl.set(sheen, { xPercent: -140, opacity: 0 });
+  if (badge) tl.set(badge, { x: -24, opacity: 0 });
+  if (text) tl.set(text, { x: 22, opacity: 0 });
+
+  // Phase 1: Kinetic center-out expand + split label snap
+  tl.to(shell, {
+    opacity: 1,
+    scaleX: 1,
+    clipPath: 'inset(0% 0% 0% 0%)',
+    duration: 0.36,
+    ease: 'expo.out',
+  });
+  if (badge) {
+    tl.to(badge, { x: 0, opacity: 1, duration: 0.3, ease: 'expo.out' }, 0.08);
+  }
+  if (text) {
+    tl.to(text, { x: 0, opacity: 1, duration: 0.34, ease: 'expo.out' }, 0.12);
+  }
+
+  // Phase 2: Impact flash sweep at lock-in
+  if (flash) {
+    tl.fromTo(
+      flash,
+      { opacity: 0.58 },
+      { opacity: 0, duration: 0.3, ease: 'power2.out' },
+      0.22
+    );
+  }
+
+  // Phase 3: Specular diagonal light glint after lock-in
+  if (sheen) {
+    tl.fromTo(
+      sheen,
+      { xPercent: -140, opacity: 0.9 },
+      { xPercent: 260, opacity: 0.9, duration: 0.58, ease: 'power2.inOut' },
+      0.34
+    );
+    tl.set(sheen, { opacity: 0 }, 0.94);
+    // Gentle second glint near end of hold
+    tl.fromTo(
+      sheen,
+      { xPercent: -140, opacity: 0.65 },
+      { xPercent: 260, opacity: 0.65, duration: 0.56, ease: 'power2.inOut' },
+      2.15
+    );
+  }
+
+  // Phase 4: Hold & signature vertical slit collapse exit
+  tl.to(shell, { duration: 0.01 }, 2.92);
+  tl.to(
+    shell,
+    {
+      scaleX: 1.18,
+      scaleY: 0.03,
+      opacity: 0,
+      duration: 0.38,
+      ease: 'expo.in',
+    },
+    3.08
+  );
+
+  return tl;
+}
+
+/** Shared editable PMGC Event Banner (used by live /overlay, remote OBS & Studio Pin Preview). */
 export const PmgcEventBannerView = React.forwardRef(function PmgcEventBannerView(
   { event, widgets, baseOrigin = 'http://127.0.0.1:3030', style, className = '', onPointerDown },
   ref
@@ -234,79 +325,103 @@ export const PmgcEventBannerView = React.forwardRef(function PmgcEventBannerView
       ref={ref}
       data-testid="event-banner"
       onPointerDown={onPointerDown}
-      className={`flex items-stretch min-w-[440px] max-w-[700px] overflow-hidden ${className}`}
       style={{
-        backgroundColor: v.bgColor,
-        border: v.borderWidth > 0 ? `${v.borderWidth}px solid ${v.borderColor}` : 'none',
-        borderRadius: `${v.borderRadius}px`,
         transform: `translate(calc(-50% + ${v.x}px), ${v.y}px) scale(${v.scale})`,
         transformOrigin: 'center center',
         ...style,
       }}
     >
-      {/* Left solid accent label block (matches Side Ranking Rank cell) */}
       <div
-        className="flex items-center shrink-0"
+        data-anim-shell
+        className={`relative flex items-stretch min-w-[440px] max-w-[700px] overflow-hidden ${className}`}
         style={{
-          backgroundColor: v.tagBg,
-          color: v.tagText,
-          padding: `${v.padY}px ${v.padX}px`,
-          borderRight: v.borderWidth > 0 ? `${v.borderWidth}px solid ${v.borderColor}` : 'none',
-          fontFamily: v.fontFamily,
-          fontSize: `${badgeFontSize}px`,
+          backgroundColor: v.bgColor,
+          border: v.borderWidth > 0 ? `${v.borderWidth}px solid ${v.borderColor}` : 'none',
+          borderRadius: `${v.borderRadius}px`,
         }}
       >
-        <span className="font-bold tracking-[0.1em] uppercase whitespace-nowrap leading-none">
-          {v.badge}
-        </span>
-      </div>
-
-      {/* Main data block (matches Side Ranking Team cell) */}
-      <div
-        className="flex items-center justify-between gap-4 flex-1 min-w-0"
-        style={{ padding: `${v.padY}px ${v.padX}px` }}
-      >
+        {/* Left solid accent label block (matches Side Ranking Rank cell) */}
         <div
-          className={`flex items-center gap-2.5 min-w-0 flex-1 ${
-            v.textAlign === 'center'
-              ? 'justify-center'
-              : v.textAlign === 'right'
-              ? 'justify-end'
-              : 'justify-start'
-          }`}
+          data-anim-badge
+          className="flex items-center shrink-0"
+          style={{
+            backgroundColor: v.tagBg,
+            color: v.tagText,
+            padding: `${v.padY}px ${v.padX}px`,
+            borderRight: v.borderWidth > 0 ? `${v.borderWidth}px solid ${v.borderColor}` : 'none',
+            fontFamily: v.fontFamily,
+            fontSize: `${badgeFontSize}px`,
+          }}
         >
-          {event?.teamLogoPath || event?.teamTag ? (
-            <TeamBadge
-              tag={event.teamTag || 'TM'}
-              logoPath={event.teamLogoPath}
-              baseOrigin={baseOrigin}
-              sizeClass="w-7 h-7"
-              fontFamily={v.fontFamily}
-            />
-          ) : null}
-          <span
-            className="truncate font-bold tracking-[0.04em] uppercase leading-none"
-            style={{
-              color: v.textColor,
-              fontFamily: v.fontFamily,
-              fontSize: `${v.fontSize}px`,
-            }}
-          >
-            {event?.label || event?.eventType}
+          <span className="font-bold tracking-[0.1em] uppercase whitespace-nowrap leading-none">
+            {v.badge}
           </span>
         </div>
-        {event?.slotNumber > 0 && (
-          <span
-            className="font-bold tabular-nums shrink-0"
-            style={{
-              color: hexToRgba(v.textColor, 0.72),
-              fontFamily: v.fontFamily,
-              fontSize: `${slotFontSize}px`,
-            }}
+
+        {/* Main data block (matches Side Ranking Team cell) */}
+        <div
+          data-anim-text
+          className="flex items-center justify-between gap-4 flex-1 min-w-0"
+          style={{ padding: `${v.padY}px ${v.padX}px` }}
+        >
+          <div
+            className={`flex items-center gap-2.5 min-w-0 flex-1 ${
+              v.textAlign === 'center'
+                ? 'justify-center'
+                : v.textAlign === 'right'
+                ? 'justify-end'
+                : 'justify-start'
+            }`}
           >
-            #{event.slotNumber}
-          </span>
-        )}
+            {event?.teamLogoPath || event?.teamTag ? (
+              <TeamBadge
+                tag={event.teamTag || 'TM'}
+                logoPath={event.teamLogoPath}
+                baseOrigin={baseOrigin}
+                sizeClass="w-7 h-7"
+                fontFamily={v.fontFamily}
+              />
+            ) : null}
+            <span
+              className="truncate font-bold tracking-[0.04em] uppercase leading-none"
+              style={{
+                color: v.textColor,
+                fontFamily: v.fontFamily,
+                fontSize: `${v.fontSize}px`,
+              }}
+            >
+              {event?.label || event?.eventType}
+            </span>
+          </div>
+          {event?.slotNumber > 0 && (
+            <span
+              className="font-bold tabular-nums shrink-0"
+              style={{
+                color: hexToRgba(v.textColor, 0.72),
+                fontFamily: v.fontFamily,
+                fontSize: `${slotFontSize}px`,
+              }}
+            >
+              #{event.slotNumber}
+            </span>
+          )}
+        </div>
+
+        {/* Diagonal specular sheen sweep overlay */}
+        <div
+          data-anim-sheen
+          className="pointer-events-none absolute inset-y-0 left-0 w-[38%] opacity-0"
+          style={{
+            background:
+              'linear-gradient(115deg, rgba(255,255,255,0) 0%, rgba(255,255,245,0.34) 50%, rgba(255,255,255,0) 100%)',
+          }}
+        />
+
+        {/* Lock-in white impact flash overlay */}
+        <div
+          data-anim-flash
+          className="pointer-events-none absolute inset-0 bg-[#FFFFF5] opacity-0"
+        />
       </div>
     </div>
   );
@@ -780,6 +895,7 @@ export function PmgcWidgetPreviewLayer({
   onCloseTestEvent = null,
 }) {
   const hostRef = useRef(null);
+  const previewBannerRef = useRef(null);
   const [scale, setScale] = useState(0.5);
   const dragRef = useRef(null);
 
@@ -797,9 +913,14 @@ export function PmgcWidgetPreviewLayer({
 
   useEffect(() => {
     if (!testEvent || pinnedWidgetKey) return undefined;
+    const el = previewBannerRef.current;
+    if (el) {
+      const tl = animateBroadcastBanner(el, () => onCloseTestEvent?.());
+      return () => tl?.kill();
+    }
     const timer = setTimeout(() => onCloseTestEvent?.(), 3500);
     return () => clearTimeout(timer);
-  }, [testEvent, pinnedWidgetKey, onCloseTestEvent]);
+  }, [testEvent?._ts, pinnedWidgetKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const merged = useMemo(() => mergeOverlayWidgets(widgets), [widgets]);
   const sampleProbs = useMemo(() => computeTop4SurvivalProbs(SAMPLE_TOP4_TEAMS), []);
@@ -946,6 +1067,7 @@ export function PmgcWidgetPreviewLayer({
             <div className="relative">
               {renderCanvaHandles(activeBannerKey, OVERLAY_WIDGET_META[activeBannerKey]?.label || activeBannerKey, merged[activeBannerKey])}
               <PmgcEventBannerView
+                ref={previewBannerRef}
                 event={activeBannerEvent}
                 widgets={merged}
                 onPointerDown={(e) => startDrag(activeBannerKey, e, 'move')}
@@ -1449,32 +1571,22 @@ export default function ObsOverlayCanvas() {
   const pinnedBannerEvent = pinnedWidgetKey ? WIDGET_SAMPLE_EVENTS[pinnedWidgetKey] || null : null;
   const displayedEvent = pinnedBannerEvent || activeEvent;
 
-  // Animate active PMGC event banner (3.5s display + 0.5s cooldown gap); skip when pinned!
+  // Animate active PMGC event banner using shared Eliminated-style motion DNA
   useEffect(() => {
     if (!activeEvent || pinnedBannerEvent) return undefined;
     const el = bannerRef.current;
     if (!el) return undefined;
 
-    const tl = gsap.timeline({
-      onComplete: () => {
-        setActiveEvent(null);
-        cooldownTimerRef.current = setTimeout(() => {
-          eventBusyRef.current = false;
-          pumpEventQueue();
-        }, 500);
-      },
+    const tl = animateBroadcastBanner(el, () => {
+      setActiveEvent(null);
+      cooldownTimerRef.current = setTimeout(() => {
+        eventBusyRef.current = false;
+        pumpEventQueue();
+      }, 500);
     });
 
-    tl.fromTo(
-      el,
-      { y: 28, opacity: 0 },
-      { y: 0, opacity: 1, duration: 0.4, ease: 'power3.out' }
-    )
-      .to(el, { duration: 2.7 })
-      .to(el, { y: -14, opacity: 0, duration: 0.4, ease: 'power2.in' });
-
     return () => {
-      tl.kill();
+      tl?.kill();
     };
   }, [activeEvent, pinnedBannerEvent, pumpEventQueue]);
 
