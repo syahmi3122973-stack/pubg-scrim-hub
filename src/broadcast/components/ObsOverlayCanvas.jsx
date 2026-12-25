@@ -18,6 +18,7 @@ import {
   SAMPLE_TOP4_TEAMS,
   WIDGET_SAMPLE_EVENTS,
   broadcastOverlayWidgetsMsg,
+  flushOverlayWidgetsSync,
   getContrastTextColor,
   hexToRgba,
   loadOverlayWidgetsLocal,
@@ -195,14 +196,21 @@ function resolveBannerVisual(eventType, widgets) {
     };
   }
   const w = widgets[widgetKey];
+  const tagBg = w.badgeBgColor || w.accentColor;
+  const tagText = w.badgeTextColor || getContrastTextColor(tagBg);
   return {
     widgetKey,
     badge: OVERLAY_WIDGET_META[widgetKey]?.badge || fallback.badge,
     accent: w.accentColor,
-    tagBg: w.accentColor,
-    tagText: getContrastTextColor(w.accentColor),
+    tagBg,
+    tagText,
     bgColor: hexToRgba(w.bgColor, w.bgOpacity),
     textColor: w.textColor,
+    borderColor: hexToRgba(w.borderColor || '#FFFFFF', w.borderOpacity ?? 0.11),
+    borderWidth: w.borderWidth ?? 1,
+    padX: w.padX ?? 14,
+    padY: w.padY ?? 8,
+    textAlign: w.textAlign || 'left',
     fontFamily: resolveWidgetFont(w.fontFamily),
     fontSize: w.fontSize,
     borderRadius: w.borderRadius,
@@ -226,9 +234,10 @@ export const PmgcEventBannerView = React.forwardRef(function PmgcEventBannerView
       ref={ref}
       data-testid="event-banner"
       onPointerDown={onPointerDown}
-      className={`flex items-stretch min-w-[440px] max-w-[700px] border border-white/[0.11] overflow-hidden ${className}`}
+      className={`flex items-stretch min-w-[440px] max-w-[700px] overflow-hidden ${className}`}
       style={{
         backgroundColor: v.bgColor,
+        border: v.borderWidth > 0 ? `${v.borderWidth}px solid ${v.borderColor}` : 'none',
         borderRadius: `${v.borderRadius}px`,
         transform: `translate(calc(-50% + ${v.x}px), ${v.y}px) scale(${v.scale})`,
         transformOrigin: 'center center',
@@ -237,10 +246,12 @@ export const PmgcEventBannerView = React.forwardRef(function PmgcEventBannerView
     >
       {/* Left solid accent label block (matches Side Ranking Rank cell) */}
       <div
-        className="flex items-center px-3.5 py-2.5 shrink-0 border-r border-white/[0.11]"
+        className="flex items-center shrink-0"
         style={{
           backgroundColor: v.tagBg,
           color: v.tagText,
+          padding: `${v.padY}px ${v.padX}px`,
+          borderRight: v.borderWidth > 0 ? `${v.borderWidth}px solid ${v.borderColor}` : 'none',
           fontFamily: v.fontFamily,
           fontSize: `${badgeFontSize}px`,
         }}
@@ -251,8 +262,19 @@ export const PmgcEventBannerView = React.forwardRef(function PmgcEventBannerView
       </div>
 
       {/* Main data block (matches Side Ranking Team cell) */}
-      <div className="flex items-center justify-between gap-4 px-4 py-2 flex-1 min-w-0">
-        <div className="flex items-center gap-2.5 min-w-0">
+      <div
+        className="flex items-center justify-between gap-4 flex-1 min-w-0"
+        style={{ padding: `${v.padY}px ${v.padX}px` }}
+      >
+        <div
+          className={`flex items-center gap-2.5 min-w-0 flex-1 ${
+            v.textAlign === 'center'
+              ? 'justify-center'
+              : v.textAlign === 'right'
+              ? 'justify-end'
+              : 'justify-start'
+          }`}
+        >
           {event?.teamLogoPath || event?.teamTag ? (
             <TeamBadge
               tag={event.teamTag || 'TM'}
@@ -306,6 +328,13 @@ export function Top4EndgameHudView({
   const numberFont = resolveWidgetFont(w.numberFont, "'JetBrains Mono', monospace");
   const bg = hexToRgba(w.bgColor, w.bgOpacity);
   const subText = hexToRgba(w.textColor, 0.62);
+  const lineCol = hexToRgba(w.borderColor || '#FFFFFF', w.borderOpacity ?? 0.11);
+  const lineCss = (w.borderWidth ?? 1) > 0 ? `${w.borderWidth ?? 1}px solid ${lineCol}` : 'none';
+  const hdrBg = w.badgeBgColor || w.accentColor;
+  const hdrTxt = w.badgeTextColor || getContrastTextColor(hdrBg);
+  const hdrBarBg = hexToRgba(w.headerBgColor || '#090B10', Math.min(1, w.bgOpacity + 0.14));
+  const padX = w.padX ?? 16;
+  const padY = w.padY ?? 12;
   const teamFontSize = w.fontSize;
   const ptsFontSize = Math.round(teamFontSize * 1.2);
   const statFontSize = Math.max(12, Math.round(teamFontSize * 0.75));
@@ -314,21 +343,26 @@ export function Top4EndgameHudView({
   return (
     <div
       onPointerDown={onPointerDown}
-      className={`border border-white/[0.11] overflow-hidden ${className}`}
+      className={`overflow-hidden ${className}`}
       style={{
         backgroundColor: bg,
+        border: lineCss,
         borderRadius: `${w.borderRadius}px`,
         transform: `translate(calc(-50% + ${w.x}px), ${w.y}px) scale(${w.scale})`,
         transformOrigin: 'center bottom',
       }}
     >
       <div
-        className="flex items-center justify-between border-b border-white/[0.11]"
-        style={{ backgroundColor: hexToRgba('#090B10', Math.min(1, w.bgOpacity + 0.14)) }}
+        className="flex items-center justify-between"
+        style={{ backgroundColor: hdrBarBg, borderBottom: lineCss }}
       >
         <div
-          className="px-3.5 py-1.5 border-r border-white/[0.11]"
-          style={{ backgroundColor: w.accentColor, color: getContrastTextColor(w.accentColor) }}
+          style={{
+            backgroundColor: hdrBg,
+            color: hdrTxt,
+            padding: `${Math.max(4, Math.round(padY * 0.5))}px ${padX}px`,
+            borderRight: lineCss,
+          }}
         >
           <span
             className="font-bold tracking-[0.12em] uppercase leading-none"
@@ -338,15 +372,19 @@ export function Top4EndgameHudView({
           </span>
         </div>
         <span
-          className="px-3.5 py-1.5 text-[10px] font-bold tracking-[0.12em] uppercase"
-          style={{ fontFamily: numberFont, color: hexToRgba(w.textColor, 0.72) }}
+          className="text-[10px] font-bold tracking-[0.12em] uppercase"
+          style={{
+            fontFamily: numberFont,
+            color: hexToRgba(w.textColor, 0.72),
+            padding: `${Math.max(4, Math.round(padY * 0.5))}px ${padX}px`,
+          }}
         >
           ENDGAME
         </span>
       </div>
 
-      <div className="grid grid-cols-4 divide-x divide-white/[0.11]">
-        {teams.map((team) => {
+      <div className="grid grid-cols-4">
+        {teams.map((team, tIdx) => {
           const overallRank = rankBySlot?.get(team.slotNumber) ?? '-';
           const aliveArr = normalizeAliveMask(team.aliveMask, team.aliveCount ?? 0);
           const aliveCount = aliveArr.filter(Boolean).length;
@@ -358,9 +396,13 @@ export function Top4EndgameHudView({
             <div
               key={team.slotNumber}
               className="flex flex-col justify-between"
-              style={{ opacity: eliminated ? 0.5 : 1, backgroundColor: hexToRgba(w.bgColor, Math.max(0, w.bgOpacity - 0.04)) }}
+              style={{
+                opacity: eliminated ? 0.5 : 1,
+                backgroundColor: hexToRgba(w.bgColor, Math.max(0, w.bgOpacity - 0.04)),
+                borderLeft: tIdx > 0 ? lineCss : 'none',
+              }}
             >
-              <div className="flex flex-col justify-between p-4">
+              <div className="flex flex-col justify-between" style={{ padding: `${padY}px ${padX}px` }}>
                 <div className="flex items-center justify-between gap-3 mb-3">
                   <div className="flex items-center gap-2.5 min-w-0">
                     <TeamBadge
@@ -476,22 +518,29 @@ export function StatusPillView({
   const bg = hexToRgba(w.bgColor, w.bgOpacity);
   const subText = hexToRgba(w.textColor, 0.65);
   const labelFontSize = Math.max(9, Math.round(w.fontSize * 0.5));
+  const lineCol = hexToRgba(w.borderColor || '#FFFFFF', w.borderOpacity ?? 0.11);
+  const lineCss = (w.borderWidth ?? 1) > 0 ? `${w.borderWidth ?? 1}px solid ${lineCol}` : 'none';
+  const badgeBg = w.badgeBgColor || w.accentColor;
+  const badgeTxt = w.badgeTextColor || getContrastTextColor(badgeBg);
+  const padX = w.padX ?? 14;
+  const padY = w.padY ?? 6;
 
   return (
     <div
       data-testid="status-pill"
       onPointerDown={onPointerDown}
-      className={`flex items-stretch border border-white/[0.11] overflow-hidden ${className}`}
+      className={`flex items-stretch overflow-hidden ${className}`}
       style={{
         backgroundColor: bg,
+        border: lineCss,
         borderRadius: `${w.borderRadius}px`,
         transform: `translate(calc(-50% + ${w.x}px), ${w.y}px) scale(${w.scale})`,
         transformOrigin: 'center top',
       }}
     >
       <div
-        className="flex items-center px-3 py-1.5 border-r border-white/[0.11]"
-        style={{ backgroundColor: w.accentColor, color: getContrastTextColor(w.accentColor) }}
+        className="flex items-center"
+        style={{ backgroundColor: badgeBg, color: badgeTxt, padding: `${padY}px ${padX}px`, borderRight: lineCss }}
       >
         <span
           className="font-bold tracking-[0.12em] uppercase leading-none"
@@ -501,7 +550,7 @@ export function StatusPillView({
         </span>
       </div>
 
-      <div className="flex items-baseline gap-2 px-3.5 py-1.5 border-r border-white/[0.11]">
+      <div className="flex items-baseline gap-2" style={{ padding: `${padY}px ${padX}px`, borderRight: lineCss }}>
         <span
           className="font-bold tracking-[0.1em] uppercase"
           style={{ fontFamily: displayFont, fontSize: `${labelFontSize}px`, color: subText }}
@@ -515,7 +564,7 @@ export function StatusPillView({
         />
       </div>
 
-      <div className="flex items-baseline gap-2 px-3.5 py-1.5">
+      <div className="flex items-baseline gap-2" style={{ padding: `${padY}px ${padX}px` }}>
         <span
           className="font-bold tracking-[0.1em] uppercase"
           style={{ fontFamily: displayFont, fontSize: `${labelFontSize}px`, color: subText }}
@@ -760,36 +809,86 @@ export function PmgcWidgetPreviewLayer({
   );
   const sampleLeaderPct = useMemo(() => Math.max(...Array.from(sampleProbs.values()), 0), [sampleProbs]);
 
-  const startDrag = (widgetKey, e) => {
-    if (!onUpdateWidgetOffset || widgetKey === 'throneCrown') return;
+  const startDrag = (widgetKey, e, mode = 'move') => {
+    if (!onUpdateWidgetOffset) return;
     e.preventDefault();
     e.stopPropagation();
     const curW = merged[widgetKey];
+    const isCrownKey = widgetKey === 'throneCrown';
     dragRef.current = {
       key: widgetKey,
+      mode,
       startX: e.clientX,
       startY: e.clientY,
       origX: curW?.x || 0,
       origY: curW?.y || 0,
+      origScale: isCrownKey ? (curW?.iconSize || 14) : (curW?.scale || 1),
       stageScale: Math.max(0.1, scale),
     };
     const onMove = (ev) => {
       const d = dragRef.current;
       if (!d) return;
+      if (d.mode === 'resize') {
+        const deltaPx = (ev.clientX - d.startX + (ev.clientY - d.startY)) / d.stageScale;
+        if (isCrownKey) {
+          const nextSize = Math.round(Math.max(10, Math.min(48, d.origScale + deltaPx * 0.15)));
+          onUpdateWidgetOffset(d.key, { iconSize: nextSize });
+        } else {
+          const nextScale = Number(Math.max(0.5, Math.min(1.8, d.origScale + deltaPx * 0.0028)).toFixed(2));
+          onUpdateWidgetOffset(d.key, { scale: nextScale });
+        }
+        return;
+      }
       const dx = Math.round((ev.clientX - d.startX) / d.stageScale);
       const dy = Math.round((ev.clientY - d.startY) / d.stageScale);
       onUpdateWidgetOffset(d.key, {
-        x: Math.max(-900, Math.min(900, d.origX + dx)),
-        y: Math.max(-500, Math.min(500, d.origY + dy)),
+        x: Math.max(-960, Math.min(960, d.origX + dx)),
+        y: Math.max(-540, Math.min(540, d.origY + dy)),
       });
     };
     const onUp = () => {
       dragRef.current = null;
+      flushOverlayWidgetsSync();
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+  };
+
+  const renderCanvaHandles = (widgetKey, metaLabel, wObj, isCentered = true) => {
+    const isCrownKey = widgetKey === 'throneCrown';
+    const sizeText = isCrownKey
+      ? `${wObj.iconSize}px`
+      : `${Math.round((wObj.scale ?? 1) * 100)}%`;
+    return (
+      <>
+        <div
+          className="pointer-events-none absolute -top-9 left-1/2 -translate-x-1/2 px-2.5 py-0.5 rounded bg-black/90 border border-[#D7FF00]/70 text-[#D7FF00] text-[12px] font-semibold whitespace-nowrap shadow-lg"
+          style={
+            isCentered
+              ? { transform: `translate(calc(-50% + ${wObj.x || 0}px), ${wObj.y || 0}px)` }
+              : { transform: `translate(${wObj.x || 0}px, ${wObj.y || 0}px)` }
+          }
+        >
+          {metaLabel} · X {wObj.x || 0}px · Y {wObj.y || 0}px · {sizeText}
+        </div>
+        {[
+          { id: 'nw', cls: '-top-2 -left-2 cursor-nwse-resize' },
+          { id: 'ne', cls: '-top-2 -right-2 cursor-nesw-resize' },
+          { id: 'sw', cls: '-bottom-2 -left-2 cursor-nesw-resize' },
+          { id: 'se', cls: '-bottom-2 -right-2 cursor-nwse-resize' },
+        ].map((h) => (
+          <button
+            key={h.id}
+            type="button"
+            aria-label={`Ubah saiz ${metaLabel}`}
+            onPointerDown={(e) => startDrag(widgetKey, e, 'resize')}
+            className={`absolute ${h.cls} w-4 h-4 rounded-full bg-white border-2 border-[#D7FF00] shadow-md hover:scale-125 transition-transform pointer-events-auto`}
+          />
+        ))}
+      </>
+    );
   };
 
   const effectivePreviewKey = pinnedWidgetKey || studioSelectedWidgetKey || null;
@@ -810,77 +909,111 @@ export function PmgcWidgetPreviewLayer({
         style={{ transform: `scale(${scale})` }}
       >
         {showStatusPill && (
-          <div className="absolute top-6 left-1/2 pointer-events-auto cursor-move">
-            <StatusPillView
-              playersRemaining={28}
-              teamsAlive={9}
-              wsConnected
-              widgetStyle={merged.statusPill}
-              onPointerDown={(e) => startDrag('statusPill', e)}
-              className="outline outline-1 outline-white/35"
-            />
+          <div className="absolute top-6 left-1/2 pointer-events-auto cursor-move group">
+            <div className="relative">
+              {renderCanvaHandles('statusPill', OVERLAY_WIDGET_META.statusPill.label, merged.statusPill)}
+              <StatusPillView
+                playersRemaining={28}
+                teamsAlive={9}
+                wsConnected
+                widgetStyle={merged.statusPill}
+                onPointerDown={(e) => startDrag('statusPill', e, 'move')}
+                className="outline outline-2 outline-dashed outline-[#D7FF00]/80"
+              />
+            </div>
           </div>
         )}
 
         {showSidebar && (
           <div className="absolute top-7 right-7 pointer-events-auto cursor-move">
-            <LiveSidebarView
-              sortedLeaderboard={SAMPLE_TOP4_TEAMS}
-              teamsAlive={9}
-              confirmedThroneSlot={SAMPLE_TOP4_TEAMS[0].slotNumber}
-              widgetStyle={merged.liveSidebar}
-              crownCfg={merged.throneCrown}
-              onPointerDown={(e) => startDrag('liveSidebar', e)}
-              className="outline outline-1 outline-white/35"
-            />
+            <div className="relative">
+              {renderCanvaHandles('liveSidebar', OVERLAY_WIDGET_META.liveSidebar.label, merged.liveSidebar, false)}
+              <LiveSidebarView
+                sortedLeaderboard={SAMPLE_TOP4_TEAMS}
+                teamsAlive={9}
+                confirmedThroneSlot={SAMPLE_TOP4_TEAMS[0].slotNumber}
+                widgetStyle={merged.liveSidebar}
+                crownCfg={merged.throneCrown}
+                onPointerDown={(e) => startDrag('liveSidebar', e, 'move')}
+                className="outline outline-2 outline-dashed outline-[#D7FF00]/80"
+              />
+            </div>
           </div>
         )}
 
         {activeBannerEvent && activeBannerKey && (
           <div className="absolute bottom-44 left-1/2 pointer-events-auto cursor-move">
-            <PmgcEventBannerView
-              event={activeBannerEvent}
-              widgets={merged}
-              onPointerDown={(e) => startDrag(activeBannerKey, e)}
-              className="outline outline-1 outline-white/35"
-            />
+            <div className="relative">
+              {renderCanvaHandles(activeBannerKey, OVERLAY_WIDGET_META[activeBannerKey]?.label || activeBannerKey, merged[activeBannerKey])}
+              <PmgcEventBannerView
+                event={activeBannerEvent}
+                widgets={merged}
+                onPointerDown={(e) => startDrag(activeBannerKey, e, 'move')}
+                className="outline outline-2 outline-dashed outline-[#D7FF00]/80"
+              />
+            </div>
           </div>
         )}
 
         {showTop4 && (
           <div className="absolute bottom-7 left-1/2 w-[1120px] pointer-events-auto cursor-move">
-            <Top4EndgameHudView
-              teams={SAMPLE_TOP4_TEAMS}
-              rankBySlot={sampleRankMap}
-              top4Probs={sampleProbs}
-              top4LeaderPct={sampleLeaderPct}
-              widgetStyle={merged.top4Endgame}
-              onPointerDown={(e) => startDrag('top4Endgame', e)}
-              className="outline outline-1 outline-white/35"
-            />
+            <div className="relative">
+              {renderCanvaHandles('top4Endgame', OVERLAY_WIDGET_META.top4Endgame.label, merged.top4Endgame)}
+              <Top4EndgameHudView
+                teams={SAMPLE_TOP4_TEAMS}
+                rankBySlot={sampleRankMap}
+                top4Probs={sampleProbs}
+                top4LeaderPct={sampleLeaderPct}
+                widgetStyle={merged.top4Endgame}
+                onPointerDown={(e) => startDrag('top4Endgame', e, 'move')}
+                className="outline outline-2 outline-dashed outline-[#D7FF00]/80"
+              />
+            </div>
           </div>
         )}
 
         {showCrown && (
-          <div className="absolute top-14 right-10 bg-[#0B0D12]/90 border border-white/[0.11] px-4 py-2 flex items-center gap-2.5">
-            <span
-              className="text-[20px] font-bold tracking-wider text-white uppercase inline-flex items-center gap-2"
-              style={{ fontFamily: "'Oswald', sans-serif" }}
-            >
-              #1 MBDK
-              {merged.throneCrown.enabled && (
-                <Crown
-                  style={{
-                    width: `${merged.throneCrown.iconSize * 1.4}px`,
-                    height: `${merged.throneCrown.iconSize * 1.4}px`,
-                    color: merged.throneCrown.crownColor,
-                  }}
+          <div
+            onPointerDown={(e) => startDrag('throneCrown', e, 'move')}
+            className="absolute top-14 right-10 pointer-events-auto cursor-move"
+            style={{
+              transform: `translate(${merged.throneCrown.x || 0}px, ${merged.throneCrown.y || 0}px)`,
+            }}
+          >
+            <div className="relative bg-[#0B0D12]/90 border border-white/[0.15] outline outline-2 outline-dashed outline-[#D7FF00]/80 px-4 py-2 flex items-center gap-2.5">
+              {[
+                { id: 'nw', cls: '-top-2 -left-2 cursor-nwse-resize' },
+                { id: 'ne', cls: '-top-2 -right-2 cursor-nesw-resize' },
+                { id: 'sw', cls: '-bottom-2 -left-2 cursor-nesw-resize' },
+                { id: 'se', cls: '-bottom-2 -right-2 cursor-nwse-resize' },
+              ].map((h) => (
+                <button
+                  key={h.id}
+                  type="button"
+                  aria-label="Ubah saiz Mahkota Throne"
+                  onPointerDown={(e) => startDrag('throneCrown', e, 'resize')}
+                  className={`absolute ${h.cls} w-3.5 h-3.5 rounded-full bg-white border-2 border-[#D7FF00] shadow-md pointer-events-auto`}
                 />
-              )}
-            </span>
-            <span className="text-[11px] font-mono text-zinc-400">
-              {merged.throneCrown.enabled ? `${merged.throneCrown.iconSize}px` : 'DISABLED'}
-            </span>
+              ))}
+              <span
+                className="text-[20px] font-bold tracking-wider text-white uppercase inline-flex items-center gap-2"
+                style={{ fontFamily: "'Oswald', sans-serif" }}
+              >
+                #1 MBDK
+                {merged.throneCrown.enabled && (
+                  <Crown
+                    style={{
+                      width: `${merged.throneCrown.iconSize * 1.4}px`,
+                      height: `${merged.throneCrown.iconSize * 1.4}px`,
+                      color: merged.throneCrown.crownColor,
+                    }}
+                  />
+                )}
+              </span>
+              <span className="text-[11px] font-mono text-zinc-400">
+                {merged.throneCrown.enabled ? `${merged.throneCrown.iconSize}px` : 'OFF'}
+              </span>
+            </div>
           </div>
         )}
       </div>

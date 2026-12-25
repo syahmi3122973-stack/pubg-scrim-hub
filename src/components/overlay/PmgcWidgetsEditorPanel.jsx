@@ -19,6 +19,12 @@ const ACCENT_PRESETS = [
   { label: 'Hitam', hex: '#18181B' },
 ];
 
+const ALIGN_OPTIONS = [
+  { id: 'left', label: 'Kiri' },
+  { id: 'center', label: 'Tengah' },
+  { id: 'right', label: 'Kanan' },
+];
+
 function SwatchBox({ label, value, onChange, ariaLabel }) {
   const safeVal = /^#[0-9a-f]{6}$/i.test(String(value || '')) ? String(value) : '#0B0D12';
   return (
@@ -59,7 +65,9 @@ function SliderRow({ label, value, min, max, step = 1, displayValue, onChange, a
 }
 
 /**
- * Clean Inspector matching the exact layout & controls of `Teks Live · In-Game Standings`.
+ * Full customizer Inspector matching `Teks Live · In-Game Standings`:
+ * position/scale/opacity, theme presets, per-zone colors, box padding/borders,
+ * typography, alignment, and per-section Reset buttons.
  */
 export default function PmgcWidgetsEditorPanel({
   overlayWidgets,
@@ -79,6 +87,7 @@ export default function PmgcWidgetsEditorPanel({
     : 'top4Endgame';
   const meta = OVERLAY_WIDGET_META[activeKey];
   const style = widgets[activeKey];
+  const defStyle = DEFAULT_OVERLAY_WIDGETS[activeKey];
   const isPinned = pinnedWidgetKey === activeKey;
   const isBanner = meta.kind === 'banner';
   const isTop4 = activeKey === 'top4Endgame';
@@ -100,7 +109,7 @@ export default function PmgcWidgetsEditorPanel({
   const handleResetStyle = () => {
     const next = mergeOverlayWidgets({
       ...widgets,
-      [activeKey]: { ...DEFAULT_OVERLAY_WIDGETS[activeKey] },
+      [activeKey]: { ...defStyle },
     });
     onChangeWidgets(next, true);
   };
@@ -169,49 +178,83 @@ export default function PmgcWidgetsEditorPanel({
         </div>
       )}
 
-      {/* Size & Position (same 2x2 grid as `Teks Live · In-Game Standings`) */}
       {isCrown ? (
-        <div className="rounded-lg bg-[#121216] border border-white/[0.08] p-2.5 space-y-2.5">
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-medium text-zinc-200">Warna Mahkota</span>
-              <span className="font-mono text-[10px] uppercase text-zinc-400">{style.crownColor}</span>
-            </div>
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <input
-                type="color"
-                aria-label="Warna Mahkota"
-                value={style.crownColor}
-                onChange={(e) => patchWidget({ crownColor: e.target.value }, false)}
-                className="w-8 h-7 rounded bg-transparent border border-white/15 cursor-pointer shrink-0"
-              />
-              {ACCENT_PRESETS.map((p) => (
-                <button
-                  key={p.hex}
-                  type="button"
-                  title={p.label}
-                  onClick={() => patchWidget({ crownColor: p.hex }, true)}
-                  className={`w-6 h-6 rounded-md border transition cursor-pointer ${
-                    curAccentLower === p.hex.toLowerCase()
-                      ? 'border-[#D7FF00] scale-110'
-                      : 'border-white/20 hover:border-white/60'
-                  }`}
-                  style={{ backgroundColor: p.hex }}
-                />
-              ))}
-            </div>
+        <>
+          <div className="grid grid-cols-2 gap-3">
+            <SliderRow
+              label="Posisi X"
+              value={style.x || 0}
+              min={-960}
+              max={960}
+              step={5}
+              displayValue={`${style.x || 0}px`}
+              onChange={(val) => patchWidget({ x: val }, false)}
+            />
+            <SliderRow
+              label="Posisi Y"
+              value={style.y || 0}
+              min={-540}
+              max={540}
+              step={5}
+              displayValue={`${style.y || 0}px`}
+              onChange={(val) => patchWidget({ y: val }, false)}
+            />
           </div>
-          <SliderRow
-            label="Saiz Ikon"
-            value={style.iconSize}
-            min={10}
-            max={32}
-            displayValue={`${style.iconSize}px`}
-            onChange={(val) => patchWidget({ iconSize: val }, false)}
-          />
-        </div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] text-zinc-400">
+              Seret terus kotak di Stage untuk pindah atau tarik bucu untuk saiz
+            </span>
+            <button
+              type="button"
+              onClick={() => patchWidget({ x: 0, y: 0, iconSize: defStyle.iconSize }, true)}
+              className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[10px] font-bold text-zinc-200 cursor-pointer shrink-0"
+            >
+              Reset Posisi
+            </button>
+          </div>
+          <div className="rounded-lg bg-[#121216] border border-white/[0.08] p-2.5 space-y-2.5">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-zinc-200">Warna Mahkota</span>
+                <span className="font-mono text-[10px] uppercase text-zinc-400">{style.crownColor}</span>
+              </div>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <input
+                  type="color"
+                  aria-label="Warna Mahkota"
+                  value={style.crownColor}
+                  onChange={(e) => patchWidget({ crownColor: e.target.value }, false)}
+                  className="w-8 h-7 rounded bg-transparent border border-white/15 cursor-pointer shrink-0"
+                />
+                {ACCENT_PRESETS.map((p) => (
+                  <button
+                    key={p.hex}
+                    type="button"
+                    title={p.label}
+                    onClick={() => patchWidget({ crownColor: p.hex }, true)}
+                    className={`w-6 h-6 rounded-md border transition cursor-pointer ${
+                      curAccentLower === p.hex.toLowerCase()
+                        ? 'border-[#D7FF00] scale-110'
+                        : 'border-white/20 hover:border-white/60'
+                    }`}
+                    style={{ backgroundColor: p.hex }}
+                  />
+                ))}
+              </div>
+            </div>
+            <SliderRow
+              label="Saiz Ikon"
+              value={style.iconSize}
+              min={10}
+              max={48}
+              displayValue={`${style.iconSize}px`}
+              onChange={(val) => patchWidget({ iconSize: val }, false)}
+            />
+          </div>
+        </>
       ) : (
         <>
+          {/* Saiz, Opacity, Posisi X, Posisi Y (identical to `Teks Live · In-Game Standings`) */}
           <div className="grid grid-cols-2 gap-3">
             <SliderRow
               label="Saiz"
@@ -225,7 +268,7 @@ export default function PmgcWidgetsEditorPanel({
             <SliderRow
               label="Opacity"
               value={style.bgOpacity}
-              min={0.15}
+              min={0.1}
               max={1}
               step={0.05}
               displayValue={`${Math.round(style.bgOpacity * 100)}%`}
@@ -238,8 +281,8 @@ export default function PmgcWidgetsEditorPanel({
               <SliderRow
                 label="Posisi X"
                 value={style.x}
-                min={-900}
-                max={900}
+                min={-960}
+                max={960}
                 step={5}
                 displayValue={`${style.x}px`}
                 onChange={(val) => patchWidget({ x: val }, false)}
@@ -247,18 +290,23 @@ export default function PmgcWidgetsEditorPanel({
               <SliderRow
                 label="Posisi Y"
                 value={style.y}
-                min={-500}
-                max={500}
+                min={-540}
+                max={540}
                 step={5}
                 displayValue={`${style.y}px`}
                 onChange={(val) => patchWidget({ y: val }, false)}
               />
             </div>
-            <div className="flex items-center justify-end">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] text-zinc-400">
+                Seret terus kotak di Stage untuk pindah atau tarik bucu untuk saiz
+              </span>
               <button
                 type="button"
-                onClick={() => patchWidget({ x: 0, y: 0, scale: 1, bgOpacity: DEFAULT_OVERLAY_WIDGETS[activeKey].bgOpacity }, true)}
-                className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[10px] font-bold text-zinc-200 cursor-pointer"
+                onClick={() =>
+                  patchWidget({ x: 0, y: 0, scale: 1, bgOpacity: defStyle.bgOpacity }, true)
+                }
+                className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[10px] font-bold text-zinc-200 cursor-pointer shrink-0"
               >
                 Reset Posisi
               </button>
@@ -267,23 +315,34 @@ export default function PmgcWidgetsEditorPanel({
 
           {/* Theme Card mirroring `renderMaster1AccentColorCard` */}
           <div className="rounded-lg bg-[#121216] border border-white/[0.08] p-2.5 space-y-3">
+            {/* Tema Warna Utama */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-medium text-zinc-200">Tema Warna Utama</span>
-                <button
-                  type="button"
-                  onClick={handleSyncFromSideRanking}
-                  className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[9px] font-bold text-zinc-200 cursor-pointer"
-                >
-                  Ikut Side Ranking
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <span className="font-mono text-[10px] uppercase text-zinc-400">
+                    {style.accentColor}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleSyncFromSideRanking}
+                    className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[9px] font-bold text-zinc-200 cursor-pointer"
+                  >
+                    Ikut Side Ranking
+                  </button>
+                </div>
               </div>
               <div className="flex items-center gap-1.5 flex-wrap">
                 <input
                   type="color"
                   aria-label="Warna utama layer"
                   value={style.accentColor}
-                  onChange={(e) => patchWidget({ accentColor: e.target.value }, false)}
+                  onChange={(e) =>
+                    patchWidget(
+                      { accentColor: e.target.value, badgeBgColor: '', badgeTextColor: '' },
+                      false
+                    )
+                  }
                   className="w-8 h-7 rounded bg-transparent border border-white/15 cursor-pointer shrink-0"
                 />
                 {ACCENT_PRESETS.map((p) => (
@@ -291,7 +350,12 @@ export default function PmgcWidgetsEditorPanel({
                     key={p.hex}
                     type="button"
                     title={p.label}
-                    onClick={() => patchWidget({ accentColor: p.hex }, true)}
+                    onClick={() =>
+                      patchWidget(
+                        { accentColor: p.hex, badgeBgColor: '', badgeTextColor: '' },
+                        true
+                      )
+                    }
                     className={`w-6 h-6 rounded-md border transition cursor-pointer ${
                       curAccentLower === p.hex.toLowerCase()
                         ? 'border-[#D7FF00] scale-110'
@@ -303,36 +367,186 @@ export default function PmgcWidgetsEditorPanel({
               </div>
             </div>
 
+            {/* Warna Kotak Baris (Label / Data / Border / Header) */}
             <div className="pt-2 border-t border-white/[0.06] space-y-2">
-              <span className="block text-[11px] font-medium text-zinc-200">
-                Warna Kotak &amp; Teks
-              </span>
-              <div className={`grid gap-1.5 ${isTop4 ? 'grid-cols-4' : 'grid-cols-3'}`}>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-zinc-200">
+                  Warna Kotak (Label / Data / Garis)
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    patchWidget(
+                      {
+                        bgColor: defStyle.bgColor,
+                        badgeBgColor: '',
+                        borderColor: '#FFFFFF',
+                        ...(isTop4 ? { headerBgColor: '#090B10', leaderBarColor: defStyle.leaderBarColor } : {}),
+                      },
+                      true
+                    )
+                  }
+                  className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[9px] font-bold text-zinc-200 cursor-pointer"
+                >
+                  Reset
+                </button>
+              </div>
+              <div className="grid grid-cols-4 gap-1.5">
                 <SwatchBox
-                  label="Kotak"
+                  label="Label"
+                  value={style.badgeBgColor || style.accentColor}
+                  onChange={(val) => patchWidget({ badgeBgColor: val }, false)}
+                />
+                <SwatchBox
+                  label="Data"
                   value={style.bgColor}
                   onChange={(val) => patchWidget({ bgColor: val }, false)}
                 />
                 <SwatchBox
-                  label="Teks"
-                  value={style.textColor}
-                  onChange={(val) => patchWidget({ textColor: val }, false)}
+                  label="Garis"
+                  value={style.borderColor || '#FFFFFF'}
+                  onChange={(val) => patchWidget({ borderColor: val }, false)}
                 />
-                <SwatchBox
-                  label="Accent"
-                  value={style.accentColor}
-                  onChange={(val) => patchWidget({ accentColor: val }, false)}
-                />
-                {isTop4 && (
+                {isTop4 ? (
                   <SwatchBox
-                    label="Leader"
-                    value={style.leaderBarColor}
-                    onChange={(val) => patchWidget({ leaderBarColor: val }, false)}
+                    label="Header"
+                    value={style.headerBgColor || '#090B10'}
+                    onChange={(val) => patchWidget({ headerBgColor: val }, false)}
+                  />
+                ) : (
+                  <SwatchBox
+                    label="Accent"
+                    value={style.accentColor}
+                    onChange={(val) => patchWidget({ accentColor: val }, false)}
                   />
                 )}
               </div>
             </div>
 
+            {/* Warna Teks */}
+            <div className="pt-2 border-t border-white/[0.06] space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-zinc-200">
+                  Warna Teks (Label / Data{isTop4 ? ' / Leader / Last Man' : ''})
+                </span>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      patchWidget({ textColor: '#FFFFFF', badgeTextColor: '#FFFFFF' }, true)
+                    }
+                    className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[9px] font-bold text-white cursor-pointer"
+                  >
+                    Putih
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => patchWidget({ badgeTextColor: '#09090B' }, true)}
+                    className="px-1.5 py-0.5 rounded bg-amber-400/20 hover:bg-amber-400/35 text-[9px] font-bold text-amber-200 cursor-pointer"
+                  >
+                    Hitam (Label)
+                  </button>
+                </div>
+              </div>
+              <div className={`grid gap-1.5 ${isTop4 ? 'grid-cols-4' : 'grid-cols-2'}`}>
+                <SwatchBox
+                  label="Label"
+                  value={style.badgeTextColor || '#FFFFFF'}
+                  onChange={(val) => patchWidget({ badgeTextColor: val }, false)}
+                />
+                <SwatchBox
+                  label="Data"
+                  value={style.textColor}
+                  onChange={(val) => patchWidget({ textColor: val }, false)}
+                />
+                {isTop4 && (
+                  <>
+                    <SwatchBox
+                      label="Leader"
+                      value={style.leaderBarColor}
+                      onChange={(val) => patchWidget({ leaderBarColor: val }, false)}
+                    />
+                    <SwatchBox
+                      label="Last Man"
+                      value={style.lastManColor}
+                      onChange={(val) => patchWidget({ lastManColor: val }, false)}
+                    />
+                  </>
+                )}
+              </div>
+            </div>
+
+            {/* Saiz Kotak & Garisan */}
+            <div className="pt-2 border-t border-white/[0.06] space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-zinc-200">
+                  Saiz Kotak &amp; Garis
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    patchWidget(
+                      {
+                        padX: isTop4 ? 16 : 14,
+                        padY: isTop4 ? 12 : 8,
+                        borderWidth: 1,
+                        borderOpacity: 0.11,
+                        borderRadius: 0,
+                      },
+                      true
+                    )
+                  }
+                  className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[9px] font-bold text-zinc-200 cursor-pointer"
+                >
+                  Reset
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-x-2.5 gap-y-2">
+                <SliderRow
+                  label="Padding Kiri/Kanan"
+                  value={style.padX ?? 14}
+                  min={4}
+                  max={48}
+                  displayValue={`${style.padX ?? 14}px`}
+                  onChange={(val) => patchWidget({ padX: val }, false)}
+                />
+                <SliderRow
+                  label="Padding Atas/Bawah"
+                  value={style.padY ?? 8}
+                  min={2}
+                  max={32}
+                  displayValue={`${style.padY ?? 8}px`}
+                  onChange={(val) => patchWidget({ padY: val }, false)}
+                />
+                <SliderRow
+                  label="Tebal Garis"
+                  value={style.borderWidth ?? 1}
+                  min={0}
+                  max={6}
+                  displayValue={`${style.borderWidth ?? 1}px`}
+                  onChange={(val) => patchWidget({ borderWidth: val }, false)}
+                />
+                <SliderRow
+                  label="Opacity Garis"
+                  value={style.borderOpacity ?? 0.11}
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  displayValue={`${Math.round((style.borderOpacity ?? 0.11) * 100)}%`}
+                  onChange={(val) => patchWidget({ borderOpacity: Number(val.toFixed(2)) }, false)}
+                />
+              </div>
+              <SliderRow
+                label="Radius Bucu"
+                value={style.borderRadius}
+                min={0}
+                max={20}
+                displayValue={`${style.borderRadius}px`}
+                onChange={(val) => patchWidget({ borderRadius: val }, false)}
+              />
+            </div>
+
+            {/* Jenis Font, Saiz Font & Penjajaran */}
             <div className="pt-2 border-t border-white/[0.06] space-y-2">
               <span className="block text-[11px] font-medium text-zinc-200">Jenis Font</span>
               {hasDualFonts ? (
@@ -377,24 +591,36 @@ export default function PmgcWidgetsEditorPanel({
                 </select>
               )}
 
-              <div className="grid grid-cols-2 gap-3 pt-1">
-                <SliderRow
-                  label="Saiz Font"
-                  value={style.fontSize}
-                  min={12}
-                  max={44}
-                  displayValue={`${style.fontSize}px`}
-                  onChange={(val) => patchWidget({ fontSize: val }, false)}
-                />
-                <SliderRow
-                  label="Radius"
-                  value={style.borderRadius}
-                  min={0}
-                  max={16}
-                  displayValue={`${style.borderRadius}px`}
-                  onChange={(val) => patchWidget({ borderRadius: val }, false)}
-                />
-              </div>
+              <SliderRow
+                label="Saiz Font"
+                value={style.fontSize}
+                min={10}
+                max={48}
+                displayValue={`${style.fontSize}px`}
+                onChange={(val) => patchWidget({ fontSize: val }, false)}
+              />
+
+              {isBanner && (
+                <div className="space-y-1">
+                  <span className="block text-[10px] text-zinc-400">Penjajaran Teks</span>
+                  <div className="grid grid-cols-3 gap-1">
+                    {ALIGN_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => patchWidget({ textAlign: opt.id }, true)}
+                        className={`py-1 rounded text-[10px] font-bold border cursor-pointer transition ${
+                          (style.textAlign || 'left') === opt.id
+                            ? 'bg-[#D7FF00] border-[#D7FF00] text-zinc-950'
+                            : 'bg-[#0A0A0C] border-white/[0.08] text-zinc-300 hover:border-white/25'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </>
