@@ -12859,22 +12859,6 @@ export default function OverlayMotionStudioView({
                   isDerhakaMaster &&
                   renderMaster1AccentColorCard()}
 
-                {selectedSourceObj.type === 'ingame-standings' && (
-                  <div className="pt-2 border-t border-white/[0.08]">
-                    <PmgcWidgetsEditorPanel
-                      singleLayerMode
-                      titleOverride="Gaya Live Sidebar (OBS /overlay)"
-                      overlayWidgets={config.overlayWidgets}
-                      standings={config.standings}
-                      selectedWidgetKey="liveSidebar"
-                      pinnedWidgetKey={pmgcPinnedWidgetKey}
-                      onTogglePinWidget={handleTogglePinPmgcWidget}
-                      onTestTrigger={handleTestTriggerPmgcWidget}
-                      onChangeWidgets={handleChangePmgcWidgets}
-                    />
-                  </div>
-                )}
-
                 {selectedSourceObj.type === 'ingame-standings' &&
                   !isDerhakaMaster &&
                   (() => {
