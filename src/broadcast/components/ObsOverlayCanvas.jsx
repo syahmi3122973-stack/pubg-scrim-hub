@@ -49,13 +49,16 @@ function resolveWidgetFont(fontName) {
 }
 
 function normalizeAliveMask(mask, aliveCount = 0) {
-  if (Array.isArray(mask) && mask.length === 4) {
-    return mask.map(Boolean);
+  let count = 0;
+  if (Number.isFinite(Number(aliveCount)) && (Number(aliveCount) > 0 || !mask)) {
+    count = Math.max(0, Math.min(4, Math.round(Number(aliveCount))));
+  } else if (Array.isArray(mask) && mask.length >= 1) {
+    count = Math.max(0, Math.min(4, mask.slice(0, 4).filter(Boolean).length));
+  } else if (typeof mask === 'string' && mask.length >= 4) {
+    count = [0, 1, 2, 3].filter((i) => mask[i] === '1').length;
   }
-  if (typeof mask === 'string' && mask.length >= 4) {
-    return [mask[0] === '1', mask[1] === '1', mask[2] === '1', mask[3] === '1'];
-  }
-  return [0, 1, 2, 3].map((idx) => idx < aliveCount);
+  // Compact alive bars cleanly left-to-right so dead bars stack on the right (███░ -> ██░░ -> █░░░ -> ░░░░)
+  return [0, 1, 2, 3].map((idx) => idx < count);
 }
 
 function resolveLogoUrl(logoPath, baseOrigin) {

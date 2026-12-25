@@ -1970,19 +1970,21 @@ export function computeStandingsSorted(standings) {
         if (eliminated) {
           aliveCount = 0;
           aliveMask = [false, false, false, false];
-        } else if (Array.isArray(activeScore?.aliveMask) && activeScore.aliveMask.length > 0) {
-          aliveMask = [0, 1, 2, 3].map((k) => Boolean(activeScore.aliveMask[k]));
-          aliveCount = aliveMask.filter(Boolean).length;
         } else if (Number.isFinite(Number(activeScore?.aliveCount))) {
           aliveCount = Math.max(0, Math.min(4, Math.round(Number(activeScore.aliveCount))));
           aliveMask = [0, 1, 2, 3].map((k) => k < aliveCount);
+        } else if (Array.isArray(activeScore?.aliveMask) && activeScore.aliveMask.length > 0) {
+          aliveCount = Math.max(0, Math.min(4, activeScore.aliveMask.slice(0, 4).filter(Boolean).length));
+          aliveMask = [0, 1, 2, 3].map((k) => k < aliveCount);
         } else if (Array.isArray(activeScore?.playerStats) && activeScore.playerStats.length > 0) {
-          aliveMask = [0, 1, 2, 3].map((k) => {
-            const p = activeScore.playerStats[k];
-            if (!p) return false;
-            return p.alive !== false && !p.dead && !p.eliminated;
-          });
-          aliveCount = aliveMask.filter(Boolean).length;
+          aliveCount = Math.max(
+            0,
+            Math.min(
+              4,
+              activeScore.playerStats.slice(0, 4).filter((p) => p && p.alive !== false && !p.dead && !p.eliminated).length
+            )
+          );
+          aliveMask = [0, 1, 2, 3].map((k) => k < aliveCount);
         } else {
           aliveCount = 4;
           aliveMask = [true, true, true, true];
@@ -2004,11 +2006,11 @@ export function computeStandingsSorted(standings) {
         if (eliminated) {
           aliveCount = 0;
           aliveMask = [false, false, false, false];
-        } else if (Array.isArray(r?.aliveMask) && r.aliveMask.length > 0) {
-          aliveMask = [0, 1, 2, 3].map((k) => Boolean(r.aliveMask[k]));
-          aliveCount = aliveMask.filter(Boolean).length;
         } else if (Number.isFinite(Number(r?.aliveCount))) {
           aliveCount = Math.max(0, Math.min(4, Math.round(Number(r.aliveCount))));
+          aliveMask = [0, 1, 2, 3].map((k) => k < aliveCount);
+        } else if (Array.isArray(r?.aliveMask) && r.aliveMask.length > 0) {
+          aliveCount = Math.max(0, Math.min(4, r.aliveMask.slice(0, 4).filter(Boolean).length));
           aliveMask = [0, 1, 2, 3].map((k) => k < aliveCount);
         } else {
           aliveCount = 4;
@@ -2260,7 +2262,7 @@ function getMaster1HudLayout(st, rowCount) {
   const count = Math.max(1, rowCount);
   const rankW = clamp(Math.round(Number(st?.ingameRankW) || 34), 24, 100);
   const teamBoxW = clamp(Math.round(Number(st?.ingameTeamW) || 170), 90, 360);
-  const aliveW = clamp(Math.round(Number(st?.ingameAliveW) || 50), 34, 96);
+  const aliveW = clamp(Math.round(Number(st?.ingameAliveW) || 50), 34, 120);
   const elmW = clamp(Math.round(Number(st?.ingameElmW) || 64), 36, 130);
   const ptsW = clamp(Math.round(Number(st?.ingamePtsW) || 64), 36, 130);
   const tblW = rankW + teamBoxW + aliveW + elmW + ptsW;
@@ -2860,24 +2862,37 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
       teamPos.maxW
     );
 
-    // ALIVE 4 mini bars (cerah biru #38BDF8 = hidup, dimmed = mati)
+    // ALIVE 4 mini bars (cerah biru #38BDF8 = hidup, dimmed = mati; compact kiri->kanan)
     {
+      const rawBarW = Number(st.ingameAliveBarW);
+      const rawBarH = Number(st.ingameAliveBarH);
       const barGap = 3;
-      const barW = Math.max(4, Math.min(7, Math.floor((aliveW - 14 - barGap * 3) / 4)));
-      const barH = Math.max(10, Math.min(17, Math.round(rowH * 0.44)));
+      const autoBarW = Math.max(4, Math.min(7, Math.floor((aliveW - 14 - barGap * 3) / 4)));
+      const autoBarH = Math.max(10, Math.min(17, Math.round(rowH * 0.44)));
+      const maxFitBarW = Math.max(3, Math.floor((aliveW - 8 - barGap * 3) / 4));
+      const barW =
+        Number.isFinite(rawBarW) && rawBarW >= 4
+          ? clamp(Math.round(rawBarW), 4, Math.max(4, Math.min(16, maxFitBarW)))
+          : autoBarW;
+      const barH =
+        Number.isFinite(rawBarH) && rawBarH >= 6
+          ? clamp(Math.round(rawBarH), 6, Math.max(6, Math.min(28, rowH - 4)))
+          : autoBarH;
       const totalBarsW = barW * 4 + barGap * 3;
       const startBarX = aliveX + (aliveW - totalBarsW) / 2;
       const barY = rowTop + (rowH - barH) / 2;
-      const mask = isDimmed
-        ? [false, false, false, false]
-        : Array.isArray(row.aliveMask) && row.aliveMask.length === 4
-        ? row.aliveMask
-        : [0, 1, 2, 3].map((k) => k < (Number.isFinite(Number(row.aliveCount)) ? Number(row.aliveCount) : 4));
+      const aliveNum = isDimmed
+        ? 0
+        : Number.isFinite(Number(row.aliveCount))
+        ? clamp(Math.round(Number(row.aliveCount)), 0, 4)
+        : Array.isArray(row.aliveMask)
+        ? Math.max(0, Math.min(4, row.aliveMask.slice(0, 4).filter(Boolean).length))
+        : 4;
 
       ctx.save();
       for (let b = 0; b < 4; b++) {
         const bx = startBarX + b * (barW + barGap);
-        if (mask[b]) {
+        if (b < aliveNum) {
           ctx.fillStyle = '#38BDF8';
           ctx.shadowColor = 'rgba(56, 189, 248, 0.55)';
           ctx.shadowBlur = 4;

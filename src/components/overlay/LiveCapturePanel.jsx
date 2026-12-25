@@ -1594,10 +1594,26 @@ export default function LiveCapturePanel({
               cleanIgns.length >= 2
           );
 
+          const rawLumas = Array.isArray(card.rowMaxLumas) ? card.rowMaxLumas : null;
+          const prevAliveCount = Number.isFinite(Number(nextTracked[slotNum]?.aliveCount))
+            ? Number(nextTracked[slotNum].aliveCount)
+            : null;
+          const nextAliveCount = nextEliminated
+            ? 0
+            : rawLumas && rawLumas.length > 0
+            ? Math.max(1, Math.min(4, rawLumas.slice(0, 4).filter((v) => Number(v) >= 135).length))
+            : card.isDimmed
+            ? 0
+            : 4;
+          const nextAliveMask = [0, 1, 2, 3].map((k) => k < nextAliveCount);
+          const aliveChanged = prevAliveCount !== null && prevAliveCount !== nextAliveCount;
+
           nextTracked[slotNum] = {
             slot: slotNum,
             teamName: sheetRow?.teamName || resolvedPlayers[0]?.ign || `SLOT #${String(slotNum).padStart(2, '0')}`,
             players: resolvedPlayers,
+            aliveCount: nextAliveCount,
+            aliveMask: nextAliveMask,
             source: slotKey,
             kills: nextKills,
             eliminated: nextEliminated,
@@ -1613,9 +1629,10 @@ export default function LiveCapturePanel({
             ((nextKills !== sheetKills && killChanged) ||
               nextKills > sheetKills ||
               (nextEliminated && (!sheetRow.eliminated || (!sheetRow.rank && nextElimRank))) ||
-              (!nextEliminated && sheetRow.eliminated && reviveAliveCommit));
+              (!nextEliminated && sheetRow.eliminated && reviveAliveCommit) ||
+              aliveChanged);
 
-          if (killChanged || newlyElimCommit || reviveAliveCommit || needsLiveReconcile || needsIgnSync) {
+          if (killChanged || newlyElimCommit || reviveAliveCommit || aliveChanged || needsLiveReconcile || needsIgnSync) {
             didUpdate = true;
             batchUpdates.push({
               slot: slotNum,
@@ -1623,6 +1640,8 @@ export default function LiveCapturePanel({
               kills: nextKills,
               newlyEliminated: newlyElimCommit,
               eliminated: nextEliminated,
+              aliveCount: nextAliveCount,
+              aliveMask: nextAliveMask,
               elimRank: nextElimRank,
               ...(reviveAliveCommit ? { reviveAlive: true } : {}),
               ...((sheetMissingIgns || dupIgnMismatchHeal) && cleanIgns.length > 0
@@ -2095,19 +2114,26 @@ export default function LiveCapturePanel({
           .split(',')
           .map((s) => s.trim())
           .filter(Boolean);
-        const aliveMask = Array.isArray(team.aliveMask) ? team.aliveMask : [true, true, true, true];
+        const rawMask = Array.isArray(team.aliveMask) ? team.aliveMask : [true, true, true, true];
+        const isElim = Boolean(team.isEliminated);
+        const aliveCount = isElim
+          ? 0
+          : Number.isFinite(Number(team.aliveCount))
+          ? Math.max(0, Math.min(4, Math.round(Number(team.aliveCount))))
+          : Math.max(0, Math.min(4, rawMask.slice(0, 4).filter(Boolean).length));
+        const aliveMask = [0, 1, 2, 3].map((i) => i < aliveCount);
         const players = [0, 1, 2, 3].map((i) => ({
           ign: String(pIgns[i] || '').trim() || sheetIgns[i] || '',
           kills: Math.max(0, Number(pKills[i]) || 0),
           alive: Boolean(aliveMask[i]),
         }));
         const teamKills = Math.max(0, Number(team.teamKills) || players.reduce((s, p) => s + p.kills, 0));
-        const isElim = Boolean(team.isEliminated);
         const rankNum = Number(team.placementRank) || null;
         nextTracked[slotNum] = {
           slot: slotNum,
           teamName: sheetRow?.teamName || team.teamName || team.teamTag || `SLOT #${String(slotNum).padStart(2, '0')}`,
           players,
+          aliveCount,
           aliveMask,
           source: 'ONNX',
           kills: teamKills,
@@ -2122,6 +2148,8 @@ export default function LiveCapturePanel({
             kills: teamKills,
             newlyEliminated: isElim && !sheetRow.eliminated,
             eliminated: isElim,
+            aliveCount,
+            aliveMask,
             reviveAlive: !isElim && Boolean(sheetRow.eliminated),
             elimRank: isElim && rankNum ? rankNum : undefined,
             wwcdRank: !isElim && rankNum === 1 ? 1 : undefined,

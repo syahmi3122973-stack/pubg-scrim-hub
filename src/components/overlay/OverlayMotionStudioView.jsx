@@ -4889,10 +4889,24 @@ export default function OverlayMotionStudioView({
               : row.rank || '';
           const keepPlayers = String(row.players || '').trim();
           const patchPlayers = typeof patch.players === 'string' ? patch.players.trim() : '';
+          const hasAliveCount = Number.isFinite(Number(patch.aliveCount));
+          const safeAliveCount = patchElim
+            ? 0
+            : hasAliveCount
+            ? Math.max(0, Math.min(4, Math.round(Number(patch.aliveCount))))
+            : undefined;
+          const safeAliveMask =
+            safeAliveCount !== undefined
+              ? [0, 1, 2, 3].map((k) => k < safeAliveCount)
+              : Array.isArray(patch.aliveMask) && patch.aliveMask.length === 4
+              ? [0, 1, 2, 3].map((k) => k < patch.aliveMask.filter(Boolean).length)
+              : undefined;
           return {
             ...row,
             ...((!keepPlayers || patch.forcePlayers) && patchPlayers ? { players: patchPlayers.slice(0, 160) } : {}),
             kills: Math.max(0, Number(patch.kills) || 0),
+            ...(safeAliveCount !== undefined ? { aliveCount: safeAliveCount } : {}),
+            ...(safeAliveMask ? { aliveMask: safeAliveMask } : {}),
             ...(patchElim
               ? {
                   eliminated: true,
@@ -4922,11 +4936,24 @@ export default function OverlayMotionStudioView({
               Array.isArray(patch.playerStats) && patch.playerStats.length > 0
                 ? patch.playerStats
                 : prevPs;
+            const prevAliveCount = nextScores[row.id]?.aliveCount;
+            const prevAliveMask = nextScores[row.id]?.aliveMask;
+            const nextAliveCount = Boolean(row.eliminated)
+              ? 0
+              : Number.isFinite(Number(patch.aliveCount))
+              ? Math.max(0, Math.min(4, Math.round(Number(patch.aliveCount))))
+              : prevAliveCount;
+            const nextAliveMask =
+              nextAliveCount !== undefined
+                ? [0, 1, 2, 3].map((k) => k < nextAliveCount)
+                : prevAliveMask;
             nextScores[row.id] = {
               rank: row.rank ?? '',
               kills: Math.max(0, Number(row.kills) || 0),
               bonusPts: Number(row.bonusPts) || 0,
               eliminated: Boolean(row.eliminated),
+              ...(nextAliveCount !== undefined ? { aliveCount: nextAliveCount } : {}),
+              ...(Array.isArray(nextAliveMask) && nextAliveMask.length === 4 ? { aliveMask: nextAliveMask } : {}),
               ...(Array.isArray(nextPs) && nextPs.length > 0 ? { playerStats: nextPs } : {}),
             };
           }
@@ -5614,6 +5641,9 @@ export default function OverlayMotionStudioView({
                 patchStandings({
                   ingameRankW: 0,
                   ingameTeamW: 0,
+                  ingameAliveW: 0,
+                  ingameAliveBarW: 0,
+                  ingameAliveBarH: 0,
                   ingameElmW: 0,
                   ingamePtsW: 0,
                   ingameRowH: 0,
@@ -5651,6 +5681,70 @@ export default function OverlayMotionStudioView({
                 </div>
               );
             })}
+          </div>
+          <div className="pt-1 border-t border-white/[0.06] space-y-1.5">
+            <div>
+              <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
+                <span>Lebar Kotak ALIVE (4 Mini Bar)</span>
+                <span className="font-mono tabular-nums text-[#38BDF8]">
+                  {Number(st.ingameAliveW) >= 34 ? `${Math.round(Number(st.ingameAliveW))}px` : '50px'}
+                </span>
+              </div>
+              <input
+                type="range"
+                aria-label="Lebar kotak ALIVE"
+                min={34}
+                max={120}
+                step={2}
+                value={Number(st.ingameAliveW) >= 34 ? Math.min(120, Math.round(Number(st.ingameAliveW))) : 50}
+                onChange={(e) => patchStandings({ ingameAliveW: Number(e.target.value) }, false)}
+                className="w-full accent-[#38BDF8]"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-x-2.5">
+              <div>
+                <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
+                  <span>Lebar Bar</span>
+                  <span className="font-mono tabular-nums text-[#38BDF8]">
+                    {Number(st.ingameAliveBarW) >= 4 ? `${Math.round(Number(st.ingameAliveBarW))}px` : 'Auto'}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  aria-label="Lebar setiap mini bar ALIVE"
+                  min={3}
+                  max={16}
+                  step={1}
+                  value={Number(st.ingameAliveBarW) >= 4 ? Math.min(16, Math.round(Number(st.ingameAliveBarW))) : 3}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    patchStandings({ ingameAliveBarW: v <= 3 ? 0 : v }, false);
+                  }}
+                  className="w-full accent-[#38BDF8]"
+                />
+              </div>
+              <div>
+                <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
+                  <span>Tinggi Bar</span>
+                  <span className="font-mono tabular-nums text-[#38BDF8]">
+                    {Number(st.ingameAliveBarH) >= 6 ? `${Math.round(Number(st.ingameAliveBarH))}px` : 'Auto'}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  aria-label="Tinggi setiap mini bar ALIVE"
+                  min={5}
+                  max={28}
+                  step={1}
+                  value={Number(st.ingameAliveBarH) >= 6 ? Math.min(28, Math.round(Number(st.ingameAliveBarH))) : 5}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    patchStandings({ ingameAliveBarH: v <= 5 ? 0 : v }, false);
+                  }}
+                  className="w-full accent-[#38BDF8]"
+                />
+              </div>
+            </div>
           </div>
           <div>
             <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
