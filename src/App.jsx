@@ -378,7 +378,7 @@ const HALL_OF_FAME_EVENT_TOGGLES = [
 // Separated SSS Tier-2 Season & Stage architecture (scalable for Grand Final + Semi Group A/B):
 const SSS_DEFAULT_SELECTION = { season: 'ALL', stage: 'GRAND_FINAL' };
 
-const SSS_BASE_SEASONS_DESC = [13, 12, 11, 10, 9, 8, 7, 6, 5, 4];
+const SSS_BASE_SEASONS_DESC = [14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4];
 
 const buildSssSeasonOptions = (scrimList = []) => {
   const seasonSet = new Set(SSS_BASE_SEASONS_DESC);
