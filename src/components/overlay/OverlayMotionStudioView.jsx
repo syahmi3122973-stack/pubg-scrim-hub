@@ -69,10 +69,12 @@ import {
   Upload,
   Users,
   Video,
+  Wrench,
   X,
   Zap,
 } from 'lucide-react';
 import OverlayStage from './OverlayStage';
+import LiveCaptureRightMonitor from './LiveCaptureRightMonitor';
 import { recordGlobalForensicEvent } from './liveForensicRecorder';
 import PmgcWidgetsEditorPanel from './PmgcWidgetsEditorPanel';
 import { PmgcWidgetPreviewLayer } from '../../broadcast/components/ObsOverlayCanvas';
@@ -302,25 +304,30 @@ function mergeLinkAdminStandingsIntoMasterConfig(masterConfig, adminConfig) {
   };
 }
 
+const TOOL_TABS = [
+  { id: 'roi-calibrator', label: 'ROI Calibrator', Icon: Crosshair },
+  { id: 'adb-calibrator', label: 'ADB Scroll', Icon: Smartphone },
+  { id: 'dataset-labeler', label: 'Dataset Labeler', Icon: Tag },
+  { id: 'engine-roster', label: 'ONNX Engine & Roster', Icon: Cpu },
+  { id: 'vision-manager', label: 'AI Vision & Model', Icon: Eye },
+  { id: 'self-test', label: 'Engine Self-Test', Icon: Activity },
+  { id: 'data-manager', label: 'Data Manager · Storage', Icon: Database },
+  { id: 'analytics', label: 'Analytics & Rekod', Icon: BarChart3 },
+  { id: 'logs', label: 'Logs & Diagnostics', Icon: FileCode2 },
+];
+const TOOL_TAB_ID_SET = new Set(TOOL_TABS.map((t) => t.id));
+
 const TABS = [
   { id: 'profiles', label: 'Overview & Profiles', Icon: LayoutGrid },
   { id: 'properties', label: 'OBS Studio & Stage', Icon: Monitor },
   { id: 'standings', label: 'Standings Live', Icon: Trophy },
+  { id: 'live-capture', label: 'Live Capture (Dual Emulator)', Icon: Video },
+  { id: 'ocr-scanner', label: 'OCR Scanner (SS1–SS7)', Icon: ScanText },
   { id: 'poster-editor', label: 'Poster Editor', Icon: Palette },
   { id: 'anim-studio', label: 'Animation Studio', Icon: Film },
   { id: 'caster-deck', label: 'Caster Deck', Icon: Tv },
-  { id: 'analytics', label: 'Analytics & Rekod', Icon: BarChart3 },
-  { id: 'data-manager', label: 'Data Manager · Storage', Icon: Database },
-  { id: 'ocr-scanner', label: 'OCR Scanner (SS1–SS7)', Icon: ScanText },
-  { id: 'live-capture', label: 'Live Capture (Dual Emulator)', Icon: Video },
-  { id: 'roi-calibrator', label: 'ROI Calibrator (Local AI)', Icon: Crosshair },
-  { id: 'adb-calibrator', label: 'ADB Scroll Calibrator', Icon: Smartphone },
-  { id: 'dataset-labeler', label: 'AI Dataset Labeler', Icon: Tag },
-  { id: 'engine-roster', label: 'ONNX Engine & Roster', Icon: Cpu },
-  { id: 'vision-manager', label: 'AI Vision & Model Manager', Icon: Eye },
-  { id: 'self-test', label: 'Engine Self-Test', Icon: Activity },
+  { id: 'tools', label: 'Tools (AI, Calibrator, Data & Logs)', Icon: Wrench, dividerBefore: true },
   { id: 'sponsors', label: 'Sponsor & Loop', Icon: Sparkles },
-  { id: 'logs', label: 'Logs & Deployments', Icon: Activity },
   { id: 'obs', label: 'Settings & OBS Export', Icon: Settings },
 ];
 
@@ -1447,6 +1454,7 @@ export default function OverlayMotionStudioView({
   const [importWaError, setImportWaError] = useState('');
   const [elimNotice, setElimNotice] = useState([]);
   const [liveCaptureMounted, setLiveCaptureMounted] = useState(false);
+  const [lastToolTab, setLastToolTab] = useState('roi-calibrator');
   const [liveCaptureSensor, setLiveCaptureSensor] = useState({
     isRunning: false,
     overall: 'ready',
@@ -1455,6 +1463,7 @@ export default function OverlayMotionStudioView({
   });
   useEffect(() => {
     if (activeTab === 'live-capture') setLiveCaptureMounted(true);
+    if (TOOL_TAB_ID_SET.has(activeTab)) setLastToolTab(activeTab);
   }, [activeTab]);
   const lastElimTriggeredAtRef = useRef(0);
   const enqueueElimNotice = useCallback((notice) => {
@@ -5556,7 +5565,8 @@ export default function OverlayMotionStudioView({
     else if (e.key === 'End') nextIdx = visibleTabs.length - 1;
     else return;
     e.preventDefault();
-    setActiveTab(visibleTabs[nextIdx].id);
+    const targetId = visibleTabs[nextIdx].id;
+    setActiveTab(targetId === 'tools' ? lastToolTab : targetId);
     tabRefs.current[nextIdx]?.focus();
   };
 
@@ -11782,36 +11792,47 @@ export default function OverlayMotionStudioView({
         >
           <div className="flex md:flex-col items-center gap-1.5">
             {visibleTabs.map((tab, idx) => {
-              const selected = activeTab === tab.id;
+              const selected =
+                tab.id === 'tools'
+                  ? TOOL_TAB_ID_SET.has(activeTab)
+                  : activeTab === tab.id;
               return (
-                <div key={tab.id} className="relative group shrink-0">
-                  <button
-                    ref={(el) => {
-                      tabRefs.current[idx] = el;
-                    }}
-                    type="button"
-                    role="tab"
-                    id={`scrim-overlay-tab-${tab.id}`}
-                    aria-selected={selected}
-                    aria-label={tab.label}
-                    tabIndex={selected ? 0 : -1}
-                    onClick={() => setActiveTab(tab.id)}
-                    onKeyDown={(e) => handleTabKeyDown(e, idx)}
-                    className={`w-9 h-9 rounded-lg flex items-center justify-center transition cursor-pointer border ${
-                      selected
-                        ? 'bg-white/[0.10] border-white/[0.14] text-[#D7FF00] shadow-xs'
-                        : 'bg-transparent border-transparent text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.05]'
-                    }`}
-                  >
-                    <tab.Icon className="w-[18px] h-[18px]" />
-                  </button>
-                  <span
-                    role="tooltip"
-                    className="hidden md:block pointer-events-none opacity-0 translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 group-hover:delay-150 transition-all duration-150 absolute left-full top-1/2 -translate-y-1/2 ml-2.5 px-2.5 py-1.5 rounded-lg bg-[#18181E] border border-white/[0.14] text-white text-xs font-semibold shadow-2xl whitespace-nowrap z-50"
-                  >
-                    {tab.label}
-                  </span>
-                </div>
+                <React.Fragment key={tab.id}>
+                  {tab.dividerBefore && (
+                    <div
+                      aria-hidden="true"
+                      className="w-px h-5 md:w-6 md:h-px bg-white/[0.10] my-0.5 shrink-0"
+                    />
+                  )}
+                  <div className="relative group shrink-0">
+                    <button
+                      ref={(el) => {
+                        tabRefs.current[idx] = el;
+                      }}
+                      type="button"
+                      role="tab"
+                      id={`scrim-overlay-tab-${tab.id}`}
+                      aria-selected={selected}
+                      aria-label={tab.label}
+                      tabIndex={selected ? 0 : -1}
+                      onClick={() => setActiveTab(tab.id === 'tools' ? lastToolTab : tab.id)}
+                      onKeyDown={(e) => handleTabKeyDown(e, idx)}
+                      className={`w-9 h-9 rounded-lg flex items-center justify-center transition cursor-pointer border ${
+                        selected
+                          ? 'bg-white/[0.10] border-white/[0.14] text-[#D7FF00] shadow-xs'
+                          : 'bg-transparent border-transparent text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.05]'
+                      }`}
+                    >
+                      <tab.Icon className="w-[18px] h-[18px]" />
+                    </button>
+                    <span
+                      role="tooltip"
+                      className="hidden md:block pointer-events-none opacity-0 translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 group-hover:delay-150 transition-all duration-150 absolute left-full top-1/2 -translate-y-1/2 ml-2.5 px-2.5 py-1.5 rounded-lg bg-[#18181E] border border-white/[0.14] text-white text-xs font-semibold shadow-2xl whitespace-nowrap z-50"
+                    >
+                      {tab.label}
+                    </span>
+                  </div>
+                </React.Fragment>
               );
             })}
           </div>
@@ -11863,6 +11884,40 @@ export default function OverlayMotionStudioView({
 
         {/* Right Feature Content Area */}
         <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
+          {/* Unified Tools Sub-Tab Bar (shown whenever any Tool tab is active) */}
+          {TOOL_TAB_ID_SET.has(activeTab) && (
+            <div
+              role="tablist"
+              aria-label="ScrimHub Tools"
+              className="px-3 sm:px-5 py-2 bg-[#0C0C10] border-b border-white/[0.08] flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0"
+            >
+              <span className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-[#D7FF00]/12 border border-[#D7FF00]/30 text-[10px] font-black uppercase tracking-wider text-[#D7FF00] shrink-0 mr-1">
+                <Wrench className="w-3 h-3" />
+                <span>Tools</span>
+              </span>
+              {TOOL_TABS.map((t) => {
+                const isCur = activeTab === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isCur}
+                    onClick={() => setActiveTab(t.id)}
+                    className={`h-8 px-2.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer shrink-0 border ${
+                      isCur
+                        ? 'bg-[#D7FF00] text-zinc-950 border-[#D7FF00]'
+                        : 'bg-[#141418] text-zinc-300 border-white/[0.08] hover:text-white hover:border-white/20'
+                    }`}
+                  >
+                    <t.Icon className="w-3.5 h-3.5" />
+                    <span>{t.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           {/* FEATURE 2: OBS STUDIO & STAGE (2-Column: Stage + Context Properties) */}
           <div
             ref={studioSplitContainerRef}
@@ -15364,31 +15419,56 @@ export default function OverlayMotionStudioView({
               role="tabpanel"
               aria-labelledby="scrim-overlay-tab-live-capture"
               hidden={activeTab !== 'live-capture'}
-              className="p-3 sm:p-6 overflow-y-auto flex-1"
+              className="p-3 sm:p-4 overflow-y-auto flex-1"
             >
-              <div className="max-w-7xl mx-auto w-full">
-                <PanelErrorBoundary key={`tab-livecap-${roomId}`} title="Live Capture">
-                  <React.Suspense
-                    fallback={
-                      <div className="p-6 text-xs font-mono text-zinc-400">
-                        Memuatkan modul Live Dual Capture…
-                      </div>
-                    }
-                  >
-                    <LiveCapturePanel
-                      roomId={roomId}
-                      standings={config.standings}
-                      matches={standingsMatches}
-                      activeMatchIdx={activeMatchIdx}
-                      onSelectMatch={selectStandingsMatch}
-                      rows={config.standings?.rows || []}
-                      bridgeConnected={Boolean(roomId && (isLocalOnlyMode || dbSyncState.status !== 'error'))}
-                      onApplyLiveCaptureUpdate={handleApplyLiveCaptureUpdate}
-                      onApplyMatchResultsToSheets={handleApplyOcrMatchResults}
-                      onSensorSummaryChange={setLiveCaptureSensor}
-                    />
-                  </React.Suspense>
-                </PanelErrorBoundary>
+              <div className="max-w-[1920px] mx-auto w-full grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_430px] 2xl:grid-cols-[minmax(0,1fr)_480px] gap-4 items-start">
+                <div className="min-w-0">
+                  <PanelErrorBoundary key={`tab-livecap-${roomId}`} title="Live Capture">
+                    <React.Suspense
+                      fallback={
+                        <div className="p-6 text-xs font-mono text-zinc-400">
+                          Memuatkan modul Live Dual Capture…
+                        </div>
+                      }
+                    >
+                      <LiveCapturePanel
+                        roomId={roomId}
+                        standings={config.standings}
+                        matches={standingsMatches}
+                        activeMatchIdx={activeMatchIdx}
+                        onSelectMatch={selectStandingsMatch}
+                        mapOptions={OVERLAY_MAP_OPTIONS}
+                        onChangeMatchMap={updateStandingsMatchMap}
+                        rows={config.standings?.rows || []}
+                        bridgeConnected={Boolean(roomId && (isLocalOnlyMode || dbSyncState.status !== 'error'))}
+                        onApplyLiveCaptureUpdate={handleApplyLiveCaptureUpdate}
+                        onApplyMatchResultsToSheets={handleApplyOcrMatchResults}
+                        onSensorSummaryChange={setLiveCaptureSensor}
+                      />
+                    </React.Suspense>
+                  </PanelErrorBoundary>
+                </div>
+
+                {activeTab === 'live-capture' && (
+                  <div className="min-w-0 xl:sticky xl:top-0">
+                    <PanelErrorBoundary key={`tab-livecap-right-${roomId}`} title="Monitor Kanan Live Capture">
+                      <LiveCaptureRightMonitor
+                        config={config}
+                        matches={standingsMatches}
+                        activeMatchIdx={activeMatchIdx}
+                        backdrop={backdrop}
+                        customBackdropUrl={customBackdropUrl}
+                        loopPaused={loopPaused}
+                        stingerRunKey={stingerRunKey}
+                        elimNotice={elimNotice}
+                        pmgcPinnedWidgetKey={pmgcPinnedWidgetKey}
+                        pmgcTestEvent={pmgcTestEvent}
+                        pmgcResetSignal={pmgcResetSignal}
+                        onUpdateRow={updateStandingsRow}
+                      />
+                    </PanelErrorBoundary>
+                  </div>
+                )}
               </div>
             </div>
           )}

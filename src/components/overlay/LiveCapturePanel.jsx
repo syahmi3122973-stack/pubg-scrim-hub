@@ -371,6 +371,8 @@ export default function LiveCapturePanel({
   matches = [],
   activeMatchIdx = 0,
   onSelectMatch,
+  mapOptions = ['Erangel', 'Miramar', 'Rondo', 'Sanhok', 'Vikendi'],
+  onChangeMatchMap,
   rows = [],
   bridgeConnected = false,
   onApplyLiveCaptureUpdate,
@@ -4655,38 +4657,6 @@ export default function LiveCapturePanel({
               Rust ONNX (Beta)
             </button>
           </div>
-          {Array.isArray(matches) && matches.length > 0 && onSelectMatch && (
-            <div className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-black border border-white/10">
-              {matches.map((m, idx) => {
-                const isActive = idx === activeMatchIdx;
-                const savedCount = isActive
-                  ? Object.keys(trackedSlots).length
-                  : Number(matchSlotCounts[String(idx)]) || 0;
-                return (
-                  <button
-                    key={m?.id || idx}
-                    type="button"
-                    onClick={() => onSelectMatch(idx)}
-                    className={`px-2 py-1 rounded-md text-[11px] font-bold transition cursor-pointer inline-flex items-center gap-1 ${
-                      isActive ? 'bg-sky-500 text-zinc-950' : 'text-zinc-400 hover:text-white'
-                    }`}
-                    title={`Fokus capture untuk Match ${idx + 1}${m?.map ? ` (${m.map})` : ''}`}
-                  >
-                    <span>M{idx + 1}</span>
-                    {savedCount > 0 && (
-                      <span
-                        className={`px-1 rounded text-[9px] font-mono ${
-                          isActive ? 'bg-black/25 text-zinc-950' : 'bg-white/10 text-zinc-300'
-                        }`}
-                      >
-                        {savedCount}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          )}
           {engineSource === 'legacy_ocr' && (
             <>
               <div className="inline-flex p-0.5 rounded-lg bg-black border border-white/10">
@@ -5119,8 +5089,67 @@ export default function LiveCapturePanel({
             </div>
           )}
 
+          {/* Match & Map Selector — inline right beside Sync Mode & Kadar Imbas under the capture screen */}
+          {Array.isArray(matches) && matches.length > 0 && onSelectMatch && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <div
+                role="group"
+                aria-label="Pilih Match Aktif"
+                className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-black border border-white/10"
+              >
+                {matches.map((m, idx) => {
+                  const isActive = idx === activeMatchIdx;
+                  const savedCount = isActive
+                    ? Object.keys(trackedSlots).length
+                    : Number(matchSlotCounts[String(idx)]) || 0;
+                  return (
+                    <button
+                      key={m?.id || idx}
+                      type="button"
+                      onClick={() => onSelectMatch(idx)}
+                      className={`px-2 py-1 rounded-md text-[11px] font-bold transition cursor-pointer inline-flex items-center gap-1 ${
+                        isActive ? 'bg-[#D7FF00] text-zinc-950' : 'text-zinc-400 hover:text-white'
+                      }`}
+                      title={`Tukar ke Match ${idx + 1}${m?.map ? ` (${m.map})` : ''}`}
+                    >
+                      <span>M{idx + 1}</span>
+                      {savedCount > 0 && (
+                        <span
+                          className={`px-1 rounded text-[9px] font-mono ${
+                            isActive ? 'bg-black/25 text-zinc-950' : 'bg-white/10 text-zinc-300'
+                          }`}
+                        >
+                          {savedCount}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {onChangeMatchMap && (
+                <select
+                  aria-label={`Pilih Map Match ${activeMatchIdx + 1}`}
+                  value={String(matches[activeMatchIdx]?.map || 'Erangel')}
+                  onChange={(e) => onChangeMatchMap(e.target.value)}
+                  className="bg-[#141418] border border-white/15 hover:border-white/30 rounded-lg px-2 py-1 text-xs font-bold text-white cursor-pointer focus:outline-none focus:border-[#D7FF00]"
+                  title="Tukar Map Match aktif (pilih Rondo untuk auto-aktifkan Rondo Recall Mode)"
+                >
+                  {(Array.isArray(mapOptions) && mapOptions.length > 0
+                    ? mapOptions
+                    : ['Erangel', 'Miramar', 'Rondo', 'Sanhok', 'Vikendi']
+                  ).map((mp) => (
+                    <option key={mp} value={mp} className="bg-zinc-950 text-white">
+                      {mp}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+          )}
+
           {engineSource === 'legacy_ocr' && (
-            <div className="flex flex-wrap items-center gap-1.5 text-xs text-zinc-400 pl-2">
+            <div className="flex flex-wrap items-center gap-1.5 text-xs text-zinc-400 pl-1">
               <span>Kadar Imbas:</span>
               <select
                 value={intervalMs}
