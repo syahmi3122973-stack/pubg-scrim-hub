@@ -827,6 +827,7 @@ export function normalizeOverlayConfig(raw) {
         'ingameElmBgOpacity',
         'ingamePtsBgOpacity',
         'ingameHeaderBgOpacity',
+        'ingameLegendBgOpacity',
         'ingameDividerOpacity',
       ].reduce((acc, key) => {
         const rv = raw.standings[key];

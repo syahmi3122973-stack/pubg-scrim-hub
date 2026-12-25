@@ -2947,19 +2947,18 @@ export default function OverlayMotionStudioView({
   }, [config.standings?.rows]);
 
   // Tauri v2 Desktop intercepts OS file drag-and-drop (File Explorer, Discord Desktop, WhatsApp Desktop)
-  // via native tauri://drag-* events instead of HTML5 ondrop. Bridge those directly to Sheets rows.
+  // via webview-scoped events (emit_to_webview -> getCurrentWebview().onDragDropEvent) instead of HTML5 ondrop.
   useEffect(() => {
     if (route.isObs || (isStandingsOnly && !config.standings?.allowAdminLogoEdit)) return undefined;
-    const listen = typeof window !== 'undefined' ? window.__TAURI__?.event?.listen : null;
-    if (typeof listen !== 'function') return undefined;
+    const tauriApi = typeof window !== 'undefined' ? window.__TAURI__ : null;
+    const getCurWebview = tauriApi?.webview?.getCurrentWebview;
+    const eventListen = tauriApi?.event?.listen;
+    if (typeof getCurWebview !== 'function' && typeof eventListen !== 'function') return undefined;
 
     const findSheetRowAtPoint = (pos) => {
       if (!pos || !Number.isFinite(pos.x) || !Number.isFinite(pos.y)) return null;
       const dpr = window.devicePixelRatio || 1;
-      const points = [
-        [pos.x / dpr, pos.y / dpr],
-        [pos.x, pos.y],
-      ];
+      const points = dpr !== 1 ? [[pos.x / dpr, pos.y / dpr], [pos.x, pos.y]] : [[pos.x, pos.y]];
       for (const [cx, cy] of points) {
         if (!Number.isFinite(cx) || !Number.isFinite(cy)) continue;
         const els = document.elementsFromPoint(cx, cy);
@@ -2969,6 +2968,17 @@ export default function OverlayMotionStudioView({
             return {
               rowId: hit.getAttribute('data-sheet-logo-row-id') || '',
               slotNum: Number(hit.getAttribute('data-sheet-logo-slot')) || 0,
+            };
+          }
+        }
+        // Fallback rect scan (handles CSS zoom / transformed Sheets containers accurately)
+        const nodes = document.querySelectorAll('[data-sheet-logo-row-id]');
+        for (const node of nodes) {
+          const rect = node.getBoundingClientRect();
+          if (rect.width > 0 && rect.height > 0 && cx >= rect.left && cx <= rect.right && cy >= rect.top && cy <= rect.bottom) {
+            return {
+              rowId: node.getAttribute('data-sheet-logo-row-id') || '',
+              slotNum: Number(node.getAttribute('data-sheet-logo-slot')) || 0,
             };
           }
         }
@@ -3025,39 +3035,55 @@ export default function OverlayMotionStudioView({
       }
     };
 
+    const handleDragPayload = (type, payload) => {
+      if (type === 'enter' || type === 'over') {
+        const hit = findSheetRowAtPoint(payload?.position);
+        setDragOverLogoRowId(hit?.rowId || null);
+      } else if (type === 'leave') {
+        setDragOverLogoRowId(null);
+      } else if (type === 'drop') {
+        const paths = Array.isArray(payload?.paths) ? payload.paths : [];
+        const hit = findSheetRowAtPoint(payload?.position);
+        const targetRowId = hit?.rowId || dragOverLogoRowIdRef.current || '';
+        setDragOverLogoRowId(null);
+        if (paths.length === 0) return;
+        if (!targetRowId) {
+          setLogoUploadError('Lepaskan gambar tepat di atas baris team atau kotak LOGO pada Sheets.');
+          return;
+        }
+        const imgPath = paths.find((p) => /\.(png|jpe?g|webp|gif|bmp)$/i.test(String(p || '')));
+        if (!imgPath) {
+          setLogoUploadError('Fail yang diseret bukan gambar PNG/JPG/WebP.');
+          return;
+        }
+        handleNativeDropPath(targetRowId, hit?.slotNum || 0, String(imgPath));
+      }
+    };
+
     let active = true;
     const unlisteners = [];
     const bindTauriDrag = async () => {
       try {
-        const uEnter = await listen('tauri://drag-enter', (ev) => {
-          if (!active) return;
-          const hit = findSheetRowAtPoint(ev?.payload?.position);
-          setDragOverLogoRowId(hit?.rowId || null);
-        });
-        const uOver = await listen('tauri://drag-over', (ev) => {
-          if (!active) return;
-          const hit = findSheetRowAtPoint(ev?.payload?.position);
-          setDragOverLogoRowId(hit?.rowId || null);
-        });
-        const uLeave = await listen('tauri://drag-leave', () => {
-          if (!active) return;
-          setDragOverLogoRowId(null);
-        });
-        const uDrop = await listen('tauri://drag-drop', (ev) => {
-          if (!active) return;
-          const paths = Array.isArray(ev?.payload?.paths) ? ev.payload.paths : [];
-          const hit = findSheetRowAtPoint(ev?.payload?.position);
-          const targetRowId = hit?.rowId || dragOverLogoRowIdRef.current || '';
-          setDragOverLogoRowId(null);
-          if (!targetRowId || paths.length === 0) return;
-          const imgPath = paths.find((p) => /\.(png|jpe?g|webp|gif|bmp)$/i.test(String(p || '')));
-          if (!imgPath) {
-            setLogoUploadError('Fail yang diseret bukan gambar PNG/JPG/WebP.');
+        if (typeof getCurWebview === 'function') {
+          const webview = getCurWebview();
+          if (webview && typeof webview.onDragDropEvent === 'function') {
+            const un = await webview.onDragDropEvent((ev) => {
+              if (!active) return;
+              const p = ev?.payload || {};
+              handleDragPayload(p.type, p);
+            });
+            unlisteners.push(un);
             return;
           }
-          handleNativeDropPath(targetRowId, hit?.slotNum || 0, String(imgPath));
-        });
-        unlisteners.push(uEnter, uOver, uLeave, uDrop);
+        }
+        if (typeof eventListen === 'function') {
+          const opts = { target: { kind: 'Webview', label: 'main' } };
+          const uEnter = await eventListen('tauri://drag-enter', (ev) => active && handleDragPayload('enter', ev?.payload), opts);
+          const uOver = await eventListen('tauri://drag-over', (ev) => active && handleDragPayload('over', ev?.payload), opts);
+          const uLeave = await eventListen('tauri://drag-leave', () => active && handleDragPayload('leave', {}), opts);
+          const uDrop = await eventListen('tauri://drag-drop', (ev) => active && handleDragPayload('drop', ev?.payload), opts);
+          unlisteners.push(uEnter, uOver, uLeave, uDrop);
+        }
       } catch {
         // Ignore outside Tauri runtime
       }
@@ -5766,6 +5792,7 @@ export default function OverlayMotionStudioView({
       'ingameHeaderBgOpacity',
       bgOpacity > 0.04 ? Math.min(1, bgOpacity + 0.14) : bgOpacity
     );
+    const legOpVal = resolveColOp('ingameLegendBgOpacity', Math.max(0.75, hdrOpVal));
     const activeFontFamily = st.ingameFontFamily || 'default';
     const customFontUrl = st.ingameCustomFontUrl || '';
     const customFontName = st.ingameCustomFontName || 'Custom Font';
@@ -6685,6 +6712,7 @@ export default function OverlayMotionStudioView({
                     ingameElmBgOpacity: null,
                     ingamePtsBgOpacity: null,
                     ingameHeaderBgOpacity: null,
+                    ingameLegendBgOpacity: null,
                   },
                   false
                 )
@@ -6939,6 +6967,40 @@ export default function OverlayMotionStudioView({
                     </button>
                   ) : null}
                 </div>
+              </div>
+              <div>
+                <div className="flex items-center justify-between text-[10px] text-zinc-400 mb-0.5">
+                  <span>Transparency Kotak Legend</span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-mono tabular-nums text-[#D7FF00]">
+                      {Math.round(legOpVal * 100)}%
+                    </span>
+                    {st.ingameLegendBgOpacity !== null &&
+                    st.ingameLegendBgOpacity !== undefined &&
+                    st.ingameLegendBgOpacity !== '' ? (
+                      <button
+                        type="button"
+                        onClick={() => patchStandings({ ingameLegendBgOpacity: null }, true)}
+                        className="px-1.5 py-0.2 rounded bg-white/10 hover:bg-white/20 text-[9px] font-bold text-zinc-200 cursor-pointer"
+                        title="Reset transparency kotak legend ikut header"
+                      >
+                        Auto
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+                <input
+                  type="range"
+                  aria-label="Transparency kotak legend bawah Side Ranking"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={legOpVal}
+                  onChange={(e) =>
+                    patchStandings({ ingameLegendBgOpacity: Number(e.target.value) }, false)
+                  }
+                  className="w-full accent-[#D7FF00]"
+                />
               </div>
               <div className="grid grid-cols-2 gap-x-2.5">
                 <div>

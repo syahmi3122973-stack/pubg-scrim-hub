@@ -3169,9 +3169,12 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
       ? resolveHexColor(st.ingameLegendBgColor, '#090B10')
       : rgbToHex(hdrTeamR, hdrTeamG, hdrTeamB);
     const [lgR, lgG, lgB] = parseMasterAccentRgb(legBgHex);
-    const legBgIsDark = isDarkHexColor(legBgHex);
-    ctx.fillStyle = `rgba(${lgR}, ${lgG}, ${lgB}, ${Math.max(0.75, hdrAlpha)})`;
-    fillSnappedRect(tblLeft, rowsBot, tblW, legendH);
+    const legAlpha = resolveOpacityVal(st?.ingameLegendBgOpacity, Math.max(0.75, hdrAlpha));
+    const legBgIsDark = legAlpha < 0.35 ? true : isDarkHexColor(legBgHex);
+    if (legAlpha > 0.01) {
+      ctx.fillStyle = `rgba(${lgR}, ${lgG}, ${lgB}, ${legAlpha})`;
+      fillSnappedRect(tblLeft, rowsBot, tblW, legendH);
+    }
     const legMidY = rowsBot + legendH / 2 + 0.5;
     const rawLegFont = Number(st?.ingameLegendFontPx);
     const legFontPx =
