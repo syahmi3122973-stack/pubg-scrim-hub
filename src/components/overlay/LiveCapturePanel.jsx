@@ -52,6 +52,7 @@ import {
   createBootstrapGate,
   evaluateBootstrapGate,
   extractSobelTemplateFromCanvas,
+  findAbsentDnsSlots,
 } from './visualRowMatcher';
 import { extractImagesFromDropEvent } from '../../utils/extractDroppedImages';
 import {
@@ -529,6 +530,7 @@ export default function LiveCapturePanel({
   const bootstrapGateRef = useRef(null);
   const bootstrapBusyRef = useRef(false);
   const runPhase1BootstrapRef = useRef(null);
+  const reconcileAbsentDnsSlotsRef = useRef(null);
   const prevPageSlotsKeyRef = useRef('');
   const lastStateRevRef = useRef(0);
   const replayMediaTimeRef = useRef(0);
@@ -1052,6 +1054,14 @@ export default function LiveCapturePanel({
         });
       }
       const gate = bootstrapGateRef.current;
+      // Always record physically visible occupied slots for DNS/absent-team detection
+      if (gate) {
+        for (const c of scan.cards) {
+          if (c.isOccupied && Number.isFinite(Number(c.slot)) && Number(c.slot) >= 1) {
+            gate.seenPhysicalSlots.add(Number(c.slot));
+          }
+        }
+      }
       if (gate && gate.phase === 'PHASE_1_BOOTSTRAP') {
         const occSlotsSorted = scan.cards
           .filter((c) => c.isOccupied && c.slot)
@@ -1062,8 +1072,8 @@ export default function LiveCapturePanel({
         if (
           slotsKey &&
           slotsKey === prevPageSlotsKeyRef.current &&
-          (adbZoneRef.current === 'bottom' || adbZoneRef.current === 'mid') &&
-          gate.bootstrappedSlots.size >= Math.min(8, gate.expectedTeams)
+          (adbZoneRef.current === 'bot' || adbZoneRef.current === 'bottom' || adbZoneRef.current === 'mid') &&
+          gate.seenPhysicalSlots.size >= Math.min(8, gate.expectedTeams)
         ) {
           gate.bottomWallHit = true;
         }
@@ -1080,9 +1090,13 @@ export default function LiveCapturePanel({
             details: { matchNo: curMatchIdx + 1, validCount: evalBefore.validCount, expectedTeams: gate.expectedTeams, reason: evalBefore.reason },
             captureSnapshot: false,
           });
+          reconcileAbsentDnsSlotsRef.current?.(gate);
         } else {
           runPhase1BootstrapRef.current?.(wCanvas, scan.cards, { silent: true });
         }
+      } else if (gate && gate.phase === 'PHASE_2_LIVE' && gate.bottomWallHit && !gate.dnsReconciled) {
+        // Also reconcile absent DNS slots once bottom wall is reached even if Phase 1 timed out earlier
+        reconcileAbsentDnsSlotsRef.current?.(gate);
       }
     }
 
@@ -3281,6 +3295,7 @@ export default function LiveCapturePanel({
             'info',
             `MATCH ${activeMatchIdxRef.current + 1} PHASE 1 TAMAT (${evalRes.reason}): ${evalRes.validCount}/${bootstrapGateRef.current.expectedTeams} slot dikunci — beralih ke PHASE 2 LIVE (RapidOCR dihentikan).`
           );
+          reconcileAbsentDnsSlotsRef.current?.(bootstrapGateRef.current);
         }
       }
     } catch (err) {
@@ -3298,6 +3313,99 @@ export default function LiveCapturePanel({
   useEffect(() => {
     runPhase1BootstrapRef.current = runPhase1BootstrapForCards;
   }, [runPhase1BootstrapForCards]);
+
+  // After a full TOP -> MID -> BOT sweep, auto-mark any Sheets team slot absent from the game room as OUT (DNS)
+  // so Side Ranking dims them (0/4 alive) and Top 4 / UNSTOPPABLE count only real teams in the match.
+  const reconcileAbsentDnsSlots = useCallback(
+    (gate) => {
+      if (!gate || !gate.bottomWallHit || gate.dnsReconciled) return;
+      const { rows: activeRows, hasConfiguredRoster } = getActiveSheetRows(rowsRef.current || []);
+      if (!hasConfiguredRoster || activeRows.length === 0) return;
+      const ps = adbScrollMemRef.current?.pageSlots || {};
+      const extraSeen = [...(ps.top || []), ...(ps.mid || []), ...(ps.bot || [])];
+      const absent = findAbsentDnsSlots(gate, activeRows, {
+        extraSeenSlots: extraSeen,
+        trackedSlots: trackedSlotsRef.current,
+      });
+      gate.dnsReconciled = true;
+      if (absent.length === 0) return;
+
+      const nextStability = { ...(stabilityRef.current || {}) };
+      const nextTracked = { ...(trackedSlotsRef.current || {}) };
+      const dnsBatch = [];
+      for (const a of absent) {
+        nextStability[a.slot] = {
+          ...(nextStability[a.slot] || {}),
+          kills: 0,
+          eliminated: true,
+          absentDns: true,
+          elimRank: null,
+          confirmedAliveCount: 0,
+          maxSquadSize: 4,
+          pendingElimFrames: 0,
+        };
+        nextTracked[a.slot] = {
+          slot: a.slot,
+          teamName: a.teamName || `SLOT #${String(a.slot).padStart(2, '0')}`,
+          players: [],
+          aliveCount: 0,
+          aliveMask: [false, false, false, false],
+          source: 'DNS',
+          kills: 0,
+          eliminated: true,
+          absentDns: true,
+          elimRank: null,
+          matchedSheet: true,
+        };
+        dnsBatch.push({
+          slot: a.slot,
+          rowId: a.rowId,
+          kills: 0,
+          newlyEliminated: false, // Never trigger fake Squad Wipe banner for DNS teams
+          eliminated: true,
+          aliveCount: 0,
+          aliveMask: [false, false, false, false],
+          elimRank: null,
+        });
+      }
+      stabilityRef.current = nextStability;
+      trackedSlotsRef.current = nextTracked;
+      setTrackedSlots(nextTracked);
+
+      const labelList = absent.map((a) => `#${String(a.slot).padStart(2, '0')} (${a.teamName})`).join(', ');
+      appendLog('warn', `👻 SLOT TIDAK MASUK ROOM (DNS): ${labelList} ditanda MATI (OUT) di Live Ranking.`);
+      recordForensic({
+        category: 'STATUS_OUT',
+        action: 'DNS_ABSENT_AUTO_OUT',
+        reasonCode: 'ABSENT_FROM_ROOM_DNS',
+        priority: 'normal',
+        message: `Match ${activeMatchIdxRef.current + 1}: ${absent.length} slot tiada dalam room ditanda MATI/DNS di Live Ranking: ${labelList}`,
+        details: {
+          matchNo: activeMatchIdxRef.current + 1,
+          absentSlots: absent,
+          seenCount: gate.seenPhysicalSlots?.size || 0,
+        },
+        captureSnapshot: false,
+      });
+
+      if (
+        dnsBatch.length > 0 &&
+        syncModeRef.current === 'live' &&
+        !(replayActiveRef.current && replaySandboxRef.current)
+      ) {
+        onApplyLiveCaptureUpdate?.(
+          dnsBatch,
+          activeMatchIdxRef.current,
+          computeMatchMvpFromTracked(nextTracked)
+        );
+      }
+    },
+    [appendLog, onApplyLiveCaptureUpdate, recordForensic]
+  );
+
+  useEffect(() => {
+    reconcileAbsentDnsSlotsRef.current = reconcileAbsentDnsSlots;
+  }, [reconcileAbsentDnsSlots]);
 
   const handleBootstrapIgnsLocalAi = async () => {
     const wCanvas = workCanvasRefs.current.A;
@@ -3618,7 +3726,7 @@ export default function LiveCapturePanel({
             slot: Number(item.slot),
             rowId: sheetRow.id,
             kills: Math.max(sheetKills, itemKills),
-            newlyEliminated: Boolean(item.eliminated && !sheetRow.eliminated),
+            newlyEliminated: Boolean(item.eliminated && !item.absentDns && !sheetRow.eliminated),
             eliminated: Boolean(item.eliminated),
             aliveCount: itemAlive,
             aliveMask: [0, 1, 2, 3].map((k) => k < itemAlive),

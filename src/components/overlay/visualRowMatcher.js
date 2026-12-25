@@ -186,10 +186,42 @@ export function createBootstrapGate({
     timeoutMs,
     startedAtMs,
     bootstrappedSlots: new Set(),
+    seenPhysicalSlots: new Set(),
+    dnsReconciled: false,
     bottomWallHit: false,
     sweepCycles: 0,
     phase: 'PHASE_1_BOOTSTRAP',
   };
+}
+
+/**
+ * Identifies registered Sheets slots that NEVER physically appeared in the game room
+ * after a complete TOP -> MID -> BOT sweep (`bottomWallHit === true`).
+ * Returns absent rows so Live Ranking marks them dead (`eliminated: true, aliveCount: 0`)
+ * without firing fake Squad Wipe notifications.
+ */
+export function findAbsentDnsSlots(gate, activeRows = [], { extraSeenSlots = [], trackedSlots = {} } = {}) {
+  if (!gate || !gate.bottomWallHit || gate.dnsReconciled) return [];
+  const seen = new Set([
+    ...(gate.seenPhysicalSlots || []),
+    ...(gate.bootstrappedSlots || []),
+    ...(extraSeenSlots || []),
+  ]);
+  // Safety floor: only mark absent slots after seeing a real multi-team lobby on screen
+  if (seen.size < 4) return [];
+
+  const absent = [];
+  for (let i = 0; i < (activeRows || []).length; i += 1) {
+    const r = activeRows[i];
+    if (!r || r.hidden || r.locked || !String(r.teamName || '').trim()) continue;
+    const slot = Number(r.slot) || i + 1;
+    if (seen.has(slot)) continue;
+    const tr = trackedSlots?.[slot];
+    if (tr && !tr.absentDns && ((Number(tr.kills) || 0) > 0 || (tr.players || []).length > 0)) continue;
+    if ((Number(r.kills) || 0) > 0) continue;
+    absent.push({ slot, rowId: r.id, teamName: r.teamName });
+  }
+  return absent;
 }
 
 /**
