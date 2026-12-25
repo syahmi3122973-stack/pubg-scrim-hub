@@ -676,6 +676,46 @@ export function computeFrameDiagnostics(ctx, width, height) {
   };
 }
 
+async function readRemainingPlayersCrop(worker, canvas, rect, scale, teamCount) {
+  // In "Remaining 60  Team 17", "Remaining" ends around ~41% of banner width and "60" sits in ~42%..58%.
+  // Crop strictly right of "Remaining" and take the rightmost 2-3 digits so stray letters never poison it.
+  for (const [xFrac, wFrac] of [[0.415, 0.175], [0.385, 0.205]]) {
+    for (const remMargin of [18, 11]) {
+      const remCrop = prepareOcrCropCanvas(
+        canvas,
+        rect.x + rect.w * xFrac,
+        rect.y + rect.h * 0.12,
+        rect.w * wFrac,
+        rect.h * 0.86,
+        {
+          scale,
+          mode: 'luma',
+          adaptiveBg: true,
+          autoStretch: true,
+          bgMargin: remMargin,
+          pad: 12,
+        }
+      );
+      await worker.setParameters({
+        tessedit_char_whitelist: '0123456789',
+        tessedit_pageseg_mode: '7',
+      });
+      const rRes = await worker.recognize(remCrop);
+      const allDigits = String(rRes?.data?.text || '').replace(/\D/g, '');
+      if (!allDigits) continue;
+      const candidateStr =
+        allDigits.length >= 3 && allDigits.slice(-3) === '100'
+          ? '100'
+          : allDigits.slice(-2);
+      const rNum = clampInt(candidateStr, 1, 100, 0);
+      if (rNum >= teamCount && rNum <= Math.min(100, teamCount * 4)) {
+        return rNum;
+      }
+    }
+  }
+  return null;
+}
+
 async function readSpectatorTeamCounter(worker, canvas, rect) {
   // First pass: read full "Remaining XX Team YY" banner to anchor strictly after the word "Team"
   // so 'm' in "Team" can never bleed into "12"/"17" when only "2"/"7" teams remain.
@@ -710,35 +750,7 @@ async function readSpectatorTeamCounter(worker, canvas, rect) {
             ? parsedRemPlayers
             : null;
         if (remPlayersVal === null) {
-          // Dedicated numeric-only crop on the "Remaining XX" slot (between "Remaining" and "Team")
-          for (const remMargin of [18, 11]) {
-            const remCrop = prepareOcrCropCanvas(
-              canvas,
-              rect.x + rect.w * 0.34,
-              rect.y + rect.h * 0.12,
-              rect.w * 0.24,
-              rect.h * 0.86,
-              {
-                scale: fullScale,
-                mode: 'luma',
-                adaptiveBg: true,
-                autoStretch: true,
-                bgMargin: remMargin,
-                pad: 12,
-              }
-            );
-            await worker.setParameters({
-              tessedit_char_whitelist: '0123456789',
-              tessedit_pageseg_mode: '7',
-            });
-            const rRes = await worker.recognize(remCrop);
-            const rDigits = String(rRes?.data?.text || '').replace(/\D/g, '').slice(0, 3);
-            const rNum = clampInt(rDigits, 1, 100, 0);
-            if (rNum >= val && rNum <= Math.min(100, val * 4)) {
-              remPlayersVal = rNum;
-              break;
-            }
-          }
+          remPlayersVal = await readRemainingPlayersCrop(worker, canvas, rect, fullScale, val);
         }
         return { raw: text.trim(), remainingTeams: val, remainingPlayers: remPlayersVal };
       }
@@ -769,7 +781,10 @@ async function readSpectatorTeamCounter(worker, canvas, rect) {
         const digits = String(res?.data?.text || '').replace(/\D/g, '');
         if (digits.length >= 2) {
           const val = Number.parseInt(digits.slice(-2), 10);
-          if (val >= 10 && val <= 25) return { raw: digits, remainingTeams: val, remainingPlayers: null };
+          if (val >= 10 && val <= 25) {
+            const remP = await readRemainingPlayersCrop(worker, canvas, rect, fullScale, val);
+            return { raw: digits, remainingTeams: val, remainingPlayers: remP };
+          }
         } else if (digits.length === 1 && !singleCandidate) {
           const val = clampInt(digits, 1, 9, 0);
           if (val >= 1) singleCandidate = val;
@@ -778,7 +793,10 @@ async function readSpectatorTeamCounter(worker, canvas, rect) {
     }
     if (singleCandidate) break;
   }
-  return { raw: String(singleCandidate || ''), remainingTeams: singleCandidate, remainingPlayers: null };
+  const remP = singleCandidate
+    ? await readRemainingPlayersCrop(worker, canvas, rect, fullScale, singleCandidate)
+    : null;
+  return { raw: String(singleCandidate || ''), remainingTeams: singleCandidate, remainingPlayers: remP };
 }
 
 /**
@@ -1342,7 +1360,8 @@ export async function readSpectatorCardKills(
   let hasFailedKillRow = false;
   let allRowsHaveElimWord = bands.length > 0;
   const kx = rect.x + rect.w * 0.708;
-  const kw = rect.w * 0.282;
+  // Extend slightly past card right border (up to 1.013*w) so the trailing 'ns' of "Eliminations" is never clipped
+  const kw = Math.max(12, Math.min(canvas.width - kx, rect.w * 0.305));
 
   for (let bandIdx = 0; bandIdx < bands.length; bandIdx += 1) {
     const band = bands[bandIdx];
@@ -1401,12 +1420,24 @@ export async function readSpectatorCardKills(
     await setWorkerParamsCached(worker, { whitelist: '', psm: '7', noDawg: false });
     const res = await worker.recognize(crop);
     let rowConf = Number(res?.data?.confidence) || 0;
-    let digitConf = rowConf;
     const rawLine = String(res?.data?.text || '').trim();
     const rawLeadToken = rawLine.replace(/^[/?\\+\s]+/, '').split(/\s+/)[0] || '';
     const hasElimWord = /[A-Za-z}]{4,}/.test(rawLine) || /elim|imin|minat|natio|mos|mtr/i.test(rawLine);
     let kills = parseKillLineString(rawLine);
+    // Prefer Tesseract's confidence on the leading digit token itself so a slightly clipped "Eliminations"
+    // suffix does not falsely drag a crisp "0" or "2" below LOW_CONFIDENCE.
+    const firstWord = Array.isArray(res?.data?.words) ? res.data.words[0] : null;
+    const firstWordConf =
+      kills !== null &&
+      hasElimWord &&
+      firstWord &&
+      /^\d{1,2}$/.test(String(firstWord.text || '').replace(/^[/?\\+\s]+/, '').trim())
+        ? Number(firstWord.confidence) || 0
+        : 0;
+    let digitConf = Math.max(rowConf, firstWordConf);
+    if (firstWordConf >= 75) rowConf = Math.max(rowConf, Math.round(firstWordConf * 0.92));
     let digitRaw = '';
+    let digitVerifiedByIso = false;
 
     // Isolate the digit token strictly before "Eliminations" when OCR missed it, read ambiguous 5/9/6/3/1-slash, or hit brackets
     // Guard dimmed OUT cards: always re-verify kills === 1 on dimmed cards so a faint '/0' never slips in as '1'
@@ -1528,6 +1559,12 @@ export async function readSpectatorCardKills(
       const isAmbiguousSlashOrBracketOne =
         kills === 1 && (/[|\][!lI{}()]/.test(rawLeadToken) || /^[|!lI]+$/.test(rawLeadToken));
       if (resolvedDigit !== null) {
+        digitVerifiedByIso = true;
+        // Structural verification (looksLikeZero/One/Five/Nine/Six) is immune to clipped "Eliminations" word noise
+        if (digitRaw.startsWith('struct:') || digitRaw.includes('/struct:')) {
+          digitConf = Math.max(digitConf, 84);
+          rowConf = Math.max(rowConf, 80);
+        }
         // PUBG condensed '6' often reads as 'B' on full-line OCR and '0' on isolated digits — never wipe 'B'/'G' down to 0
         kills = resolvedDigit === 0 && hasElimWord && isShortBG ? 6 : resolvedDigit;
       } else if (isAmbiguousSlashOrBracketOne) {
@@ -1545,7 +1582,7 @@ export async function readSpectatorCardKills(
       hasFailedKillRow = true;
     }
     const hasBracketNoise = /^[§?{}[\]()]/.test(rawLeadToken) || /[§?{}[\]]/.test(rawLeadToken);
-    const cleanRow = Boolean(hasElimWord && !isBareElimWord && !rowFailed && !hasBracketNoise);
+    const cleanRow = Boolean(hasElimWord && !isBareElimWord && !rowFailed && (!hasBracketNoise || digitVerifiedByIso));
     if (!cleanRow) allRowsHaveElimWord = false;
     const finalConf = rowFailed ? 35 : rowConf > 0 ? Math.min(100, Math.round(rowConf)) : 50;
     const finalDigitConf = rowFailed ? 35 : digitConf > 0 ? Math.min(100, Math.round(digitConf)) : finalConf;
