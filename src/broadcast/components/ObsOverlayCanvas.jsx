@@ -1481,8 +1481,8 @@ export function PmgcWidgetPreviewLayer({
       const dx = Math.round((ev.clientX - d.startX) / d.stageScale);
       const dy = Math.round((ev.clientY - d.startY) / d.stageScale);
       onUpdateWidgetOffset(d.key, {
-        x: Math.max(-960, Math.min(960, d.origX + dx)),
-        y: Math.max(-540, Math.min(540, d.origY + dy)),
+        x: Math.max(-1920, Math.min(1920, d.origX + dx)),
+        y: Math.max(-1080, Math.min(1080, d.origY + dy)),
       });
     };
     const onUp = () => {

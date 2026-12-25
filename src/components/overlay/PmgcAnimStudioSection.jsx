@@ -971,8 +971,8 @@ export default function PmgcAnimStudioSection({
             <div className="grid grid-cols-2 gap-3 pt-1">
               <SliderItem label="Skala" value={Math.round(style.scale * 100)} min={50} max={180} step={5} unit="%" onChange={(v) => patch({ scale: Number((v / 100).toFixed(2)) }, false)} />
               <SliderItem label="Opacity" value={Math.round((style.bgOpacity ?? 0.9) * 100)} min={0} max={100} step={5} unit="%" onChange={(v) => patch({ bgOpacity: Number((v / 100).toFixed(2)) }, false)} />
-              <SliderItem label="Posisi X" value={style.x} min={-960} max={960} step={5} unit="px" onChange={(v) => patch({ x: v }, false)} />
-              <SliderItem label="Posisi Y" value={style.y} min={-540} max={540} step={5} unit="px" onChange={(v) => patch({ y: v }, false)} />
+              <SliderItem label="Posisi X" value={style.x} min={-1920} max={1920} step={5} unit="px" onChange={(v) => patch({ x: v }, false)} />
+              <SliderItem label="Posisi Y" value={style.y} min={-1080} max={1080} step={5} unit="px" onChange={(v) => patch({ y: v }, false)} />
             </div>
           </div>
         )}

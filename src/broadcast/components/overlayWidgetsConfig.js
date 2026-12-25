@@ -439,8 +439,8 @@ export function mergeOverlayWidgets(raw) {
       fontSize: Math.round(clamp(r.fontSize, 10, 48, def.fontSize)),
       borderRadius: Math.round(clamp(r.borderRadius, 0, 28, def.borderRadius)),
       scale: Number(clamp(r.scale, 0.5, 1.8, def.scale).toFixed(2)),
-      x: Math.round(clamp(r.x, -960, 960, def.x)),
-      y: Math.round(clamp(r.y, -540, 540, def.y)),
+      x: Math.round(clamp(r.x, -1920, 1920, def.x)),
+      y: Math.round(clamp(r.y, -1080, 1080, def.y)),
     };
 
     if (key === 'throneCrown') {

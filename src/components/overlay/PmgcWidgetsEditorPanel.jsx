@@ -208,8 +208,8 @@ export default function PmgcWidgetsEditorPanel({
             <SliderRow
               label="Posisi X"
               value={style.x || 0}
-              min={-960}
-              max={960}
+              min={-1920}
+              max={1920}
               step={5}
               displayValue={`${style.x || 0}px`}
               onChange={(val) => patchWidget({ x: val }, false)}
@@ -217,8 +217,8 @@ export default function PmgcWidgetsEditorPanel({
             <SliderRow
               label="Posisi Y"
               value={style.y || 0}
-              min={-540}
-              max={540}
+              min={-1080}
+              max={1080}
               step={5}
               displayValue={`${style.y || 0}px`}
               onChange={(val) => patchWidget({ y: val }, false)}
@@ -266,8 +266,8 @@ export default function PmgcWidgetsEditorPanel({
               <SliderRow
                 label="Posisi X"
                 value={style.x}
-                min={-960}
-                max={960}
+                min={-1920}
+                max={1920}
                 step={5}
                 displayValue={`${style.x}px`}
                 onChange={(val) => patchWidget({ x: val }, false)}
@@ -275,8 +275,8 @@ export default function PmgcWidgetsEditorPanel({
               <SliderRow
                 label="Posisi Y"
                 value={style.y}
-                min={-540}
-                max={540}
+                min={-1080}
+                max={1080}
                 step={5}
                 displayValue={`${style.y}px`}
                 onChange={(val) => patchWidget({ y: val }, false)}
