@@ -38,6 +38,13 @@ const SURFACE_OPTIONS = [
   { id: 'solid', label: 'Solid Flat' },
 ];
 
+const ANIM_STYLE_OPTIONS = [
+  { id: 'auto', label: 'Auto (Lalai)' },
+  { id: 'morph', label: 'PMGC Morph' },
+  { id: 'flare', label: 'Esports Flare' },
+  { id: 'unstoppable', label: 'Chevron Wipe' },
+];
+
 function SliderItem({ label, value, min, max, step = 1, unit = '', onChange }) {
   return (
     <div>
@@ -113,13 +120,24 @@ export default function PmgcAnimStudioSection({
   const [sampleFlag, setSampleFlag] = useState('🇹🇷');
   const [sampleCountryCode, setSampleCountryCode] = useState('TUR');
 
-  const durationMs = isMostKill
-    ? 3910
-    : isUnstoppable
-    ? 3900
-    : isTop4
-    ? Math.max(1200, (Number(style?.slamMs) || 620) + 1200)
-    : Math.max(2500, Number(style?.durationMs) || 6000);
+  const effectiveAnimMode = isBanner
+    ? style?.animStyle === 'flare' || style?.animStyle === 'unstoppable' || style?.animStyle === 'morph'
+      ? style.animStyle
+      : isMostKill
+      ? 'flare'
+      : isUnstoppable
+      ? 'unstoppable'
+      : 'morph'
+    : 'morph';
+
+  const durationMs =
+    isBanner && effectiveAnimMode === 'flare'
+      ? 3910
+      : isBanner && effectiveAnimMode === 'unstoppable'
+      ? 3900
+      : isTop4
+      ? Math.max(1200, (Number(style?.slamMs) || 620) + 1200)
+      : Math.max(2500, Number(style?.durationMs) || 6000);
   const slamMs = Math.max(250, Number(style?.slamMs) || 620);
   const morphStartMs = Math.max(slamMs + 150, Number(style?.morphStartMs) || 2750);
   const morphDurMs = Math.max(200, Number(style?.morphDurationMs) || 750);
@@ -239,23 +257,24 @@ export default function PmgcAnimStudioSection({
   );
   const sampleLeaderPct = useMemo(() => Math.max(...Array.from(sampleProbs.values()), 0), [sampleProbs]);
 
-  const checkpoints = isMostKill
-    ? [
-        { label: '1. Intro & Flare', ms: 180 },
-        { label: '2. Banner Tier', ms: 750 },
-        { label: '3. Wipe & 2-Panel', ms: 1480 },
-        { label: '4. Hold', ms: 2500 },
-        { label: '5. Invert & Exit', ms: 3260 },
-      ]
-    : isUnstoppable
-    ? [
-        { label: '1. Split Digit', ms: 210 },
-        { label: '2. Banner', ms: 720 },
-        { label: '3. Panel Kiri', ms: 1350 },
-        { label: '4. Hold', ms: 2450 },
-        { label: '5. Chevron Exit', ms: 3500 },
-      ]
-    : isTop4
+  const checkpoints =
+    isBanner && effectiveAnimMode === 'flare'
+      ? [
+          { label: '1. Intro & Flare', ms: 180 },
+          { label: '2. Banner Tier', ms: 750 },
+          { label: '3. Wipe & 2-Panel', ms: 1480 },
+          { label: '4. Hold', ms: 2500 },
+          { label: '5. Invert & Exit', ms: 3260 },
+        ]
+      : isBanner && effectiveAnimMode === 'unstoppable'
+      ? [
+          { label: '1. Split Digit', ms: 210 },
+          { label: '2. Banner', ms: 720 },
+          { label: '3. Panel Kiri', ms: 1350 },
+          { label: '4. Hold', ms: 2450 },
+          { label: '5. Chevron Exit', ms: 3500 },
+        ]
+      : isTop4
     ? [
         { label: '1. Slam', ms: Math.round(slamMs * 0.55) },
         { label: '2. Flash & Lock', ms: Math.round(slamMs * 0.92) },
@@ -341,7 +360,7 @@ export default function PmgcAnimStudioSection({
               </div>
             )}
             {isTop4 && (
-              <div className="absolute top-1/2 left-1/2 -translate-y-1/2 w-[1120px]">
+              <div className="absolute top-1/2 left-1/2 -translate-y-1/2 w-[1260px]">
                 <Top4EndgameHudView
                   teams={SAMPLE_TOP4_TEAMS}
                   rankBySlot={sampleRankMap}
@@ -546,6 +565,49 @@ export default function PmgcAnimStudioSection({
 
         {activeTab === 'shapes' && !isCrown && (
           <div className="space-y-3">
+            {isBanner && (
+              <div className="space-y-1.5">
+                <span className="text-[11px] font-medium text-zinc-300">Pilihan Gaya Animasi</span>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {ANIM_STYLE_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        patch({ animStyle: opt.id }, true);
+                        setScrubMs(0);
+                        setIsPlaying(true);
+                      }}
+                      className={`py-1.5 px-2 rounded-md border text-[11px] font-bold cursor-pointer ${
+                        (style.animStyle || 'auto') === opt.id
+                          ? 'bg-[#D7FF00] border-[#D7FF00] text-zinc-950'
+                          : 'bg-[#121216] border-white/[0.08] text-zinc-300 hover:border-white/25'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={style.showLogo !== false}
+              onClick={() => patch({ showLogo: style.showLogo === false }, true)}
+              className={`w-full flex items-center justify-between px-3 py-2 rounded-lg border text-xs font-bold cursor-pointer transition ${
+                style.showLogo !== false
+                  ? 'bg-[#D7FF00]/15 border-[#D7FF00]/55 text-[#D7FF00]'
+                  : 'bg-[#121216] border-white/[0.08] text-zinc-400 hover:border-white/25'
+              }`}
+            >
+              <span>Logo Team (ON / OFF)</span>
+              <span className="font-mono text-[10px]">
+                {style.showLogo !== false ? 'ON' : 'OFF'}
+              </span>
+            </button>
+
             <div className="space-y-1.5">
               <span className="text-[11px] font-medium text-zinc-300">Bentuk Banner</span>
               <div className="grid grid-cols-3 gap-1.5">
@@ -817,11 +879,32 @@ export default function PmgcAnimStudioSection({
 
         {activeTab === 'layout' && !isCrown && (
           <div className="space-y-3">
-            <div className="grid grid-cols-2 gap-1.5">
+            {/* 1. Teks Utama / Tajuk / IGN */}
+            <div className="rounded-lg bg-[#121216] border border-white/[0.08] p-2.5 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold text-white">Teks Utama (IGN / Tajuk)</span>
+                <div className="flex gap-1">
+                  {['italic', 'normal'].map((fw) => (
+                    <button
+                      key={fw}
+                      type="button"
+                      onClick={() => patch({ fontWeightStyle: fw }, true)}
+                      className={`px-2 py-0.5 rounded border text-[10px] font-bold cursor-pointer ${
+                        style.fontWeightStyle === fw
+                          ? 'bg-[#D7FF00] border-[#D7FF00] text-zinc-950'
+                          : 'bg-[#0A0A0C] border-white/[0.08] text-zinc-300'
+                      }`}
+                    >
+                      {fw === 'italic' ? 'Italic' : 'Normal'}
+                    </button>
+                  ))}
+                </div>
+              </div>
               <select
+                aria-label="Font teks utama"
                 value={isTop4 || isStatus ? style.displayFont : style.fontFamily}
                 onChange={(e) => patch(isTop4 || isStatus ? { displayFont: e.target.value } : { fontFamily: e.target.value }, true)}
-                className="w-full bg-[#121216] border border-white/[0.10] rounded-lg px-2 py-1.5 text-[11px] font-semibold text-white cursor-pointer"
+                className="w-full bg-[#0A0A0C] border border-white/[0.10] rounded-md px-2 py-1.5 text-[11px] font-semibold text-white cursor-pointer"
               >
                 {OVERLAY_FONT_PRESETS.map((f) => (
                   <option key={f.id} value={f.id} className="bg-zinc-950 text-white">
@@ -829,26 +912,65 @@ export default function PmgcAnimStudioSection({
                   </option>
                 ))}
               </select>
-              <div className="grid grid-cols-2 gap-1">
-                {['italic', 'normal'].map((fw) => (
-                  <button
-                    key={fw}
-                    type="button"
-                    onClick={() => patch({ fontWeightStyle: fw }, true)}
-                    className={`rounded-lg border text-[11px] font-bold cursor-pointer ${
-                      style.fontWeightStyle === fw
-                        ? 'bg-[#D7FF00] border-[#D7FF00] text-zinc-950'
-                        : 'bg-[#121216] border-white/[0.08] text-zinc-300'
-                    }`}
-                  >
-                    {fw === 'italic' ? 'Italic' : 'Normal'}
-                  </button>
-                ))}
-              </div>
+              <SliderItem label="Saiz Teks Utama" value={style.fontSize} min={12} max={48} unit="px" onChange={(v) => patch({ fontSize: v }, false)} />
             </div>
-            <div className="grid grid-cols-2 gap-3">
-              <SliderItem label="Saiz Font" value={style.fontSize} min={12} max={44} unit="px" onChange={(v) => patch({ fontSize: v }, false)} />
+
+            {/* 2. Angka / Nombor (Kills / #Rank / %) */}
+            <div className="rounded-lg bg-[#121216] border border-white/[0.08] p-2.5 space-y-2">
+              <span className="block text-[11px] font-bold text-white">Angka / Nombor (Kills / #Rank / %)</span>
+              <select
+                aria-label="Font angka"
+                value={style.numberFont || 'default'}
+                onChange={(e) => patch({ numberFont: e.target.value }, true)}
+                className="w-full bg-[#0A0A0C] border border-white/[0.10] rounded-md px-2 py-1.5 text-[11px] font-semibold text-white cursor-pointer"
+              >
+                {OVERLAY_FONT_PRESETS.map((f) => (
+                  <option key={f.id} value={f.id} className="bg-zinc-950 text-white">
+                    {f.label}
+                  </option>
+                ))}
+              </select>
+              <SliderItem
+                label="Saiz Angka (0 = Auto)"
+                value={style.numberFontSize || 0}
+                min={0}
+                max={96}
+                step={2}
+                unit={style.numberFontSize > 0 ? 'px' : ''}
+                onChange={(v) => patch({ numberFontSize: v }, false)}
+              />
+            </div>
+
+            {/* 3. Sub-Teks / Label Kecil (ELIMS / Tier / Bar Team) */}
+            <div className="rounded-lg bg-[#121216] border border-white/[0.08] p-2.5 space-y-2">
+              <span className="block text-[11px] font-bold text-white">Sub-Teks / Label (ELIMS / Tier / Team)</span>
+              <select
+                aria-label="Font sub-teks"
+                value={style.subFontFamily || 'default'}
+                onChange={(e) => patch({ subFontFamily: e.target.value }, true)}
+                className="w-full bg-[#0A0A0C] border border-white/[0.10] rounded-md px-2 py-1.5 text-[11px] font-semibold text-white cursor-pointer"
+              >
+                {OVERLAY_FONT_PRESETS.map((f) => (
+                  <option key={f.id} value={f.id} className="bg-zinc-950 text-white">
+                    {f.label}
+                  </option>
+                ))}
+              </select>
+              <SliderItem
+                label="Saiz Sub-Teks (0 = Auto)"
+                value={style.subFontSize || 0}
+                min={0}
+                max={32}
+                step={1}
+                unit={style.subFontSize > 0 ? 'px' : ''}
+                onChange={(v) => patch({ subFontSize: v }, false)}
+              />
+            </div>
+
+            {/* 4. Skala & Posisi */}
+            <div className="grid grid-cols-2 gap-3 pt-1">
               <SliderItem label="Skala" value={Math.round(style.scale * 100)} min={50} max={180} step={5} unit="%" onChange={(v) => patch({ scale: Number((v / 100).toFixed(2)) }, false)} />
+              <SliderItem label="Opacity" value={Math.round((style.bgOpacity ?? 0.9) * 100)} min={0} max={100} step={5} unit="%" onChange={(v) => patch({ bgOpacity: Number((v / 100).toFixed(2)) }, false)} />
               <SliderItem label="Posisi X" value={style.x} min={-960} max={960} step={5} unit="px" onChange={(v) => patch({ x: v }, false)} />
               <SliderItem label="Posisi Y" value={style.y} min={-540} max={540} step={5} unit="px" onChange={(v) => patch({ y: v }, false)} />
             </div>

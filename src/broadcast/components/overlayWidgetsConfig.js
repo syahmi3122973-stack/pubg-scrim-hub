@@ -168,6 +168,11 @@ const COMMON_VISUAL_DEFAULTS = {
   morphStartMs: 2750,
   morphDurationMs: 750,
   exitMs: 550,
+  animStyle: 'auto',
+  numberFont: 'default',
+  subFontFamily: 'default',
+  numberFontSize: 0,
+  subFontSize: 0,
   stage2Text: '',
   barSubText: '',
   scale: 1,
@@ -251,8 +256,18 @@ export const DEFAULT_OVERLAY_WIDGETS = {
     wingBottomText: 'MVP',
   },
   throneCrown: {
+    ...COMMON_VISUAL_DEFAULTS,
     enabled: true,
     zIndex: 44,
+    accentColor: '#E61919',
+    bgColor: '#0D0505',
+    bgColor2: '#4A0808',
+    barBgColor: '#FF6B00',
+    bgOpacity: 0.98,
+    fontFamily: 'default',
+    fontSize: 30,
+    stage1Text: 'UNSTOPPABLE',
+    wingBottomText: 'UNSTOPPABLE',
     iconSize: 14,
     crownColor: '#E61919',
     scale: 1,
@@ -371,20 +386,6 @@ export function mergeOverlayWidgets(raw) {
     const def = DEFAULT_OVERLAY_WIDGETS[key];
     const r = src[key] && typeof src[key] === 'object' ? src[key] : {};
 
-    if (key === 'throneCrown') {
-      out[key] = {
-        enabled: r.enabled !== false,
-        zIndex: Math.round(clamp(r.zIndex, 0, 120, def.zIndex)),
-        iconSize: Math.round(clamp(r.iconSize, 10, 48, def.iconSize)),
-        crownColor: normHex(r.crownColor, def.crownColor),
-        scale: Number(clamp(r.scale, 0.5, 1.8, def.scale ?? 1).toFixed(2)),
-        opacity: Number(clamp(r.opacity, 0.1, 1, def.opacity ?? 0.98).toFixed(2)),
-        x: Math.round(clamp(r.x, -960, 960, 0)),
-        y: Math.round(clamp(r.y, -540, 540, 0)),
-      };
-      continue;
-    }
-
     const common = {
       enabled: r.enabled !== false,
       zIndex: Math.round(clamp(r.zIndex, 0, 120, def.zIndex)),
@@ -413,6 +414,13 @@ export function mergeOverlayWidgets(raw) {
       fontWeightStyle: ['normal', 'italic'].includes(r.fontWeightStyle)
         ? r.fontWeightStyle
         : def.fontWeightStyle,
+      animStyle: ['auto', 'morph', 'flare', 'unstoppable'].includes(r.animStyle)
+        ? r.animStyle
+        : def.animStyle || 'auto',
+      numberFont: normFont(r.numberFont, def.numberFont || 'default'),
+      subFontFamily: normFont(r.subFontFamily, def.subFontFamily || 'default'),
+      numberFontSize: Math.round(clamp(r.numberFontSize, 0, 96, def.numberFontSize || 0)),
+      subFontSize: Math.round(clamp(r.subFontSize, 0, 36, def.subFontSize || 0)),
       showWing: r.showWing !== false,
       showTeamBar: r.showTeamBar !== false,
       showLogo: r.showLogo !== false,
@@ -434,6 +442,17 @@ export function mergeOverlayWidgets(raw) {
       x: Math.round(clamp(r.x, -960, 960, def.x)),
       y: Math.round(clamp(r.y, -540, 540, def.y)),
     };
+
+    if (key === 'throneCrown') {
+      out[key] = {
+        ...common,
+        fontFamily: normFont(r.fontFamily, def.fontFamily),
+        iconSize: Math.round(clamp(r.iconSize, 10, 48, def.iconSize)),
+        crownColor: normHex(r.crownColor, def.crownColor),
+        opacity: Number(clamp(r.opacity, 0.1, 1, def.opacity ?? 0.98).toFixed(2)),
+      };
+      continue;
+    }
 
     if (key === 'top4Endgame') {
       out[key] = {

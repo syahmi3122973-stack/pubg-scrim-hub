@@ -499,7 +499,7 @@ export default function RemotePmgcOverlayLayer({
         {showTop4 && (
           <section
             ref={top4Ref}
-            className="absolute bottom-7 left-1/2 w-[1120px]"
+            className="absolute bottom-7 left-1/2 w-[1260px]"
             style={{ zIndex: widgets.top4Endgame.zIndex ?? 30 }}
           >
             <Top4EndgameHudView

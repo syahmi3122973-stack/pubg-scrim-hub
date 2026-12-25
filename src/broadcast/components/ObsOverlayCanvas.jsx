@@ -575,8 +575,18 @@ function isUnstoppableEvent(ev) {
   return ev?.eventType === 'UNSTOPPABLE';
 }
 
-function isStandaloneFlareEvent(ev) {
-  return isMostKillEvent(ev) || isUnstoppableEvent(ev);
+function resolveEffectiveAnimStyle(ev, widgets) {
+  const wk = ev ? EVENT_TYPE_TO_WIDGET_KEY[ev.eventType] : null;
+  const raw = wk && widgets?.[wk]?.animStyle;
+  if (raw === 'flare' || raw === 'unstoppable' || raw === 'morph') return raw;
+  if (isUnstoppableEvent(ev)) return 'unstoppable';
+  if (isMostKillEvent(ev)) return 'flare';
+  return 'morph';
+}
+
+function isStandaloneFlareEvent(ev, widgets) {
+  const mode = resolveEffectiveAnimStyle(ev, widgets);
+  return mode === 'flare' || mode === 'unstoppable';
 }
 
 function extractKillCount(ev) {
@@ -613,8 +623,9 @@ export const PmgcEventBannerView = React.forwardRef(function PmgcEventBannerView
   const localRef = useRef(null);
   const v = resolveBannerVisual(event?.eventType, widgets);
   const copy = splitBannerContent(event, v.raw);
-  const isMostKill = isMostKillEvent(event);
-  const isUnstoppable = isUnstoppableEvent(event);
+  const effectiveAnimStyle = resolveEffectiveAnimStyle(event, widgets);
+  const isFlareMode = effectiveAnimStyle === 'flare';
+  const isUnstopMode = effectiveAnimStyle === 'unstoppable';
   const setRefs = (node) => {
     localRef.current = node;
     if (typeof ref === 'function') ref(node);
@@ -623,21 +634,23 @@ export const PmgcEventBannerView = React.forwardRef(function PmgcEventBannerView
 
   // Optional deterministic scrub mode for Animation Studio
   useEffect(() => {
-    if (isMostKill || isUnstoppable || previewElapsedMs === null || previewElapsedMs === undefined) return undefined;
+    if (isFlareMode || isUnstopMode || previewElapsedMs === null || previewElapsedMs === undefined) return undefined;
     const el = localRef.current;
     if (!el) return undefined;
     const tl = animateBroadcastBanner(el, null, v.raw, { includeOutro: true, autoPlay: false });
     tl?.pause(Math.max(0, previewElapsedMs / 1000));
     return () => tl?.kill();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isMostKill, isUnstoppable, previewElapsedMs, v.raw?.durationMs, v.raw?.slamMs, v.raw?.morphStartMs, v.raw?.morphDurationMs, v.raw?.exitMs, v.showWing, v.showSheen, v.showSlamFlash, v.showShutterBars]);
+  }, [isFlareMode, isUnstopMode, previewElapsedMs, v.raw?.durationMs, v.raw?.slamMs, v.raw?.morphStartMs, v.raw?.morphDurationMs, v.raw?.exitMs, v.showWing, v.showSheen, v.showSlamFlash, v.showShutterBars]);
 
-  if (isUnstoppable) {
+  if (isUnstopMode) {
     const logoUrl = resolveLogoUrl(event?.teamLogoPath || event?.teamLogoUrl || '', baseOrigin);
     return (
       <UnstoppableBanner
         inline
+        widgetStyle={v.raw}
         killCount={extractKillCount(event)}
+        tierText={v.raw?.stage1Text || 'UNSTOPPABLE'}
         teamLogoUrl={logoUrl}
         teamTag={event?.teamTag || 'TEAM'}
         teamMeta={event?.teamMeta || (event?.slotNumber ? `#${event.slotNumber}` : '')}
@@ -657,7 +670,7 @@ export const PmgcEventBannerView = React.forwardRef(function PmgcEventBannerView
     );
   }
 
-  if (isMostKill) {
+  if (isFlareMode) {
     const customTier =
       event?.tierText ||
       (v.raw?.stage1Text && v.raw.stage1Text !== 'KILL LEADER' ? v.raw.stage1Text : '');
@@ -665,6 +678,7 @@ export const PmgcEventBannerView = React.forwardRef(function PmgcEventBannerView
     return (
       <ElimKillFlareBanner
         inline
+        widgetStyle={v.raw}
         killCount={extractKillCount(event)}
         tierText={customTier}
         playerIgn={extractIgnFromEvent(event)}
@@ -729,8 +743,22 @@ export const PmgcEventBannerView = React.forwardRef(function PmgcEventBannerView
               color: v.wingText,
             }}
           >
-            <span className="text-[26px] font-extrabold leading-none tabular-nums tracking-tight">{copy.wingTop}</span>
-            <span className="text-[11px] font-bold tracking-[0.14em] uppercase opacity-90 mt-1">
+            <span
+              className="font-extrabold leading-none tabular-nums tracking-tight"
+              style={{
+                fontFamily: v.raw?.numberFont && v.raw.numberFont !== 'default' ? resolveFontFamilyByName(v.raw.numberFont) : v.fontFamily,
+                fontSize: `${Number(v.raw?.numberFontSize) > 0 ? Math.min(44, Number(v.raw.numberFontSize)) : 26}px`,
+              }}
+            >
+              {copy.wingTop}
+            </span>
+            <span
+              className="font-bold tracking-[0.14em] uppercase opacity-90 mt-1"
+              style={{
+                fontFamily: v.raw?.subFontFamily && v.raw.subFontFamily !== 'default' ? resolveFontFamilyByName(v.raw.subFontFamily) : v.fontFamily,
+                fontSize: `${Number(v.raw?.subFontSize) > 0 ? Math.min(20, Number(v.raw.subFontSize)) : 11}px`,
+              }}
+            >
               {copy.wingBottom}
             </span>
           </div>
@@ -766,7 +794,13 @@ export const PmgcEventBannerView = React.forwardRef(function PmgcEventBannerView
               color: v.tagText,
             }}
           >
-            <span className="text-[19px] font-extrabold leading-none tabular-nums tracking-tight">
+            <span
+              className="font-extrabold leading-none tabular-nums tracking-tight"
+              style={{
+                fontFamily: v.raw?.numberFont && v.raw.numberFont !== 'default' ? resolveFontFamilyByName(v.raw.numberFont) : v.fontFamily,
+                fontSize: `${Number(v.raw?.numberFontSize) > 0 ? Math.min(32, Number(v.raw.numberFontSize)) : 19}px`,
+              }}
+            >
               {copy.leftPill}
             </span>
           </div>
@@ -821,8 +855,12 @@ export const PmgcEventBannerView = React.forwardRef(function PmgcEventBannerView
             }}
           >
             <span
-              className="text-[13px] font-extrabold tracking-[0.08em] uppercase truncate px-5"
-              style={{ color: v.textColor }}
+              className="font-extrabold tracking-[0.08em] uppercase truncate px-5"
+              style={{
+                color: v.textColor,
+                fontFamily: v.raw?.subFontFamily && v.raw.subFontFamily !== 'default' ? resolveFontFamilyByName(v.raw.subFontFamily) : v.fontFamily,
+                fontSize: `${Number(v.raw?.subFontSize) > 0 ? Math.min(20, Number(v.raw.subFontSize)) : 13}px`,
+              }}
             >
               {copy.barText}
             </span>
@@ -970,21 +1008,29 @@ export function Top4EndgameHudView({
               }}
             >
               <div className="flex items-stretch h-[54px]">
-                {/* Left Colored/Gradient Team Section */}
+                {/* Left Colored/Gradient Team Section (flex-1 min-w-0 so it NEVER covers the 4 helmet icons!) */}
                 <div
-                  className="flex items-center gap-2 px-3 shrink-0 min-w-[134px]"
+                  className="flex items-center gap-1.5 px-2.5 flex-1 min-w-0 overflow-hidden"
                   style={{ background: leftSurface }}
                 >
-                  <div className="flex flex-col items-center justify-center leading-none shrink-0 w-[26px]">
+                  <div className="flex flex-col items-center justify-center leading-none shrink-0 min-w-[26px]">
                     <span
-                      className="text-[10px] font-bold opacity-80 tabular-nums"
-                      style={{ color: hdrTxt, fontFamily: numberFont }}
+                      className="font-bold opacity-85 tabular-nums"
+                      style={{
+                        color: hdrTxt,
+                        fontFamily: numberFont,
+                        fontSize: `${Number(w.numberFontSize) > 0 ? Math.min(20, Number(w.numberFontSize)) : 11}px`,
+                      }}
                     >
                       #{overallRank}
                     </span>
                     <span
-                      className="text-[9px] font-bold uppercase opacity-65 mt-0.5 tabular-nums"
-                      style={{ color: hdrTxt, fontFamily: numberFont }}
+                      className="font-bold uppercase opacity-70 mt-0.5 tabular-nums"
+                      style={{
+                        color: hdrTxt,
+                        fontFamily: numberFont,
+                        fontSize: `${Number(w.subFontSize) > 0 ? Math.min(16, Number(w.subFontSize)) : 9}px`,
+                      }}
                     >
                       {winProb}%
                     </span>
@@ -994,13 +1040,13 @@ export function Top4EndgameHudView({
                       tag={team.teamTag}
                       logoPath={team.teamLogoPath}
                       baseOrigin={baseOrigin}
-                      sizeClass="w-8 h-8"
+                      sizeClass="w-7 h-7"
                       eliminated={eliminated}
                       fontFamily={displayFont}
                     />
                   )}
                   <span
-                    className="font-extrabold tracking-[0.06em] uppercase leading-none truncate"
+                    className="font-extrabold tracking-[0.05em] uppercase leading-none truncate min-w-0"
                     style={{
                       fontFamily: displayFont,
                       fontSize: `${teamFontSize}px`,
@@ -1011,9 +1057,9 @@ export function Top4EndgameHudView({
                   </span>
                 </div>
 
-                {/* Right Dark Status Section with 4 PUBG Helmet Icons */}
+                {/* Right Dark Status Section with 4 PUBG Helmet Icons (shrink-0 = guaranteed unclipped!) */}
                 <div
-                  className="flex items-center justify-center gap-1.5 px-3 flex-1"
+                  className="flex items-center justify-center gap-1.5 px-2.5 shrink-0 min-w-[134px]"
                   style={{ backgroundColor: rightBg, borderLeft: lineCss }}
                 >
                   {aliveArr.map((isAlive, idx) => (
@@ -1369,7 +1415,7 @@ export function PmgcWidgetPreviewLayer({
         resetBroadcastBanner(top4El);
       };
     }
-    if (isStandaloneFlareEvent(testEvent)) {
+    if (isStandaloneFlareEvent(testEvent, merged)) {
       return undefined; // Driven directly by standalone 5-phase GSAP banner + onComplete
     }
     const el = previewBannerRef.current;
@@ -1557,9 +1603,9 @@ export function PmgcWidgetPreviewLayer({
                 ref={previewBannerRef}
                 event={activeBannerEvent}
                 widgets={merged}
-                staticGuide={isStandaloneFlareEvent(activeBannerEvent) && !testEvent}
+                staticGuide={isStandaloneFlareEvent(activeBannerEvent, merged) && !testEvent}
                 replayKey={testEvent?._ts || 0}
-                onComplete={isStandaloneFlareEvent(activeBannerEvent) && testEvent ? () => onCloseTestEvent?.() : null}
+                onComplete={isStandaloneFlareEvent(activeBannerEvent, merged) && testEvent ? () => onCloseTestEvent?.() : null}
                 style={{ transform: 'none' }}
                 onPointerDown={(e) => startDrag(activeBannerKey, e, 'move')}
                 className="outline outline-2 outline-dashed outline-[#D7FF00]/80"
@@ -1571,7 +1617,7 @@ export function PmgcWidgetPreviewLayer({
         {showTop4 && (
           <div ref={previewTop4Ref} className="absolute bottom-7 left-1/2 pointer-events-auto cursor-move">
             <div
-              className="relative w-[1120px]"
+              className="relative w-[1260px]"
               style={{
                 transform: `translate(calc(-50% + ${merged.top4Endgame.x}px), ${merged.top4Endgame.y}px) scale(${merged.top4Endgame.scale})`,
                 transformOrigin: 'center bottom',
@@ -2100,7 +2146,7 @@ export default function ObsOverlayCanvas() {
   // Animate active PMGC event banner using shared Eliminated-style motion DNA
   useEffect(() => {
     if (!activeEvent || pinnedBannerEvent) return undefined;
-    if (isStandaloneFlareEvent(activeEvent)) return undefined; // Driven by standalone 5-phase GSAP banner + onComplete
+    if (isStandaloneFlareEvent(activeEvent, overlayWidgetsRef.current)) return undefined; // Driven by standalone 5-phase GSAP banner + onComplete
     const el = bannerRef.current;
     if (!el) return undefined;
 
@@ -2304,10 +2350,10 @@ export default function ObsOverlayCanvas() {
               event={displayedEvent}
               widgets={overlayWidgets}
               baseOrigin={httpBaseOrigin}
-              staticGuide={isStandaloneFlareEvent(displayedEvent) && Boolean(pinnedBannerEvent)}
+              staticGuide={isStandaloneFlareEvent(displayedEvent, overlayWidgets) && Boolean(pinnedBannerEvent)}
               replayKey={displayedEvent?._uid || 0}
               onComplete={
-                isStandaloneFlareEvent(displayedEvent) && !pinnedBannerEvent
+                isStandaloneFlareEvent(displayedEvent, overlayWidgets) && !pinnedBannerEvent
                   ? () => {
                       setActiveEvent(null);
                       cooldownTimerRef.current = setTimeout(() => {
@@ -2325,7 +2371,7 @@ export default function ObsOverlayCanvas() {
         <section
           ref={top4PanelRef}
           data-testid="top4-hud"
-          className="absolute bottom-7 left-1/2 w-[1120px]"
+          className="absolute bottom-7 left-1/2 w-[1260px]"
           style={{
             opacity: !hudHidden && isTop4Mode ? 1 : 0,
             pointerEvents: 'none',

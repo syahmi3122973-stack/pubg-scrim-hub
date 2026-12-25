@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import gsap from 'gsap';
+import { resolveFontFamilyByName } from './overlayEngine';
 
 const TOTAL_SEC = 3.91;
 const STAGE_W = 1920;
@@ -41,6 +42,7 @@ export default function ElimKillFlareBanner({
   replayKey = 0,
   staticGuide = false,
   inline = false,
+  widgetStyle = null,
   style = null,
   className = '',
   onPointerDown = null,
@@ -76,8 +78,22 @@ export default function ElimKillFlareBanner({
   const resolvedCode = String(countryCode || '').trim().toUpperCase().slice(0, 4);
   const resolvedTag = String(teamTag || '').trim().toUpperCase().slice(0, 12) || 'TEAM';
   const resolvedIgn = String(playerIgn || '').trim().toUpperCase() || resolvedTag;
-  const ignFontPx = resolvedIgn.length > 20 ? 24 : resolvedIgn.length > 15 ? 28 : 32;
-  const rightW = Math.max(260, Math.min(520, Math.round(resolvedIgn.length * (ignFontPx * 0.62) + 84)));
+  const ws = widgetStyle || {};
+  const mainFont = ws.fontFamily && ws.fontFamily !== 'default' ? resolveFontFamilyByName(ws.fontFamily) : FONT_STACK;
+  const numFont = ws.numberFont && ws.numberFont !== 'default' ? resolveFontFamilyByName(ws.numberFont) : mainFont;
+  const subFont = ws.subFontFamily && ws.subFontFamily !== 'default' ? resolveFontFamilyByName(ws.subFontFamily) : mainFont;
+  const fStyle = ws.fontWeightStyle === 'normal' ? 'normal' : 'italic';
+  const showLogo = ws.showLogo !== false;
+  const numFontPx = Number(ws.numberFontSize) > 0 ? Number(ws.numberFontSize) : 74;
+  const subFontPx = Number(ws.subFontSize) > 0 ? Number(ws.subFontSize) : 16;
+  const elimsFontPx = Math.max(20, Math.min(48, Math.round(subFontPx * 2.25)));
+  const accentCol = ws.accentColor && ws.accentColor !== '#250B3B' ? ws.accentColor : '#E61919';
+  const textCol = ws.textColor || '#FFFFFF';
+  const baseIgnPx = resolvedIgn.length > 20 ? 24 : resolvedIgn.length > 15 ? 28 : 32;
+  const ignFontPx = Number(ws.fontSize) > 0 && Number(ws.fontSize) !== 28 ? Number(ws.fontSize) : baseIgnPx;
+  const skewDeg = ws.bannerShape === 'rect' || ws.bannerShape === 'rounded' ? 0 : -Math.max(0, Math.min(24, Number(ws.bannerSkewPx ?? 16)));
+  const cardRadius = ws.bannerShape === 'rounded' ? Math.max(6, Number(ws.borderRadius ?? 8)) : Number(ws.borderRadius ?? 0);
+  const rightW = Math.max(260, Math.min(540, Math.round(resolvedIgn.length * (ignFontPx * 0.62) + 84)));
   const cardW = LEFT_W + rightW;
   const rightSplitPct = (LEFT_W / cardW) * 100;
   const flagIsImg = isImageUrl(countryFlag);
@@ -397,13 +413,13 @@ export default function ElimKillFlareBanner({
           {killsStr}
         </div>
 
-        {/* ── Shared Uniform skewX(-16deg) Broadcast Coordinate Frame ── */}
+        {/* ── Shared Uniform skewX Broadcast Coordinate Frame ── */}
         <div
           data-kf="skew-frame"
           style={{
             position: 'absolute',
             inset: 0,
-            transform: 'skewX(-16deg)',
+            transform: `skewX(${skewDeg}deg)`,
             transformOrigin: '50% 50%',
           }}
         >
@@ -456,12 +472,13 @@ export default function ElimKillFlareBanner({
             <div
               data-kf="p2-text"
               style={{
-                transform: 'skewX(16deg)',
+                transform: `skewX(${-skewDeg}deg)`,
+                fontFamily: mainFont,
                 fontSize: 40,
                 fontWeight: 900,
-                fontStyle: 'italic',
+                fontStyle: fStyle,
                 letterSpacing: '0.12em',
-                color: '#FFFFFF',
+                color: textCol,
                 textTransform: 'uppercase',
                 whiteSpace: 'nowrap',
                 textShadow: '0 2px 10px rgba(0,0,0,0.6)',
@@ -517,7 +534,7 @@ export default function ElimKillFlareBanner({
               style={{
                 position: 'absolute',
                 inset: 0,
-                transform: 'skewX(16deg)',
+                transform: `skewX(${-skewDeg}deg)`,
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'flex-start',
@@ -529,11 +546,12 @@ export default function ElimKillFlareBanner({
               <span
                 data-kf="l-num"
                 style={{
-                  fontSize: 74,
+                  fontFamily: numFont,
+                  fontSize: numFontPx,
                   fontWeight: 900,
-                  fontStyle: 'italic',
+                  fontStyle: fStyle,
                   lineHeight: 0.92,
-                  color: '#FFFFFF',
+                  color: textCol,
                   fontVariantNumeric: 'tabular-nums',
                   textShadow: '0 3px 14px rgba(0,0,0,0.55)',
                   willChange: 'transform, opacity',
@@ -553,11 +571,12 @@ export default function ElimKillFlareBanner({
                 <span
                   data-kf="l-elims"
                   style={{
-                    fontSize: 38,
+                    fontFamily: subFont,
+                    fontSize: elimsFontPx,
                     fontWeight: 900,
-                    fontStyle: 'italic',
+                    fontStyle: fStyle,
                     letterSpacing: '0.04em',
-                    color: '#FFFFFF',
+                    color: textCol,
                     lineHeight: 0.95,
                     willChange: 'clip-path, opacity',
                   }}
@@ -570,17 +589,18 @@ export default function ElimKillFlareBanner({
                     display: 'inline-flex',
                     alignItems: 'center',
                     gap: 6,
-                    fontSize: 16,
+                    fontFamily: subFont,
+                    fontSize: subFontPx,
                     fontWeight: 800,
-                    fontStyle: 'italic',
+                    fontStyle: fStyle,
                     letterSpacing: '0.1em',
-                    color: '#E61919',
+                    color: accentCol,
                     marginTop: 5,
                     whiteSpace: 'nowrap',
                     willChange: 'clip-path, opacity',
                   }}
                 >
-                  {logoSrc ? (
+                  {showLogo && logoSrc ? (
                     <img
                       src={logoSrc}
                       alt={resolvedTag}
@@ -680,7 +700,8 @@ export default function ElimKillFlareBanner({
               top: 0,
               width: '100%',
               height: CARD_H,
-              backgroundColor: '#E61919',
+              backgroundColor: accentCol,
+              borderRadius: `${cardRadius}px`,
               boxShadow: '0 16px 38px rgba(0,0,0,0.58)',
               overflow: 'hidden',
               willChange: 'clip-path, opacity',
@@ -784,11 +805,12 @@ export default function ElimKillFlareBanner({
               >
                 <span
                   style={{
+                    fontFamily: mainFont,
                     fontSize: ignFontPx,
                     fontWeight: 900,
-                    fontStyle: 'italic',
+                    fontStyle: fStyle,
                     letterSpacing: '0.04em',
-                    color: '#FFFFFF',
+                    color: textCol,
                     lineHeight: 1,
                     whiteSpace: 'nowrap',
                     textShadow: '0 2px 10px rgba(0,0,0,0.45)',
