@@ -177,6 +177,7 @@ import {
 import { exportOverlayWebm, getSupportedWebmMimeType } from './webmExporter';
 import { extractImagesFromDropEvent } from '../../utils/extractDroppedImages';
 import { processTeamLogoAutoCut } from '../../utils/logoAutoCutout';
+import { loadImagePreviewBlob } from '../../broadcast/api/localSocket';
 
 import { ScrimOcrAutoPanel, TeamDataManagerPanel } from './StudioExtrasPanel';
 
@@ -1432,6 +1433,9 @@ export default function OverlayMotionStudioView({
     }
   });
   const [dragOverLogoRowId, setDragOverLogoRowId] = useState(null);
+  const dragOverLogoRowIdRef = useRef(null);
+  const autoCutLogoBgRef = useRef(autoCutLogoBg);
+  const standingsRowsRef = useRef([]);
   const [uploadingLogoRowId, setUploadingLogoRowId] = useState(null);
   const [logoQuickStatus, setLogoQuickStatus] = useState('');
   const logoQuickTimerRef = useRef(null);
@@ -2930,6 +2934,147 @@ export default function OverlayMotionStudioView({
     [config]
   );
 
+  useEffect(() => {
+    dragOverLogoRowIdRef.current = dragOverLogoRowId;
+  }, [dragOverLogoRowId]);
+
+  useEffect(() => {
+    autoCutLogoBgRef.current = autoCutLogoBg;
+  }, [autoCutLogoBg]);
+
+  useEffect(() => {
+    standingsRowsRef.current = Array.isArray(config.standings?.rows) ? config.standings.rows : [];
+  }, [config.standings?.rows]);
+
+  // Tauri v2 Desktop intercepts OS file drag-and-drop (File Explorer, Discord Desktop, WhatsApp Desktop)
+  // via native tauri://drag-* events instead of HTML5 ondrop. Bridge those directly to Sheets rows.
+  useEffect(() => {
+    if (route.isObs || (isStandingsOnly && !config.standings?.allowAdminLogoEdit)) return undefined;
+    const listen = typeof window !== 'undefined' ? window.__TAURI__?.event?.listen : null;
+    if (typeof listen !== 'function') return undefined;
+
+    const findSheetRowAtPoint = (pos) => {
+      if (!pos || !Number.isFinite(pos.x) || !Number.isFinite(pos.y)) return null;
+      const dpr = window.devicePixelRatio || 1;
+      const points = [
+        [pos.x / dpr, pos.y / dpr],
+        [pos.x, pos.y],
+      ];
+      for (const [cx, cy] of points) {
+        if (!Number.isFinite(cx) || !Number.isFinite(cy)) continue;
+        const els = document.elementsFromPoint(cx, cy);
+        for (const el of els) {
+          const hit = el?.closest?.('[data-sheet-logo-row-id]');
+          if (hit) {
+            return {
+              rowId: hit.getAttribute('data-sheet-logo-row-id') || '',
+              slotNum: Number(hit.getAttribute('data-sheet-logo-slot')) || 0,
+            };
+          }
+        }
+      }
+      return null;
+    };
+
+    const handleNativeDropPath = async (targetRowId, targetSlotNum, filePath) => {
+      const rowsList = standingsRowsRef.current || [];
+      const targetRow = rowsList.find((r) => r?.id === targetRowId);
+      if (!targetRow || targetRow.locked) return;
+      const resolvedSlot = Number(targetSlotNum) || Number(targetRow.slot) || 0;
+      setLogoUploadError('');
+      setUploadingLogoRowId(targetRow.id);
+      setLogoUploading(true);
+      try {
+        const blob = await loadImagePreviewBlob(filePath);
+        const fileName = String(filePath).split(/[\\/]/).pop() || `logo_${Date.now()}.jpg`;
+        const droppedFile = new File([blob], fileName, { type: blob.type || 'image/jpeg' });
+        const processed = await processTeamLogoAutoCut(droppedFile, {
+          autoCut: autoCutLogoBgRef.current,
+          tolerance: 42,
+        });
+        const publicUrl = await uploadTeamLogoToStorage(processed.file, roomId);
+        updateConfig(
+          (cur) => {
+            const base = cur || {};
+            const prevRows = base.standings?.rows || [];
+            return {
+              ...base,
+              standings: {
+                ...base.standings,
+                rows: prevRows.map((r) => (r.id === targetRow.id ? { ...r, logoUrl: publicUrl } : r)),
+              },
+            };
+          },
+          { immediateRemote: true }
+        );
+        const slotTag = `Slot #${String(resolvedSlot).padStart(2, '0')}`;
+        if (logoQuickTimerRef.current) clearTimeout(logoQuickTimerRef.current);
+        setLogoQuickStatus(
+          processed.cutApplied
+            ? `${slotTag} • Logo disimpan (BG dibuang auto • Saiz seragam)`
+            : `${slotTag} • Logo disimpan (Saiz seragam)`
+        );
+        logoQuickTimerRef.current = setTimeout(() => setLogoQuickStatus(''), 4500);
+      } catch (err) {
+        setLogoUploadError(
+          `${err?.message || 'Gagal membaca fail logo yang diseret.'} (Tip: jika format WebP/Discord, klik kanan gambar → Copy Image → klik baris slot & tekan Ctrl+V.)`
+        );
+      } finally {
+        setUploadingLogoRowId(null);
+        setLogoUploading(false);
+      }
+    };
+
+    let active = true;
+    const unlisteners = [];
+    const bindTauriDrag = async () => {
+      try {
+        const uEnter = await listen('tauri://drag-enter', (ev) => {
+          if (!active) return;
+          const hit = findSheetRowAtPoint(ev?.payload?.position);
+          setDragOverLogoRowId(hit?.rowId || null);
+        });
+        const uOver = await listen('tauri://drag-over', (ev) => {
+          if (!active) return;
+          const hit = findSheetRowAtPoint(ev?.payload?.position);
+          setDragOverLogoRowId(hit?.rowId || null);
+        });
+        const uLeave = await listen('tauri://drag-leave', () => {
+          if (!active) return;
+          setDragOverLogoRowId(null);
+        });
+        const uDrop = await listen('tauri://drag-drop', (ev) => {
+          if (!active) return;
+          const paths = Array.isArray(ev?.payload?.paths) ? ev.payload.paths : [];
+          const hit = findSheetRowAtPoint(ev?.payload?.position);
+          const targetRowId = hit?.rowId || dragOverLogoRowIdRef.current || '';
+          setDragOverLogoRowId(null);
+          if (!targetRowId || paths.length === 0) return;
+          const imgPath = paths.find((p) => /\.(png|jpe?g|webp|gif|bmp)$/i.test(String(p || '')));
+          if (!imgPath) {
+            setLogoUploadError('Fail yang diseret bukan gambar PNG/JPG/WebP.');
+            return;
+          }
+          handleNativeDropPath(targetRowId, hit?.slotNum || 0, String(imgPath));
+        });
+        unlisteners.push(uEnter, uOver, uLeave, uDrop);
+      } catch {
+        // Ignore outside Tauri runtime
+      }
+    };
+    bindTauriDrag();
+    return () => {
+      active = false;
+      unlisteners.forEach((fn) => {
+        try {
+          fn?.();
+        } catch {
+          // Ignore cleanup errors
+        }
+      });
+    };
+  }, [route.isObs, isStandingsOnly, config.standings?.allowAdminLogoEdit, roomId, updateConfig]);
+
   // Pure OBS Browser Source view (also renders PMGC live overlays remotely via CF/Supabase)
   if (route.isObs) {
     return (
@@ -4308,8 +4453,11 @@ export default function OverlayMotionStudioView({
   };
 
   const isImageDragEvent = (e) => {
-    const types = Array.from(e?.dataTransfer?.types || []);
-    return types.includes('Files') || types.includes('text/uri-list') || types.includes('text/html');
+    const dt = e?.dataTransfer;
+    if (!dt) return false;
+    if (dt.files && dt.files.length > 0) return true;
+    const types = Array.from(dt.types || []);
+    return types.some((t) => /file|uri|html|image|url/i.test(String(t)));
   };
 
   const flashLogoStatus = (msg) => {
@@ -4364,14 +4512,14 @@ export default function OverlayMotionStudioView({
       updateStandingsRow(row.id, { logoUrl: publicUrl });
       const slotTag = `Slot #${String(slotNum).padStart(2, '0')}`;
       if (processed.cutApplied) {
-        flashLogoStatus(`${slotTag} • Logo disimpan (BG dibuang auto)`);
+        flashLogoStatus(`${slotTag} • Logo disimpan (BG dibuang auto • Saiz seragam)`);
       } else if (
         processed.reason === 'ALREADY_TRANSPARENT' ||
         processed.reason === 'SVG_PRESERVED'
       ) {
-        flashLogoStatus(`${slotTag} • Logo lutsinar disimpan`);
+        flashLogoStatus(`${slotTag} • Logo lutsinar disimpan (Saiz seragam)`);
       } else {
-        flashLogoStatus(`${slotTag} • Logo disimpan`);
+        flashLogoStatus(`${slotTag} • Logo disimpan (Saiz seragam)`);
       }
     } catch (err) {
       setLogoUploadError(err?.message || 'Gagal memuat naik logo pasukan.');
@@ -6917,7 +7065,15 @@ export default function OverlayMotionStudioView({
       const isRowUploading = uploadingLogoRowId === row.id;
       return (
         <div
+          data-sheet-logo-row-id={row.id}
+          data-sheet-logo-slot={slotNum}
           className="relative shrink-0"
+          onDragEnter={(e) => {
+            if (isLocked || !isImageDragEvent(e)) return;
+            e.preventDefault();
+            e.stopPropagation();
+            if (dragOverLogoRowId !== row.id) setDragOverLogoRowId(row.id);
+          }}
           onDragOver={(e) => {
             if (isLocked || !isImageDragEvent(e)) return;
             e.preventDefault();
@@ -9026,6 +9182,13 @@ export default function OverlayMotionStudioView({
                           return (
                             <tr
                               key={row.id}
+                              data-sheet-logo-row-id={row.id}
+                              data-sheet-logo-slot={slotNum}
+                              onDragEnter={(e) => {
+                                if (!canEditTeamLogo || isLocked || !isImageDragEvent(e)) return;
+                                e.preventDefault();
+                                if (dragOverLogoRowId !== row.id) setDragOverLogoRowId(row.id);
+                              }}
                               onDragOver={(e) => {
                                 if (!canEditTeamLogo || isLocked || !isImageDragEvent(e)) return;
                                 e.preventDefault();

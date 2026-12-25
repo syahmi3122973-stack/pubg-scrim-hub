@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { Crop, RotateCw, ZoomIn, ZoomOut, RefreshCw, Check, X, Sparkles } from 'lucide-react';
-import { cutSolidBackgroundInPlace } from '../utils/logoAutoCutout';
+import { cutSolidBackgroundInPlace, renderUniformLogoCanvas } from '../utils/logoAutoCutout';
 
 const CROP_VIEWPORT_PX = 240;
 const EXPORT_SIZE_PX = 512;
@@ -78,12 +78,15 @@ export default function TeamLogoCropper({
       const res = cutSolidBackgroundInPlace(imgData.data, workW, workH, { tolerance: cutTolerance });
       if (res.cutApplied) {
         ctx.putImageData(imgData, 0, 0);
-        cutCanvasRef.current = off;
-        setCutPreviewUrl(off.toDataURL('image/png'));
-      } else {
-        cutCanvasRef.current = null;
-        setCutPreviewUrl('');
       }
+      // Always normalize into uniform 92%-fill canonical square so preview & export match every other team logo
+      const normalized = renderUniformLogoCanvas(off, {
+        outputSize: CUT_WORK_MAX_PX,
+        padRatio: 0.04,
+        trimMargin: true,
+      });
+      cutCanvasRef.current = normalized;
+      setCutPreviewUrl(normalized.toDataURL('image/png'));
       setCutMeta(res);
     } catch {
       cutCanvasRef.current = null;
@@ -219,16 +222,50 @@ export default function TeamLogoCropper({
       const drawH = natH * effBaseScale * ratio;
 
       const drawSource = autoCutBg && cutCanvasRef.current ? cutCanvasRef.current : imgEl;
-      ctx.save();
-      ctx.translate(EXPORT_SIZE_PX / 2 + pan.x * ratio, EXPORT_SIZE_PX / 2 + pan.y * ratio);
-      ctx.rotate((rotation * Math.PI) / 180);
-      ctx.scale(zoom, zoom);
-      ctx.drawImage(drawSource, -drawW / 2, -drawH / 2, drawW, drawH);
-      ctx.restore();
+      const isDefaultTransform = Math.abs(zoom - 1) < 0.005 && Math.abs(pan.x) < 0.5 && Math.abs(pan.y) < 0.5;
+      let exportCanvas = canvas;
 
-      const previewDataUrl = canvas.toDataURL('image/png');
+      if (isDefaultTransform) {
+        // Auto-fit into one canonical 512x512 square (92% fill, zero clipping) so all team logos share one uniform size
+        const rotW = Math.abs(rotation) % 180 !== 0 ? natH : natW;
+        const rotH = Math.abs(rotation) % 180 !== 0 ? natW : natH;
+        const srcScale = Math.min(1, EXPORT_SIZE_PX / Math.max(rotW, rotH));
+        const tmpCanvas = document.createElement('canvas');
+        tmpCanvas.width = Math.max(16, Math.round(rotW * srcScale));
+        tmpCanvas.height = Math.max(16, Math.round(rotH * srcScale));
+        const tCtx = tmpCanvas.getContext('2d', { willReadFrequently: true });
+        if (tCtx) {
+          tCtx.imageSmoothingEnabled = true;
+          tCtx.imageSmoothingQuality = 'high';
+          tCtx.save();
+          tCtx.translate(tmpCanvas.width / 2, tmpCanvas.height / 2);
+          tCtx.rotate((rotation * Math.PI) / 180);
+          const sW = drawSource.width || natW;
+          const sH = drawSource.height || natH;
+          const fit = Math.min(tmpCanvas.width / Math.max(1, sW), tmpCanvas.height / Math.max(1, sH));
+          tCtx.drawImage(drawSource, -(sW * fit) / 2, -(sH * fit) / 2, sW * fit, sH * fit);
+          tCtx.restore();
+          exportCanvas = renderUniformLogoCanvas(tmpCanvas, {
+            outputSize: EXPORT_SIZE_PX,
+            padRatio: 0.04,
+            bgFill: selectedBg?.fill || null,
+            trimMargin: true,
+          });
+        }
+      } else {
+        const effDrawW = drawSource === cutCanvasRef.current ? EXPORT_SIZE_PX : drawW;
+        const effDrawH = drawSource === cutCanvasRef.current ? EXPORT_SIZE_PX : drawH;
+        ctx.save();
+        ctx.translate(EXPORT_SIZE_PX / 2 + pan.x * ratio, EXPORT_SIZE_PX / 2 + pan.y * ratio);
+        ctx.rotate((rotation * Math.PI) / 180);
+        ctx.scale(zoom, zoom);
+        ctx.drawImage(drawSource, -effDrawW / 2, -effDrawH / 2, effDrawW, effDrawH);
+        ctx.restore();
+      }
+
+      const previewDataUrl = exportCanvas.toDataURL('image/png');
       const blob = await new Promise((resolve) => {
-        canvas.toBlob((b) => resolve(b), 'image/png');
+        exportCanvas.toBlob((b) => resolve(b), 'image/png');
       });
 
       const finalBlob = blob || await (await fetch(previewDataUrl)).blob();
@@ -313,8 +350,18 @@ export default function TeamLogoCropper({
                 alt="Preview Crop Logo"
                 draggable={false}
                 style={{
-                  width: naturalSize.width ? `${naturalSize.width * baseScale}px` : 'auto',
-                  height: naturalSize.height ? `${naturalSize.height * baseScale}px` : 'auto',
+                  width:
+                    autoCutBg && cutPreviewUrl
+                      ? `${CROP_VIEWPORT_PX}px`
+                      : naturalSize.width
+                      ? `${naturalSize.width * baseScale}px`
+                      : 'auto',
+                  height:
+                    autoCutBg && cutPreviewUrl
+                      ? `${CROP_VIEWPORT_PX}px`
+                      : naturalSize.height
+                      ? `${naturalSize.height * baseScale}px`
+                      : 'auto',
                   maxWidth: 'none',
                   maxHeight: 'none',
                   transform: `translate3d(${pan.x}px, ${pan.y}px, 0) rotate(${rotation}deg) scale(${zoom})`,

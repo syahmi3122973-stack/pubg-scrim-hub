@@ -2468,7 +2468,7 @@ function getNormalizedLogoDrawable(logoImg) {
   if (cached) return cached;
 
   try {
-    const sampleSize = 64;
+    const sampleSize = 96;
     const nw = logoImg.naturalWidth;
     const nh = logoImg.naturalHeight;
     const probe = document.createElement('canvas');
@@ -2486,7 +2486,7 @@ function getNormalizedLogoDrawable(logoImg) {
     for (let y = 0; y < sampleSize; y++) {
       for (let x = 0; x < sampleSize; x++) {
         const a = data[(y * sampleSize + x) * 4 + 3];
-        if (a > 12) {
+        if (a > 24) {
           if (x < minX) minX = x;
           if (x > maxX) maxX = x;
           if (y < minY) minY = y;
@@ -2504,19 +2504,9 @@ function getNormalizedLogoDrawable(logoImg) {
     const sw = Math.max(1, Math.min(nw - sx, Math.ceil(((maxX + 1) / sampleSize) * nw) - sx));
     const sh = Math.max(1, Math.min(nh - sy, Math.ceil(((maxY + 1) / sampleSize) * nh) - sy));
 
-    const cx0 = Math.min(sampleSize - 1, minX + 1);
-    const cy0 = Math.min(sampleSize - 1, minY + 1);
-    const cx1 = Math.max(0, maxX - 1);
-    const cy1 = Math.max(0, maxY - 1);
-    const cornerPts = [
-      (cy0 * sampleSize + cx0) * 4,
-      (cy0 * sampleSize + cx1) * 4,
-      (cy1 * sampleSize + cx0) * 4,
-      (cy1 * sampleSize + cx1) * 4,
-    ];
-    const opaqueCorners = cornerPts.filter((idx) => data[idx + 3] > 215);
-
     const outSize = 128;
+    const pad = Math.round(outSize * 0.04); // Uniform 92% optical fill across all teams (zero clipping)
+    const avail = outSize - pad * 2;
     const out = document.createElement('canvas');
     out.width = outSize;
     out.height = outSize;
@@ -2525,23 +2515,9 @@ function getNormalizedLogoDrawable(logoImg) {
     octx.imageSmoothingEnabled = true;
     octx.imageSmoothingQuality = 'high';
 
-    if (opaqueCorners.length >= 3) {
-      let rSum = 0;
-      let gSum = 0;
-      let bSum = 0;
-      for (const idx of opaqueCorners) {
-        rSum += data[idx];
-        gSum += data[idx + 1];
-        bSum += data[idx + 2];
-      }
-      const n = opaqueCorners.length;
-      octx.fillStyle = `rgb(${Math.round(rSum / n)}, ${Math.round(gSum / n)}, ${Math.round(bSum / n)})`;
-      octx.fillRect(0, 0, outSize, outSize);
-    }
-
-    const trimAspect = sw / sh;
-    const dw = trimAspect >= 1 ? outSize : outSize * trimAspect;
-    const dh = trimAspect >= 1 ? outSize / trimAspect : outSize;
+    const fitScale = Math.min(avail / Math.max(1, sw), avail / Math.max(1, sh));
+    const dw = sw * fitScale;
+    const dh = sh * fitScale;
     octx.drawImage(logoImg, sx, sy, sw, sh, (outSize - dw) / 2, (outSize - dh) / 2, dw, dh);
 
     normalizedLogoCache.set(logoImg, out);

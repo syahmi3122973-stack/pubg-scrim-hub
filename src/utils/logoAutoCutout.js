@@ -14,6 +14,7 @@
 
 const MAX_WORK_PX = 512;
 const OUTPUT_PX = 512;
+const UNIFORM_PAD_RATIO = 0.04; // 92% canonical bounding-box fill so every team logo renders at identical visual size
 
 function colorDist(r1, g1, b1, r2, g2, b2) {
   const dr = r1 - r2;
@@ -23,52 +24,37 @@ function colorDist(r1, g1, b1, r2, g2, b2) {
   return Math.sqrt(dr * dr * 0.299 + dg * dg * 0.587 + db * db * 0.114) * 1.732;
 }
 
-/**
- * Pure pixel-buffer background removal (unit-testable in Node without DOM!).
- * Mutates `data` (Uint8ClampedArray RGBA) in place and returns `{ cutApplied, reason, bgColor, removedRatio, bbox }`.
- */
-export function cutSolidBackgroundInPlace(data, width, height, { tolerance = 42, feather = 26 } = {}) {
-  const totalPx = width * height;
-  if (!data || totalPx < 16) {
-    return { cutApplied: false, reason: 'TOO_SMALL', bgColor: null, removedRatio: 0, bbox: null };
-  }
+function runRegionBorderCut(data, width, height, rx, ry, rw, rh, { tolerance = 42, feather = 26, minUniformRatio = 0.52, maxRemovedRatio = 0.94 } = {}) {
+  const regionPx = rw * rh;
+  if (rw < 12 || rh < 12) return { cutApplied: false, reason: 'TOO_SMALL', bgColor: null, removedRatio: 0 };
 
-  // 1. Sample perimeter pixels (4 edges)
   const perimeter = [];
   let transparentBorder = 0;
   const pushPerim = (x, y) => {
     const off = (y * width + x) * 4;
-    const a = data[off + 3];
-    if (a < 200) {
+    if (data[off + 3] < 200) {
       transparentBorder += 1;
     } else {
       perimeter.push([data[off], data[off + 1], data[off + 2]]);
     }
   };
-  for (let x = 0; x < width; x += 1) {
-    pushPerim(x, 0);
-    if (height > 1) pushPerim(x, height - 1);
+  for (let x = rx; x < rx + rw; x += 1) {
+    pushPerim(x, ry);
+    if (rh > 1) pushPerim(x, ry + rh - 1);
   }
-  for (let y = 1; y < height - 1; y += 1) {
-    pushPerim(0, y);
-    if (width > 1) pushPerim(width - 1, y);
+  for (let y = ry + 1; y < ry + rh - 1; y += 1) {
+    pushPerim(rx, y);
+    if (rw > 1) pushPerim(rx + rw - 1, y);
   }
 
   const perimTotal = perimeter.length + transparentBorder;
   if (perimTotal > 0 && transparentBorder / perimTotal >= 0.2) {
-    return {
-      cutApplied: false,
-      reason: 'ALREADY_TRANSPARENT',
-      bgColor: null,
-      removedRatio: 0,
-      bbox: computeOpaqueBbox(data, width, height),
-    };
+    return { cutApplied: false, reason: 'ALREADY_TRANSPARENT', bgColor: null, removedRatio: 0 };
   }
   if (perimeter.length === 0) {
-    return { cutApplied: false, reason: 'NO_PERIMETER', bgColor: null, removedRatio: 0, bbox: null };
+    return { cutApplied: false, reason: 'NO_PERIMETER', bgColor: null, removedRatio: 0 };
   }
 
-  // 2. Find dominant border color via 16-level quantized 3D histogram (fast & robust to JPEG artifacts)
   const buckets = new Map();
   let bestKey = '';
   let bestCount = 0;
@@ -90,67 +76,60 @@ export function cutSolidBackgroundInPlace(data, width, height, { tolerance = 42,
   const bgG = Math.round(dom.sg / dom.count);
   const bgB = Math.round(dom.sb / dom.count);
 
-  // Verify at least 52% of perimeter matches the dominant background color
   let matchingPerim = 0;
   for (const [r, g, b] of perimeter) {
     if (colorDist(r, g, b, bgR, bgG, bgB) <= Math.max(tolerance, 42)) {
       matchingPerim += 1;
     }
   }
-  if (matchingPerim / perimeter.length < 0.52) {
-    return {
-      cutApplied: false,
-      reason: 'NON_UNIFORM_BORDER',
-      bgColor: [bgR, bgG, bgB],
-      removedRatio: 0,
-      bbox: computeOpaqueBbox(data, width, height),
-    };
+  if (matchingPerim / perimeter.length < minUniformRatio) {
+    return { cutApplied: false, reason: 'NON_UNIFORM_BORDER', bgColor: [bgR, bgG, bgB], removedRatio: 0 };
   }
 
-  // 3. Edge-seeded 4-connected BFS flood-fill (protects interior white/black elements inside the logo!)
-  const visited = new Uint8Array(totalPx);
-  const removed = new Uint8Array(totalPx);
-  const queue = new Uint32Array(totalPx);
+  const visited = new Uint8Array(regionPx);
+  const removed = new Uint8Array(regionPx);
+  const queue = new Uint32Array(regionPx);
   let qHead = 0;
   let qTail = 0;
 
-  const trySeed = (x, y) => {
-    const idx = y * width + x;
-    if (visited[idx]) return;
-    const off = idx * 4;
+  const trySeed = (lx, ly) => {
+    const lIdx = ly * rw + lx;
+    if (visited[lIdx]) return;
+    const off = ((ry + ly) * width + (rx + lx)) * 4;
     if (data[off + 3] < 20 || colorDist(data[off], data[off + 1], data[off + 2], bgR, bgG, bgB) <= tolerance) {
-      visited[idx] = 1;
-      removed[idx] = 1;
-      queue[qTail] = idx;
+      visited[lIdx] = 1;
+      removed[lIdx] = 1;
+      queue[qTail] = lIdx;
       qTail += 1;
     }
   };
 
-  for (let x = 0; x < width; x += 1) {
-    trySeed(x, 0);
-    if (height > 1) trySeed(x, height - 1);
+  for (let lx = 0; lx < rw; lx += 1) {
+    trySeed(lx, 0);
+    if (rh > 1) trySeed(lx, rh - 1);
   }
-  for (let y = 1; y < height - 1; y += 1) {
-    trySeed(0, y);
-    if (width > 1) trySeed(width - 1, y);
+  for (let ly = 1; ly < rh - 1; ly += 1) {
+    trySeed(0, ly);
+    if (rw > 1) trySeed(rw - 1, ly);
   }
 
   while (qHead < qTail) {
     const cur = queue[qHead];
     qHead += 1;
-    const cx = cur % width;
-    const cy = (cur - cx) / width;
-
+    const lx = cur % rw;
+    const ly = (cur - lx) / rw;
     const neighbors = [
-      cx > 0 ? cur - 1 : -1,
-      cx < width - 1 ? cur + 1 : -1,
-      cy > 0 ? cur - width : -1,
-      cy < height - 1 ? cur + width : -1,
+      lx > 0 ? cur - 1 : -1,
+      lx < rw - 1 ? cur + 1 : -1,
+      ly > 0 ? cur - rw : -1,
+      ly < rh - 1 ? cur + rw : -1,
     ];
     for (let k = 0; k < 4; k += 1) {
       const ni = neighbors[k];
       if (ni < 0 || visited[ni]) continue;
-      const noff = ni * 4;
+      const nlx = ni % rw;
+      const nly = (ni - nlx) / rw;
+      const noff = ((ry + nly) * width + (rx + nlx)) * 4;
       if (
         data[noff + 3] < 20 ||
         colorDist(data[noff], data[noff + 1], data[noff + 2], bgR, bgG, bgB) <= tolerance
@@ -163,39 +142,37 @@ export function cutSolidBackgroundInPlace(data, width, height, { tolerance = 42,
     }
   }
 
-  const removedRatio = qTail / totalPx;
-  // Safety guard: never wipe the entire logo if foreground matched background
-  if (removedRatio < 0.02 || removedRatio > 0.94) {
+  const removedRatio = qTail / regionPx;
+  if (removedRatio < 0.02 || removedRatio > maxRemovedRatio) {
     return {
       cutApplied: false,
-      reason: removedRatio > 0.94 ? 'SAFETY_ABORT_OVER_CUT' : 'NO_BG_REMOVED',
+      reason: removedRatio > maxRemovedRatio ? 'SAFETY_ABORT_OVER_CUT' : 'NO_BG_REMOVED',
       bgColor: [bgR, bgG, bgB],
       removedRatio,
-      bbox: computeOpaqueBbox(data, width, height),
     };
   }
 
-  // Apply hard removal to flood-filled background pixels
-  for (let i = 0; i < totalPx; i += 1) {
-    if (removed[i]) {
-      data[i * 4 + 3] = 0;
+  for (let ly = 0; ly < rh; ly += 1) {
+    for (let lx = 0; lx < rw; lx += 1) {
+      if (removed[ly * rw + lx]) {
+        data[((ry + ly) * width + (rx + lx)) * 4 + 3] = 0;
+      }
     }
   }
 
-  // 4. Smooth anti-aliased 1px edge feathering on boundary pixels touching removed background
   if (feather > 0) {
     const featherMax = tolerance + feather;
-    for (let y = 0; y < height; y += 1) {
-      for (let x = 0; x < width; x += 1) {
-        const idx = y * width + x;
-        if (removed[idx]) continue;
+    for (let ly = 0; ly < rh; ly += 1) {
+      for (let lx = 0; lx < rw; lx += 1) {
+        const lIdx = ly * rw + lx;
+        if (removed[lIdx]) continue;
         const touchesRemoved =
-          (x > 0 && removed[idx - 1]) ||
-          (x < width - 1 && removed[idx + 1]) ||
-          (y > 0 && removed[idx - width]) ||
-          (y < height - 1 && removed[idx + width]);
+          (lx > 0 && removed[lIdx - 1]) ||
+          (lx < rw - 1 && removed[lIdx + 1]) ||
+          (ly > 0 && removed[lIdx - rw]) ||
+          (ly < rh - 1 && removed[lIdx + rw]);
         if (!touchesRemoved) continue;
-        const off = idx * 4;
+        const off = ((ry + ly) * width + (rx + lx)) * 4;
         const dist = colorDist(data[off], data[off + 1], data[off + 2], bgR, bgG, bgB);
         if (dist < featherMax) {
           const factor = Math.max(0, Math.min(1, (dist - tolerance * 0.7) / (featherMax - tolerance * 0.7)));
@@ -205,23 +182,67 @@ export function cutSolidBackgroundInPlace(data, width, height, { tolerance = 42,
     }
   }
 
+  return { cutApplied: true, reason: 'AUTO_CUT_OK', bgColor: [bgR, bgG, bgB], removedRatio };
+}
+
+/**
+ * Pure pixel-buffer background removal (unit-testable in Node without DOM!).
+ * Mutates `data` (Uint8ClampedArray RGBA) in place and returns `{ cutApplied, reason, bgColor, removedRatio, bbox }`.
+ * Includes an automatic 2nd-pass inner-frame strip for double-framed Canva/Discord cards
+ * (e.g. outer colored mat + inner solid black/white square around a team shield).
+ */
+export function cutSolidBackgroundInPlace(data, width, height, { tolerance = 42, feather = 26 } = {}) {
+  const totalPx = width * height;
+  if (!data || totalPx < 16) {
+    return { cutApplied: false, reason: 'TOO_SMALL', bgColor: null, removedRatio: 0, bbox: null };
+  }
+
+  const pass1 = runRegionBorderCut(data, width, height, 0, 0, width, height, {
+    tolerance,
+    feather,
+    minUniformRatio: 0.52,
+    maxRemovedRatio: 0.94,
+  });
+
+  if (!pass1.cutApplied) {
+    return {
+      ...pass1,
+      bbox: computeOpaqueBbox(data, width, height),
+    };
+  }
+
+  let bbox = computeOpaqueBbox(data, width, height);
+  // Safe 2nd pass: if Pass 1 stripped an outer rectangular mat (e.g. Canva page border),
+  // check whether the remaining inner rectangle still has a solid uniform frame around the shield.
+  if (bbox && bbox.w >= 24 && bbox.h >= 24 && (bbox.w < width * 0.94 || bbox.h < height * 0.94)) {
+    const pass2 = runRegionBorderCut(data, width, height, bbox.x, bbox.y, bbox.w, bbox.h, {
+      tolerance: Math.min(tolerance, 38),
+      feather,
+      minUniformRatio: 0.72,
+      maxRemovedRatio: 0.78,
+    });
+    if (pass2.cutApplied) {
+      bbox = computeOpaqueBbox(data, width, height);
+    }
+  }
+
   return {
     cutApplied: true,
     reason: 'AUTO_CUT_OK',
-    bgColor: [bgR, bgG, bgB],
-    removedRatio,
-    bbox: computeOpaqueBbox(data, width, height),
+    bgColor: pass1.bgColor,
+    removedRatio: pass1.removedRatio,
+    bbox,
   };
 }
 
-function computeOpaqueBbox(data, width, height) {
+export function computeOpaqueBbox(data, width, height, alphaThreshold = 28) {
   let minX = width;
   let minY = height;
   let maxX = -1;
   let maxY = -1;
   for (let y = 0; y < height; y += 1) {
     for (let x = 0; x < width; x += 1) {
-      if (data[(y * width + x) * 4 + 3] > 16) {
+      if (data[(y * width + x) * 4 + 3] >= alphaThreshold) {
         if (x < minX) minX = x;
         if (x > maxX) maxX = x;
         if (y < minY) minY = y;
@@ -231,6 +252,59 @@ function computeOpaqueBbox(data, width, height) {
   }
   if (maxX < minX || maxY < minY) return null;
   return { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 };
+}
+
+/**
+ * Renders any source canvas tightly trimmed into a uniform canonical square canvas
+ * (exact 92% fill with 4% safe padding, zero clipping, aspect ratio preserved) so all
+ * team logos across Sheets, Side Ranking, and OBS match one visual scale.
+ */
+export function renderUniformLogoCanvas(
+  sourceCanvas,
+  { outputSize = OUTPUT_PX, padRatio = UNIFORM_PAD_RATIO, bgFill = null, trimMargin = true } = {}
+) {
+  const sw = sourceCanvas?.width || 0;
+  const sh = sourceCanvas?.height || 0;
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = outputSize;
+  outCanvas.height = outputSize;
+  const oCtx = outCanvas.getContext('2d');
+  if (!oCtx || !sw || !sh) return outCanvas;
+
+  oCtx.imageSmoothingEnabled = true;
+  oCtx.imageSmoothingQuality = 'high';
+  if (bgFill) {
+    oCtx.fillStyle = bgFill;
+    oCtx.fillRect(0, 0, outputSize, outputSize);
+  } else {
+    oCtx.clearRect(0, 0, outputSize, outputSize);
+  }
+
+  let box = { x: 0, y: 0, w: sw, h: sh };
+  if (trimMargin) {
+    try {
+      const sCtx = sourceCanvas.getContext('2d', { willReadFrequently: true });
+      if (sCtx) {
+        const imgData = sCtx.getImageData(0, 0, sw, sh);
+        const tight = computeOpaqueBbox(imgData.data, sw, sh, 28);
+        if (tight && tight.w >= 4 && tight.h >= 4) {
+          box = tight;
+        }
+      }
+    } catch {
+      // Keep full source bounds on tainted canvas
+    }
+  }
+
+  const padPx = Math.round(outputSize * padRatio);
+  const avail = Math.max(16, outputSize - padPx * 2);
+  const fitScale = Math.min(avail / Math.max(1, box.w), avail / Math.max(1, box.h));
+  const dw = Math.round(box.w * fitScale);
+  const dh = Math.round(box.h * fitScale);
+  const dx = Math.round((outputSize - dw) / 2);
+  const dy = Math.round((outputSize - dh) / 2);
+  oCtx.drawImage(sourceCanvas, box.x, box.y, box.w, box.h, dx, dy, dw, dh);
+  return outCanvas;
 }
 
 function loadFileToImage(file) {
@@ -291,24 +365,12 @@ export async function processTeamLogoAutoCut(
     cutRes.bbox = computeOpaqueBbox(imgData.data, workW, workH);
   }
 
-  // Output crisp optically centered square PNG (6% breathing padding)
-  const outCanvas = document.createElement('canvas');
-  outCanvas.width = outputSize;
-  outCanvas.height = outputSize;
-  const oCtx = outCanvas.getContext('2d');
-  if (!oCtx) return { file, cutApplied: cutRes.cutApplied, reason: cutRes.reason };
-  oCtx.imageSmoothingEnabled = true;
-  oCtx.imageSmoothingQuality = 'high';
-
-  const box = trimMargin && cutRes.bbox ? cutRes.bbox : { x: 0, y: 0, w: workW, h: workH };
-  const padPx = Math.round(outputSize * 0.06);
-  const avail = outputSize - padPx * 2;
-  const fitScale = Math.min(avail / Math.max(1, box.w), avail / Math.max(1, box.h));
-  const dw = Math.round(box.w * fitScale);
-  const dh = Math.round(box.h * fitScale);
-  const dx = Math.round((outputSize - dw) / 2);
-  const dy = Math.round((outputSize - dh) / 2);
-  oCtx.drawImage(workCanvas, box.x, box.y, box.w, box.h, dx, dy, dw, dh);
+  // Output crisp optically centered uniform square PNG (92% fill / 4% safe padding)
+  const outCanvas = renderUniformLogoCanvas(workCanvas, {
+    outputSize,
+    padRatio: UNIFORM_PAD_RATIO,
+    trimMargin,
+  });
 
   const blob = await new Promise((resolve) => outCanvas.toBlob(resolve, 'image/png', 0.96));
   if (!blob) return { file, cutApplied: cutRes.cutApplied, reason: cutRes.reason };
