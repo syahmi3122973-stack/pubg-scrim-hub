@@ -311,6 +311,15 @@ export function animateBroadcastBanner(containerEl, onComplete) {
   return tl;
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
+export function resetBroadcastBanner(containerEl) {
+  if (!containerEl) return;
+  for (const sel of ['[data-anim-shell]', '[data-anim-badge]', '[data-anim-text]', '[data-anim-flash]', '[data-anim-sheen]']) {
+    const node = containerEl.querySelector(sel);
+    if (node) gsap.set(node, { clearProps: 'transform,opacity,clipPath' });
+  }
+}
+
 /** Shared editable PMGC Event Banner (used by live /overlay, remote OBS & Studio Pin Preview). */
 export const PmgcEventBannerView = React.forwardRef(function PmgcEventBannerView(
   { event, widgets, baseOrigin = 'http://127.0.0.1:3030', style, className = '', onPointerDown },
@@ -435,6 +444,7 @@ export function Top4EndgameHudView({
   top4LeaderPct,
   widgetStyle,
   baseOrigin = 'http://127.0.0.1:3030',
+  style,
   onPointerDown,
   className = '',
 }) {
@@ -465,6 +475,7 @@ export function Top4EndgameHudView({
         borderRadius: `${w.borderRadius}px`,
         transform: `translate(calc(-50% + ${w.x}px), ${w.y}px) scale(${w.scale})`,
         transformOrigin: 'center bottom',
+        ...style,
       }}
     >
       <div
@@ -624,6 +635,7 @@ export function StatusPillView({
   teamsAlive = 0,
   wsConnected = true,
   widgetStyle,
+  style,
   onPointerDown,
   className = '',
 }) {
@@ -651,6 +663,7 @@ export function StatusPillView({
         borderRadius: `${w.borderRadius}px`,
         transform: `translate(calc(-50% + ${w.x}px), ${w.y}px) scale(${w.scale})`,
         transformOrigin: 'center top',
+        ...style,
       }}
     >
       <div
@@ -915,12 +928,23 @@ export function PmgcWidgetPreviewLayer({
     if (!testEvent || pinnedWidgetKey) return undefined;
     const el = previewBannerRef.current;
     if (el) {
-      const tl = animateBroadcastBanner(el, () => onCloseTestEvent?.());
-      return () => tl?.kill();
+      const tl = animateBroadcastBanner(el, () => {
+        resetBroadcastBanner(el);
+        onCloseTestEvent?.();
+      });
+      return () => {
+        tl?.kill();
+        resetBroadcastBanner(el);
+      };
     }
     const timer = setTimeout(() => onCloseTestEvent?.(), 3500);
     return () => clearTimeout(timer);
   }, [testEvent?._ts, pinnedWidgetKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Ensure switching layers or unpinning never leaves a hidden GSAP state behind
+  useEffect(() => {
+    resetBroadcastBanner(previewBannerRef.current);
+  }, [studioSelectedWidgetKey, pinnedWidgetKey]);
 
   const merged = useMemo(() => mergeOverlayWidgets(widgets), [widgets]);
   const sampleProbs = useMemo(() => computeTop4SurvivalProbs(SAMPLE_TOP4_TEAMS), []);
@@ -977,7 +1001,7 @@ export function PmgcWidgetPreviewLayer({
     window.addEventListener('pointerup', onUp);
   };
 
-  const renderCanvaHandles = (widgetKey, metaLabel, wObj, isCentered = true) => {
+  const renderCanvaHandles = (widgetKey, metaLabel, wObj) => {
     const isCrownKey = widgetKey === 'throneCrown';
     const sizeText = isCrownKey
       ? `${wObj.iconSize}px`
@@ -986,11 +1010,6 @@ export function PmgcWidgetPreviewLayer({
       <>
         <div
           className="pointer-events-none absolute -top-9 left-1/2 -translate-x-1/2 px-2.5 py-0.5 rounded bg-black/90 border border-[#D7FF00]/70 text-[#D7FF00] text-[12px] font-semibold whitespace-nowrap shadow-lg"
-          style={
-            isCentered
-              ? { transform: `translate(calc(-50% + ${wObj.x || 0}px), ${wObj.y || 0}px)` }
-              : { transform: `translate(${wObj.x || 0}px, ${wObj.y || 0}px)` }
-          }
         >
           {metaLabel} · X {wObj.x || 0}px · Y {wObj.y || 0}px · {sizeText}
         </div>
@@ -1005,7 +1024,7 @@ export function PmgcWidgetPreviewLayer({
             type="button"
             aria-label={`Ubah saiz ${metaLabel}`}
             onPointerDown={(e) => startDrag(widgetKey, e, 'resize')}
-            className={`absolute ${h.cls} w-4 h-4 rounded-full bg-white border-2 border-[#D7FF00] shadow-md hover:scale-125 transition-transform pointer-events-auto`}
+            className={`absolute ${h.cls} z-10 w-4 h-4 rounded-full bg-white border-2 border-[#D7FF00] shadow-md hover:scale-125 transition-transform pointer-events-auto`}
           />
         ))}
       </>
@@ -1030,14 +1049,21 @@ export function PmgcWidgetPreviewLayer({
         style={{ transform: `scale(${scale})` }}
       >
         {showStatusPill && (
-          <div className="absolute top-6 left-1/2 pointer-events-auto cursor-move group">
-            <div className="relative">
+          <div className="absolute top-6 left-1/2 pointer-events-auto cursor-move">
+            <div
+              className="relative inline-block"
+              style={{
+                transform: `translate(calc(-50% + ${merged.statusPill.x}px), ${merged.statusPill.y}px) scale(${merged.statusPill.scale})`,
+                transformOrigin: 'center top',
+              }}
+            >
               {renderCanvaHandles('statusPill', OVERLAY_WIDGET_META.statusPill.label, merged.statusPill)}
               <StatusPillView
                 playersRemaining={28}
                 teamsAlive={9}
                 wsConnected
                 widgetStyle={merged.statusPill}
+                style={{ transform: 'none' }}
                 onPointerDown={(e) => startDrag('statusPill', e, 'move')}
                 className="outline outline-2 outline-dashed outline-[#D7FF00]/80"
               />
@@ -1047,14 +1073,21 @@ export function PmgcWidgetPreviewLayer({
 
         {showSidebar && (
           <div className="absolute top-7 right-7 pointer-events-auto cursor-move">
-            <div className="relative">
-              {renderCanvaHandles('liveSidebar', OVERLAY_WIDGET_META.liveSidebar.label, merged.liveSidebar, false)}
+            <div
+              className="relative inline-block"
+              style={{
+                transform: `translate(${merged.liveSidebar.x}px, ${merged.liveSidebar.y}px) scale(${merged.liveSidebar.scale})`,
+                transformOrigin: 'top right',
+              }}
+            >
+              {renderCanvaHandles('liveSidebar', OVERLAY_WIDGET_META.liveSidebar.label, merged.liveSidebar)}
               <LiveSidebarView
                 sortedLeaderboard={SAMPLE_TOP4_TEAMS}
                 teamsAlive={9}
                 confirmedThroneSlot={SAMPLE_TOP4_TEAMS[0].slotNumber}
                 widgetStyle={merged.liveSidebar}
                 crownCfg={merged.throneCrown}
+                style={{ transform: 'none' }}
                 onPointerDown={(e) => startDrag('liveSidebar', e, 'move')}
                 className="outline outline-2 outline-dashed outline-[#D7FF00]/80"
               />
@@ -1064,12 +1097,19 @@ export function PmgcWidgetPreviewLayer({
 
         {activeBannerEvent && activeBannerKey && (
           <div className="absolute bottom-44 left-1/2 pointer-events-auto cursor-move">
-            <div className="relative">
+            <div
+              className="relative inline-block"
+              style={{
+                transform: `translate(calc(-50% + ${merged[activeBannerKey].x}px), ${merged[activeBannerKey].y}px) scale(${merged[activeBannerKey].scale})`,
+                transformOrigin: 'center center',
+              }}
+            >
               {renderCanvaHandles(activeBannerKey, OVERLAY_WIDGET_META[activeBannerKey]?.label || activeBannerKey, merged[activeBannerKey])}
               <PmgcEventBannerView
                 ref={previewBannerRef}
                 event={activeBannerEvent}
                 widgets={merged}
+                style={{ transform: 'none' }}
                 onPointerDown={(e) => startDrag(activeBannerKey, e, 'move')}
                 className="outline outline-2 outline-dashed outline-[#D7FF00]/80"
               />
@@ -1078,8 +1118,14 @@ export function PmgcWidgetPreviewLayer({
         )}
 
         {showTop4 && (
-          <div className="absolute bottom-7 left-1/2 w-[1120px] pointer-events-auto cursor-move">
-            <div className="relative">
+          <div className="absolute bottom-7 left-1/2 pointer-events-auto cursor-move">
+            <div
+              className="relative w-[1120px]"
+              style={{
+                transform: `translate(calc(-50% + ${merged.top4Endgame.x}px), ${merged.top4Endgame.y}px) scale(${merged.top4Endgame.scale})`,
+                transformOrigin: 'center bottom',
+              }}
+            >
               {renderCanvaHandles('top4Endgame', OVERLAY_WIDGET_META.top4Endgame.label, merged.top4Endgame)}
               <Top4EndgameHudView
                 teams={SAMPLE_TOP4_TEAMS}
@@ -1087,6 +1133,7 @@ export function PmgcWidgetPreviewLayer({
                 top4Probs={sampleProbs}
                 top4LeaderPct={sampleLeaderPct}
                 widgetStyle={merged.top4Endgame}
+                style={{ transform: 'none' }}
                 onPointerDown={(e) => startDrag('top4Endgame', e, 'move')}
                 className="outline outline-2 outline-dashed outline-[#D7FF00]/80"
               />
