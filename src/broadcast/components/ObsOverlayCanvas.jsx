@@ -1228,7 +1228,7 @@ export const LiveSidebarView = React.forwardRef(function LiveSidebarView(
           className="grid grid-cols-[44px_38px_46px] gap-1 text-right text-[10px] font-bold tracking-widest uppercase"
           style={{ fontFamily: numberFont, color: subText }}
         >
-          <span className="text-center">STAT</span>
+          <span className="text-center">ALIVE</span>
           <span>ELIM</span>
           <span style={{ color: w.textColor }}>PTS</span>
         </div>
@@ -1329,7 +1329,10 @@ export const LiveSidebarView = React.forwardRef(function LiveSidebarView(
                       <span
                         key={pIdx}
                         className="w-[7px] h-[14px]"
-                        style={{ backgroundColor: isAlive ? w.textColor : 'rgba(113,113,122,0.5)' }}
+                        style={{
+                          backgroundColor: isAlive ? '#38BDF8' : 'rgba(148,163,184,0.28)',
+                          boxShadow: isAlive ? '0 0 6px rgba(56,189,248,0.55)' : 'none',
+                        }}
                       />
                     ))}
                   </div>

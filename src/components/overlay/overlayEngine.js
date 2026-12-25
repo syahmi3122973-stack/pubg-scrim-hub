@@ -1956,6 +1956,8 @@ export function computeStandingsSorted(standings) {
       let placePts = 0;
       let wwcd = 0;
       let eliminated = Boolean(r?.eliminated);
+      let aliveCount = eliminated ? 0 : 4;
+      let aliveMask = null;
 
       if (matches) {
         const activeScore = matches[activeIdx]?.scores?.[id];
@@ -1965,6 +1967,26 @@ export function computeStandingsSorted(standings) {
             ? 0
             : Number(activeRankRaw);
         eliminated = Boolean(activeScore?.eliminated);
+        if (eliminated) {
+          aliveCount = 0;
+          aliveMask = [false, false, false, false];
+        } else if (Array.isArray(activeScore?.aliveMask) && activeScore.aliveMask.length > 0) {
+          aliveMask = [0, 1, 2, 3].map((k) => Boolean(activeScore.aliveMask[k]));
+          aliveCount = aliveMask.filter(Boolean).length;
+        } else if (Number.isFinite(Number(activeScore?.aliveCount))) {
+          aliveCount = Math.max(0, Math.min(4, Math.round(Number(activeScore.aliveCount))));
+          aliveMask = [0, 1, 2, 3].map((k) => k < aliveCount);
+        } else if (Array.isArray(activeScore?.playerStats) && activeScore.playerStats.length > 0) {
+          aliveMask = [0, 1, 2, 3].map((k) => {
+            const p = activeScore.playerStats[k];
+            if (!p) return false;
+            return p.alive !== false && !p.dead && !p.eliminated;
+          });
+          aliveCount = aliveMask.filter(Boolean).length;
+        } else {
+          aliveCount = 4;
+          aliveMask = [true, true, true, true];
+        }
         for (let m = 0; m < matches.length; m++) {
           const ms = matches[m]?.scores?.[id];
           if (!ms) continue;
@@ -1979,6 +2001,19 @@ export function computeStandingsSorted(standings) {
         bonusPts = Number(r?.bonusPts) || 0;
         placePts = getPlacementPoints(rankNum);
         wwcd = rankNum === 1 ? 1 : 0;
+        if (eliminated) {
+          aliveCount = 0;
+          aliveMask = [false, false, false, false];
+        } else if (Array.isArray(r?.aliveMask) && r.aliveMask.length > 0) {
+          aliveMask = [0, 1, 2, 3].map((k) => Boolean(r.aliveMask[k]));
+          aliveCount = aliveMask.filter(Boolean).length;
+        } else if (Number.isFinite(Number(r?.aliveCount))) {
+          aliveCount = Math.max(0, Math.min(4, Math.round(Number(r.aliveCount))));
+          aliveMask = [0, 1, 2, 3].map((k) => k < aliveCount);
+        } else {
+          aliveCount = 4;
+          aliveMask = [true, true, true, true];
+        }
       }
 
       const isDisqualified = Boolean(r?.disqualified);
@@ -1999,6 +2034,8 @@ export function computeStandingsSorted(standings) {
         bonusPts: isDisqualified ? 0 : bonusPts,
         totalPts,
         eliminated: isDisqualified ? true : eliminated,
+        aliveCount: isDisqualified || eliminated ? 0 : aliveCount,
+        aliveMask: isDisqualified || eliminated ? [false, false, false, false] : aliveMask,
         disqualified: isDisqualified,
         hidden: Boolean(r?.hidden),
       };
@@ -2223,9 +2260,10 @@ function getMaster1HudLayout(st, rowCount) {
   const count = Math.max(1, rowCount);
   const rankW = clamp(Math.round(Number(st?.ingameRankW) || 34), 24, 100);
   const teamBoxW = clamp(Math.round(Number(st?.ingameTeamW) || 170), 90, 360);
+  const aliveW = clamp(Math.round(Number(st?.ingameAliveW) || 50), 34, 96);
   const elmW = clamp(Math.round(Number(st?.ingameElmW) || 64), 36, 130);
   const ptsW = clamp(Math.round(Number(st?.ingamePtsW) || 64), 36, 130);
-  const tblW = rankW + teamBoxW + elmW + ptsW;
+  const tblW = rankW + teamBoxW + aliveW + elmW + ptsW;
   const tblLeft = STAGE_WIDTH - tblW;
 
   const rawRowH = Number(st?.ingameRowH);
@@ -2244,7 +2282,7 @@ function getMaster1HudLayout(st, rowCount) {
   const rowsTop = hdrTop + hdrH;
   const rowsBot = rowsTop + count * rowH;
   const totalH = hdrH + count * rowH;
-  return { count, rankW, teamBoxW, elmW, ptsW, tblW, tblLeft, rowH, hdrH, hdrTop, rowsTop, rowsBot, totalH };
+  return { count, rankW, teamBoxW, aliveW, elmW, ptsW, tblW, tblLeft, rowH, hdrH, hdrTop, rowsTop, rowsBot, totalH };
 }
 
 const loadedGoogleFonts = new Set();
@@ -2583,7 +2621,7 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
   const elmAlpha = hudStyle.alpha.elm;
   const ptsAlpha = hudStyle.alpha.pts;
   const { dividerPx, dividerOpacity, fontFamily } = hudStyle;
-  const { rankW, teamBoxW, elmW, ptsW, tblW, tblLeft, rowH, hdrH, hdrTop, rowsTop, rowsBot } =
+  const { rankW, teamBoxW, aliveW, elmW, ptsW, tblW, tblLeft, rowH, hdrH, hdrTop, rowsTop, rowsBot } =
     hudStyle.layout;
 
   const logoW = showLogo
@@ -2592,7 +2630,8 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
   const teamX = tblLeft + rankW;
   const teamColX = teamX + logoW;
   const teamColW = Math.max(32, teamBoxW - logoW);
-  const elmX = teamX + teamBoxW;
+  const aliveX = teamX + teamBoxW;
+  const elmX = aliveX + aliveW;
   const ptsX = elmX + elmW;
 
   const resolveFontPx = (val, min, max, autoPx) => {
@@ -2633,12 +2672,14 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
     ctx.restore();
   };
 
-  // Header bar (individual customizable Rank, Team, ELM, PTS header cells)
+  // Header bar (RANK | TEAM | ALIVE | ELM | PTS)
   if (hdrAlpha > 0.01) {
     ctx.fillStyle = `rgba(${hdrRankR}, ${hdrRankG}, ${hdrRankB}, ${hdrAlpha})`;
     fillSnappedRect(tblLeft, hdrTop, rankW, hdrH);
     ctx.fillStyle = `rgba(${hdrTeamR}, ${hdrTeamG}, ${hdrTeamB}, ${hdrAlpha})`;
     fillSnappedRect(teamX, hdrTop, teamBoxW, hdrH);
+    ctx.fillStyle = `rgba(${hdrTeamR}, ${hdrTeamG}, ${hdrTeamB}, ${hdrAlpha})`;
+    fillSnappedRect(aliveX, hdrTop, aliveW, hdrH);
     ctx.fillStyle = `rgba(${hdrElmR}, ${hdrElmG}, ${hdrElmB}, ${hdrAlpha})`;
     fillSnappedRect(elmX, hdrTop, elmW, hdrH);
     ctx.fillStyle = `rgba(${hdrPtsR}, ${hdrPtsG}, ${hdrPtsB}, ${hdrAlpha})`;
@@ -2656,6 +2697,7 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
   const teamPadLeft = showLogo ? 4 : 10;
   const rankPos = alignedTextPos(tblLeft, rankW, resolveAlign(st.ingameRankTextAlign, 'center'), 4, 4);
   const teamPos = alignedTextPos(teamColX, teamColW, resolveAlign(st.ingameTeamTextAlign, 'left'), teamPadLeft, 6);
+  const alivePos = alignedTextPos(aliveX, aliveW, 'center', 2, 2);
   const elmPos = alignedTextPos(elmX, elmW, resolveAlign(st.ingameElmTextAlign, 'center'), 6, 6);
   const ptsPos = alignedTextPos(ptsX, ptsW, resolveAlign(st.ingamePtsTextAlign, 'center'), 6, 6);
 
@@ -2670,6 +2712,8 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
   ctx.fillText('RANK', rankPos.x, hdrMidY, rankPos.maxW);
   ctx.textAlign = teamPos.align;
   ctx.fillText('TEAM', teamPos.x, hdrMidY, teamPos.maxW);
+  ctx.textAlign = alivePos.align;
+  ctx.fillText('ALIVE', alivePos.x, hdrMidY, alivePos.maxW);
   ctx.textAlign = elmPos.align;
   ctx.fillText('ELM', elmPos.x, hdrMidY, elmPos.maxW);
   ctx.textAlign = ptsPos.align;
@@ -2735,6 +2779,8 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
         ? `rgba(${Math.round(teamBgR * 0.55)}, ${Math.round(teamBgG * 0.55)}, ${Math.round(teamBgB * 0.55)}, ${Math.min(1, teamAlpha + 0.08)})`
         : `rgba(${teamBgR}, ${teamBgG}, ${teamBgB}, ${teamAlpha})`;
       fillSnappedRect(teamX, rowTop, teamBoxW, rowH, isSliding);
+      // 2b. ALIVE 4-mini-bar background box (same surface layer as Team box)
+      fillSnappedRect(aliveX, rowTop, aliveW, rowH, isSliding);
     }
 
     // 3. ELM Box
@@ -2813,6 +2859,37 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
       ry,
       teamPos.maxW
     );
+
+    // ALIVE 4 mini bars (cerah biru #38BDF8 = hidup, dimmed = mati)
+    {
+      const barGap = 3;
+      const barW = Math.max(4, Math.min(7, Math.floor((aliveW - 14 - barGap * 3) / 4)));
+      const barH = Math.max(10, Math.min(17, Math.round(rowH * 0.44)));
+      const totalBarsW = barW * 4 + barGap * 3;
+      const startBarX = aliveX + (aliveW - totalBarsW) / 2;
+      const barY = rowTop + (rowH - barH) / 2;
+      const mask = isDimmed
+        ? [false, false, false, false]
+        : Array.isArray(row.aliveMask) && row.aliveMask.length === 4
+        ? row.aliveMask
+        : [0, 1, 2, 3].map((k) => k < (Number.isFinite(Number(row.aliveCount)) ? Number(row.aliveCount) : 4));
+
+      ctx.save();
+      for (let b = 0; b < 4; b++) {
+        const bx = startBarX + b * (barW + barGap);
+        if (mask[b]) {
+          ctx.fillStyle = '#38BDF8';
+          ctx.shadowColor = 'rgba(56, 189, 248, 0.55)';
+          ctx.shadowBlur = 4;
+        } else {
+          ctx.fillStyle = 'rgba(148, 163, 184, 0.24)';
+          ctx.shadowBlur = 0;
+          ctx.shadowColor = 'transparent';
+        }
+        ctx.fillRect(bx, barY, barW, barH);
+      }
+      ctx.restore();
+    }
 
     // ELM & PTS (tabular condensed PMGC style)
     ctx.textAlign = elmPos.align;
