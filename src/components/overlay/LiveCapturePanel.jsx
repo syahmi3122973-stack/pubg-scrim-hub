@@ -59,7 +59,7 @@ import {
   finalizeMatchResultBlocks,
   ignSimilarity,
 } from './pubgOcrEngine';
-import { LiveForensicRecorder } from './liveForensicRecorder';
+import { LiveForensicRecorder, setActiveForensicRecorder } from './liveForensicRecorder';
 
 const CROP_STORAGE_KEY = 'scrimhub_live_capture_crops_v3';
 const ENGINE_SOURCE_STORAGE_KEY = 'scrimhub_capture_engine_source_v1';
@@ -379,6 +379,10 @@ export default function LiveCapturePanel({
       matchNo: activeMatchIdx + 1,
     });
   }
+  useEffect(() => {
+    setActiveForensicRecorder(forensicRecorderRef.current);
+    return () => setActiveForensicRecorder(null);
+  }, []);
   const forensicUiTimerRef = useRef(null);
   const lastHeaderMathSigRef = useRef('');
   const [forensicEnabled, setForensicEnabled] = useState(true);
@@ -2174,14 +2178,35 @@ export default function LiveCapturePanel({
         // ignore storage quota errors
       }
       const liveMatchMvp = computeMatchMvpFromTracked(nextTracked);
-      if (
-        didUpdate &&
-        isRunningRef.current &&
-        syncModeRef.current === 'live' &&
-        batchUpdates.length > 0 &&
-        !(replayActiveRef.current && replaySandboxRef.current)
-      ) {
-        onApplyLiveCaptureUpdate?.(batchUpdates, targetMatchIdx, liveMatchMvp);
+      if (didUpdate && isRunningRef.current && batchUpdates.length > 0) {
+        if (syncModeRef.current !== 'live') {
+          recordForensic({
+            category: 'SIDE_RANKING',
+            action: 'SIDE_RANKING_BLOCKED',
+            reasonCode: 'PREVIEW_MODE_BLOCKED',
+            priority: 'high',
+            message: `${batchUpdates.length} kemas kini Side Ranking & Overlay DITOLAK (mod Preview aktif — tukar ke Live Sync)`,
+            details: {
+              syncMode: syncModeRef.current,
+              slots: batchUpdates.map((u) => ({ slot: u.slot, kills: u.kills, alive: u.aliveCount, elim: Boolean(u.eliminated || u.newlyEliminated) })),
+            },
+            captureSnapshot: false,
+          });
+        } else if (replayActiveRef.current && replaySandboxRef.current) {
+          recordForensic({
+            category: 'SIDE_RANKING',
+            action: 'SIDE_RANKING_BLOCKED',
+            reasonCode: 'SANDBOX_MODE_BLOCKED',
+            priority: 'normal',
+            message: `${batchUpdates.length} kemas kini Side Ranking DITOLAK (Sandbox Mode ON dalam Video Replay)`,
+            details: {
+              slots: batchUpdates.map((u) => ({ slot: u.slot, kills: u.kills, alive: u.aliveCount, elim: Boolean(u.eliminated || u.newlyEliminated) })),
+            },
+            captureSnapshot: false,
+          });
+        } else {
+          onApplyLiveCaptureUpdate?.(batchUpdates, targetMatchIdx, liveMatchMvp);
+        }
       }
 
       // Feed structured per-player_uid observations + live batched binary 2-pass ONNX into Unified Rust Brain
@@ -5253,6 +5278,7 @@ export default function LiveCapturePanel({
                     {[
                       { id: 'ALL', label: `Semua (${fStats.totalEvents})` },
                       { id: 'REJECTED', label: `Ditolak (${fStats.rejectedCount})`, danger: fStats.rejectedCount > 0 },
+                      { id: 'OVERLAY', label: `Overlay & Rank (${(fStats.overlayCount || 0) + (fStats.sideRankingCount || 0)})` },
                       { id: 'COMMIT', label: `Commit (${fStats.commitCount})` },
                       { id: 'STATUS', label: `Status/OUT (${fStats.statusCount})` },
                       { id: 'ADB', label: `ADB/Fizik (${fStats.adbCount})` },

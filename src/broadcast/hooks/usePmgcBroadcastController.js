@@ -11,6 +11,7 @@ import {
   setPmgcWaiting,
 } from '../components/overlayQueueArbiter';
 import { EVENT_TYPE_TO_WIDGET_KEY } from '../components/overlayWidgetsConfig';
+import { recordGlobalForensicEvent } from '../../components/overlay/liveForensicRecorder';
 
 // Priority order: WWCD (1) > THRONE_OVERTAKE (2) > FIRST_BLOOD (3) = UNSTOPPABLE (3) > MOST_KILL (4) > SQUAD_WIPE (5)
 export const PMGC_EVENT_PRIORITY = {
@@ -58,7 +59,11 @@ function createEmptyTracker(matchId = '') {
  * so event deduplication, hysteresis, cooldowns, arbiter locking, and manual resets
  * behave identically across local and remote OBS setups.
  */
-export function usePmgcBroadcastController({ widgets, onLiveActivityPinClear = null }) {
+export function usePmgcBroadcastController({
+  widgets,
+  surface = 'obs',
+  onLiveActivityPinClear = null,
+}) {
   const [activeEvent, setActiveEvent] = useState(null);
   const [confirmedThroneSlot, setConfirmedThroneSlot] = useState(null);
 
@@ -72,9 +77,27 @@ export function usePmgcBroadcastController({ widgets, onLiveActivityPinClear = n
   const hysteresisTimerRef = useRef(null);
   const latestSnapshotRef = useRef(null);
   const processSnapshotRef = useRef(null);
+  const forensicThrottleRef = useRef(new Map());
   const widgetsRef = useRef(widgets);
   const onPinClearRef = useRef(onLiveActivityPinClear);
   const pumpRef = useRef(null);
+
+  const logOverlayForensic = useCallback(
+    (opts, throttleKey = '', throttleMs = 2500) => {
+      if (throttleKey) {
+        const now = Date.now();
+        const prev = forensicThrottleRef.current.get(throttleKey) || 0;
+        if (now - prev < throttleMs) return;
+        forensicThrottleRef.current.set(throttleKey, now);
+      }
+      recordGlobalForensicEvent({
+        category: 'OVERLAY_EVENT',
+        ...opts,
+        details: { surface, ...(opts?.details || {}) },
+      });
+    },
+    [surface]
+  );
 
   useEffect(() => {
     widgetsRef.current = widgets;
@@ -90,6 +113,20 @@ export function usePmgcBroadcastController({ widgets, onLiveActivityPinClear = n
 
     const nowWall = Date.now();
     if (!claimBanner('PMGC', nowWall)) {
+      const topWaiting = eventQueueRef.current[0];
+      logOverlayForensic(
+        {
+          action: 'OVERLAY_BLOCKED',
+          reasonCode: 'ARBITER_BUSY_WAITING',
+          priority: 'normal',
+          slot: topWaiting?.slotNumber ?? null,
+          teamName: topWaiting?.teamTag || '',
+          message: `Banner ${topWaiting?.eventType || 'PMGC'} (${surface}) menunggu giliran arbiter (banner lain sedang aktif)`,
+          details: { eventType: topWaiting?.eventType || null, queueLength: eventQueueRef.current.length },
+        },
+        `arbiter:${topWaiting?.eventType || 'pmgc'}`,
+        2000
+      );
       if (!retryTimerRef.current) {
         retryTimerRef.current = setTimeout(() => {
           retryTimerRef.current = null;
@@ -108,7 +145,23 @@ export function usePmgcBroadcastController({ widgets, onLiveActivityPinClear = n
     }
     eventBusyRef.current = true;
     setActiveEvent(next);
-  }, []);
+    logOverlayForensic({
+      action: 'OVERLAY_SHOWN',
+      reasonCode: `SHOWN_${next.eventType}`,
+      priority: 'normal',
+      slot: next.slotNumber ?? null,
+      teamName: next.teamTag || '',
+      after: next.killCount ?? null,
+      message: `Overlay ${next.eventType} MUNCUL di ${surface.toUpperCase()}: ${next.label || next.teamTag || '-'}`,
+      details: {
+        eventType: next.eventType,
+        label: next.label || '',
+        killCount: next.killCount ?? null,
+        playerIgn: next.playerIgn || '',
+        remainingQueue: eventQueueRef.current.length,
+      },
+    });
+  }, [logOverlayForensic, surface]);
 
   useEffect(() => {
     pumpRef.current = pumpEventQueue;
@@ -132,7 +185,22 @@ export function usePmgcBroadcastController({ widgets, onLiveActivityPinClear = n
       for (const ev of incomingEvents) {
         if (!ev || !ev.eventType) continue;
         const wk = EVENT_TYPE_TO_WIDGET_KEY[ev.eventType];
-        if (!bypassEnabledCheck && wk && wNow?.[wk]?.enabled === false) continue;
+        if (!bypassEnabledCheck && wk && wNow?.[wk]?.enabled === false) {
+          logOverlayForensic(
+            {
+              action: 'OVERLAY_BLOCKED',
+              reasonCode: 'WIDGET_DISABLED',
+              priority: 'high',
+              slot: ev.slotNumber ?? null,
+              teamName: ev.teamTag || '',
+              message: `Overlay ${ev.eventType} DITOLAK di ${surface.toUpperCase()} kerana widget '${wk}' dimatikan (enabled=false)`,
+              details: { eventType: ev.eventType, widgetKey: wk, label: ev.label || '' },
+            },
+            `disabled:${ev.eventType}`,
+            4000
+          );
+          continue;
+        }
 
         const eventKey = `${ev.eventType}:${ev.slotNumber ?? ''}:${ev.rowIndex ?? ''}:${ev.label ?? ''}`;
         const repeatable =
@@ -141,7 +209,22 @@ export function usePmgcBroadcastController({ widgets, onLiveActivityPinClear = n
           ev.eventType === 'MOST_KILL' ||
           ev.eventType === 'THRONE_OVERTAKE';
 
-        if (!repeatable && seenEventIdsRef.current.has(eventKey)) continue;
+        if (!repeatable && seenEventIdsRef.current.has(eventKey)) {
+          logOverlayForensic(
+            {
+              action: 'OVERLAY_BLOCKED',
+              reasonCode: 'ALREADY_FIRED_ONCE',
+              priority: 'low',
+              slot: ev.slotNumber ?? null,
+              teamName: ev.teamTag || '',
+              message: `Overlay ${ev.eventType} disekat (sudah pernah keluar dalam match ini: ${eventKey})`,
+              details: { eventType: ev.eventType, eventKey },
+            },
+            `seen:${eventKey}`,
+            8000
+          );
+          continue;
+        }
         if (!repeatable) {
           seenEventIdsRef.current.add(eventKey);
           if (seenEventIdsRef.current.size > MAX_SEEN_IDS) {
@@ -191,6 +274,16 @@ export function usePmgcBroadcastController({ widgets, onLiveActivityPinClear = n
         (matchId && tr.matchId && matchId !== tr.matchId) ||
         (totalLobbyKills === 0 && tr.prevLobbyKills > 0)
       ) {
+        const resetReason = matchId && tr.matchId && matchId !== tr.matchId ? 'MATCH_SWITCH' : 'SCORE_WIPED_TO_ZERO';
+        logOverlayForensic({
+          action: 'OVERLAY_SELF_CORRECT',
+          reasonCode: 'TRACKER_AUTO_RESET',
+          priority: 'normal',
+          before: tr.matchId || `${tr.prevLobbyKills}K`,
+          after: matchId || '0K',
+          message: `Tracker overlay ${surface.toUpperCase()} reset automatik (${resetReason})`,
+          details: { resetReason, prevMatchId: tr.matchId, nextMatchId: matchId, prevLobbyKills: tr.prevLobbyKills },
+        });
         resetTrackers(matchId);
       } else if (matchId && !tr.matchId) {
         tr.matchId = matchId;
@@ -210,6 +303,13 @@ export function usePmgcBroadcastController({ widgets, onLiveActivityPinClear = n
         activeTr.currentThroneSlot = leaderboard[0]?.slotNumber ?? null;
         activeTr.currentThroneTag = leaderboard[0]?.teamTag || '';
         setConfirmedThroneSlot(activeTr.currentThroneSlot);
+        logOverlayForensic({
+          action: 'OVERLAY_SELF_CORRECT',
+          reasonCode: 'COLD_OPEN_SEEDED',
+          priority: 'low',
+          message: `Baseline overlay ${surface.toUpperCase()} disemai (teams=${teamsAlive}, kills=${totalLobbyKills}, firstBloodArmed=${totalLobbyKills === 0}, unstoppableArmed=${teamsAlive > 15})`,
+          details: { teamsAlive, totalLobbyKills, firstBloodFired: activeTr.firstBloodFired, hasSeenAbove15: activeTr.hasSeenAbove15 },
+        });
         return;
       }
       hasColdSeededRef.current = true;
@@ -222,6 +322,13 @@ export function usePmgcBroadcastController({ widgets, onLiveActivityPinClear = n
         activeTr.prevTeamsAlive !== null && teamsAlive > 0 && teamsAlive < activeTr.prevTeamsAlive;
 
       if (hasPinnedPreview && (hasKillProgress || hasElimProgress || hasSquadWipeEvent)) {
+        logOverlayForensic({
+          action: 'OVERLAY_SELF_CORRECT',
+          reasonCode: 'AUTO_UNPIN_ON_LIVE',
+          priority: 'normal',
+          message: `Preview dipin dinyahpin secara automatik di ${surface.toUpperCase()} kerana aktiviti match live dikesan`,
+          details: { hasKillProgress, hasElimProgress, hasSquadWipeEvent },
+        });
         onPinClearRef.current?.();
       }
 
@@ -249,29 +356,79 @@ export function usePmgcBroadcastController({ widgets, onLiveActivityPinClear = n
       activeTr.prevLobbyKills = totalLobbyKills;
 
       // 1b) UNSTOPPABLE (multi-tick + 1500ms time hysteresis when dropping >15 -> <=15)
+      const prevPendingUnstop = activeTr.pendingUnstoppableTicks || 0;
       const unstopRes = stepUnstoppableHysteresis(activeTr, teamsAlive, leaderboard, nowMs);
       if (unstopRes.fired && unstopRes.event) {
         derivedEvents.push(unstopRes.event);
+      } else if (prevPendingUnstop > 0 && teamsAlive > 15 && !activeTr.hasTriggeredUnstoppable) {
+        logOverlayForensic({
+          action: 'OVERLAY_SELF_CORRECT',
+          reasonCode: 'UNSTOPPABLE_HYSTERESIS_CANCELLED',
+          priority: 'normal',
+          before: prevPendingUnstop,
+          after: teamsAlive,
+          message: `UNSTOPPABLE dibatalkan sendiri di ${surface.toUpperCase()} — teamsAlive naik semula ke ${teamsAlive} (>15) sebelum 1.5s`,
+          details: { teamsAlive, prevPendingTicks: prevPendingUnstop },
+        });
+      } else if (!activeTr.hasTriggeredUnstoppable && activeTr.hasSeenAbove15 && teamsAlive > 0 && teamsAlive <= 15) {
+        const elapsed = Math.max(0, nowMs - (activeTr.pendingUnstoppableSinceMs || nowMs));
+        const reason =
+          activeTr.pendingUnstoppableTicks >= 2 && elapsed >= 1500
+            ? 'UNSTOPPABLE_NO_KILLER_DATA'
+            : 'UNSTOPPABLE_HYSTERESIS_PENDING';
+        logOverlayForensic(
+          {
+            action: 'OVERLAY_BLOCKED',
+            reasonCode: reason,
+            priority: reason === 'UNSTOPPABLE_NO_KILLER_DATA' ? 'high' : 'low',
+            message:
+              reason === 'UNSTOPPABLE_NO_KILLER_DATA'
+                ? `UNSTOPPABLE ditahan di ${surface.toUpperCase()} pada ${teamsAlive} team kerana tiada pasukan mempunyai >= 1 kill`
+                : `UNSTOPPABLE menunggu pengesahan histeresis di ${surface.toUpperCase()} (teams=${teamsAlive}, tick=${activeTr.pendingUnstoppableTicks}/2, ${elapsed}ms/1500ms)`,
+            details: { teamsAlive, ticks: activeTr.pendingUnstoppableTicks, elapsedMs: elapsed, totalLobbyKills },
+          },
+          `unstop:${reason}`,
+          2000
+        );
       }
 
       // 2) Match Elimination Leader (MOST_ELIMS: >= 4 kills, overtake OR +2 self-extend, 60s cooldown)
       const leader = findMatchElimLeader(leaderboard);
-      if (leader && leader.kills >= 4 && nowMs - activeTr.lastMvpAtMs >= MOST_ELIMS_COOLDOWN_MS) {
+      if (leader && leader.kills >= 4) {
         const isNewLeader = leader.key !== activeTr.currentMvpKey && leader.kills > activeTr.currentMvpKills;
         const isSelfExtend = leader.key === activeTr.currentMvpKey && leader.kills >= activeTr.currentMvpKills + 2;
         if (isNewLeader || isSelfExtend) {
-          activeTr.currentMvpKey = leader.key;
-          activeTr.currentMvpKills = leader.kills;
-          activeTr.lastMvpAtMs = nowMs;
-          derivedEvents.push({
-            eventType: 'MOST_KILL',
-            slotNumber: leader.slotNumber,
-            killCount: leader.kills,
-            playerIgn: leader.ign,
-            teamTag: leader.teamTag,
-            teamLogoPath: leader.teamLogoPath,
-            label: `${leader.ign} · ${leader.teamTag} · ${leader.kills} ELIMS`,
-          });
+          const cdElapsed = nowMs - activeTr.lastMvpAtMs;
+          if (cdElapsed >= MOST_ELIMS_COOLDOWN_MS) {
+            activeTr.currentMvpKey = leader.key;
+            activeTr.currentMvpKills = leader.kills;
+            activeTr.lastMvpAtMs = nowMs;
+            derivedEvents.push({
+              eventType: 'MOST_KILL',
+              slotNumber: leader.slotNumber,
+              killCount: leader.kills,
+              playerIgn: leader.ign,
+              teamTag: leader.teamTag,
+              teamLogoPath: leader.teamLogoPath,
+              label: `${leader.ign} · ${leader.teamTag} · ${leader.kills} ELIMS`,
+            });
+          } else {
+            logOverlayForensic(
+              {
+                action: 'OVERLAY_BLOCKED',
+                reasonCode: 'MOST_KILL_COOLDOWN_BLOCKED',
+                priority: 'low',
+                slot: leader.slotNumber,
+                teamName: leader.teamTag,
+                before: activeTr.currentMvpKills,
+                after: leader.kills,
+                message: `Kad Most Kill (${leader.ign} ${leader.kills}K) ditahan cooldown 60s (baki ${Math.ceil((MOST_ELIMS_COOLDOWN_MS - cdElapsed) / 1000)}s)`,
+                details: { ign: leader.ign, kills: leader.kills, remainingCooldownMs: MOST_ELIMS_COOLDOWN_MS - cdElapsed },
+              },
+              `mvp_cd:${leader.key}:${leader.kills}`,
+              5000
+            );
+          }
         }
       }
 
@@ -279,24 +436,62 @@ export function usePmgcBroadcastController({ widgets, onLiveActivityPinClear = n
       if (leaderboard.length > 0) {
         const topTeam = leaderboard[0];
         const secondTeam = leaderboard[1] || null;
+        const prevPendingThrone = activeTr.pendingThroneSlot;
         const res = stepThroneHysteresis(activeTr, topTeam, secondTeam, nowMs);
         if (res.initial || res.switched) {
           setConfirmedThroneSlot(res.confirmedSlot);
         }
-        if (
-          res.switched &&
-          teamsAlive > 0 &&
-          teamsAlive <= 6 &&
-          nowMs - activeTr.lastThroneAtMs >= THRONE_OVERTAKE_COOLDOWN_MS
-        ) {
-          activeTr.lastThroneAtMs = nowMs;
-          derivedEvents.push({
-            eventType: 'THRONE_OVERTAKE',
-            slotNumber: topTeam.slotNumber,
-            teamTag: topTeam.teamTag || `SLOT ${topTeam.slotNumber}`,
-            teamLogoPath: topTeam.teamLogoPath || '',
-            label: `${res.newTag} OVERTAKES ${res.oldTag} (+${res.gapPts} PTS)`,
+        if (prevPendingThrone !== null && activeTr.pendingThroneSlot === null && !res.switched) {
+          logOverlayForensic({
+            action: 'OVERLAY_SELF_CORRECT',
+            reasonCode: 'THRONE_HYSTERESIS_CANCELLED',
+            priority: 'low',
+            slot: prevPendingThrone,
+            message: `Tukar takhta #1 (Slot #${prevPendingThrone}) dibatalkan sendiri sebelum 2.5s — elak kelipan OCR`,
+            details: { cancelledSlot: prevPendingThrone, confirmedSlot: res.confirmedSlot },
           });
+        } else if (activeTr.pendingThroneSlot !== null && teamsAlive > 0 && teamsAlive <= 6) {
+          const elapsed = Math.max(0, nowMs - (activeTr.pendingThroneSinceMs || nowMs));
+          logOverlayForensic(
+            {
+              action: 'OVERLAY_BLOCKED',
+              reasonCode: 'THRONE_HYSTERESIS_PENDING',
+              priority: 'low',
+              slot: activeTr.pendingThroneSlot,
+              teamName: topTeam.teamTag || '',
+              message: `Throne Overtake (Slot #${activeTr.pendingThroneSlot}) menunggu pengesahan histeresis (${activeTr.pendingThroneTicks}/2 tick, ${elapsed}ms/2500ms)`,
+              details: { pendingSlot: activeTr.pendingThroneSlot, ticks: activeTr.pendingThroneTicks, elapsedMs: elapsed },
+            },
+            `throne_pend:${activeTr.pendingThroneSlot}`,
+            2500
+          );
+        }
+        if (res.switched && teamsAlive > 0 && teamsAlive <= 6) {
+          const cdElapsed = nowMs - activeTr.lastThroneAtMs;
+          if (cdElapsed >= THRONE_OVERTAKE_COOLDOWN_MS) {
+            activeTr.lastThroneAtMs = nowMs;
+            derivedEvents.push({
+              eventType: 'THRONE_OVERTAKE',
+              slotNumber: topTeam.slotNumber,
+              teamTag: topTeam.teamTag || `SLOT ${topTeam.slotNumber}`,
+              teamLogoPath: topTeam.teamLogoPath || '',
+              label: `${res.newTag} OVERTAKES ${res.oldTag} (+${res.gapPts} PTS)`,
+            });
+          } else {
+            logOverlayForensic(
+              {
+                action: 'OVERLAY_BLOCKED',
+                reasonCode: 'THRONE_COOLDOWN_BLOCKED',
+                priority: 'low',
+                slot: topTeam.slotNumber,
+                teamName: res.newTag,
+                message: `Banner Throne Overtake (${res.newTag} > ${res.oldTag}) ditahan cooldown 45s (baki ${Math.ceil((THRONE_OVERTAKE_COOLDOWN_MS - cdElapsed) / 1000)}s)`,
+                details: { newTag: res.newTag, oldTag: res.oldTag, gapPts: res.gapPts, remainingCooldownMs: THRONE_OVERTAKE_COOLDOWN_MS - cdElapsed },
+              },
+              `throne_cd:${topTeam.slotNumber}`,
+              5000
+            );
+          }
         }
       }
 
@@ -337,7 +532,7 @@ export function usePmgcBroadcastController({ widgets, onLiveActivityPinClear = n
         }, nextDueMs);
       }
     },
-    [enqueueEvents, resetTrackers]
+    [enqueueEvents, logOverlayForensic, resetTrackers, surface]
   );
 
   useEffect(() => {

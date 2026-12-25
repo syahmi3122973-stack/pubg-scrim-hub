@@ -6,6 +6,27 @@ const MAX_FULL_FRAMES = 120;
 const MAX_CARD_CROPS = 200;
 const DEFAULT_COOLDOWN_MS = 800;
 
+let activeGlobalForensicRecorder = null;
+
+export function setActiveForensicRecorder(recorder) {
+  activeGlobalForensicRecorder = recorder || null;
+}
+
+export function getActiveForensicRecorder() {
+  return activeGlobalForensicRecorder;
+}
+
+/**
+ * Lightweight bridge so Side Ranking sync (`OverlayMotionStudioView`) and PMGC Overlays
+ * (`usePmgcBroadcastController` / `RemotePmgcOverlayLayer`) log directly into the active
+ * Forensic Flight Recorder without prop drilling or extra React re-renders.
+ */
+export function recordGlobalForensicEvent(opts = {}) {
+  const rec = activeGlobalForensicRecorder;
+  if (!rec || !rec.enabled) return null;
+  return rec.record({ captureSnapshot: false, ...opts });
+}
+
 function sanitizeToken(raw = '', fallback = 'item') {
   const cleaned = String(raw || '')
     .trim()
@@ -207,6 +228,7 @@ export class LiveForensicRecorder {
     this.crops = new Map(); // filename -> { dataUrl, priority, seq }
     this.cooldowns = new Map(); // key -> tsMs
     this.categoryCounts = {};
+    this.actionCounts = {};
     this.reasonCounts = {};
     this.lastFrameKey = '';
     this.lastFrameFile = '';
@@ -257,9 +279,11 @@ export class LiveForensicRecorder {
     this.seq += 1;
     const seqStr = String(this.seq).padStart(4, '0');
     const cat = String(category || 'INFO').toUpperCase();
+    const act = String(action || 'EVENT').toUpperCase();
     const rc = String(reasonCode || '').toUpperCase();
 
     this.categoryCounts[cat] = (this.categoryCounts[cat] || 0) + 1;
+    this.actionCounts[act] = (this.actionCounts[act] || 0) + 1;
     if (rc) this.reasonCounts[rc] = (this.reasonCounts[rc] || 0) + 1;
 
     let frameFile = '';
@@ -369,7 +393,10 @@ export class LiveForensicRecorder {
   }
 
   getStats() {
-    const rejectedCount = this.categoryCounts.KILL_REJECTED || 0;
+    const rejectedCount =
+      (this.categoryCounts.KILL_REJECTED || 0) +
+      (this.actionCounts.SIDE_RANKING_BLOCKED || 0) +
+      (this.actionCounts.OVERLAY_BLOCKED || 0);
     return {
       matchId: this.matchId,
       totalEvents: this.events.length,
@@ -377,11 +404,22 @@ export class LiveForensicRecorder {
       commitCount: this.categoryCounts.KILL_COMMIT || 0,
       statusCount: this.categoryCounts.STATUS_OUT || 0,
       adbCount: this.categoryCounts.ADB_SENSOR || 0,
+      overlayCount: this.categoryCounts.OVERLAY_EVENT || 0,
+      overlayBlockedCount: this.actionCounts.OVERLAY_BLOCKED || 0,
+      overlayShownCount: this.actionCounts.OVERLAY_SHOWN || 0,
+      sideRankingCount: this.categoryCounts.SIDE_RANKING || 0,
+      sideRankingBlockedCount: this.actionCounts.SIDE_RANKING_BLOCKED || 0,
+      selfCorrectCount:
+        (this.actionCounts.SIDE_RANKING_SELF_CORRECT || 0) +
+        (this.actionCounts.OVERLAY_SELF_CORRECT || 0) +
+        (this.reasonCounts.LOWER_VOTE_CONSENSUS || 0) +
+        (this.reasonCounts.ALIVE_REVIVE_COMMIT || 0),
       frameCount: this.frames.size,
       cropCount: this.crops.size,
       diskSavedCount: this.diskSavedCount,
       diskFolderPath: this.diskFolderPath,
       categoryCounts: { ...this.categoryCounts },
+      actionCounts: { ...this.actionCounts },
       reasonCounts: { ...this.reasonCounts },
     };
   }
@@ -402,14 +440,20 @@ export class LiveForensicRecorder {
       if (f === 'REJECTED') {
         if (
           e.category === 'KILL_REJECTED' ||
+          e.action === 'OVERLAY_BLOCKED' ||
+          e.action === 'SIDE_RANKING_BLOCKED' ||
           e.priority === 'high' ||
           e.reasonCode === 'TESS_ONNX_DISAGREE' ||
           e.reasonCode === 'PHYSICS_ANOMALY'
         ) {
           list.push(e);
         }
+      } else if (f === 'OVERLAY') {
+        if (e.category === 'OVERLAY_EVENT' || e.category === 'SIDE_RANKING') {
+          list.push(e);
+        }
       } else if (f === 'COMMIT') {
-        if (e.category === 'KILL_COMMIT' || e.category === 'SYNC_OVERRIDE') list.push(e);
+        if (e.category === 'KILL_COMMIT' || e.category === 'SYNC_OVERRIDE' || e.category === 'SIDE_RANKING') list.push(e);
       } else if (f === 'STATUS') {
         if (e.category === 'STATUS_OUT' || e.category === 'RANK_EVENT') list.push(e);
       } else if (f === 'ADB') {
@@ -436,6 +480,9 @@ export class LiveForensicRecorder {
       `Total Events: ${stats.totalEvents}`,
       `Rejected    : ${stats.rejectedCount}`,
       `Kills Commit: ${stats.commitCount}`,
+      `Side Ranking: ${stats.sideRankingCount}`,
+      `Overlay Evts: ${stats.overlayCount}`,
+      `Self-Correct: ${stats.selfCorrectCount}`,
       `Full Frames : ${stats.frameCount}`,
       `Card Crops  : ${stats.cropCount}`,
       '',
@@ -458,6 +505,28 @@ export class LiveForensicRecorder {
       for (const d of diffs) {
         lines.push(
           `  Slot #${String(d.slot).padStart(2, '0')} (${d.teamName}): Sheet=${d.sheetKills}K/#${d.sheetRank ?? '-'} vs Engine=${d.engineKills}K/#${d.engineRank ?? '-'} [${d.flags.join(',')}]`
+        );
+      }
+    }
+    lines.push('', '=== SIDE RANKING UPDATES, BLOCKS & SELF-CORRECTIONS (LATEST 40) ===');
+    const srEvents = this.events.filter((e) => e.category === 'SIDE_RANKING').slice(-40).reverse();
+    if (srEvents.length === 0) {
+      lines.push('  (Tiada event Side Ranking direkodkan)');
+    } else {
+      for (const e of srEvents) {
+        lines.push(
+          `  [#${e.seq}] ${e.ts} | S${e.slot != null ? String(e.slot).padStart(2, '0') : '--'} | ${e.action}/${e.reasonCode || '-'} | ${e.before ?? '-'} -> ${e.after ?? '-'} | ${e.message}`
+        );
+      }
+    }
+    lines.push('', '=== OVERLAY TRIGGERS: SHOWN / BLOCKED / SELF-CORRECTED (LATEST 40) ===');
+    const ovEvents = this.events.filter((e) => e.category === 'OVERLAY_EVENT').slice(-40).reverse();
+    if (ovEvents.length === 0) {
+      lines.push('  (Tiada event Overlay direkodkan)');
+    } else {
+      for (const e of ovEvents) {
+        lines.push(
+          `  [#${e.seq}] ${e.ts} | S${e.slot != null ? String(e.slot).padStart(2, '0') : '--'} | ${e.action}/${e.reasonCode || '-'} | ${e.before ?? '-'} -> ${e.after ?? '-'} | ${e.message}`
         );
       }
     }

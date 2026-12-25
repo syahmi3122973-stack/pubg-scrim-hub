@@ -73,6 +73,7 @@ import {
   Zap,
 } from 'lucide-react';
 import OverlayStage from './OverlayStage';
+import { recordGlobalForensicEvent } from './liveForensicRecorder';
 import PmgcWidgetsEditorPanel from './PmgcWidgetsEditorPanel';
 import { PmgcWidgetPreviewLayer } from '../../broadcast/components/ObsOverlayCanvas';
 import RemotePmgcOverlayLayer from '../../broadcast/components/RemotePmgcOverlayLayer';
@@ -1447,8 +1448,29 @@ export default function OverlayMotionStudioView({
     setElimNotice((prev) => {
       const list = Array.isArray(prev) ? prev : prev ? [prev] : [];
       if (list.some((x) => `${x?.teamId || x?.id || x?.teamName || 't'}:${x?.triggeredAt}` === evKey)) {
+        recordGlobalForensicEvent({
+          category: 'OVERLAY_EVENT',
+          action: 'OVERLAY_BLOCKED',
+          reasonCode: 'ELIM_DEDUP_SKIPPED',
+          priority: 'low',
+          slot: notice.slot ?? null,
+          teamName: notice.teamName || '',
+          message: `Notifikasi Eliminated (${notice.teamName || '-'}) disekat (duplikat ${evKey})`,
+          details: { evKey, rank: notice.rank ?? null, kills: notice.kills ?? null },
+        });
         return list;
       }
+      recordGlobalForensicEvent({
+        category: 'OVERLAY_EVENT',
+        action: 'OVERLAY_SHOWN',
+        reasonCode: 'SHOWN_ELIM_NOTIFY',
+        priority: 'normal',
+        slot: notice.slot ?? null,
+        teamName: notice.teamName || '',
+        after: notice.rank ? `#${notice.rank} (${notice.kills ?? 0}K)` : `${notice.kills ?? 0}K`,
+        message: `Notifikasi Eliminated MUNCUL di STAGE/OBS: ${notice.teamName || '-'} (#${notice.rank ?? '-'}, ${notice.kills ?? 0}K)`,
+        details: { rank: notice.rank ?? null, kills: notice.kills ?? null, teamId: notice.teamId || '' },
+      });
       return [...list.slice(-11), notice];
     });
   }, []);
@@ -4857,6 +4879,17 @@ export default function OverlayMotionStudioView({
               if (Number(upd.wwcdRank) === 1) officialRankOwners.set(1, rid);
               if (Boolean(upd.eliminated) && Number(upd.elimRank) === 2) officialRankOwners.set(2, rid);
             }
+          } else {
+            recordGlobalForensicEvent({
+              category: 'SIDE_RANKING',
+              action: 'SIDE_RANKING_BLOCKED',
+              reasonCode: 'UNLISTED_SLOT_BLOCKED',
+              priority: 'high',
+              slot: Number(upd.slot) || null,
+              after: upd.kills ?? null,
+              message: `Kemas kini Side Ranking Slot #${upd.slot} DITOLAK (tiada baris pasukan sepadan dalam Sheets)`,
+              details: { kills: upd.kills ?? null, aliveCount: upd.aliveCount ?? null, eliminated: Boolean(upd.eliminated || upd.newlyEliminated) },
+            });
           }
         }
         const officialRanksClaimed = new Set();
@@ -4880,17 +4913,57 @@ export default function OverlayMotionStudioView({
           return '';
         };
 
+        const sideRankingApplied = [];
         const nextRows = (base.standings?.rows || []).map((row) => {
-          if (row.locked) return row;
           const patch = patchByRowId.get(row.id);
+          if (row.locked) {
+            if (patch) {
+              recordGlobalForensicEvent({
+                category: 'SIDE_RANKING',
+                action: 'SIDE_RANKING_BLOCKED',
+                reasonCode: 'ROW_LOCKED_BLOCKED',
+                priority: 'high',
+                slot: Number(patch.slot) || Number(row.slot) || null,
+                teamName: row.teamName || '',
+                before: Number(row.kills) || 0,
+                after: Number(patch.kills) || 0,
+                message: `Kemas kini Side Ranking Slot #${patch.slot || row.slot} (${row.teamName || '-'}) DITOLAK kerana baris dikunci manual (locked=true)`,
+                details: { patchKills: patch.kills ?? null, patchElim: Boolean(patch.eliminated || patch.newlyEliminated) },
+              });
+            }
+            return row;
+          }
           if (!patch) {
             // If an official Post-Match #1/#2 lock arrived, clear/relocate any earlier noisy duplicate Rank 1/2
             const curRank = Number(row.rank);
             if (officialRankOwners.has(1) && curRank === 1 && officialRankOwners.get(1) !== row.id) {
+              recordGlobalForensicEvent({
+                category: 'SIDE_RANKING',
+                action: 'SIDE_RANKING_SELF_CORRECT',
+                reasonCode: 'RANK_CONFLICT_RELOCATED',
+                priority: 'normal',
+                slot: Number(row.slot) || null,
+                teamName: row.teamName || '',
+                before: '#1',
+                after: '-',
+                message: `Pembetulan sendiri Side Ranking: kosongkan Rank #1 duplikat pada ${row.teamName || '-'} selepas WWCD rasmi`,
+              });
               return { ...row, rank: '' };
             }
             if (officialRankOwners.has(2) && curRank === 2 && officialRankOwners.get(2) !== row.id) {
-              return { ...row, rank: row.eliminated ? allocateFallbackRank() : '' };
+              const nextFb = row.eliminated ? allocateFallbackRank() : '';
+              recordGlobalForensicEvent({
+                category: 'SIDE_RANKING',
+                action: 'SIDE_RANKING_SELF_CORRECT',
+                reasonCode: 'RANK_CONFLICT_RELOCATED',
+                priority: 'normal',
+                slot: Number(row.slot) || null,
+                teamName: row.teamName || '',
+                before: '#2',
+                after: nextFb ? `#${nextFb}` : '-',
+                message: `Pembetulan sendiri Side Ranking: alih Rank #2 duplikat pada ${row.teamName || '-'} ke ${nextFb ? `#${nextFb}` : 'kosong'}`,
+              });
+              return { ...row, rank: nextFb };
             }
             return row;
           }
@@ -4906,6 +4979,47 @@ export default function OverlayMotionStudioView({
               : patchElim && Number(row.rank) === 1
               ? 2
               : row.rank || '';
+          const prevKills = Math.max(0, Number(row.kills) || 0);
+          const nextKills = Math.max(0, Number(patch.kills) || 0);
+          if (nextKills < prevKills) {
+            recordGlobalForensicEvent({
+              category: 'SIDE_RANKING',
+              action: 'SIDE_RANKING_SELF_CORRECT',
+              reasonCode: 'KILL_DOWNWARD_CORRECTION',
+              priority: 'normal',
+              slot: Number(patch.slot) || Number(row.slot) || null,
+              teamName: row.teamName || '',
+              before: prevKills,
+              after: nextKills,
+              message: `Pembetulan sendiri Side Ranking Slot #${patch.slot || row.slot} (${row.teamName || '-'}): kill diturunkan ${prevKills} -> ${nextKills}K`,
+            });
+          }
+          if (row.eliminated && patch.reviveAlive && !patchElim) {
+            recordGlobalForensicEvent({
+              category: 'SIDE_RANKING',
+              action: 'SIDE_RANKING_SELF_CORRECT',
+              reasonCode: 'ALIVE_REVIVE_CORRECTION',
+              priority: 'normal',
+              slot: Number(patch.slot) || Number(row.slot) || null,
+              teamName: row.teamName || '',
+              before: 'OUT',
+              after: 'ALIVE',
+              message: `Pembetulan sendiri Side Ranking Slot #${patch.slot || row.slot} (${row.teamName || '-'}): dipulihkan OUT -> ALIVE`,
+            });
+          }
+          if (patchElim && Number(row.rank) === 1 && nextRank === 2) {
+            recordGlobalForensicEvent({
+              category: 'SIDE_RANKING',
+              action: 'SIDE_RANKING_SELF_CORRECT',
+              reasonCode: 'ELIM_RANK1_CLAMPED',
+              priority: 'normal',
+              slot: Number(patch.slot) || Number(row.slot) || null,
+              teamName: row.teamName || '',
+              before: '#1',
+              after: '#2',
+              message: `Pembetulan sendiri Side Ranking Slot #${patch.slot || row.slot}: pasukan OUT dihalang dapat #1 (ditolak ke #2)`,
+            });
+          }
           const keepPlayers = String(row.players || '').trim();
           const patchPlayers = typeof patch.players === 'string' ? patch.players.trim() : '';
           const hasAliveCount = Number.isFinite(Number(patch.aliveCount));
@@ -4914,6 +5028,23 @@ export default function OverlayMotionStudioView({
             : hasAliveCount
             ? Math.max(0, Math.min(4, Math.round(Number(patch.aliveCount))))
             : undefined;
+          const prevAlive = Number.isFinite(Number(row.aliveCount)) ? Number(row.aliveCount) : (row.eliminated ? 0 : 4);
+          const nextAlive = safeAliveCount !== undefined ? safeAliveCount : prevAlive;
+          if (
+            nextKills !== prevKills ||
+            nextAlive !== prevAlive ||
+            Boolean(patchElim) !== Boolean(row.eliminated) ||
+            String(nextRank) !== String(row.rank || '')
+          ) {
+            sideRankingApplied.push({
+              slot: Number(patch.slot) || Number(row.slot) || null,
+              team: row.teamName || '',
+              kills: `${prevKills}->${nextKills}`,
+              alive: `${prevAlive}->${nextAlive}`,
+              elim: Boolean(patchElim),
+              rank: nextRank || null,
+            });
+          }
           const safeAliveMask =
             safeAliveCount !== undefined
               ? [0, 1, 2, 3].map((k) => k < safeAliveCount)
@@ -4985,6 +5116,16 @@ export default function OverlayMotionStudioView({
               : {};
           return { ...m, scores: nextScores, ...applyMvp };
         });
+        if (sideRankingApplied.length > 0) {
+          recordGlobalForensicEvent({
+            category: 'SIDE_RANKING',
+            action: 'SIDE_RANKING_APPLIED',
+            reasonCode: 'LIVE_RANK_UPDATED',
+            priority: 'low',
+            message: `Side Ranking & OBS dikemas kini (${sideRankingApplied.length} pasukan): ${sideRankingApplied.map((s) => `S${s.slot}(${s.kills}K,alive:${s.alive}${s.elim ? ',OUT' : ''})`).join(', ')}`,
+            details: { applied: sideRankingApplied, mvp: matchMvp || null },
+          });
+        }
         return {
           ...base,
           standings: {

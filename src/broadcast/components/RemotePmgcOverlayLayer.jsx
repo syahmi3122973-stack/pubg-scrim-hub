@@ -14,6 +14,7 @@ import {
   computeTop4SurvivalProbs,
 } from './overlayBroadcastMath';
 import { usePmgcBroadcastController } from '../hooks/usePmgcBroadcastController';
+import { recordGlobalForensicEvent } from '../../components/overlay/liveForensicRecorder';
 import {
   EVENT_TYPE_TO_WIDGET_KEY,
   OVERLAY_WIDGETS_CHANNEL,
@@ -146,6 +147,7 @@ export default function RemotePmgcOverlayLayer({
     processSnapshot,
   } = usePmgcBroadcastController({
     widgets,
+    surface: isStageMode ? 'stage' : 'obs',
     onLiveActivityPinClear: () => onClearPin?.(),
   });
 
@@ -290,11 +292,121 @@ export default function RemotePmgcOverlayLayer({
     return undefined;
   }, [showTop4]);
 
-  if (!isIngameScene) return null;
-
   const showStatusPill =
     suppressedWidgetKey !== 'statusPill' &&
     (widgets.statusPill.enabled || (!isStageMode && pinnedWidgetKey === 'statusPill'));
+
+  // Edge-triggered forensic telemetry so we always know whether Top 4 HUD, Status Pill, or a live
+  // banner actually APPEARED or was BLOCKED (wrong scene, widget disabled, or editor suppression).
+  const prevHudStateRef = useRef({ top4: null, pill: null, suppressedEventUid: null, wrongScene: false });
+  useEffect(() => {
+    const surface = isStageMode ? 'stage' : 'obs';
+    const prev = prevHudStateRef.current;
+    if (!isIngameScene && snapshot.totalLobbyKills > 0 && !prev.wrongScene) {
+      prev.wrongScene = true;
+      recordGlobalForensicEvent({
+        category: 'OVERLAY_EVENT',
+        action: 'OVERLAY_BLOCKED',
+        reasonCode: 'NOT_INGAME_SCENE',
+        priority: 'high',
+        message: `Overlay PMGC (${surface.toUpperCase()}) tidak dipaparkan kerana scene aktif '${activeScene?.name || activeSceneId}' bukan Ingame Ranking`,
+        details: { surface, activeSceneId, activeSceneName: activeScene?.name || '' },
+      });
+    } else if (isIngameScene) {
+      prev.wrongScene = false;
+    }
+
+    const top4State = !isIngameScene
+      ? 'WRONG_SCENE'
+      : snapshot.teamsAlive > 0 && snapshot.teamsAlive <= 4
+      ? showTop4
+        ? 'SHOWN'
+        : suppressedWidgetKey === 'top4Endgame'
+        ? 'SUPPRESSED_BY_EDITOR'
+        : !widgets.top4Endgame.enabled
+        ? 'WIDGET_DISABLED'
+        : 'NO_TEAMS'
+      : 'INACTIVE';
+    if (prev.top4 !== top4State) {
+      const was = prev.top4;
+      prev.top4 = top4State;
+      if (top4State === 'SHOWN') {
+        recordGlobalForensicEvent({
+          category: 'OVERLAY_EVENT',
+          action: 'OVERLAY_SHOWN',
+          reasonCode: 'TOP4_HUD_SHOWN',
+          priority: 'normal',
+          before: was,
+          after: `${snapshot.teamsAlive}T`,
+          message: `HUD Top 4 Survival % MUNCUL di ${surface.toUpperCase()} (${top4Teams.map((t) => `${t.teamTag}:${top4Probs.get(t.slotNumber) ?? 0}%`).join(', ')})`,
+          details: { surface, teamsAlive: snapshot.teamsAlive, teams: top4Teams.map((t) => ({ slot: t.slotNumber, tag: t.teamTag, alive: t.aliveCount, pct: top4Probs.get(t.slotNumber) ?? 0 })) },
+        });
+      } else if (top4State === 'WIDGET_DISABLED' || top4State === 'SUPPRESSED_BY_EDITOR') {
+        recordGlobalForensicEvent({
+          category: 'OVERLAY_EVENT',
+          action: 'OVERLAY_BLOCKED',
+          reasonCode: `TOP4_${top4State}`,
+          priority: 'high',
+          message: `HUD Top 4 Survival % DITOLAK di ${surface.toUpperCase()} pada ${snapshot.teamsAlive} team (${top4State})`,
+          details: { surface, teamsAlive: snapshot.teamsAlive, reason: top4State },
+        });
+      }
+    }
+
+    const pillState = !isIngameScene
+      ? 'WRONG_SCENE'
+      : showStatusPill
+      ? 'SHOWN'
+      : suppressedWidgetKey === 'statusPill'
+      ? 'SUPPRESSED_BY_EDITOR'
+      : 'WIDGET_DISABLED';
+    if (prev.pill !== pillState && (pillState === 'SHOWN' || pillState === 'WIDGET_DISABLED')) {
+      prev.pill = pillState;
+      recordGlobalForensicEvent({
+        category: 'OVERLAY_EVENT',
+        action: pillState === 'SHOWN' ? 'OVERLAY_SHOWN' : 'OVERLAY_BLOCKED',
+        reasonCode: pillState === 'SHOWN' ? 'STATUS_PILL_SHOWN' : 'STATUS_PILL_DISABLED',
+        priority: 'low',
+        message:
+          pillState === 'SHOWN'
+            ? `Status Bar Live MUNCUL di ${surface.toUpperCase()} (Alive=${snapshot.playersRemaining}, Teams=${snapshot.teamsAlive})`
+            : `Status Bar Live DITOLAK di ${surface.toUpperCase()} (widget dimatikan)`,
+        details: { surface, playersRemaining: snapshot.playersRemaining, teamsAlive: snapshot.teamsAlive },
+      });
+    }
+
+    if (suppressBanner && activeEvent && prev.suppressedEventUid !== activeEvent._uid) {
+      prev.suppressedEventUid = activeEvent._uid;
+      recordGlobalForensicEvent({
+        category: 'OVERLAY_EVENT',
+        action: 'OVERLAY_BLOCKED',
+        reasonCode: 'SUPPRESSED_BY_EDITOR',
+        priority: 'normal',
+        slot: activeEvent.slotNumber ?? null,
+        teamName: activeEvent.teamTag || '',
+        message: `Banner live ${activeEvent.eventType} disembunyikan di STAGE kerana editor/preview sedang dipilih`,
+        details: { surface, eventType: activeEvent.eventType, suppressedWidgetKey },
+      });
+    }
+  }, [
+    isStageMode,
+    isIngameScene,
+    activeScene?.name,
+    activeSceneId,
+    showTop4,
+    showStatusPill,
+    suppressBanner,
+    suppressedWidgetKey,
+    activeEvent,
+    snapshot.teamsAlive,
+    snapshot.playersRemaining,
+    snapshot.totalLobbyKills,
+    widgets.top4Endgame.enabled,
+    top4Teams,
+    top4Probs,
+  ]);
+
+  if (!isIngameScene) return null;
   const showCrown = false; // Replaced by UNSTOPPABLE banner via activeEvent / pinnedWidgetKey
   const crownedTeam =
     snapshot.leaderboard.find((t) => t.slotNumber === confirmedThroneSlot) ||
