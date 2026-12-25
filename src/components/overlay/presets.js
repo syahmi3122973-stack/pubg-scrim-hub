@@ -921,6 +921,13 @@ export function normalizeOverlayConfig(raw) {
             if (Number.isFinite(lsz) && lsz >= 16) {
               clean.logoSizePx = Math.round(clampNum(lsz, 16, 48, 38));
             }
+            if (bx.teamAlign === 'left' || bx.teamAlign === 'center' || bx.teamAlign === 'right') {
+              clean.teamAlign = bx.teamAlign;
+            }
+            if (bx.teamOffsetX !== null && bx.teamOffsetX !== undefined && bx.teamOffsetX !== '') {
+              const ox = Number(bx.teamOffsetX);
+              if (Number.isFinite(ox)) clean.teamOffsetX = Math.round(clampNum(ox, -60, 60, 0));
+            }
             if (bx.teamFontOverrides && typeof bx.teamFontOverrides === 'object' && !Array.isArray(bx.teamFontOverrides)) {
               const cleanMap = {};
               for (const [rid, rawPx] of Object.entries(bx.teamFontOverrides).slice(0, 32)) {

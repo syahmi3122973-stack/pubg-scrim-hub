@@ -423,6 +423,8 @@ function PosterHalfTable({
   headerFontPx = 0,
   headerLabels = null,
   teamFontOverrides = null,
+  teamAlign = 'center',
+  teamOffsetX = 0,
 }) {
   const showLogoCol = Boolean(theme.showLogo);
   const defaultLogoSizePx = rowCount <= 9 ? 38 : 34;
@@ -448,6 +450,12 @@ function PosterHalfTable({
   const rawHdrTeamOx = Number(headerLabels?.teamOffsetX);
   const hdrTeamOffsetX = Number.isFinite(rawHdrTeamOx)
     ? Math.max(-60, Math.min(60, Math.round(rawHdrTeamOx)))
+    : 0;
+  const rowTeamAlign =
+    teamAlign === 'left' || teamAlign === 'right' ? teamAlign : 'center';
+  const rawRowTeamOx = Number(teamOffsetX);
+  const rowTeamOffsetX = Number.isFinite(rawRowTeamOx)
+    ? Math.max(-60, Math.min(60, Math.round(rawRowTeamOx)))
     : 0;
 
   return (
@@ -565,13 +573,16 @@ function PosterHalfTable({
                     ) : null}
                   </div>
                 )}
-                <div className="flex-1 min-w-0 flex items-center justify-center text-center">
+                <div className="flex-1 min-w-0 flex items-center overflow-hidden">
                   <span
                     className="font-black uppercase tracking-tight w-full block truncate"
                     style={{
                       color: theme.textColor,
                       fontSize: `${teamFontPx}px`,
                       lineHeight: 1.08,
+                      textAlign: rowTeamAlign,
+                      transform:
+                        rowTeamOffsetX !== 0 ? `translateX(${rowTeamOffsetX}px)` : undefined,
                     }}
                   >
                     {teamLabel}
@@ -1174,6 +1185,14 @@ export default function DerhakaOverallPoster({
   const activeHeaderTeamOffsetX = Number.isFinite(rawHeaderTeamOffsetX)
     ? Math.max(-60, Math.min(60, Math.round(rawHeaderTeamOffsetX)))
     : 0;
+  const activeRowTeamAlign =
+    posterStyle?.table?.teamAlign === 'left' || posterStyle?.table?.teamAlign === 'right'
+      ? posterStyle.table.teamAlign
+      : 'center';
+  const rawRowTeamOffsetX = Number(posterStyle?.table?.teamOffsetX);
+  const activeRowTeamOffsetX = Number.isFinite(rawRowTeamOffsetX)
+    ? Math.max(-60, Math.min(60, Math.round(rawRowTeamOffsetX)))
+    : 0;
   const teamFontOverrides = useMemo(
     () =>
       posterStyle?.table?.teamFontOverrides && typeof posterStyle.table.teamFontOverrides === 'object'
@@ -1241,13 +1260,20 @@ export default function DerhakaOverallPoster({
           customHeaderFontPx > 0 ||
           activeHeaderTeamAlign !== 'center' ||
           activeHeaderTeamOffsetX !== 0 ||
+          activeRowTeamAlign !== 'center' ||
+          activeRowTeamOffsetX !== 0 ||
           customPerTeamCount > 0) && (
           <button
             type="button"
             onClick={() => {
               onUpdatePosterTeamFontScale?.(1);
               onUpdatePosterStatsFontScale?.(1);
-              handlePatchBoxStyle('table', { logoSizePx: undefined, teamFontOverrides: undefined });
+              handlePatchBoxStyle('table', {
+                logoSizePx: undefined,
+                teamFontOverrides: undefined,
+                teamAlign: undefined,
+                teamOffsetX: undefined,
+              });
               handlePatchBoxStyle('header', {
                 fontSizePx: undefined,
                 teamAlign: undefined,
@@ -1453,6 +1479,93 @@ export default function DerhakaOverallPoster({
             onClick={() =>
               handlePatchBoxStyle('header', {
                 teamOffsetX: Math.min(60, activeHeaderTeamOffsetX + 2),
+              })
+            }
+            className="w-7 h-7 rounded-lg bg-[#1E1E25] hover:bg-white/10 border border-white/[0.08] text-zinc-200 flex items-center justify-center cursor-pointer"
+          >
+            <Plus className="w-3 h-3" />
+          </button>
+        </div>
+      </div>
+
+      {/* Team Name Alignment (Kiri / Tengah / Kanan) + X Offset Slider */}
+      <div className="rounded-xl bg-[#16161B] border border-white/[0.06] p-2.5 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="text-[11px] font-bold text-white truncate">
+              Susunan &amp; Posisi Nama Team
+            </div>
+            <div className="text-[10px] text-zinc-400 truncate">
+              Kiri / Tengah / Kanan + laras halus kiri-kanan
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              handlePatchBoxStyle('table', { teamAlign: undefined, teamOffsetX: undefined })
+            }
+            title="Reset posisi Nama Team ke tengah (0px)"
+            className="px-2 py-0.5 rounded-md bg-white/[0.05] hover:bg-white/[0.12] text-[11px] font-mono font-bold text-[#D7FF00] tabular-nums shrink-0 cursor-pointer"
+          >
+            {activeRowTeamOffsetX > 0 ? `+${activeRowTeamOffsetX}px` : `${activeRowTeamOffsetX}px`}
+          </button>
+        </div>
+        <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-[#0E0E12] border border-white/[0.07]">
+          {[
+            { val: 'left', label: 'Kiri', Icon: AlignLeft },
+            { val: 'center', label: 'Tengah', Icon: AlignCenter },
+            { val: 'right', label: 'Kanan', Icon: AlignRight },
+          ].map(({ val, label, Icon: AlignIcon }) => {
+            const active = activeRowTeamAlign === val;
+            return (
+              <button
+                key={val}
+                type="button"
+                aria-pressed={active}
+                onClick={() => handlePatchBoxStyle('table', { teamAlign: val })}
+                className={`min-h-[30px] px-2 py-1 rounded-md text-[10px] font-bold inline-flex items-center justify-center gap-1 transition cursor-pointer ${
+                  active
+                    ? 'bg-[#D7FF00] text-zinc-950'
+                    : 'text-zinc-400 hover:text-white hover:bg-white/[0.06]'
+                }`}
+              >
+                <AlignIcon className="w-3 h-3" />
+                <span>{label}</span>
+              </button>
+            );
+          })}
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            aria-label="Anjak Nama Team ke kiri"
+            onClick={() =>
+              handlePatchBoxStyle('table', {
+                teamOffsetX: Math.max(-60, activeRowTeamOffsetX - 2),
+              })
+            }
+            className="w-7 h-7 rounded-lg bg-[#1E1E25] hover:bg-white/10 border border-white/[0.08] text-zinc-200 flex items-center justify-center cursor-pointer"
+          >
+            <Minus className="w-3 h-3" />
+          </button>
+          <input
+            type="range"
+            aria-label="Anjak posisi Nama Team kiri atau kanan"
+            min={-60}
+            max={60}
+            step={1}
+            value={activeRowTeamOffsetX}
+            onChange={(e) =>
+              handlePatchBoxStyle('table', { teamOffsetX: Number(e.target.value) })
+            }
+            className="flex-1 accent-[#D7FF00] cursor-pointer"
+          />
+          <button
+            type="button"
+            aria-label="Anjak Nama Team ke kanan"
+            onClick={() =>
+              handlePatchBoxStyle('table', {
+                teamOffsetX: Math.min(60, activeRowTeamOffsetX + 2),
               })
             }
             className="w-7 h-7 rounded-lg bg-[#1E1E25] hover:bg-white/10 border border-white/[0.08] text-zinc-200 flex items-center justify-center cursor-pointer"
@@ -2803,6 +2916,8 @@ export default function DerhakaOverallPoster({
                   headerFontPx={customHeaderFontPx}
                   headerLabels={posterStyle?.header}
                   teamFontOverrides={teamFontOverrides}
+                  teamAlign={activeRowTeamAlign}
+                  teamOffsetX={activeRowTeamOffsetX}
                 />
                 <PosterHalfTable
                   startRank={rowsPerSide + 1}
@@ -2818,6 +2933,8 @@ export default function DerhakaOverallPoster({
                   headerFontPx={customHeaderFontPx}
                   headerLabels={posterStyle?.header}
                   teamFontOverrides={teamFontOverrides}
+                  teamAlign={activeRowTeamAlign}
+                  teamOffsetX={activeRowTeamOffsetX}
                 />
               </div>
 
