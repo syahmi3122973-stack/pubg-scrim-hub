@@ -2,6 +2,7 @@ pub mod adb;
 pub mod capture;
 pub mod db;
 pub mod diagnostics;
+pub mod forensic;
 pub mod inference;
 pub mod ota;
 pub mod physics;

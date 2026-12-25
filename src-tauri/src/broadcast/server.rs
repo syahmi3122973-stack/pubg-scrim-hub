@@ -24,6 +24,10 @@ use tower_http::cors::CorsLayer;
 
 use crate::broadcast::adb::{AdbController, AdbSchedulerStatus, ScrollAnchor};
 use crate::broadcast::diagnostics;
+use crate::broadcast::forensic::{
+    clear_forensic_sessions, export_forensic_session_zip, forensic_root, list_forensic_sessions,
+    record_forensic_event, ForensicClearRequest, ForensicRecordRequest,
+};
 use crate::broadcast::capture::{
     capture_window_rgba, encode_rgba_to_jpeg, list_windows, load_bytes_rgba, load_file_rgba,
 };
@@ -795,6 +799,10 @@ pub async fn start_server(state: BroadcastServerState) {
             get(api_replay_list_benchmarks).post(api_replay_save_benchmark),
         )
         .route("/api/replay/clean", post(api_replay_clean_data))
+        .route("/api/forensic/record", post(api_forensic_record))
+        .route("/api/forensic/sessions", get(api_forensic_sessions))
+        .route("/api/forensic/export/{match_id}", get(api_forensic_export))
+        .route("/api/forensic/clear", post(api_forensic_clear))
         .fallback(serve_static_fallback)
         .layer(CorsLayer::permissive())
         .with_state(state.clone());
@@ -1615,6 +1623,69 @@ async fn api_replay_clean_data(State(state): State<BroadcastServerState>) -> Res
     match state.db.clean_replay_data() {
         Ok(deleted) => Json(json!({ "ok": true, "deletedRows": deleted })).into_response(),
         Err(err) => (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "error": err }))).into_response(),
+    }
+}
+
+async fn api_forensic_record(
+    State(state): State<BroadcastServerState>,
+    Json(body): Json<ForensicRecordRequest>,
+) -> Response {
+    let dir = state.app_data_dir.clone();
+    match tokio::task::spawn_blocking(move || record_forensic_event(&dir, &body)).await {
+        Ok(Ok(val)) => Json(val).into_response(),
+        Ok(Err(err)) => (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "error": err }))).into_response(),
+        Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "ok": false, "error": err.to_string() }))).into_response(),
+    }
+}
+
+async fn api_forensic_sessions(State(state): State<BroadcastServerState>) -> Response {
+    let dir = state.app_data_dir.clone();
+    let root_str = forensic_root(&state.app_data_dir).to_string_lossy().to_string();
+    match tokio::task::spawn_blocking(move || list_forensic_sessions(&dir)).await {
+        Ok(Ok(sessions)) => Json(json!({
+            "ok": true,
+            "rootDir": root_str,
+            "sessions": sessions,
+        }))
+        .into_response(),
+        Ok(Err(err)) => (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "error": err }))).into_response(),
+        Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "ok": false, "error": err.to_string() }))).into_response(),
+    }
+}
+
+async fn api_forensic_export(
+    State(state): State<BroadcastServerState>,
+    Path(match_id): Path<String>,
+) -> Response {
+    let dir = state.app_data_dir.clone();
+    match tokio::task::spawn_blocking(move || export_forensic_session_zip(&dir, &match_id)).await {
+        Ok(Ok((filename, bytes))) => {
+            let mut headers = axum::http::HeaderMap::new();
+            headers.insert(
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("application/zip"),
+            );
+            if let Ok(disp) = HeaderValue::from_str(&format!(
+                "attachment; filename=\"{filename}\""
+            )) {
+                headers.insert(header::CONTENT_DISPOSITION, disp);
+            }
+            (StatusCode::OK, headers, bytes).into_response()
+        }
+        Ok(Err(err)) => (StatusCode::NOT_FOUND, Json(json!({ "ok": false, "error": err }))).into_response(),
+        Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "ok": false, "error": err.to_string() }))).into_response(),
+    }
+}
+
+async fn api_forensic_clear(
+    State(state): State<BroadcastServerState>,
+    Json(body): Json<ForensicClearRequest>,
+) -> Response {
+    let dir = state.app_data_dir.clone();
+    match tokio::task::spawn_blocking(move || clear_forensic_sessions(&dir, body.match_id.as_deref())).await {
+        Ok(Ok(removed)) => Json(json!({ "ok": true, "removedSessions": removed })).into_response(),
+        Ok(Err(err)) => (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "error": err }))).into_response(),
+        Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "ok": false, "error": err.to_string() }))).into_response(),
     }
 }
 

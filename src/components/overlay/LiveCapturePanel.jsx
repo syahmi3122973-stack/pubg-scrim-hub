@@ -59,6 +59,7 @@ import {
   finalizeMatchResultBlocks,
   ignSimilarity,
 } from './pubgOcrEngine';
+import { LiveForensicRecorder } from './liveForensicRecorder';
 
 const CROP_STORAGE_KEY = 'scrimhub_live_capture_crops_v3';
 const ENGINE_SOURCE_STORAGE_KEY = 'scrimhub_capture_engine_source_v1';
@@ -371,6 +372,63 @@ export default function LiveCapturePanel({
   const [endgameTurbo, setEndgameTurbo] = useState(false);
   const finalResultInputRef = useRef(null);
   const forensicStatsRef = useRef({ motionSkipped: 0, partialSkipped: 0, lastMotionPct: 0, lastScanMs: 0 });
+  const forensicRecorderRef = useRef(null);
+  if (!forensicRecorderRef.current) {
+    forensicRecorderRef.current = new LiveForensicRecorder({
+      apiOrigin: 'http://127.0.0.1:3030',
+      matchNo: activeMatchIdx + 1,
+    });
+  }
+  const forensicUiTimerRef = useRef(null);
+  const lastHeaderMathSigRef = useRef('');
+  const [forensicEnabled, setForensicEnabled] = useState(true);
+  const [forensicFilter, setForensicFilter] = useState('ALL'); // 'ALL' | 'REJECTED' | 'COMMIT' | 'STATUS' | 'ADB' | 'SIMPLE'
+  const [forensicTick, setForensicTick] = useState(0);
+  const [forensicPreviewEvt, setForensicPreviewEvt] = useState(null);
+  const [showForensicDiskDrawer, setShowForensicDiskDrawer] = useState(false);
+  const [forensicDiskInfo, setForensicDiskInfo] = useState({ rootDir: '', sessions: [] });
+
+  const recordForensic = useCallback((opts = {}) => {
+    const rec = forensicRecorderRef.current;
+    if (!rec || !rec.enabled) return null;
+    const srcKey = opts.source || 'A';
+    const canvas = opts.canvas !== undefined ? opts.canvas : workCanvasRefs.current[srcKey] || workCanvasRefs.current.A || null;
+    const simNowMs =
+      opts.simNowMs !== undefined
+        ? opts.simNowMs
+        : replayActiveRef.current && replayMediaTimeRef.current > 0
+          ? Math.round(replayMediaTimeRef.current * 1000)
+          : null;
+    const evt = rec.record({
+      ...opts,
+      canvas,
+      simNowMs,
+      sweepSeq: opts.sweepSeq !== undefined ? opts.sweepSeq : adbPageStepRef.current || 0,
+    });
+    if (evt && !forensicUiTimerRef.current) {
+      forensicUiTimerRef.current = window.setTimeout(() => {
+        forensicUiTimerRef.current = null;
+        setForensicTick((n) => n + 1);
+      }, 220);
+    }
+    return evt;
+  }, []);
+
+  const refreshForensicDiskSessions = useCallback(async () => {
+    try {
+      const res = await fetch('http://127.0.0.1:3030/api/forensic/sessions');
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data?.ok) {
+        setForensicDiskInfo({
+          rootDir: data.rootDir || '',
+          sessions: Array.isArray(data.sessions) ? data.sessions : [],
+        });
+      }
+    } catch {
+      // Desktop server unavailable in web-only mode
+    }
+  }, []);
 
   // ADB Auto-Scroll states (for 1 Emulator mode so 1 screen sweeps #03–#22)
   const [adbConfig, setAdbConfig] = useState({
@@ -440,7 +498,7 @@ export default function LiveCapturePanel({
   const replayMediaTimeRef = useRef(0);
   const replayLastTickMediaRef = useRef(-1);
   const replayRvfcIdRef = useRef(0);
-  const appVersionRef = useRef('1.1.19');
+  const appVersionRef = useRef('1.1.21');
   const [replayHistoryOpen, setReplayHistoryOpen] = useState(false);
   const [replayHistory, setReplayHistory] = useState([]);
   const [bootstrapPhase, setBootstrapPhase] = useState('IDLE');
@@ -789,6 +847,16 @@ export default function LiveCapturePanel({
     forensicStatsRef.current.lastMotionPct = motionRes.motionPct;
     if (!motionRes.settled) {
       forensicStatsRef.current.motionSkipped += 1;
+      recordForensic({
+        category: 'ADB_SENSOR',
+        action: 'FRAME_SKIPPED',
+        reasonCode: 'MOTION_SKIPPED',
+        priority: 'low',
+        source: slotKey,
+        message: `Frame ${slotKey} dilangkau kerana gerakan skrin ${motionRes.motionPct}%`,
+        details: { motionPct: motionRes.motionPct, source: slotKey },
+        captureSnapshot: false,
+      });
       setSourceMeta((prev) => ({
         ...prev,
         [slotKey]: {
@@ -1300,12 +1368,80 @@ export default function LiveCapturePanel({
         // Skip noisy half-scrolled frames where multiple card slots failed to resolve
         if (occInFrame >= 4 && resolvedInFrame < occInFrame - 1) {
           forensicStatsRef.current.partialSkipped += 1;
+          recordForensic({
+            category: 'ADB_SENSOR',
+            action: 'FRAME_SKIPPED',
+            reasonCode: 'PARTIAL_GRID_SKIP',
+            priority: 'high',
+            source: slotKey,
+            message: `Frame ${slotKey} separa tatal ditolak (${resolvedInFrame}/${occInFrame} slot dikenal pasti)`,
+            details: { occInFrame, resolvedInFrame, source: slotKey },
+            captureSnapshot: true,
+          });
           continue;
         }
         for (const card of scan.cards) {
-          if (!card.isOccupied || !card.slot || card.shiftedFrameSuspect || (card.badgeDensity ?? 0) >= 0.45) continue;
+          if (!card.isOccupied) continue;
+          if (!card.slot) {
+            recordForensic({
+              category: 'KILL_REJECTED',
+              action: 'CARD_REJECTED',
+              reasonCode: 'UNRESOLVED_SLOT_DIGIT',
+              priority: 'high',
+              source: slotKey,
+              cardRect: card.rect,
+              message: `Kad #${card.index} aktif tetapi nombor slot gagal dibaca`,
+              details: { cardIndex: card.index, rawKillLines: card.rawKillLines || [], players: card.players || [] },
+              captureSnapshot: true,
+            });
+            continue;
+          }
+          if (card.shiftedFrameSuspect) {
+            recordForensic({
+              category: 'KILL_REJECTED',
+              action: 'CARD_REJECTED',
+              reasonCode: 'CROSS_SLOT_SHIFT',
+              priority: 'high',
+              slot: Number(card.slot),
+              source: slotKey,
+              cardRect: card.rect,
+              message: `Slot #${card.slot} ditolak oleh Cross-Slot Shift Guard (frame berganjak)`,
+              details: { players: card.players || [], totalKills: card.totalKills, rawKillLines: card.rawKillLines || [] },
+              captureSnapshot: true,
+            });
+            continue;
+          }
+          if ((card.badgeDensity ?? 0) >= 0.45) {
+            recordForensic({
+              category: 'STATUS_OUT',
+              action: 'CARD_REJECTED',
+              reasonCode: 'BADGE_DENSITY_BLOCKED',
+              priority: 'high',
+              slot: Number(card.slot),
+              source: slotKey,
+              cardRect: card.rect,
+              message: `Slot #${card.slot} ditolak — badgeDensity=${Number(card.badgeDensity).toFixed(2)} >= 0.45 (skrin cerah/transisi)`,
+              details: { badgeDensity: card.badgeDensity, p98IgnLuma: card.p98IgnLuma, totalKills: card.totalKills },
+              captureSnapshot: true,
+            });
+            continue;
+          }
           const slotNum = Number(card.slot);
-          if (hasConfiguredRoster && !rowBySlot.has(slotNum)) continue;
+          if (hasConfiguredRoster && !rowBySlot.has(slotNum)) {
+            recordForensic({
+              category: 'KILL_REJECTED',
+              action: 'CARD_REJECTED',
+              reasonCode: 'UNLISTED_SLOT',
+              priority: 'low',
+              slot: slotNum,
+              source: slotKey,
+              cardRect: card.rect,
+              message: `Slot #${slotNum} tiada dalam roster Sheets aktif`,
+              details: { totalKills: card.totalKills },
+              captureSnapshot: false,
+            });
+            continue;
+          }
           const sheetRow = rowBySlot.get(slotNum);
           const prevSt = {
             ...(nextStability[slotNum] || {
@@ -1324,6 +1460,21 @@ export default function LiveCapturePanel({
           // Respect manual lock on a row
           if (sheetRow?.locked) {
             nextStability[slotNum] = { ...prevSt, source: slotKey };
+            if (card.totalKills !== prevSt.kills) {
+              recordForensic({
+                category: 'KILL_REJECTED',
+                action: 'LOCKED_ROW_SKIP',
+                reasonCode: 'ROW_MANUAL_LOCKED',
+                priority: 'low',
+                slot: slotNum,
+                teamName: sheetRow?.teamName || '',
+                before: prevSt.kills,
+                after: card.totalKills,
+                source: slotKey,
+                message: `Slot #${slotNum} dikunci manual (kekal ${prevSt.kills}K, skrin baca ${card.totalKills}K)`,
+                captureSnapshot: false,
+              });
+            }
             continue;
           }
 
@@ -1386,6 +1537,31 @@ export default function LiveCapturePanel({
 
             if (card.totalKills > nextKills) {
               if (exceedsGlobalCeiling) {
+                recordForensic({
+                  category: 'KILL_REJECTED',
+                  action: 'KILL_BLOCKED',
+                  reasonCode: 'GLOBAL_CEILING_BLOCK',
+                  priority: 'high',
+                  slot: slotNum,
+                  teamName: sheetRow?.teamName || '',
+                  before: nextKills,
+                  after: card.totalKills,
+                  source: slotKey,
+                  cardRect: card.rect,
+                  message: `Siling global sekat Slot #${slotNum}: ${nextKills} -> ${card.totalKills}K (ceiling=${globalKillCeiling}, lobbyOther=${currentLobbyKillsOther})`,
+                  details: {
+                    readConf,
+                    avgConf,
+                    digitConf: card.digitConf ?? null,
+                    globalKillCeiling,
+                    initialPlayers: initialPlayersRef.current,
+                    stableRemainingPlayers,
+                    rawKillLines: card.rawKillLines || [],
+                    playerKills: card.playerKills || [],
+                    rowMaxLumas: card.rowMaxLumas || [],
+                  },
+                  captureSnapshot: true,
+                });
                 appendLog(
                   'warn',
                   `SILING GLOBAL: Slot #${String(slotNum).padStart(2, '0')} (${card.totalKills}K) ditahan — jumlah kill melebihi ${globalKillCeiling} (${initialPlayersRef.current}-${stableRemainingPlayers}+4).`
@@ -1397,32 +1573,182 @@ export default function LiveCapturePanel({
                 prevSt.pendingKills = null;
                 prevSt.pendingKillsCount = 0;
                 killChanged = true;
+                recordForensic({
+                  category: 'KILL_COMMIT',
+                  action: 'KILL_UP_COMMIT',
+                  reasonCode: fastCleanPlusOne ? 'FAST_ALIVE_PLUS1' : 'VOTE_CONSENSUS',
+                  priority: 'normal',
+                  slot: slotNum,
+                  teamName: sheetRow?.teamName || '',
+                  before: prevCommitted,
+                  after: nextKills,
+                  source: slotKey,
+                  cardRect: card.rect,
+                  message: `Kill disahkan Slot #${slotNum}: ${prevCommitted} -> ${nextKills}K (${readConf}% conf, w=${candidateWeight.toFixed(2)}/${neededKillFrames})`,
+                  details: {
+                    readConf,
+                    avgConf,
+                    digitConf: card.digitConf ?? null,
+                    candidateWeight,
+                    neededKillFrames,
+                    fastCleanPlusOne,
+                    rawKillLines: card.rawKillLines || [],
+                    playerKills: card.playerKills || [],
+                    rowMaxLumas: card.rowMaxLumas || [],
+                    isDimmed: Boolean(card.isDimmed),
+                  },
+                  captureSnapshot: true,
+                });
                 appendLog(
                   'info',
                   `Slot #${String(slotNum).padStart(2, '0')} (${sheetRow?.teamName || 'Team'}): ${prevCommitted} → ${nextKills} Kills (${readConf}% conf)`
                 );
+              } else {
+                recordForensic({
+                  category: 'KILL_REJECTED',
+                  action: 'KILL_HOLD',
+                  reasonCode: 'VOTE_INSUFFICIENT',
+                  priority: 'low',
+                  slot: slotNum,
+                  teamName: sheetRow?.teamName || '',
+                  before: nextKills,
+                  after: card.totalKills,
+                  source: slotKey,
+                  cardRect: card.rect,
+                  message: `Slot #${slotNum} tahan ${nextKills} -> ${card.totalKills}K (berat undi ${candidateWeight.toFixed(2)} < ${neededKillFrames})`,
+                  details: {
+                    readConf,
+                    candidateWeight,
+                    neededKillFrames,
+                    voteWindow: nextWindow,
+                    rawKillLines: card.rawKillLines || [],
+                    playerKills: card.playerKills || [],
+                  },
+                  captureSnapshot: jumpDelta >= 3,
+                });
               }
-            } else if (
-              card.totalKills < nextKills &&
-              !missingBandGuard &&
-              Boolean(card.allRowsHaveElimWord) &&
-              readConf >= 75 &&
-              (lowerDrop >= 4 || card.isEliminated) &&
-              (card.totalKills >= 1 || nextKills <= 2 || lowerDrop >= 4)
-            ) {
-              if (candidateWeight >= neededLowerFrames) {
-                const prevCommitted = nextKills;
-                nextKills = card.totalKills;
-                prevSt.killVoteWindow = [];
-                prevSt.pendingLowerKills = null;
-                prevSt.pendingLowerKillsCount = 0;
-                killChanged = true;
-                appendLog(
-                  'warn',
-                  `Pembetulan automatik Slot #${String(slotNum).padStart(2, '0')} (${sheetRow?.teamName || 'Team'}): ${prevCommitted} → ${nextKills} Kills (${readConf}% conf)`
-                );
+            } else if (card.totalKills < nextKills) {
+              const lowerAllowed =
+                !missingBandGuard &&
+                Boolean(card.allRowsHaveElimWord) &&
+                readConf >= 75 &&
+                (lowerDrop >= 4 || card.isEliminated) &&
+                (card.totalKills >= 1 || nextKills <= 2 || lowerDrop >= 4);
+              if (lowerAllowed) {
+                if (candidateWeight >= neededLowerFrames) {
+                  const prevCommitted = nextKills;
+                  nextKills = card.totalKills;
+                  prevSt.killVoteWindow = [];
+                  prevSt.pendingLowerKills = null;
+                  prevSt.pendingLowerKillsCount = 0;
+                  killChanged = true;
+                  recordForensic({
+                    category: 'KILL_COMMIT',
+                    action: 'KILL_DOWN_AUTOCORRECT',
+                    reasonCode: 'LOWER_VOTE_CONSENSUS',
+                    priority: 'normal',
+                    slot: slotNum,
+                    teamName: sheetRow?.teamName || '',
+                    before: prevCommitted,
+                    after: nextKills,
+                    source: slotKey,
+                    cardRect: card.rect,
+                    message: `Pembetulan turun Slot #${slotNum}: ${prevCommitted} -> ${nextKills}K (${readConf}% conf)`,
+                    details: {
+                      readConf,
+                      candidateWeight,
+                      neededLowerFrames,
+                      rawKillLines: card.rawKillLines || [],
+                      playerKills: card.playerKills || [],
+                      isEliminated: Boolean(card.isEliminated),
+                    },
+                    captureSnapshot: true,
+                  });
+                  appendLog(
+                    'warn',
+                    `Pembetulan automatik Slot #${String(slotNum).padStart(2, '0')} (${sheetRow?.teamName || 'Team'}): ${prevCommitted} → ${nextKills} Kills (${readConf}% conf)`
+                  );
+                } else {
+                  recordForensic({
+                    category: 'KILL_REJECTED',
+                    action: 'LOWER_HOLD',
+                    reasonCode: 'LOWER_VOTE_INSUFFICIENT',
+                    priority: 'low',
+                    slot: slotNum,
+                    teamName: sheetRow?.teamName || '',
+                    before: nextKills,
+                    after: card.totalKills,
+                    source: slotKey,
+                    cardRect: card.rect,
+                    message: `Slot #${slotNum} tahan turun ${nextKills} -> ${card.totalKills}K (w=${candidateWeight.toFixed(2)}/${neededLowerFrames})`,
+                    details: { readConf, candidateWeight, neededLowerFrames, rawKillLines: card.rawKillLines || [] },
+                    captureSnapshot: false,
+                  });
+                }
+              } else {
+                const blockReason = missingBandGuard
+                  ? 'MISSING_BAND_GUARD'
+                  : !card.allRowsHaveElimWord
+                    ? 'BARE_OR_MISSING_ELIM_WORD'
+                    : readConf < 75
+                      ? 'LOW_CONF_LOWER_DROP'
+                      : 'LOWER_DROP_BLOCKED';
+                recordForensic({
+                  category: 'KILL_REJECTED',
+                  action: 'LOWER_DROP_REJECTED',
+                  reasonCode: blockReason,
+                  priority: 'high',
+                  slot: slotNum,
+                  teamName: sheetRow?.teamName || '',
+                  before: nextKills,
+                  after: card.totalKills,
+                  source: slotKey,
+                  cardRect: card.rect,
+                  message: `Tolak turun kill Slot #${slotNum}: ${nextKills} -> ${card.totalKills}K (${blockReason}, bands=${card.rowBandCount}/${knownRowCount}, conf=${readConf}%)`,
+                  details: {
+                    readConf,
+                    missingBandGuard,
+                    rowBandCount: card.rowBandCount || 0,
+                    knownRowCount,
+                    allRowsHaveElimWord: Boolean(card.allRowsHaveElimWord),
+                    lowerDrop,
+                    isEliminated: Boolean(card.isEliminated),
+                    rawKillLines: card.rawKillLines || [],
+                    playerKills: card.playerKills || [],
+                  },
+                  captureSnapshot: true,
+                });
               }
             }
+          } else if (card.totalKills !== nextKills || card.hasFailedKillRow) {
+            const rejCode = card.hasFailedKillRow
+              ? 'FAILED_KILL_ROW'
+              : card.totalKills > 45
+                ? 'UNANCHORED_OVER_45'
+                : 'LOW_CONFIDENCE';
+            recordForensic({
+              category: 'KILL_REJECTED',
+              action: 'KILL_READ_REJECTED',
+              reasonCode: rejCode,
+              priority: 'high',
+              slot: slotNum,
+              teamName: sheetRow?.teamName || '',
+              before: nextKills,
+              after: card.totalKills,
+              source: slotKey,
+              cardRect: card.rect,
+              message: `Bacaan kill Slot #${slotNum} ditolak (${rejCode}, conf=${readConf}%, raw=${card.totalKills}K)`,
+              details: {
+                readConf,
+                avgConf,
+                digitConf: card.digitConf ?? null,
+                hasFailedKillRow: Boolean(card.hasFailedKillRow),
+                allRowsHaveElimWord: Boolean(card.allRowsHaveElimWord),
+                rawKillLines: card.rawKillLines || [],
+                playerKills: card.playerKills || [],
+              },
+              captureSnapshot: true,
+            });
           }
 
           let nextEliminated = prevSt.eliminated;
@@ -1458,6 +1784,21 @@ export default function LiveCapturePanel({
               if (sheetRow?.eliminated && !sheetRow.locked) {
                 reviveAliveCommit = true;
               }
+              recordForensic({
+                category: 'STATUS_OUT',
+                action: 'ALIVE_REVIVE',
+                reasonCode: 'ALIVE_REVIVE_COMMIT',
+                priority: 'high',
+                slot: slotNum,
+                teamName: sheetRow?.teamName || '',
+                before: 'OUT',
+                after: 'ALIVE',
+                source: slotKey,
+                cardRect: card.rect,
+                message: `Pemulihan ALIVE Slot #${slotNum} (p98IgnLuma=${card.p98IgnLuma})`,
+                details: { p98IgnLuma: card.p98IgnLuma, rowMaxLumas: card.rowMaxLumas || [], badgeDensity: card.badgeDensity },
+                captureSnapshot: true,
+              });
               appendLog(
                 'warn',
                 `PEMULIHAN ALIVE: Slot #${String(slotNum).padStart(2, '0')} (${sheetRow?.teamName || 'Team'}) masih aktif di skrin.`
@@ -1483,6 +1824,20 @@ export default function LiveCapturePanel({
                 nextEliminated = false;
                 nextElimRank = 1;
                 prevSt.pendingElimFrames = 0;
+                recordForensic({
+                  category: 'RANK_EVENT',
+                  action: 'WWCD_DETECTED',
+                  reasonCode: 'WWCD_AUTO_DETECTED',
+                  priority: 'normal',
+                  slot: slotNum,
+                  teamName: sheetRow?.teamName || '',
+                  before: null,
+                  after: 1,
+                  source: slotKey,
+                  cardRect: card.rect,
+                  message: `Slot #${slotNum} dikunci sebagai #1 WWCD (${usedRanks.size}/${totalSquads - 1} rank lain terisi)`,
+                  captureSnapshot: true,
+                });
               } else {
                 const visibleAliveCount = scan.cards.filter((c) => c.isOccupied && !c.isEliminated).length;
                 const saneFloor =
@@ -1535,6 +1890,29 @@ export default function LiveCapturePanel({
                 }
                 nextElimRank = Math.max(2, Math.min(totalSquads, candidateRank));
                 newlyElimCommit = true;
+                recordForensic({
+                  category: 'STATUS_OUT',
+                  action: 'SQUAD_WIPE_COMMIT',
+                  reasonCode: candidateRank !== targetRank ? 'RANK_COLLISION_REASSIGNED' : 'SQUAD_WIPE_COMMIT',
+                  priority: 'normal',
+                  slot: slotNum,
+                  teamName: sheetRow?.teamName || '',
+                  before: 'ALIVE',
+                  after: `OUT #${nextElimRank} (${nextKills}K)`,
+                  source: slotKey,
+                  cardRect: card.rect,
+                  message: `ELIMINATED Slot #${slotNum}: Rank #${nextElimRank} (target=#${targetRank}, raw=#${rawCandidate}) • ${nextKills}K`,
+                  details: {
+                    nextElimRank,
+                    targetRank,
+                    rawCandidate,
+                    stableRemainingTeams,
+                    p98IgnLuma: card.p98IgnLuma,
+                    badgeDensity: card.badgeDensity,
+                    rowMaxLumas: card.rowMaxLumas || [],
+                  },
+                  captureSnapshot: true,
+                });
                 appendLog(
                   'elim',
                   `ELIMINATED: Slot #${String(slotNum).padStart(2, '0')} (${sheetRow?.teamName || 'Team'}) • Rank #${nextElimRank} • ${nextKills} Kills`
@@ -1823,11 +2201,42 @@ export default function LiveCapturePanel({
               shiftedFrameSuspect: Boolean(c.shiftedFrameSuspect),
               rows: (c.players || []).map((p, idx) => {
                 const oPred = onnxMap[`${Number(c.slot)}:${idx}`];
+                const tessK = Number.isFinite(Number(p.kills)) ? Number(p.kills) : null;
+                const onnxK = oPred && Number.isFinite(Number(oPred.kills)) ? Number(oPred.kills) : null;
+                const onnxC = oPred && Number.isFinite(Number(oPred.conf)) ? Number(oPred.conf) : null;
+                if (tessK !== null && onnxK !== null && tessK !== onnxK) {
+                  recordForensic({
+                    category: 'KILL_REJECTED',
+                    action: 'CROSS_CHECK_DISAGREE',
+                    reasonCode: 'TESS_ONNX_DISAGREE',
+                    priority: 'high',
+                    slot: Number(c.slot),
+                    teamName: p.ign || '',
+                    before: tessK,
+                    after: onnxK,
+                    source: 'A',
+                    canvas: wCanvas,
+                    cardRect: c.rect,
+                    simNowMs,
+                    message: `Tesseract (${tessK}K) vs ONNX (${onnxK}K, ${Math.round((onnxC || 0) * 100)}%) tak sepadan di Slot #${c.slot} baris ${idx + 1}`,
+                    details: {
+                      rowIndex: idx,
+                      playerUid: p.playerUid || `S${String(c.slot).padStart(2, '0')}_P${idx}`,
+                      ign: p.ign || '',
+                      tessKills: tessK,
+                      onnxKills: onnxK,
+                      onnxConf: onnxC,
+                      rowMaxLuma: Array.isArray(c.rowMaxLumas) ? c.rowMaxLumas[idx] ?? null : null,
+                      rawKillLine: Array.isArray(c.rawKillLines) ? c.rawKillLines[idx] ?? null : null,
+                    },
+                    captureSnapshot: true,
+                  });
+                }
                 return {
                   playerUid: p.playerUid || `S${String(c.slot).padStart(2, '0')}_P${idx}`,
-                  tessKills: Number.isFinite(Number(p.kills)) ? Number(p.kills) : null,
-                  onnxKills: oPred && Number.isFinite(Number(oPred.kills)) ? Number(oPred.kills) : null,
-                  onnxConf: oPred && Number.isFinite(Number(oPred.conf)) ? Number(oPred.conf) : null,
+                  tessKills: tessK,
+                  onnxKills: onnxK,
+                  onnxConf: onnxC,
                   rowMaxLuma:
                     Array.isArray(c.rowMaxLumas) && Number.isFinite(Number(c.rowMaxLumas[idx]))
                       ? Number(c.rowMaxLumas[idx])
@@ -1854,6 +2263,49 @@ export default function LiveCapturePanel({
             if (!r.ok) return;
             const phys = await r.json();
             if (!phys?.directive) return;
+            const headerSig = `${stableRemainingTeams}|${stableRemainingPlayers}|${phys.strictCeiling}|${phys.confirmedNonKillDeaths}|${phys.pendingUnattributedDeaths}|${phys.directive}`;
+            if (headerSig !== lastHeaderMathSigRef.current) {
+              lastHeaderMathSigRef.current = headerSig;
+              recordForensic({
+                category: 'HEADER_MATH',
+                action: 'PHYSICS_STATE',
+                reasonCode: phys.directive,
+                priority: phys.directive === 'HOLD_ON_DOUBT' ? 'normal' : 'low',
+                source: 'A',
+                canvas: wCanvas,
+                simNowMs,
+                message: `Fizik Rust: Rem=${stableRemainingPlayers ?? '?'} Team=${stableRemainingTeams ?? '?'} Siling=${phys.strictCeiling ?? '?'} U_locked=${phys.confirmedNonKillDeaths ?? 0} Arahan=${phys.directive}`,
+                details: {
+                  remainingPlayers: stableRemainingPlayers,
+                  remainingTeams: stableRemainingTeams,
+                  initialPlayers: phys.initialPlayers ?? initialPlayersRef.current,
+                  strictCeiling: phys.strictCeiling,
+                  totalConfirmedKills: phys.totalConfirmedKills,
+                  confirmedNonKillDeaths: phys.confirmedNonKillDeaths,
+                  pendingUnattributedDeaths: phys.pendingUnattributedDeaths,
+                  directive: phys.directive,
+                  holdMs: phys.holdMs || 0,
+                },
+                captureSnapshot: false,
+              });
+            }
+            if (Array.isArray(phys.anomalies) && phys.anomalies.length > 0) {
+              for (const anom of phys.anomalies) {
+                recordForensic({
+                  category: 'KILL_REJECTED',
+                  action: 'RUST_PHYSICS_ANOMALY',
+                  reasonCode: 'PHYSICS_ANOMALY',
+                  priority: 'high',
+                  slot: anom?.slot ?? null,
+                  source: 'A',
+                  canvas: wCanvas,
+                  simNowMs,
+                  message: `Anomali Fizik Rust: ${anom?.reason || anom?.message || JSON.stringify(anom)}`,
+                  details: anom,
+                  captureSnapshot: true,
+                });
+              }
+            }
             if (replayActiveRef.current) {
               replayStatsRef.current.frames += 1;
               replayStatsRef.current.anomalies += Array.isArray(phys.anomalies) ? phys.anomalies.length : 0;
@@ -2026,6 +2478,15 @@ export default function LiveCapturePanel({
               adbSettlingUntilRef.current = settleDoneAt;
               adbLastScrollAtRef.current = settleDoneAt;
               appendLog('info', `ADB Auto-Scroll → ${swipeCfg.desc}`);
+              recordForensic({
+                category: 'ADB_SENSOR',
+                action: 'ADB_SWIPE',
+                reasonCode: `ADB_${String(swipeCfg.toZone || 'SCROLL').toUpperCase()}`,
+                priority: 'low',
+                message: `ADB Auto-Scroll → ${swipeCfg.desc}`,
+                details: { toZone: swipeCfg.toZone, settleMs, turbo },
+                captureSnapshot: false,
+              });
             }
           }
         }
@@ -2418,6 +2879,17 @@ export default function LiveCapturePanel({
       if (updatedSlots > 0) {
         trackedSlotsRef.current = nextTracked;
         setTrackedSlots(nextTracked);
+        recordForensic({
+          category: 'BOOTSTRAP_IGN',
+          action: 'RAPIDOCR_PAGE_COMMIT',
+          reasonCode: 'PHASE_1_IGN_BOOTSTRAPPED',
+          priority: 'normal',
+          source: 'A',
+          canvas: wCanvas,
+          message: `Phase 1 RapidOCR: ${updatedSlots} slot + Sobel 64x16 dikunci (${data.totalMs} ms)`,
+          details: { updatedSlots, totalMs: data.totalMs, slots: dbEntries.map((e) => `${e.slotNumber}:${e.canonicalIgn}`) },
+          captureSnapshot: true,
+        });
         fetch('http://127.0.0.1:3030/api/engine/visual-identities', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -2538,6 +3010,9 @@ export default function LiveCapturePanel({
     const now = new Date();
     const pad = (n) => String(n).padStart(2, '0');
     const matchId = `replay_${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+    forensicRecorderRef.current?.reset({ matchNo: activeMatchIdxRef.current + 1, matchId });
+    lastHeaderMathSigRef.current = '';
+    setForensicTick((n) => n + 1);
     replayMatchIdRef.current = matchId;
     replayActiveRef.current = true;
     replaySandboxRef.current = true;
@@ -2685,6 +3160,9 @@ export default function LiveCapturePanel({
     setBootstrapPhase('IDLE');
     setBootstrapProgress({ done: 0, total: 0 });
     resetSpectatorKillCache();
+    forensicRecorderRef.current?.reset({ matchNo: activeMatchIdx + 1 });
+    lastHeaderMathSigRef.current = '';
+    setForensicTick((n) => n + 1);
     trackedSlotsRef.current = {};
     setTrackedSlots({});
     const clearedLog = [
@@ -2779,6 +3257,15 @@ export default function LiveCapturePanel({
       }
       if (batch.length > 0) {
         onApplyLiveCaptureUpdate?.(batch, activeMatchIdxRef.current, computeMatchMvpFromTracked(trackedSlotsRef.current));
+        recordForensic({
+          category: 'SYNC_OVERRIDE',
+          action: 'SHEETS_SYNC_BATCH',
+          reasonCode: forceAll ? 'FORCE_SYNC_ALL' : 'LIVE_SYNC_BATCH',
+          priority: 'low',
+          message: `Sync ${batch.length} pasukan ke Standings & OBS`,
+          details: { slots: batch.map((b) => ({ slot: b.slot, kills: b.kills, elim: b.eliminated, rank: b.elimRank })) },
+          captureSnapshot: false,
+        });
         appendLog('info', `Sync ${batch.length} pasukan + IGN & MVP ke Standings & OBS.`);
       }
     },
@@ -3449,6 +3936,8 @@ export default function LiveCapturePanel({
       trackedSlots: sortedTracked,
       eventLog,
       history: debugHistoryRef.current,
+      forensicSummary: forensicRecorderRef.current?.getStats?.() || null,
+      forensicEvents: forensicRecorderRef.current?.events || [],
     };
   }, [activeMatchIdx, matches, captureMode, syncMode, intervalMs, endgameTurbo, adbConfig, health, sourceMeta, trackedSlots, sortedTracked, eventLog]);
 
@@ -4624,6 +5113,57 @@ export default function LiveCapturePanel({
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
+                onClick={() => {
+                  const next = !forensicEnabled;
+                  setForensicEnabled(next);
+                  forensicRecorderRef.current?.setEnabled(next);
+                }}
+                className={`h-7 px-2 rounded-md border text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer ${
+                  forensicEnabled
+                    ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                    : 'bg-zinc-800 border-white/10 text-zinc-400'
+                }`}
+                title="Hidupkan/matikan Flight Recorder forensik (auto-snapshot gambar + log ditolak)"
+              >
+                <ShieldAlert className="w-3 h-3" />
+                <span>Forensik: {forensicEnabled ? 'ON' : 'OFF'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const rec = forensicRecorderRef.current;
+                  if (!rec) return;
+                  const payload = buildForensicDebugPayload();
+                  const { filename, blob, entryCount } = rec.buildZipBlob(payload);
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = filename;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                  appendLog('info', `Export Forensik .zip siap (${entryCount} fail: report + summary + frames/crops).`);
+                }}
+                className="h-7 px-2.5 rounded-md bg-[#D7FF00]/15 hover:bg-[#D7FF00]/25 border border-[#D7FF00]/45 text-[10px] font-black text-[#D7FF00] inline-flex items-center gap-1 cursor-pointer"
+                title="Muat turun 1 fail .zip lengkap: forensic-report.json + summary.txt + semua gambar skrin & crop kad"
+              >
+                <Download className="w-3 h-3" />
+                <span>Forensik .zip</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !showForensicDiskDrawer;
+                  setShowForensicDiskDrawer(next);
+                  if (next) refreshForensicDiskSessions();
+                }}
+                className="h-7 px-2 rounded-md bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-[10px] font-bold text-zinc-200 inline-flex items-center gap-1 cursor-pointer"
+                title="Lihat & muat turun sesi log forensik yang tersimpan selamat di cakera PC (%APPDATA%)"
+              >
+                <Eye className="w-3 h-3 text-amber-300" />
+                <span>Sesi Disk</span>
+              </button>
+              <button
+                type="button"
                 onClick={async () => {
                   const payload = buildForensicDebugPayload();
                   try {
@@ -4669,31 +5209,241 @@ export default function LiveCapturePanel({
               </button>
             </div>
           </div>
-        <div className="p-3 space-y-1.5 overflow-y-auto max-h-[260px] font-mono text-[11px]">
-            {eventLog.length === 0 ? (
-              <p className="text-zinc-500 text-center py-6 font-sans text-xs">
-                Semua perubahan kill, status team mati &amp; amaran sensor akan direkodkan di sini.
-              </p>
-            ) : (
-              eventLog.map((ev) => (
-                <div
-                  key={ev.id}
-                  className={`px-2 py-1 rounded border ${
-                    ev.kind === 'error'
-                      ? 'bg-rose-500/10 border-rose-500/30 text-rose-200'
-                      : ev.kind === 'elim'
-                      ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
-                      : ev.kind === 'warn'
-                      ? 'bg-amber-500/5 border-amber-500/20 text-amber-300'
-                      : 'bg-white/[0.02] border-white/[0.05] text-zinc-300'
-                  }`}
-                >
-                  <span className="text-zinc-500 mr-2">[{ev.time}]</span>
-                  <span>{ev.msg}</span>
+
+          {/* Forensic Flight Recorder stats & filter bar */}
+          {(() => {
+            void forensicTick;
+            const rec = forensicRecorderRef.current;
+            const fStats = rec ? rec.getStats() : { totalEvents: 0, rejectedCount: 0, commitCount: 0, statusCount: 0, adbCount: 0, frameCount: 0, cropCount: 0, diskFolderPath: '' };
+            const filteredForensic = forensicFilter === 'SIMPLE' ? [] : rec ? rec.getRecentEvents(220, forensicFilter) : [];
+            return (
+              <>
+                <div className="px-3 py-2 border-b border-white/[0.06] bg-white/[0.015] flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1">
+                    {[
+                      { id: 'ALL', label: `Semua (${fStats.totalEvents})` },
+                      { id: 'REJECTED', label: `Ditolak (${fStats.rejectedCount})`, danger: fStats.rejectedCount > 0 },
+                      { id: 'COMMIT', label: `Commit (${fStats.commitCount})` },
+                      { id: 'STATUS', label: `Status/OUT (${fStats.statusCount})` },
+                      { id: 'ADB', label: `ADB/Fizik (${fStats.adbCount})` },
+                      { id: 'SIMPLE', label: `Log Ringkas (${eventLog.length})` },
+                    ].map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setForensicFilter(tab.id)}
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold border transition cursor-pointer ${
+                          forensicFilter === tab.id
+                            ? 'bg-[#D7FF00]/15 border-[#D7FF00]/50 text-[#D7FF00]'
+                            : tab.danger
+                            ? 'bg-rose-500/10 border-rose-500/30 text-rose-300 hover:bg-rose-500/20'
+                            : 'bg-white/[0.03] border-white/[0.08] text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="text-[10px] font-mono text-zinc-400 flex items-center gap-2">
+                    <span>{fStats.frameCount} skrin · {fStats.cropCount} crop</span>
+                    {fStats.diskFolderPath ? (
+                      <span className="text-emerald-400/90" title={fStats.diskFolderPath}>● Disk Auto-Save</span>
+                    ) : null}
+                  </div>
                 </div>
-              ))
-            )}
-        </div>
+
+                {showForensicDiskDrawer && (
+                  <div className="px-3 py-2.5 border-b border-white/[0.08] bg-[#0B0B10] space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-[10px] font-mono text-zinc-300 truncate" title={forensicDiskInfo.rootDir}>
+                        Folder Cakera: <span className="text-[#D7FF00]">{forensicDiskInfo.rootDir || '%APPDATA%\\my.rykhor.scrimhub.overlay\\forensic-logs'}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={refreshForensicDiskSessions}
+                        className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/15 text-[10px] font-bold text-zinc-200 cursor-pointer"
+                      >
+                        Segar Semula
+                      </button>
+                    </div>
+                    {forensicDiskInfo.sessions.length === 0 ? (
+                      <p className="text-[11px] text-zinc-500">Tiada sesi cakera ditemui lagi.</p>
+                    ) : (
+                      <div className="max-h-36 overflow-y-auto space-y-1">
+                        {forensicDiskInfo.sessions.map((s) => (
+                          <div
+                            key={s.matchId}
+                            className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-white/[0.03] border border-white/[0.06] text-[10px] font-mono"
+                          >
+                            <div className="truncate text-zinc-200">
+                              <span className="font-bold text-white">{s.matchId}</span>
+                              <span className="text-zinc-400 ml-2">
+                                {s.eventCount} evt · {s.rejectedCount} ditolak · {s.frameCount} skrin · {Math.max(1, Math.round((s.sizeBytes || 0) / 1024))} KB
+                              </span>
+                            </div>
+                            <a
+                              href={`http://127.0.0.1:3030/api/forensic/export/${encodeURIComponent(s.matchId)}`}
+                              download={`scrimhub-forensic-${s.matchId}.zip`}
+                              className="px-2 py-0.5 rounded bg-[#D7FF00]/15 hover:bg-[#D7FF00]/25 border border-[#D7FF00]/40 text-[#D7FF00] font-bold shrink-0"
+                            >
+                              .zip
+                            </a>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="p-3 space-y-1.5 overflow-y-auto max-h-[300px] font-mono text-[11px]">
+                  {forensicFilter === 'SIMPLE' ? (
+                    eventLog.length === 0 ? (
+                      <p className="text-zinc-500 text-center py-6 font-sans text-xs">
+                        Semua perubahan kill, status team mati &amp; amaran sensor akan direkodkan di sini.
+                      </p>
+                    ) : (
+                      eventLog.map((ev) => (
+                        <div
+                          key={ev.id}
+                          className={`px-2 py-1 rounded border ${
+                            ev.kind === 'error'
+                              ? 'bg-rose-500/10 border-rose-500/30 text-rose-200'
+                              : ev.kind === 'elim'
+                              ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+                              : ev.kind === 'warn'
+                              ? 'bg-amber-500/5 border-amber-500/20 text-amber-300'
+                              : 'bg-white/[0.02] border-white/[0.05] text-zinc-300'
+                          }`}
+                        >
+                          <span className="text-zinc-500 mr-2">[{ev.time}]</span>
+                          <span>{ev.msg}</span>
+                        </div>
+                      ))
+                    )
+                  ) : filteredForensic.length === 0 ? (
+                    <p className="text-zinc-500 text-center py-6 font-sans text-xs">
+                      Tiada rekod forensik untuk penapis ini lagi. Mulakan Live Capture atau Video Replay.
+                    </p>
+                  ) : (
+                    filteredForensic.map((fe) => {
+                      const isRej = fe.category === 'KILL_REJECTED' || fe.priority === 'high';
+                      const isCommit = fe.category === 'KILL_COMMIT';
+                      const hasImg = Boolean(fe.frameFile || fe.cropFile);
+                      return (
+                        <button
+                          key={fe.seq}
+                          type="button"
+                          onClick={() => setForensicPreviewEvt(fe)}
+                          className={`w-full text-left px-2 py-1.5 rounded border flex items-center justify-between gap-2 transition cursor-pointer ${
+                            isRej
+                              ? 'bg-rose-500/10 border-rose-500/30 text-rose-100 hover:bg-rose-500/15'
+                              : isCommit
+                              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-100 hover:bg-emerald-500/15'
+                              : 'bg-white/[0.02] border-white/[0.06] text-zinc-300 hover:bg-white/[0.05]'
+                          }`}
+                        >
+                          <div className="min-w-0 truncate">
+                            <span className="text-zinc-500 mr-1.5">#{fe.seq}</span>
+                            <span className="text-zinc-400 mr-1.5">{String(fe.ts || '').slice(11, 19)}</span>
+                            <span className="px-1 py-0.5 rounded bg-black/40 text-[9px] font-bold uppercase mr-1.5">
+                              {fe.reasonCode || fe.action}
+                            </span>
+                            {fe.slot != null ? (
+                              <span className="text-[#D7FF00] font-bold mr-1.5">S{String(fe.slot).padStart(2, '0')}</span>
+                            ) : null}
+                            <span>{fe.message}</span>
+                          </div>
+                          {hasImg ? (
+                            <span className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-500/35 text-[9px] font-bold text-sky-300">
+                              <Camera className="w-2.5 h-2.5" />
+                              <span>Foto</span>
+                            </span>
+                          ) : null}
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+
+                {forensicPreviewEvt && (
+                  <div
+                    className="fixed inset-0 z-[80] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+                    onClick={() => setForensicPreviewEvt(null)}
+                  >
+                    <div
+                      className="w-full max-w-4xl max-h-[90vh] overflow-y-auto rounded-2xl bg-[#101015] border border-white/15 p-4 space-y-3 shadow-2xl"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/10">
+                        <div className="space-y-0.5">
+                          <div className="flex items-center gap-2 text-xs font-black text-white">
+                            <span className="px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-500/40 text-rose-200 font-mono text-[10px]">
+                              {forensicPreviewEvt.reasonCode || forensicPreviewEvt.action}
+                            </span>
+                            {forensicPreviewEvt.slot != null && (
+                              <span className="text-[#D7FF00]">Slot #{String(forensicPreviewEvt.slot).padStart(2, '0')}</span>
+                            )}
+                            <span className="text-zinc-400 font-mono text-[10px]">#{forensicPreviewEvt.seq} · {forensicPreviewEvt.ts}</span>
+                          </div>
+                          <p className="text-xs text-zinc-200">{forensicPreviewEvt.message}</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setForensicPreviewEvt(null)}
+                          className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/20 text-zinc-200 flex items-center justify-center cursor-pointer"
+                          aria-label="Tutup pratonton forensik"
+                        >
+                          <XCircle className="w-4 h-4" />
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                        <div className="md:col-span-2 rounded-xl bg-black/50 border border-white/10 p-2 space-y-1">
+                          <div className="text-[10px] font-bold uppercase text-zinc-400">
+                            Skrin Sebenar ({forensicPreviewEvt.frameFile || 'Tiada gambar'})
+                          </div>
+                          {rec?.getFrameDataUrl(forensicPreviewEvt.frameFile) ? (
+                            <img
+                              src={rec.getFrameDataUrl(forensicPreviewEvt.frameFile)}
+                              alt="Full frame snapshot"
+                              className="w-full rounded border border-white/10"
+                            />
+                          ) : (
+                            <div className="py-10 text-center text-xs text-zinc-500">Tiada snapshot skrin penuh untuk peristiwa ini.</div>
+                          )}
+                        </div>
+                        <div className="rounded-xl bg-black/50 border border-white/10 p-2 space-y-2">
+                          <div className="text-[10px] font-bold uppercase text-zinc-400">
+                            Zoom Kad ({forensicPreviewEvt.cropFile || 'Tiada crop'})
+                          </div>
+                          {rec?.getCropDataUrl(forensicPreviewEvt.cropFile) ? (
+                            <img
+                              src={rec.getCropDataUrl(forensicPreviewEvt.cropFile)}
+                              alt="Card crop snapshot"
+                              className="w-full rounded border border-[#D7FF00]/40"
+                            />
+                          ) : (
+                            <div className="py-6 text-center text-xs text-zinc-500">Tiada crop kad.</div>
+                          )}
+                          <div className="text-[10px] font-mono text-zinc-300 space-y-1 pt-1 border-t border-white/10">
+                            <div>Sebelum: <span className="text-white">{String(forensicPreviewEvt.before ?? '-')}</span></div>
+                            <div>Selepas/Bacaan: <span className="text-[#D7FF00]">{String(forensicPreviewEvt.after ?? '-')}</span></div>
+                            {forensicPreviewEvt.simNowMs != null && (
+                              <div>Masa Replay: <span className="text-sky-300">{(forensicPreviewEvt.simNowMs / 1000).toFixed(2)}s</span></div>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <pre className="p-2.5 rounded-xl bg-black/70 border border-white/10 text-[10px] font-mono text-zinc-300 overflow-x-auto max-h-44">
+                        {JSON.stringify(forensicPreviewEvt, null, 2)}
+                      </pre>
+                    </div>
+                  </div>
+                )}
+              </>
+            );
+          })()}
       </div>
     </div>
   );
