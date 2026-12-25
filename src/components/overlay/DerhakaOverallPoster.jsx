@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlignCenter,
+  AlignLeft,
+  AlignRight,
   Calendar,
   Crown,
   Download,
@@ -439,6 +441,14 @@ function PosterHalfTable({
   const lblElims = String(headerLabels?.colElims || '').trim() || 'ELIMS';
   const lblPlace = formatTwoLineHeaderLabel(headerLabels?.colPlace, 'PLACE\nPTS');
   const lblTotal = formatTwoLineHeaderLabel(headerLabels?.colTotal, 'TOTAL\nPTS');
+  const hdrTeamAlign =
+    headerLabels?.teamAlign === 'left' || headerLabels?.teamAlign === 'right'
+      ? headerLabels.teamAlign
+      : 'center';
+  const rawHdrTeamOx = Number(headerLabels?.teamOffsetX);
+  const hdrTeamOffsetX = Number.isFinite(rawHdrTeamOx)
+    ? Math.max(-60, Math.min(60, Math.round(rawHdrTeamOx)))
+    : 0;
 
   return (
     <div
@@ -465,11 +475,16 @@ function PosterHalfTable({
         }}
       >
         <div className="w-[36px] text-center shrink-0 truncate">{lblRank}</div>
-        <div className="flex-1 min-w-0 flex items-center px-1 gap-1.5">
-          {anyRowHasLogo && (
-            <div style={{ width: `${logoSizePx}px` }} className="shrink-0" aria-hidden="true" />
-          )}
-          <div className="flex-1 text-center truncate">{lblTeam}</div>
+        <div className="flex-1 min-w-0 flex items-center px-2 overflow-hidden">
+          <div
+            className="w-full truncate"
+            style={{
+              textAlign: hdrTeamAlign,
+              transform: hdrTeamOffsetX !== 0 ? `translateX(${hdrTeamOffsetX}px)` : undefined,
+            }}
+          >
+            {lblTeam}
+          </div>
         </div>
         <div className="w-[38px] text-center shrink-0 truncate">{lblElims}</div>
         <div className="w-[42px] text-center shrink-0 leading-[1.02] whitespace-pre-line">
@@ -1151,6 +1166,14 @@ export default function DerhakaOverallPoster({
     ? Math.max(7, Math.min(18, Number(posterStyle.header.fontSizePx)))
     : 0;
   const activeHeaderFontPx = customHeaderFontPx || 10.5;
+  const activeHeaderTeamAlign =
+    posterStyle?.header?.teamAlign === 'left' || posterStyle?.header?.teamAlign === 'right'
+      ? posterStyle.header.teamAlign
+      : 'center';
+  const rawHeaderTeamOffsetX = Number(posterStyle?.header?.teamOffsetX);
+  const activeHeaderTeamOffsetX = Number.isFinite(rawHeaderTeamOffsetX)
+    ? Math.max(-60, Math.min(60, Math.round(rawHeaderTeamOffsetX)))
+    : 0;
   const teamFontOverrides = useMemo(
     () =>
       posterStyle?.table?.teamFontOverrides && typeof posterStyle.table.teamFontOverrides === 'object'
@@ -1216,6 +1239,8 @@ export default function DerhakaOverallPoster({
           statsFontScale !== 1 ||
           customLogoSizePx > 0 ||
           customHeaderFontPx > 0 ||
+          activeHeaderTeamAlign !== 'center' ||
+          activeHeaderTeamOffsetX !== 0 ||
           customPerTeamCount > 0) && (
           <button
             type="button"
@@ -1223,7 +1248,11 @@ export default function DerhakaOverallPoster({
               onUpdatePosterTeamFontScale?.(1);
               onUpdatePosterStatsFontScale?.(1);
               handlePatchBoxStyle('table', { logoSizePx: undefined, teamFontOverrides: undefined });
-              handlePatchBoxStyle('header', { fontSizePx: undefined });
+              handlePatchBoxStyle('header', {
+                fontSizePx: undefined,
+                teamAlign: undefined,
+                teamOffsetX: undefined,
+              });
             }}
             className="text-[10px] font-bold text-[#D7FF00] hover:underline cursor-pointer"
           >
@@ -1337,6 +1366,93 @@ export default function DerhakaOverallPoster({
             onClick={() =>
               handlePatchBoxStyle('header', {
                 fontSizePx: Math.min(18, Math.round((activeHeaderFontPx + 0.5) * 10) / 10),
+              })
+            }
+            className="w-7 h-7 rounded-lg bg-[#1E1E25] hover:bg-white/10 border border-white/[0.08] text-zinc-200 flex items-center justify-center cursor-pointer"
+          >
+            <Plus className="w-3 h-3" />
+          </button>
+        </div>
+      </div>
+
+      {/* Header TEAM Alignment (Kiri / Tengah / Kanan) + X Offset Slider */}
+      <div className="rounded-xl bg-[#16161B] border border-white/[0.06] p-2.5 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="text-[11px] font-bold text-white truncate">
+              Susunan &amp; Posisi Header TEAM
+            </div>
+            <div className="text-[10px] text-zinc-400 truncate">
+              Kiri / Tengah / Kanan + laras halus kiri-kanan
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              handlePatchBoxStyle('header', { teamAlign: undefined, teamOffsetX: undefined })
+            }
+            title="Reset posisi Header TEAM ke tengah (0px)"
+            className="px-2 py-0.5 rounded-md bg-white/[0.05] hover:bg-white/[0.12] text-[11px] font-mono font-bold text-[#D7FF00] tabular-nums shrink-0 cursor-pointer"
+          >
+            {activeHeaderTeamOffsetX > 0 ? `+${activeHeaderTeamOffsetX}px` : `${activeHeaderTeamOffsetX}px`}
+          </button>
+        </div>
+        <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-[#0E0E12] border border-white/[0.07]">
+          {[
+            { val: 'left', label: 'Kiri', Icon: AlignLeft },
+            { val: 'center', label: 'Tengah', Icon: AlignCenter },
+            { val: 'right', label: 'Kanan', Icon: AlignRight },
+          ].map(({ val, label, Icon: AlignIcon }) => {
+            const active = activeHeaderTeamAlign === val;
+            return (
+              <button
+                key={val}
+                type="button"
+                aria-pressed={active}
+                onClick={() => handlePatchBoxStyle('header', { teamAlign: val })}
+                className={`min-h-[30px] px-2 py-1 rounded-md text-[10px] font-bold inline-flex items-center justify-center gap-1 transition cursor-pointer ${
+                  active
+                    ? 'bg-[#D7FF00] text-zinc-950'
+                    : 'text-zinc-400 hover:text-white hover:bg-white/[0.06]'
+                }`}
+              >
+                <AlignIcon className="w-3 h-3" />
+                <span>{label}</span>
+              </button>
+            );
+          })}
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            aria-label="Anjak Header TEAM ke kiri"
+            onClick={() =>
+              handlePatchBoxStyle('header', {
+                teamOffsetX: Math.max(-60, activeHeaderTeamOffsetX - 2),
+              })
+            }
+            className="w-7 h-7 rounded-lg bg-[#1E1E25] hover:bg-white/10 border border-white/[0.08] text-zinc-200 flex items-center justify-center cursor-pointer"
+          >
+            <Minus className="w-3 h-3" />
+          </button>
+          <input
+            type="range"
+            aria-label="Anjak posisi Header TEAM kiri atau kanan"
+            min={-60}
+            max={60}
+            step={1}
+            value={activeHeaderTeamOffsetX}
+            onChange={(e) =>
+              handlePatchBoxStyle('header', { teamOffsetX: Number(e.target.value) })
+            }
+            className="flex-1 accent-[#D7FF00] cursor-pointer"
+          />
+          <button
+            type="button"
+            aria-label="Anjak Header TEAM ke kanan"
+            onClick={() =>
+              handlePatchBoxStyle('header', {
+                teamOffsetX: Math.min(60, activeHeaderTeamOffsetX + 2),
               })
             }
             className="w-7 h-7 rounded-lg bg-[#1E1E25] hover:bg-white/10 border border-white/[0.08] text-zinc-200 flex items-center justify-center cursor-pointer"

@@ -903,6 +903,13 @@ export function normalizeOverlayConfig(raw) {
             if (Number.isFinite(hfs) && hfs >= 7) {
               clean.fontSizePx = Math.round(clampNum(hfs, 7, 18, 10.5) * 10) / 10;
             }
+            if (bx.teamAlign === 'left' || bx.teamAlign === 'center' || bx.teamAlign === 'right') {
+              clean.teamAlign = bx.teamAlign;
+            }
+            if (bx.teamOffsetX !== null && bx.teamOffsetX !== undefined && bx.teamOffsetX !== '') {
+              const ox = Number(bx.teamOffsetX);
+              if (Number.isFinite(ox)) clean.teamOffsetX = Math.round(clampNum(ox, -60, 60, 0));
+            }
             for (const lk of ['colRank', 'colTeam', 'colElims', 'colPlace', 'colTotal']) {
               if (typeof bx[lk] === 'string' && bx[lk].trim()) {
                 clean[lk] = bx[lk].trim().slice(0, 18);
