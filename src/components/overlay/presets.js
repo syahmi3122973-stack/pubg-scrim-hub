@@ -887,6 +887,33 @@ export function normalizeOverlayConfig(raw) {
           if (typeof bx.fontFamily === 'string' && bx.fontFamily.trim()) {
             clean.fontFamily = bx.fontFamily.trim().slice(0, 64);
           }
+          if (boxKey === 'header') {
+            const hfs = Number(bx.fontSizePx);
+            if (Number.isFinite(hfs) && hfs >= 7) {
+              clean.fontSizePx = Math.round(clampNum(hfs, 7, 18, 10.5) * 10) / 10;
+            }
+            for (const lk of ['colRank', 'colTeam', 'colElims', 'colPlace', 'colTotal']) {
+              if (typeof bx[lk] === 'string' && bx[lk].trim()) {
+                clean[lk] = bx[lk].trim().slice(0, 18);
+              }
+            }
+          }
+          if (boxKey === 'table') {
+            const lsz = Number(bx.logoSizePx);
+            if (Number.isFinite(lsz) && lsz >= 16) {
+              clean.logoSizePx = Math.round(clampNum(lsz, 16, 48, 38));
+            }
+            if (bx.teamFontOverrides && typeof bx.teamFontOverrides === 'object' && !Array.isArray(bx.teamFontOverrides)) {
+              const cleanMap = {};
+              for (const [rid, rawPx] of Object.entries(bx.teamFontOverrides).slice(0, 32)) {
+                const px = Number(rawPx);
+                if (rid && Number.isFinite(px) && px >= 7.5) {
+                  cleanMap[String(rid).slice(0, 48)] = Math.round(clampNum(px, 7.5, 26, 13) * 10) / 10;
+                }
+              }
+              if (Object.keys(cleanMap).length > 0) clean.teamFontOverrides = cleanMap;
+            }
+          }
           if (Object.keys(clean).length > 0) nextStyle[boxKey] = clean;
         }
         return Object.keys(nextStyle).length > 0 ? { posterStyle: nextStyle } : {};

@@ -399,6 +399,14 @@ function ChickenHeaderIcon() {
   );
 }
 
+function formatTwoLineHeaderLabel(raw, fallback) {
+  const txt = String(raw || '').trim() || fallback;
+  if (txt.includes('\n')) return txt;
+  const parts = txt.split(/\s+/);
+  if (parts.length === 2 && txt.length > 6) return `${parts[0]}\n${parts[1]}`;
+  return txt;
+}
+
 function PosterHalfTable({
   startRank,
   rows,
@@ -409,11 +417,28 @@ function PosterHalfTable({
   theme,
   uniformTeamFontPx,
   reserveLogoCol,
+  customLogoSizePx = 0,
+  headerFontPx = 0,
+  headerLabels = null,
+  teamFontOverrides = null,
 }) {
   const showLogoCol = Boolean(theme.showLogo);
-  const logoSizePx = rowCount <= 9 ? 26 : 22;
+  const defaultLogoSizePx = rowCount <= 9 ? 38 : 34;
+  const logoSizePx =
+    Number(customLogoSizePx) >= 16
+      ? Math.max(16, Math.min(48, Math.round(Number(customLogoSizePx))))
+      : defaultLogoSizePx;
+  const effectiveHeaderFontPx =
+    Number(headerFontPx) >= 7
+      ? Math.max(7, Math.min(18, Number(headerFontPx)))
+      : 10.5;
   const anyRowHasLogo =
     reserveLogoCol ?? (showLogoCol && rows.some((r) => Boolean(String(r?.logoUrl || '').trim())));
+  const lblRank = String(headerLabels?.colRank || '').trim() || 'RANK';
+  const lblTeam = String(headerLabels?.colTeam || '').trim() || 'TEAM';
+  const lblElims = String(headerLabels?.colElims || '').trim() || 'ELIMS';
+  const lblPlace = formatTwoLineHeaderLabel(headerLabels?.colPlace, 'PLACE\nPTS');
+  const lblTotal = formatTwoLineHeaderLabel(headerLabels?.colTotal, 'TOTAL\nPTS');
 
   return (
     <div
@@ -435,27 +460,23 @@ function PosterHalfTable({
           background: theme.headerBg,
           color: theme.headerColor,
           fontFamily: theme.headerFontFamily,
-          fontSize: '10.5px',
+          fontSize: `${effectiveHeaderFontPx}px`,
           lineHeight: 1.05,
         }}
       >
-        <div className="w-[36px] text-center shrink-0">RANK</div>
+        <div className="w-[36px] text-center shrink-0 truncate">{lblRank}</div>
         <div className="flex-1 min-w-0 flex items-center px-1 gap-1.5">
           {anyRowHasLogo && (
             <div style={{ width: `${logoSizePx}px` }} className="shrink-0" aria-hidden="true" />
           )}
-          <div className="flex-1 text-center">TEAM</div>
+          <div className="flex-1 text-center truncate">{lblTeam}</div>
         </div>
-        <div className="w-[38px] text-center shrink-0">ELIMS</div>
-        <div className="w-[42px] text-center shrink-0 leading-[1.02]">
-          PLACE
-          <br />
-          PTS
+        <div className="w-[38px] text-center shrink-0 truncate">{lblElims}</div>
+        <div className="w-[42px] text-center shrink-0 leading-[1.02] whitespace-pre-line">
+          {lblPlace}
         </div>
-        <div className="w-[42px] text-center shrink-0 leading-[1.02]">
-          TOTAL
-          <br />
-          PTS
+        <div className="w-[42px] text-center shrink-0 leading-[1.02] whitespace-pre-line">
+          {lblTotal}
         </div>
         <div className="w-[40px] flex items-center justify-center shrink-0">
           <ChickenHeaderIcon />
@@ -473,14 +494,17 @@ function PosterHalfTable({
           const teamLabel =
             row && String(row.teamName || '').trim() ? String(row.teamName).trim().toUpperCase() : '';
           const logoUrl = showLogoCol && row?.logoUrl ? String(row.logoUrl).trim() : '';
+          const perTeamPx = row?.id ? Number(teamFontOverrides?.[row.id]) || 0 : 0;
           const teamFontPx =
-            uniformTeamFontPx ||
-            computeFittedTeamFontPx(
-              teamLabel,
-              showLogoCol ? 13 : 13.2,
-              fontScale * teamFontScale,
-              anyRowHasLogo
-            );
+            perTeamPx >= 7.5
+              ? Math.max(7.5, Math.min(26, perTeamPx))
+              : uniformTeamFontPx ||
+                computeFittedTeamFontPx(
+                  teamLabel,
+                  showLogoCol ? 13 : 13.2,
+                  fontScale * teamFontScale,
+                  anyRowHasLogo
+                );
           const numFontPx = scalePx(13.5, fontScale * statsFontScale, 8, 22);
           const rankFontPx = scalePx(showLogoCol ? 15.5 : 15.5, fontScale, 11.5, 19);
 
@@ -616,6 +640,7 @@ export default function DerhakaOverallPoster({
   const [exportedPoster, setExportedPoster] = useState(null);
   const [showSaveModal, setShowSaveModal] = useState(false);
   const [selectedBoxKey, setSelectedBoxKey] = useState('header');
+  const [selectedPerTeamRowId, setSelectedPerTeamRowId] = useState('');
   const [editorInspectorTab, setEditorInspectorTab] = useState('appearance');
   const [compactStyleOpen, setCompactStyleOpen] = useState(false);
   const [moveMode, setMoveMode] = useState(Boolean(editorLayout));
@@ -1117,11 +1142,42 @@ export default function DerhakaOverallPoster({
     }
   };
 
+  const defaultLogoPx = rowsPerSide <= 9 ? 38 : 34;
+  const customLogoSizePx = Number(posterStyle?.table?.logoSizePx) >= 16
+    ? Math.max(16, Math.min(48, Math.round(Number(posterStyle.table.logoSizePx))))
+    : 0;
+  const activeLogoSizePx = customLogoSizePx || defaultLogoPx;
+  const customHeaderFontPx = Number(posterStyle?.header?.fontSizePx) >= 7
+    ? Math.max(7, Math.min(18, Number(posterStyle.header.fontSizePx)))
+    : 0;
+  const activeHeaderFontPx = customHeaderFontPx || 10.5;
+  const teamFontOverrides = useMemo(
+    () =>
+      posterStyle?.table?.teamFontOverrides && typeof posterStyle.table.teamFontOverrides === 'object'
+        ? posterStyle.table.teamFontOverrides
+        : {},
+    [posterStyle?.table?.teamFontOverrides]
+  );
+  const customPerTeamCount = Object.keys(teamFontOverrides).length;
+
+  const handleSetPerTeamFontPx = (rowId, nextPx) => {
+    if (!rowId) return;
+    const nextMap = { ...teamFontOverrides };
+    if (!nextPx || nextPx < 7.5) {
+      delete nextMap[rowId];
+    } else {
+      nextMap[rowId] = Math.round(Math.max(7.5, Math.min(26, nextPx)) * 10) / 10;
+    }
+    handlePatchBoxStyle('table', {
+      teamFontOverrides: Object.keys(nextMap).length > 0 ? nextMap : undefined,
+    });
+  };
+
   const resultTextSizers = [
     {
       key: 'team',
-      label: 'Saiz Nama Team',
-      sub: 'Teks nama pasukan dalam senarai #1–20',
+      label: 'Saiz Nama Team (Global)',
+      sub: 'Skala semua nama pasukan dalam senarai #1–20',
       value: teamFontScale,
       onChange: (v) => onUpdatePosterTeamFontScale?.(clampColScale(v)),
     },
@@ -1134,26 +1190,162 @@ export default function DerhakaOverallPoster({
     },
   ];
 
-  const renderResultTextSizingControls = () => (
+  const renderResultTextSizingControls = () => {
+    const activeTeamRow =
+      visiblePosterRows.find((r) => r?.id === selectedPerTeamRowId) || visiblePosterRows[0] || null;
+    const activeTeamAutoPx = activeTeamRow
+      ? uniformTeamFontPx ||
+        computeFittedTeamFontPx(
+          String(activeTeamRow.teamName || '').trim().toUpperCase(),
+          theme.showLogo ? 13 : 13.2,
+          fontScale * teamFontScale,
+          reserveLogoCol
+        )
+      : 13;
+    const activeTeamSavedPx = activeTeamRow ? Number(teamFontOverrides[activeTeamRow.id]) || 0 : 0;
+    const activeTeamDisplayPx = activeTeamSavedPx >= 7.5 ? activeTeamSavedPx : activeTeamAutoPx;
+
+    return (
     <div className="space-y-2.5">
       <div className="flex items-center justify-between gap-2">
         <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
           <Type className="w-3 h-3 text-[#D7FF00]" />
-          <span>Saiz Teks Bahagian Result</span>
+          <span>Saiz Logo, Header &amp; Teks Result</span>
         </span>
-        {(teamFontScale !== 1 || statsFontScale !== 1) && (
+        {(teamFontScale !== 1 ||
+          statsFontScale !== 1 ||
+          customLogoSizePx > 0 ||
+          customHeaderFontPx > 0 ||
+          customPerTeamCount > 0) && (
           <button
             type="button"
             onClick={() => {
               onUpdatePosterTeamFontScale?.(1);
               onUpdatePosterStatsFontScale?.(1);
+              handlePatchBoxStyle('table', { logoSizePx: undefined, teamFontOverrides: undefined });
+              handlePatchBoxStyle('header', { fontSizePx: undefined });
             }}
             className="text-[10px] font-bold text-[#D7FF00] hover:underline cursor-pointer"
           >
-            Reset 100%
+            Reset Semua
           </button>
         )}
       </div>
+
+      {/* Logo Team Size Slider (GEMPUR default 38px / 34px, adjustable 16–48px) */}
+      {theme.showLogo && (
+        <div className="rounded-xl bg-[#16161B] border border-white/[0.06] p-2.5 space-y-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="text-[11px] font-bold text-white truncate">Saiz Logo Team</div>
+              <div className="text-[10px] text-zinc-400 truncate">
+                Default GEMPUR {defaultLogoPx}px (ikut tinggi baris)
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => handlePatchBoxStyle('table', { logoSizePx: undefined })}
+              title={`Klik untuk reset ke default (${defaultLogoPx}px)`}
+              className="px-2 py-0.5 rounded-md bg-white/[0.05] hover:bg-white/[0.12] text-[11px] font-mono font-bold text-[#D7FF00] tabular-nums shrink-0 cursor-pointer"
+            >
+              {customLogoSizePx ? `${activeLogoSizePx}px` : `Auto ${defaultLogoPx}px`}
+            </button>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              aria-label="Kecilkan saiz logo team"
+              onClick={() =>
+                handlePatchBoxStyle('table', { logoSizePx: Math.max(16, activeLogoSizePx - 1) })
+              }
+              className="w-7 h-7 rounded-lg bg-[#1E1E25] hover:bg-white/10 border border-white/[0.08] text-zinc-200 flex items-center justify-center cursor-pointer"
+            >
+              <Minus className="w-3 h-3" />
+            </button>
+            <input
+              type="range"
+              aria-label="Saiz logo team poster"
+              min={16}
+              max={48}
+              step={1}
+              value={activeLogoSizePx}
+              onChange={(e) =>
+                handlePatchBoxStyle('table', { logoSizePx: Number(e.target.value) })
+              }
+              className="flex-1 accent-[#D7FF00] cursor-pointer"
+            />
+            <button
+              type="button"
+              aria-label="Besarkan saiz logo team"
+              onClick={() =>
+                handlePatchBoxStyle('table', { logoSizePx: Math.min(48, activeLogoSizePx + 1) })
+              }
+              className="w-7 h-7 rounded-lg bg-[#1E1E25] hover:bg-white/10 border border-white/[0.08] text-zinc-200 flex items-center justify-center cursor-pointer"
+            >
+              <Plus className="w-3 h-3" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Header Text Size Slider */}
+      <div className="rounded-xl bg-[#16161B] border border-white/[0.06] p-2.5 space-y-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="text-[11px] font-bold text-white truncate">Saiz Teks Header Jadual</div>
+            <div className="text-[10px] text-zinc-400 truncate">
+              RANK • TEAM • ELIMS • PLACE PTS • TOTAL PTS
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => handlePatchBoxStyle('header', { fontSizePx: undefined })}
+            title="Klik untuk reset ke asal (10.5px)"
+            className="px-2 py-0.5 rounded-md bg-white/[0.05] hover:bg-white/[0.12] text-[11px] font-mono font-bold text-[#D7FF00] tabular-nums shrink-0 cursor-pointer"
+          >
+            {customHeaderFontPx ? `${activeHeaderFontPx}px` : '10.5px'}
+          </button>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            aria-label="Kecilkan saiz teks header"
+            onClick={() =>
+              handlePatchBoxStyle('header', {
+                fontSizePx: Math.max(7, Math.round((activeHeaderFontPx - 0.5) * 10) / 10),
+              })
+            }
+            className="w-7 h-7 rounded-lg bg-[#1E1E25] hover:bg-white/10 border border-white/[0.08] text-zinc-200 flex items-center justify-center cursor-pointer"
+          >
+            <Minus className="w-3 h-3" />
+          </button>
+          <input
+            type="range"
+            aria-label="Saiz teks header jadual poster"
+            min={7}
+            max={18}
+            step={0.5}
+            value={activeHeaderFontPx}
+            onChange={(e) =>
+              handlePatchBoxStyle('header', { fontSizePx: Number(e.target.value) })
+            }
+            className="flex-1 accent-[#D7FF00] cursor-pointer"
+          />
+          <button
+            type="button"
+            aria-label="Besarkan saiz teks header"
+            onClick={() =>
+              handlePatchBoxStyle('header', {
+                fontSizePx: Math.min(18, Math.round((activeHeaderFontPx + 0.5) * 10) / 10),
+              })
+            }
+            className="w-7 h-7 rounded-lg bg-[#1E1E25] hover:bg-white/10 border border-white/[0.08] text-zinc-200 flex items-center justify-center cursor-pointer"
+          >
+            <Plus className="w-3 h-3" />
+          </button>
+        </div>
+      </div>
+
       {resultTextSizers.map((sz) => (
         <div
           key={sz.key}
@@ -1203,8 +1395,83 @@ export default function DerhakaOverallPoster({
           </div>
         </div>
       ))}
+
+      {/* Per-Team Individual Name Size Control */}
+      {visiblePosterRows.length > 0 && activeTeamRow && (
+        <div className="rounded-xl bg-[#16161B] border border-white/[0.06] p-2.5 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="text-[11px] font-bold text-white truncate">
+                Saiz Setiap Nama Team
+                {customPerTeamCount > 0 && (
+                  <span className="ml-1.5 px-1.5 py-0.5 rounded bg-[#D7FF00]/15 text-[#D7FF00] font-mono text-[9px]">
+                    {customPerTeamCount} diubah
+                  </span>
+                )}
+              </div>
+              <div className="text-[10px] text-zinc-400 truncate">
+                Pilih mana-mana pasukan untuk laras saiz teksnya sendiri
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => handleSetPerTeamFontPx(activeTeamRow.id, 0)}
+              title="Reset saiz nama team ini ke Auto"
+              className="px-2 py-0.5 rounded-md bg-white/[0.05] hover:bg-white/[0.12] text-[11px] font-mono font-bold text-[#D7FF00] tabular-nums shrink-0 cursor-pointer"
+            >
+              {activeTeamSavedPx >= 7.5 ? `${activeTeamSavedPx}px` : `Auto ${activeTeamAutoPx}px`}
+            </button>
+          </div>
+          <select
+            aria-label="Pilih team untuk laras saiz teks"
+            value={activeTeamRow.id}
+            onChange={(e) => setSelectedPerTeamRowId(e.target.value)}
+            className="w-full min-h-[34px] px-2.5 py-1 rounded-lg bg-[#0E0E12] border border-white/[0.1] text-[11px] font-semibold text-white focus:outline-none focus:border-[#D7FF00] cursor-pointer"
+          >
+            {visiblePosterRows.map((r, idx) => {
+              const savedPx = Number(teamFontOverrides[r.id]) || 0;
+              const name = String(r.teamName || `SLOT ${r.slot || idx + 1}`).trim().toUpperCase();
+              return (
+                <option key={r.id} value={r.id} className="bg-zinc-950 text-white">
+                  #{idx + 1} {name}
+                  {savedPx >= 7.5 ? ` • ${savedPx}px` : ''}
+                </option>
+              );
+            })}
+          </select>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              aria-label="Kecilkan saiz nama team dipilih"
+              onClick={() => handleSetPerTeamFontPx(activeTeamRow.id, activeTeamDisplayPx - 0.5)}
+              className="w-7 h-7 rounded-lg bg-[#1E1E25] hover:bg-white/10 border border-white/[0.08] text-zinc-200 flex items-center justify-center cursor-pointer"
+            >
+              <Minus className="w-3 h-3" />
+            </button>
+            <input
+              type="range"
+              aria-label="Saiz teks nama team dipilih"
+              min={8}
+              max={26}
+              step={0.5}
+              value={activeTeamDisplayPx}
+              onChange={(e) => handleSetPerTeamFontPx(activeTeamRow.id, Number(e.target.value))}
+              className="flex-1 accent-[#D7FF00] cursor-pointer"
+            />
+            <button
+              type="button"
+              aria-label="Besarkan saiz nama team dipilih"
+              onClick={() => handleSetPerTeamFontPx(activeTeamRow.id, activeTeamDisplayPx + 0.5)}
+              className="w-7 h-7 rounded-lg bg-[#1E1E25] hover:bg-white/10 border border-white/[0.08] text-zinc-200 flex items-center justify-center cursor-pointer"
+            >
+              <Plus className="w-3 h-3" />
+            </button>
+          </div>
+        </div>
+      )}
     </div>
-  );
+    );
+  };
 
   const activeBoxSpec =
     POSTER_BOX_SPECS.find((s) => s.key === selectedBoxKey) || POSTER_BOX_SPECS[0];
@@ -1489,6 +1756,50 @@ export default function DerhakaOverallPoster({
             )}
           </div>
         </div>
+        {activeBoxSpec.key === 'header' && (
+          <div className="pt-2 border-t border-white/[0.06] space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                Teks &amp; Saiz Header Jadual
+              </span>
+              <span className="font-mono text-[10px] font-bold text-[#D7FF00] tabular-nums">
+                {activeHeaderFontPx}px
+              </span>
+            </div>
+            <input
+              type="range"
+              aria-label="Saiz teks header jadual"
+              min={7}
+              max={18}
+              step={0.5}
+              value={activeHeaderFontPx}
+              onChange={(e) =>
+                handlePatchBoxStyle('header', { fontSizePx: Number(e.target.value) })
+              }
+              className="w-full accent-[#D7FF00] cursor-pointer"
+            />
+            <div className="grid grid-cols-5 gap-1.5">
+              {[
+                { k: 'colRank', ph: 'RANK' },
+                { k: 'colTeam', ph: 'TEAM' },
+                { k: 'colElims', ph: 'ELIMS' },
+                { k: 'colPlace', ph: 'PLACE PTS' },
+                { k: 'colTotal', ph: 'TOTAL PTS' },
+              ].map((col) => (
+                <input
+                  key={col.k}
+                  type="text"
+                  maxLength={18}
+                  placeholder={col.ph}
+                  aria-label={`Teks header ${col.ph}`}
+                  value={posterStyle?.header?.[col.k] || ''}
+                  onChange={(e) => handlePatchBoxStyle('header', { [col.k]: e.target.value })}
+                  className="w-full px-1.5 py-1.5 rounded-lg bg-[#0E0E12] border border-white/[0.08] text-[10px] font-bold uppercase text-center text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#D7FF00]"
+                />
+              ))}
+            </div>
+          </div>
+        )}
         {activeBoxSpec.key === 'table' && (
           <div className="pt-2 border-t border-white/[0.06] space-y-2.5">
             {renderResultTextSizingControls()}
@@ -2372,6 +2683,10 @@ export default function DerhakaOverallPoster({
                   theme={theme}
                   uniformTeamFontPx={uniformTeamFontPx}
                   reserveLogoCol={reserveLogoCol}
+                  customLogoSizePx={customLogoSizePx}
+                  headerFontPx={customHeaderFontPx}
+                  headerLabels={posterStyle?.header}
+                  teamFontOverrides={teamFontOverrides}
                 />
                 <PosterHalfTable
                   startRank={rowsPerSide + 1}
@@ -2383,6 +2698,10 @@ export default function DerhakaOverallPoster({
                   theme={theme}
                   uniformTeamFontPx={uniformTeamFontPx}
                   reserveLogoCol={reserveLogoCol}
+                  customLogoSizePx={customLogoSizePx}
+                  headerFontPx={customHeaderFontPx}
+                  headerLabels={posterStyle?.header}
+                  teamFontOverrides={teamFontOverrides}
                 />
               </div>
 
