@@ -75,6 +75,7 @@ import {
 import OverlayStage from './OverlayStage';
 import PmgcWidgetsEditorPanel from './PmgcWidgetsEditorPanel';
 import { PmgcWidgetPreviewLayer } from '../../broadcast/components/ObsOverlayCanvas';
+import RemotePmgcOverlayLayer from '../../broadcast/components/RemotePmgcOverlayLayer';
 import {
   PMGC_LAYER_SPEC_BY_TYPE,
   PMGC_NATIVE_LAYER_SPECS,
@@ -2134,6 +2135,10 @@ export default function OverlayMotionStudioView({
         setStingerRunKey((k) => k + 1);
       } else if (msg.type === 'ELIM_NOTIFY' && msg.payload) {
         enqueueElimNotice(msg.payload);
+      } else if (msg.type === 'PMGC_WIDGET_PIN') {
+        setPmgcPinnedWidgetKey(msg.widgetKey || null);
+      } else if (msg.type === 'PMGC_WIDGET_TEST' && msg.event) {
+        setPmgcTestEvent({ ...msg.event, _ts: Date.now() });
       } else if (
         msg.type === 'TOGGLE_LOOP' &&
         msg.payload &&
@@ -2864,12 +2869,20 @@ export default function OverlayMotionStudioView({
     const nextKey = widgetKey || null;
     setPmgcPinnedWidgetKey(nextKey);
     broadcastOverlayWidgetsMsg('OVERLAY_WIDGETS_PIN', { widgetKey: nextKey });
+    sendRemoteSyncMessage(remoteChannelRef.current, {
+      type: 'PMGC_WIDGET_PIN',
+      widgetKey: nextKey,
+    });
   }, []);
 
   const handleTestTriggerPmgcWidget = useCallback((ev) => {
     if (!ev) return;
     setPmgcTestEvent({ ...ev, _ts: Date.now() });
     broadcastOverlayWidgetsMsg('OVERLAY_WIDGETS_TEST', { event: ev });
+    sendRemoteSyncMessage(remoteChannelRef.current, {
+      type: 'PMGC_WIDGET_TEST',
+      event: ev,
+    });
   }, []);
   const supportedMime = useMemo(() => getSupportedWebmMimeType(), []);
   const activeSceneConfig = useMemo(
@@ -2877,20 +2890,30 @@ export default function OverlayMotionStudioView({
     [config]
   );
 
-  // Pure OBS Browser Source view
+  // Pure OBS Browser Source view (also renders PMGC live overlays remotely via CF/Supabase)
   if (route.isObs) {
     return (
-      <OverlayStage
-        config={config}
-        backdrop="alpha"
-        showSafeZones={false}
-        loopPaused={loopPaused}
-        stingerRunKey={stingerRunKey}
-        layer={route.layer}
-        activeSceneId={route.lockedSceneId || config.activeSceneId}
-        elimNoticeEvent={elimNotice}
-        isObs
-      />
+      <>
+        <OverlayStage
+          config={config}
+          backdrop="alpha"
+          showSafeZones={false}
+          loopPaused={loopPaused}
+          stingerRunKey={stingerRunKey}
+          layer={route.layer}
+          activeSceneId={route.lockedSceneId || config.activeSceneId}
+          elimNoticeEvent={elimNotice}
+          isObs
+        />
+        <RemotePmgcOverlayLayer
+          config={config}
+          activeSceneId={route.lockedSceneId || config.activeSceneId}
+          pinnedWidgetKey={pmgcPinnedWidgetKey}
+          testEvent={pmgcTestEvent}
+          onClearPin={() => setPmgcPinnedWidgetKey(null)}
+          onClearTestEvent={() => setPmgcTestEvent(null)}
+        />
+      </>
     );
   }
 
