@@ -186,6 +186,26 @@ export default function PmgcWidgetsEditorPanel({
         <>
           <div className="grid grid-cols-2 gap-3">
             <SliderRow
+              label="Saiz / Skala"
+              value={style.scale ?? 1}
+              min={0.5}
+              max={1.8}
+              step={0.05}
+              displayValue={`${Math.round((style.scale ?? 1) * 100)}%`}
+              onChange={(val) => patchWidget({ scale: val }, false)}
+            />
+            <SliderRow
+              label="Opacity"
+              value={style.opacity ?? 0.98}
+              min={0.1}
+              max={1}
+              step={0.05}
+              displayValue={`${Math.round((style.opacity ?? 0.98) * 100)}%`}
+              onChange={(val) => patchWidget({ opacity: val }, false)}
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <SliderRow
               label="Posisi X"
               value={style.x || 0}
               min={-960}
@@ -206,54 +226,15 @@ export default function PmgcWidgetsEditorPanel({
           </div>
           <div className="flex items-center justify-between gap-2">
             <span className="text-[10px] text-zinc-400">
-              Seret terus kotak di Stage untuk pindah atau tarik bucu untuk saiz
+              Auto-trigger 1× bila baki pasukan turun &gt;15 → ≤15 (pasukan kill tertinggi &gt; 0).
             </span>
             <button
               type="button"
-              onClick={() => patchWidget({ x: 0, y: 0, iconSize: defStyle.iconSize }, true)}
+              onClick={() => patchWidget({ x: 0, y: 0, scale: 1, opacity: 0.98 }, true)}
               className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[10px] font-bold text-zinc-200 cursor-pointer shrink-0"
             >
               Reset Posisi
             </button>
-          </div>
-          <div className="rounded-lg bg-[#121216] border border-white/[0.08] p-2.5 space-y-2.5">
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-medium text-zinc-200">Warna Mahkota</span>
-                <span className="font-mono text-[10px] uppercase text-zinc-400">{style.crownColor}</span>
-              </div>
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <input
-                  type="color"
-                  aria-label="Warna Mahkota"
-                  value={style.crownColor}
-                  onChange={(e) => patchWidget({ crownColor: e.target.value }, false)}
-                  className="w-8 h-7 rounded bg-transparent border border-white/15 cursor-pointer shrink-0"
-                />
-                {ACCENT_PRESETS.map((p) => (
-                  <button
-                    key={p.hex}
-                    type="button"
-                    title={p.label}
-                    onClick={() => patchWidget({ crownColor: p.hex }, true)}
-                    className={`w-6 h-6 rounded-md border transition cursor-pointer ${
-                      curAccentLower === p.hex.toLowerCase()
-                        ? 'border-[#D7FF00] scale-110'
-                        : 'border-white/20 hover:border-white/60'
-                    }`}
-                    style={{ backgroundColor: p.hex }}
-                  />
-                ))}
-              </div>
-            </div>
-            <SliderRow
-              label="Saiz Ikon"
-              value={style.iconSize}
-              min={10}
-              max={48}
-              displayValue={`${style.iconSize}px`}
-              onChange={(val) => patchWidget({ iconSize: val }, false)}
-            />
           </div>
         </>
       ) : (

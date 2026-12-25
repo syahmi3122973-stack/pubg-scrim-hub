@@ -103,6 +103,44 @@ export function findFirstBloodActor(leaderboard = []) {
 }
 
 /**
+ * Finds the team with the highest total team kills (> 0) for the UNSTOPPABLE trigger.
+ * Returns null if no team has >= 1 kill.
+ * Tie-breaker: alive teams first -> higher aliveCount -> earlier slotNumber.
+ */
+export function findTopKillTeam(leaderboard = []) {
+  let best = null;
+  for (const team of leaderboard || []) {
+    const kills = Math.max(0, Number(team?.teamKills) || 0);
+    if (kills <= 0) continue;
+    const alive = Math.max(0, Number(team?.aliveCount) || 0);
+    const isAlive = !team?.isEliminated && alive > 0;
+    if (!best) {
+      best = { team, kills, isAlive, alive, slot: Number(team?.slotNumber) || 999 };
+      continue;
+    }
+    const slot = Number(team?.slotNumber) || 999;
+    const beats =
+      kills > best.kills ||
+      (kills === best.kills && isAlive && !best.isAlive) ||
+      (kills === best.kills && isAlive === best.isAlive && alive > best.alive) ||
+      (kills === best.kills && isAlive === best.isAlive && alive === best.alive && slot < best.slot);
+    if (beats) {
+      best = { team, kills, isAlive, alive, slot };
+    }
+  }
+  if (!best) return null;
+  const t = best.team;
+  return {
+    slotNumber: Number(t.slotNumber) || 0,
+    teamTag: t.teamTag || `SLOT ${t.slotNumber}`,
+    teamLogoPath: t.teamLogoPath || '',
+    teamKills: best.kills,
+    aliveCount: best.alive,
+    isEliminated: !best.isAlive,
+  };
+}
+
+/**
  * Time + tick gated Throne Switch hysteresis.
  * Requires the challenger to hold #1 Overall for BOTH >= minTicks consecutive ticks
  * AND >= minElapsedMs (defaults: 2 ticks AND 2500ms) so fast 2x replay ticks never flicker.

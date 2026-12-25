@@ -11120,8 +11120,10 @@ export default function OverlayMotionStudioView({
                             <Flame className="w-3.5 h-3.5 text-orange-400 shrink-0" />
                           ) : spec.type === 'pmgc-most-kill' ? (
                             <Crosshair className="w-3.5 h-3.5 text-[#D7FF00] shrink-0" />
-                          ) : spec.type === 'pmgc-throne-overtake' || spec.type === 'pmgc-throne-crown' ? (
+                          ) : spec.type === 'pmgc-throne-overtake' ? (
                             <Crown className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                          ) : spec.type === 'pmgc-throne-crown' ? (
+                            <Zap className="w-3.5 h-3.5 text-rose-400 shrink-0" />
                           ) : spec.type === 'pmgc-top4-endgame' ? (
                             <Trophy className="w-3.5 h-3.5 text-[#D7FF00] shrink-0" />
                           ) : (
@@ -11236,9 +11238,7 @@ export default function OverlayMotionStudioView({
                       ? mergeOverlayWidgets(config.overlayWidgets)[pmgcSpecRow.widgetKey]
                       : null;
                     const scaleLabel = pmgcWidgetStyle
-                      ? pmgcSpecRow.widgetKey === 'throneCrown'
-                        ? `${pmgcWidgetStyle.iconSize}px`
-                        : `${Math.round((pmgcWidgetStyle.scale ?? 1) * 100)}%`
+                      ? `${Math.round((pmgcWidgetStyle.scale ?? 1) * 100)}%`
                       : src.type === 'image' ||
                         src.type === 'video' ||
                         src.type === 'text' ||
@@ -11318,9 +11318,10 @@ export default function OverlayMotionStudioView({
                               <Flame className="w-3.5 h-3.5 text-orange-400 shrink-0" />
                             ) : src.type === 'pmgc-most-kill' ? (
                               <Crosshair className="w-3.5 h-3.5 text-[#D7FF00] shrink-0" />
-                            ) : src.type === 'pmgc-throne-overtake' ||
-                              src.type === 'pmgc-throne-crown' ? (
+                            ) : src.type === 'pmgc-throne-overtake' ? (
                               <Crown className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                            ) : src.type === 'pmgc-throne-crown' ? (
+                              <Zap className="w-3.5 h-3.5 text-rose-400 shrink-0" />
                             ) : src.type === 'pmgc-top4-endgame' ? (
                               <Trophy className="w-3.5 h-3.5 text-[#D7FF00] shrink-0" />
                             ) : src.type === 'pmgc-status-pill' ? (

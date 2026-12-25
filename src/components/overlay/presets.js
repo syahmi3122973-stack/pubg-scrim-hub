@@ -198,9 +198,14 @@ export function normalizeSceneSource(src, idx = 0) {
   }
   if (PMGC_LAYER_SPEC_BY_TYPE[type]) {
     const spec = PMGC_LAYER_SPEC_BY_TYPE[type];
+    const rawName = String(src?.name || '').trim();
+    const migratedName =
+      type === 'pmgc-throne-crown' && (!rawName || /mahkota\s*throne/i.test(rawName))
+        ? spec.label
+        : rawName || spec.label;
     return {
       ...base,
-      name: String(src?.name || spec.label).slice(0, 40),
+      name: migratedName.slice(0, 40),
     };
   }
   if (type === 'elim-notification') {

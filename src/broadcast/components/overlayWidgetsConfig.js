@@ -58,11 +58,11 @@ export const OVERLAY_WIDGET_META = {
   },
   throneCrown: {
     key: 'throneCrown',
-    label: 'Mahkota Throne (Top 10)',
-    shortLabel: 'Crown',
-    kind: 'icon',
-    badge: 'THRONE CROWN',
-    eventType: null,
+    label: 'UNSTOPPABLE (15 Team)',
+    shortLabel: 'Unstoppable',
+    kind: 'banner',
+    badge: 'UNSTOPPABLE',
+    eventType: 'UNSTOPPABLE',
   },
   throneOvertake: {
     key: 'throneOvertake',
@@ -86,6 +86,7 @@ export const EVENT_TYPE_TO_WIDGET_KEY = {
   FIRST_BLOOD: 'firstBlood',
   MOST_KILL: 'mostKillLeader',
   KILL_LEADER: 'mostKillLeader',
+  UNSTOPPABLE: 'throneCrown',
   THRONE_OVERTAKE: 'throneOvertake',
   SQUAD_WIPE: 'squadWipe',
 };
@@ -108,7 +109,7 @@ export const PMGC_NATIVE_LAYER_SPECS = [
   { type: 'pmgc-most-kill', widgetKey: 'mostKillLeader', id: 'src-pmgc-most-kill', label: 'Kad Most Kill Leader' },
   { type: 'pmgc-throne-overtake', widgetKey: 'throneOvertake', id: 'src-pmgc-throne-overtake', label: 'Banner Throne Overtake (Top 6)' },
   { type: 'pmgc-top4-endgame', widgetKey: 'top4Endgame', id: 'src-pmgc-top4-endgame', label: 'HUD Top 4 Survival %' },
-  { type: 'pmgc-throne-crown', widgetKey: 'throneCrown', id: 'src-pmgc-throne-crown', label: 'Mahkota Throne (Top 10)' },
+  { type: 'pmgc-throne-crown', widgetKey: 'throneCrown', id: 'src-pmgc-throne-crown', label: 'UNSTOPPABLE (15 Team)' },
   { type: 'pmgc-status-pill', widgetKey: 'statusPill', id: 'src-pmgc-status-pill', label: 'Status Bar Live (Alive/Teams)' },
 ];
 
@@ -251,9 +252,11 @@ export const DEFAULT_OVERLAY_WIDGETS = {
   },
   throneCrown: {
     enabled: true,
-    zIndex: 35,
+    zIndex: 44,
     iconSize: 14,
-    crownColor: '#FFFFFF',
+    crownColor: '#E61919',
+    scale: 1,
+    opacity: 0.98,
     x: 0,
     y: 0,
   },
@@ -300,6 +303,15 @@ export const WIDGET_SAMPLE_EVENTS = {
     teamTag: 'RC',
     teamLogoPath: '',
     label: 'RC OVERTAKES MBDK (+3 PTS)',
+  },
+  throneCrown: {
+    eventType: 'UNSTOPPABLE',
+    slotNumber: 9,
+    killCount: 10,
+    teamTag: 'RC',
+    teamMeta: '#9',
+    teamLogoPath: '',
+    label: 'RC · 10 ELIMS',
   },
   squadWipe: {
     eventType: 'SQUAD_WIPE',
@@ -365,6 +377,8 @@ export function mergeOverlayWidgets(raw) {
         zIndex: Math.round(clamp(r.zIndex, 0, 120, def.zIndex)),
         iconSize: Math.round(clamp(r.iconSize, 10, 48, def.iconSize)),
         crownColor: normHex(r.crownColor, def.crownColor),
+        scale: Number(clamp(r.scale, 0.5, 1.8, def.scale ?? 1).toFixed(2)),
+        opacity: Number(clamp(r.opacity, 0.1, 1, def.opacity ?? 0.98).toFixed(2)),
         x: Math.round(clamp(r.x, -960, 960, 0)),
         y: Math.round(clamp(r.y, -540, 540, 0)),
       };

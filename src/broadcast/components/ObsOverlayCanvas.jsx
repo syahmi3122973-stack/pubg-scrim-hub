@@ -9,8 +9,10 @@ import {
   computeTop4SurvivalProbs,
   findFirstBloodActor,
   findMatchElimLeader,
+  findTopKillTeam,
   stepThroneHysteresis,
 } from './overlayBroadcastMath';
+import UnstoppableBanner from '../../components/overlay/UnstoppableBanner';
 import {
   EVENT_TYPE_TO_WIDGET_KEY,
   OVERLAY_WIDGET_META,
@@ -30,11 +32,12 @@ import {
 
 gsap.registerPlugin(Flip);
 
-// Priority order: WWCD (1) > THRONE_OVERTAKE (2) > FIRST_BLOOD (3) > MOST_KILL (4) > SQUAD_WIPE (5)
+// Priority order: WWCD (1) > THRONE_OVERTAKE (2) > FIRST_BLOOD (3) > UNSTOPPABLE (3) > MOST_KILL (4) > SQUAD_WIPE (5)
 const EVENT_PRIORITY = {
   WWCD: 1,
   THRONE_OVERTAKE: 2,
   FIRST_BLOOD: 3,
+  UNSTOPPABLE: 3,
   MOST_KILL: 4,
   KILL_LEADER: 4,
   SQUAD_WIPE: 5,
@@ -568,6 +571,14 @@ function isMostKillEvent(ev) {
   return et === 'MOST_KILL' || et === 'KILL_LEADER';
 }
 
+function isUnstoppableEvent(ev) {
+  return ev?.eventType === 'UNSTOPPABLE';
+}
+
+function isStandaloneFlareEvent(ev) {
+  return isMostKillEvent(ev) || isUnstoppableEvent(ev);
+}
+
 function extractKillCount(ev) {
   const direct = ev?.killCount ?? ev?.kills;
   if (Number.isFinite(Number(direct)) && Number(direct) >= 0) return String(Math.round(Number(direct)));
@@ -603,6 +614,7 @@ export const PmgcEventBannerView = React.forwardRef(function PmgcEventBannerView
   const v = resolveBannerVisual(event?.eventType, widgets);
   const copy = splitBannerContent(event, v.raw);
   const isMostKill = isMostKillEvent(event);
+  const isUnstoppable = isUnstoppableEvent(event);
   const setRefs = (node) => {
     localRef.current = node;
     if (typeof ref === 'function') ref(node);
@@ -611,14 +623,39 @@ export const PmgcEventBannerView = React.forwardRef(function PmgcEventBannerView
 
   // Optional deterministic scrub mode for Animation Studio
   useEffect(() => {
-    if (isMostKill || previewElapsedMs === null || previewElapsedMs === undefined) return undefined;
+    if (isMostKill || isUnstoppable || previewElapsedMs === null || previewElapsedMs === undefined) return undefined;
     const el = localRef.current;
     if (!el) return undefined;
     const tl = animateBroadcastBanner(el, null, v.raw, { includeOutro: true, autoPlay: false });
     tl?.pause(Math.max(0, previewElapsedMs / 1000));
     return () => tl?.kill();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isMostKill, previewElapsedMs, v.raw?.durationMs, v.raw?.slamMs, v.raw?.morphStartMs, v.raw?.morphDurationMs, v.raw?.exitMs, v.showWing, v.showSheen, v.showSlamFlash, v.showShutterBars]);
+  }, [isMostKill, isUnstoppable, previewElapsedMs, v.raw?.durationMs, v.raw?.slamMs, v.raw?.morphStartMs, v.raw?.morphDurationMs, v.raw?.exitMs, v.showWing, v.showSheen, v.showSlamFlash, v.showShutterBars]);
+
+  if (isUnstoppable) {
+    const logoUrl = resolveLogoUrl(event?.teamLogoPath || event?.teamLogoUrl || '', baseOrigin);
+    return (
+      <UnstoppableBanner
+        inline
+        killCount={extractKillCount(event)}
+        teamLogoUrl={logoUrl}
+        teamTag={event?.teamTag || 'TEAM'}
+        teamMeta={event?.teamMeta || (event?.slotNumber ? `#${event.slotNumber}` : '')}
+        opacity={v.raw?.opacity ?? 1}
+        previewElapsedMs={previewElapsedMs}
+        staticGuide={staticGuide}
+        replayKey={replayKey}
+        onComplete={onComplete}
+        onPointerDown={onPointerDown}
+        className={className}
+        style={{
+          transform: `translate(calc(-50% + ${v.x}px), ${v.y}px) scale(${v.scale})`,
+          transformOrigin: 'center center',
+          ...style,
+        }}
+      />
+    );
+  }
 
   if (isMostKill) {
     const customTier =
@@ -888,7 +925,6 @@ export function Top4EndgameHudView({
   const aliveHelmetCol =
     w.leaderBarColor && w.leaderBarColor !== '#FFFFFF' ? w.leaderBarColor : '#2DD4A0';
   const teamFontSize = Math.max(16, Math.min(30, w.fontSize + 2));
-  const introTitle = String(w.stage1Text || 'TOP 4 ENDGAME').toUpperCase();
 
   useEffect(() => {
     if (previewElapsedMs === null || previewElapsedMs === undefined) return undefined;
@@ -1010,7 +1046,7 @@ export function Top4EndgameHudView({
         <div data-top4-flash className="pointer-events-none absolute inset-0 bg-[#FFFFF5] opacity-0" />
       </div>
 
-      {/* Intro Shutter Bars & Giant 1.78× Split Text (NO OUTRO) */}
+      {/* Intro Shutter Bars (NO TOP 4 ENDGAME text, NO OUTRO) */}
       <div
         data-top4-shutter-top
         className="pointer-events-none absolute top-[6px] left-1/2 -translate-x-1/2 w-[900px] h-[12px] bg-white opacity-0"
@@ -1019,28 +1055,6 @@ export function Top4EndgameHudView({
         data-top4-shutter-bot
         className="pointer-events-none absolute bottom-[6px] left-1/2 -translate-x-1/2 w-[900px] h-[10px] bg-white opacity-0"
       />
-      <div
-        data-top4-split-wrap
-        className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-0"
-        style={{ fontFamily: displayFont, fontStyle: w.fontWeightStyle === 'italic' ? 'italic' : 'normal' }}
-      >
-        <div className="relative flex items-center justify-center">
-          <span
-            data-top4-split-top
-            className="absolute font-extrabold uppercase tracking-[0.08em] whitespace-nowrap drop-shadow-lg"
-            style={{ color: hdrTxt, fontSize: '52px', clipPath: 'inset(0 0 50% 0)' }}
-          >
-            {introTitle}
-          </span>
-          <span
-            data-top4-split-bot
-            className="absolute font-extrabold uppercase tracking-[0.08em] whitespace-nowrap drop-shadow-lg"
-            style={{ color: hdrTxt, fontSize: '52px', clipPath: 'inset(50% 0 0 0)' }}
-          >
-            {introTitle}
-          </span>
-        </div>
-      </div>
     </div>
   );
 }
@@ -1355,8 +1369,8 @@ export function PmgcWidgetPreviewLayer({
         resetBroadcastBanner(top4El);
       };
     }
-    if (isMostKillEvent(testEvent)) {
-      return undefined; // Driven directly by ElimKillFlareBanner's 5-phase GSAP timeline + onComplete
+    if (isStandaloneFlareEvent(testEvent)) {
+      return undefined; // Driven directly by standalone 5-phase GSAP banner + onComplete
     }
     const el = previewBannerRef.current;
     if (el) {
@@ -1472,7 +1486,7 @@ export function PmgcWidgetPreviewLayer({
   const showStatusPill = effectivePreviewKey === 'statusPill';
   const showSidebar = effectivePreviewKey === 'liveSidebar';
   const showTop4 = effectivePreviewKey === 'top4Endgame';
-  const showCrown = effectivePreviewKey === 'throneCrown';
+  const showCrown = false; // Replaced by UNSTOPPABLE banner via WIDGET_SAMPLE_EVENTS.throneCrown
 
   if (!activeBannerEvent && !showStatusPill && !showSidebar && !showTop4 && !showCrown) return null;
 
@@ -1543,9 +1557,9 @@ export function PmgcWidgetPreviewLayer({
                 ref={previewBannerRef}
                 event={activeBannerEvent}
                 widgets={merged}
-                staticGuide={isMostKillEvent(activeBannerEvent) && !testEvent}
+                staticGuide={isStandaloneFlareEvent(activeBannerEvent) && !testEvent}
                 replayKey={testEvent?._ts || 0}
-                onComplete={isMostKillEvent(activeBannerEvent) && testEvent ? () => onCloseTestEvent?.() : null}
+                onComplete={isStandaloneFlareEvent(activeBannerEvent) && testEvent ? () => onCloseTestEvent?.() : null}
                 style={{ transform: 'none' }}
                 onPointerDown={(e) => startDrag(activeBannerKey, e, 'move')}
                 className="outline outline-2 outline-dashed outline-[#D7FF00]/80"
@@ -1666,6 +1680,7 @@ export default function ObsOverlayCanvas() {
     prevLobbyKills: 0,
     prevTeamsAlive: null,
     firstBloodFired: false,
+    hasTriggeredUnstoppable: false,
     currentMvpKills: 0,
     currentMvpKey: '',
     lastMvpAtMs: 0,
@@ -1684,6 +1699,7 @@ export default function ObsOverlayCanvas() {
       prevLobbyKills: 0,
       prevTeamsAlive: null,
       firstBloodFired: false,
+      hasTriggeredUnstoppable: false,
       currentMvpKills: 0,
       currentMvpKey: '',
       lastMvpAtMs: 0,
@@ -1917,11 +1933,35 @@ export default function ObsOverlayCanvas() {
               reason: 'LIVE_ACTIVITY',
             });
           }
+          const prevAliveBeforeTick = tr.prevTeamsAlive;
           if (aliveTeamsCount > 0) {
             tr.prevTeamsAlive = aliveTeamsCount;
           }
 
           const derivedEvents = [];
+
+          // 1b) UNSTOPPABLE (one-shot when teamsAlive transitions from >15 to <=15; highest kills > 0)
+          if (
+            !tr.hasTriggeredUnstoppable &&
+            prevAliveBeforeTick !== null &&
+            prevAliveBeforeTick > 15 &&
+            aliveTeamsCount > 0 &&
+            aliveTeamsCount <= 15
+          ) {
+            const topKiller = findTopKillTeam(board);
+            if (topKiller) {
+              tr.hasTriggeredUnstoppable = true;
+              derivedEvents.push({
+                eventType: 'UNSTOPPABLE',
+                slotNumber: topKiller.slotNumber,
+                killCount: topKiller.teamKills,
+                teamTag: topKiller.teamTag,
+                teamMeta: `#${topKiller.slotNumber}`,
+                teamLogoPath: topKiller.teamLogoPath,
+                label: `${topKiller.teamTag} · ${topKiller.teamKills} ELIMS`,
+              });
+            }
+          }
 
           // 1) First Blood (0 -> >= 1 total lobby kills, once per match)
           if (!tr.firstBloodFired && tr.prevLobbyKills === 0 && totalLobbyKills >= 1) {
@@ -2060,7 +2100,7 @@ export default function ObsOverlayCanvas() {
   // Animate active PMGC event banner using shared Eliminated-style motion DNA
   useEffect(() => {
     if (!activeEvent || pinnedBannerEvent) return undefined;
-    if (isMostKillEvent(activeEvent)) return undefined; // Driven by ElimKillFlareBanner + onComplete
+    if (isStandaloneFlareEvent(activeEvent)) return undefined; // Driven by standalone 5-phase GSAP banner + onComplete
     const el = bannerRef.current;
     if (!el) return undefined;
 
@@ -2264,10 +2304,10 @@ export default function ObsOverlayCanvas() {
               event={displayedEvent}
               widgets={overlayWidgets}
               baseOrigin={httpBaseOrigin}
-              staticGuide={isMostKillEvent(displayedEvent) && Boolean(pinnedBannerEvent)}
+              staticGuide={isStandaloneFlareEvent(displayedEvent) && Boolean(pinnedBannerEvent)}
               replayKey={displayedEvent?._uid || 0}
               onComplete={
-                isMostKillEvent(displayedEvent) && !pinnedBannerEvent
+                isStandaloneFlareEvent(displayedEvent) && !pinnedBannerEvent
                   ? () => {
                       setActiveEvent(null);
                       cooldownTimerRef.current = setTimeout(() => {

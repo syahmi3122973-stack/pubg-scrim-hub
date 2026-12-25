@@ -312,7 +312,7 @@ export default function ElimAnimationStudioPanel({
             { id: 'throneOvertake', label: 'Throne Overtake' },
             { id: 'top4Endgame', label: 'HUD Top 4 %' },
             { id: 'statusPill', label: 'Status Bar' },
-            { id: 'throneCrown', label: 'Mahkota Throne' },
+            { id: 'throneCrown', label: 'UNSTOPPABLE' },
           ].map((item) => (
             <button
               key={item.id}

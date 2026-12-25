@@ -13,6 +13,7 @@ import {
   computeTop4SurvivalProbs,
   findFirstBloodActor,
   findMatchElimLeader,
+  findTopKillTeam,
   stepThroneHysteresis,
 } from './overlayBroadcastMath';
 import {
@@ -26,6 +27,7 @@ const EVENT_PRIORITY = {
   WWCD: 1,
   THRONE_OVERTAKE: 2,
   FIRST_BLOOD: 3,
+  UNSTOPPABLE: 3,
   MOST_KILL: 4,
   KILL_LEADER: 4,
   SQUAD_WIPE: 5,
@@ -227,6 +229,7 @@ export default function RemotePmgcOverlayLayer({
         prevTeamsAlive: teamsAlive,
         prevElimSlots: elimSet,
         firstBloodFired: totalLobbyKills > 0,
+        hasTriggeredUnstoppable: false,
         currentMvpKills: 0,
         currentMvpKey: '',
         lastMvpAtMs: 0,
@@ -263,6 +266,29 @@ export default function RemotePmgcOverlayLayer({
             ? `${actor.teamTag} · ${actor.ign}`
             : actor?.teamTag || 'FIRST ELIM',
       });
+    }
+
+    // 1b) UNSTOPPABLE (one-shot when teamsAlive transitions from >15 to <=15; highest kills > 0)
+    if (
+      !tr.hasTriggeredUnstoppable &&
+      tr.prevTeamsAlive !== null &&
+      tr.prevTeamsAlive > 15 &&
+      teamsAlive > 0 &&
+      teamsAlive <= 15
+    ) {
+      const topKiller = findTopKillTeam(leaderboard);
+      if (topKiller) {
+        tr.hasTriggeredUnstoppable = true;
+        derived.push({
+          eventType: 'UNSTOPPABLE',
+          slotNumber: topKiller.slotNumber,
+          killCount: topKiller.teamKills,
+          teamTag: topKiller.teamTag,
+          teamMeta: `#${topKiller.slotNumber}`,
+          teamLogoPath: topKiller.teamLogoPath,
+          label: `${topKiller.teamTag} · ${topKiller.teamKills} ELIMS`,
+        });
+      }
     }
 
     // 2) Match Elimination Leader (>= 4 kills, overtake OR +2 self-extend, 60s cooldown)
@@ -322,12 +348,18 @@ export default function RemotePmgcOverlayLayer({
   const pinnedBannerEvent = pinnedWidgetKey ? WIDGET_SAMPLE_EVENTS[pinnedWidgetKey] || null : null;
   const displayedEvent = pinnedBannerEvent || activeEvent;
   const isDisplayedMostKill =
-    displayedEvent?.eventType === 'MOST_KILL' || displayedEvent?.eventType === 'KILL_LEADER';
+    displayedEvent?.eventType === 'MOST_KILL' ||
+    displayedEvent?.eventType === 'KILL_LEADER' ||
+    displayedEvent?.eventType === 'UNSTOPPABLE';
 
   useEffect(() => {
     if (!activeEvent || pinnedBannerEvent) return undefined;
-    if (activeEvent.eventType === 'MOST_KILL' || activeEvent.eventType === 'KILL_LEADER') {
-      return undefined; // Driven by ElimKillFlareBanner + onComplete
+    if (
+      activeEvent.eventType === 'MOST_KILL' ||
+      activeEvent.eventType === 'KILL_LEADER' ||
+      activeEvent.eventType === 'UNSTOPPABLE'
+    ) {
+      return undefined; // Driven by standalone 5-phase GSAP banner + onComplete
     }
     const el = bannerRef.current;
     if (!el) return undefined;
@@ -385,10 +417,7 @@ export default function RemotePmgcOverlayLayer({
 
   const showStatusPill =
     widgets.statusPill.enabled || pinnedWidgetKey === 'statusPill';
-  const showCrown =
-    widgets.throneCrown.enabled &&
-    (pinnedWidgetKey === 'throneCrown' ||
-      (snapshot.teamsAlive > 0 && snapshot.teamsAlive <= 10 && confirmedThroneSlot !== null));
+  const showCrown = false; // Replaced by UNSTOPPABLE banner via activeEvent / pinnedWidgetKey
   const crownedTeam =
     snapshot.leaderboard.find((t) => t.slotNumber === confirmedThroneSlot) ||
     snapshot.leaderboard[0] ||
