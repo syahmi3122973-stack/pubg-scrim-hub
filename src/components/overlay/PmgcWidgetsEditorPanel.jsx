@@ -486,24 +486,35 @@ export default function PmgcWidgetsEditorPanel({
                 <span className="text-[11px] font-medium text-zinc-200">
                   Saiz Kotak &amp; Garis
                 </span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    patchWidget(
-                      {
-                        padX: isTop4 ? 16 : 14,
-                        padY: isTop4 ? 12 : 8,
-                        borderWidth: 1,
-                        borderOpacity: 0.11,
-                        borderRadius: 0,
-                      },
-                      true
-                    )
-                  }
-                  className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[9px] font-bold text-zinc-200 cursor-pointer"
-                >
-                  Reset
-                </button>
+                <div className="flex items-center gap-2">
+                  <label className="inline-flex items-center gap-1 text-[10px] text-zinc-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={style.showLogo !== false}
+                      onChange={(e) => patchWidget({ showLogo: e.target.checked }, true)}
+                      className="accent-[#D7FF00]"
+                    />
+                    <span>Logo</span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      patchWidget(
+                        {
+                          padX: isTop4 ? 16 : 14,
+                          padY: isTop4 ? 12 : 8,
+                          borderWidth: 1,
+                          borderOpacity: 0.11,
+                          borderRadius: 0,
+                        },
+                        true
+                      )
+                    }
+                    className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[9px] font-bold text-zinc-200 cursor-pointer"
+                  >
+                    Reset
+                  </button>
+                </div>
               </div>
               <div className="grid grid-cols-2 gap-x-2.5 gap-y-2">
                 <SliderRow

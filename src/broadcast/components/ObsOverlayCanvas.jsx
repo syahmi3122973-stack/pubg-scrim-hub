@@ -176,6 +176,27 @@ function TeamBadge({ tag, logoPath, baseOrigin, sizeClass = 'w-7 h-7', eliminate
   );
 }
 
+function HelmetIcon({ alive, aliveColor = '#2DD4A0' }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className="w-[20px] h-[20px] shrink-0"
+      aria-hidden="true"
+    >
+      <path
+        d="M12 3C7.2 3 3.5 6.8 3.5 11.6v3.2c0 1.4.8 2.6 2 3.2l1.8.9c.5.2 1.1.3 1.7.1V15h10v-3.4C19 6.8 16.8 3 12 3z"
+        fill={alive ? aliveColor : '#52525B'}
+        fillOpacity={alive ? 0.96 : 0.65}
+      />
+      <path
+        d="M10.5 11.2h8.2v2.4h-8.2z"
+        fill={alive ? '#090B10' : '#18181B'}
+        fillOpacity={alive ? 0.72 : 0.85}
+      />
+    </svg>
+  );
+}
+
 function resolveSurfaceCss(c1Hex, c2Hex, opacity, surfaceStyle = 'faceted') {
   const c1 = hexToRgba(c1Hex, opacity);
   if (surfaceStyle === 'solid') return c1;
@@ -279,6 +300,7 @@ function resolveBannerVisual(eventType, widgets) {
         : undefined,
     showWing: w.showWing !== false,
     showTeamBar: w.showTeamBar !== false,
+    showLogo: w.showLogo !== false,
     showSheen: w.showSheen !== false,
     showSlamFlash: w.showSlamFlash !== false,
     showShutterBars: w.showShutterBars !== false,
@@ -332,15 +354,15 @@ export function animateBroadcastBanner(containerEl, onComplete, widgetStyle = {}
 
   const tl = gsap.timeline({ paused: !autoPlay, onComplete });
 
-  // Initial state at t = 0
+  // Initial state at t = 0 (keep inner S1 & pill hidden during giant split-text slam so text NEVER overlaps!)
   tl.set(root, { opacity: 1, scaleX: 1, scaleY: 1, transformOrigin: 'center center' }, 0);
   if (body) tl.set(body, { scaleX: 0.25, x: 0, opacity: 0, transformOrigin: 'center center' }, 0);
-  if (bar) tl.set(bar, { opacity: 0, width: 432, x: 0 }, 0);
-  if (pill) tl.set(pill, { opacity: 1 }, 0);
-  if (s1) tl.set(s1, { opacity: 1, x: 0 }, 0);
+  if (bar) tl.set(bar, { opacity: 0, width: 460, x: 0 }, 0);
+  if (pill) tl.set(pill, { opacity: 0 }, 0);
+  if (s1) tl.set(s1, { opacity: 0, x: 0 }, 0);
   if (s2) tl.set(s2, { opacity: 0, x: 38, scale: 1.16 }, 0);
-  if (logo) tl.set(logo, { x: 0, scale: 1 }, 0);
-  if (wing) tl.set(wing, { opacity: 0, x: -136 }, 0);
+  if (logo) tl.set(logo, { x: 0, scale: 1, opacity: 0 }, 0);
+  if (wing) tl.set(wing, { opacity: 0, x: -146 }, 0);
   if (sheen) tl.set(sheen, { xPercent: -140, opacity: 0 }, 0);
   if (flash) tl.set(flash, { opacity: 0 }, 0);
   if (shTop) tl.set(shTop, { x: 240, opacity: 0 }, 0);
@@ -349,7 +371,7 @@ export function animateBroadcastBanner(containerEl, onComplete, widgetStyle = {}
   if (splitTop) tl.set(splitTop, { x: 230 }, 0);
   if (splitBot) tl.set(splitBot, { x: -230 }, 0);
 
-  // FASA 1: Shutter bars L↔R + giant 1.78× split text snap
+  // FASA 1: Shutter bars L↔R + giant 1.78× split text snap (swap cleanly to inner S1 at lock-in)
   const slamHalf = slam * 0.58;
   const snapStart = slam * 0.5;
   if (showShutter && shTop && shBot) {
@@ -368,6 +390,9 @@ export function animateBroadcastBanner(containerEl, onComplete, widgetStyle = {}
   if (body) {
     tl.to(body, { scaleX: 1, opacity: 1, duration: slam * 0.52, ease: 'expo.out' }, slam * 0.48);
   }
+  if (s1) tl.set(s1, { opacity: 1 }, slam);
+  if (pill) tl.to(pill, { opacity: 1, duration: 0.2, ease: 'power2.out' }, slam);
+  if (logo) tl.to(logo, { opacity: 1, duration: 0.2, ease: 'power2.out' }, slam);
   if (bar) {
     tl.to(bar, { opacity: 1, duration: slam * 0.35, ease: 'power2.out' }, slam * 0.7);
   }
@@ -379,17 +404,17 @@ export function animateBroadcastBanner(containerEl, onComplete, widgetStyle = {}
     tl.set(sheen, { opacity: 0 }, slam + 0.56);
   }
 
-  // FASA 2: Morph (body shifts -54px left, logo glides R→L +10% pop, cross-wipe S1→S2, wing out, bar -178px)
-  const shiftX = showWing ? -54 : 0;
+  // FASA 2: Morph (body shifts -58px left, logo glides R→L +10% pop, cross-wipe S1→S2, wing out, bar -182px)
+  const shiftX = showWing ? -58 : 0;
   if (body) tl.to(body, { x: shiftX, duration: morphDur, ease: 'power2.inOut' }, morphStart);
-  if (bar) tl.to(bar, { x: shiftX, width: 254, duration: morphDur, ease: 'power2.inOut' }, morphStart);
+  if (bar) tl.to(bar, { x: shiftX - (showWing ? 91 : 0), width: showWing ? 278 : 460, duration: morphDur, ease: 'power2.inOut' }, morphStart);
   if (logo) {
-    tl.to(logo, { x: -306, duration: morphDur, ease: 'power2.inOut' }, morphStart);
+    tl.to(logo, { x: -328, duration: morphDur, ease: 'power2.inOut' }, morphStart);
     tl.to(logo, { scale: 1.1, duration: morphDur * 0.5, ease: 'power1.out' }, morphStart);
     tl.to(logo, { scale: 1, duration: morphDur * 0.5, ease: 'power1.in' }, morphStart + morphDur * 0.5);
   }
-  if (pill) tl.to(pill, { opacity: 0, duration: morphDur * 0.45, ease: 'power2.out' }, morphStart);
-  if (s1) tl.to(s1, { opacity: 0, x: -42, duration: morphDur * 0.46, ease: 'power2.in' }, morphStart);
+  if (pill) tl.to(pill, { opacity: 0, duration: morphDur * 0.4, ease: 'power2.out' }, morphStart);
+  if (s1) tl.to(s1, { opacity: 0, x: -42, duration: morphDur * 0.44, ease: 'power2.in' }, morphStart);
   if (s2) {
     tl.to(
       s2,
@@ -412,7 +437,7 @@ export function animateBroadcastBanner(containerEl, onComplete, widgetStyle = {}
   // FASA 3: Exit (0–36% wing tuck, 28–100% horizontal slit collapse scaleX 1.24, scaleY 0.03)
   if (includeOutro) {
     if (showWing && wing) {
-      tl.to(wing, { opacity: 0, x: shiftX - 136, duration: exitDur * 0.36, ease: 'power2.in' }, exitStart);
+      tl.to(wing, { opacity: 0, x: shiftX - 146, duration: exitDur * 0.36, ease: 'power2.in' }, exitStart);
     }
     tl.to(
       root,
@@ -550,7 +575,7 @@ export const PmgcEventBannerView = React.forwardRef(function PmgcEventBannerView
   }, [previewElapsedMs, v.raw?.durationMs, v.raw?.slamMs, v.raw?.morphStartMs, v.raw?.morphDurationMs, v.raw?.exitMs, v.showWing, v.showSheen, v.showSlamFlash, v.showShutterBars]);
 
   const skewCss = v.skewPx > 0 ? `polygon(${v.skewPx}px 0, 100% 0, calc(100% - ${v.skewPx}px) 100%, 0 100%)` : undefined;
-  const shiftStatic = v.showWing ? -54 : 0;
+  const shiftStatic = v.showWing ? -58 : 0;
   const borderCss = v.borderWidth > 0 ? `${v.borderWidth}px solid ${v.borderColor}` : 'none';
 
   return (
@@ -561,7 +586,7 @@ export const PmgcEventBannerView = React.forwardRef(function PmgcEventBannerView
       className={className}
       style={{
         position: 'relative',
-        width: '560px',
+        width: '612px',
         height: '104px',
         transform: `translate(calc(-50% + ${v.x}px), ${v.y}px) scale(${v.scale})`,
         transformOrigin: 'center center',
@@ -569,15 +594,17 @@ export const PmgcEventBannerView = React.forwardRef(function PmgcEventBannerView
       }}
     >
       <div data-anim-root className="relative w-full h-full flex items-start justify-center">
-        {/* Right Rank/Role Wing (unfolds in Fasa 2, settled visible in static Stage 2 preview) */}
+        {/* Right Rank/Role Wing (unfolds in Fasa 2, settled cleanly in static Stage 2 preview) */}
         {v.showWing && (
           <div
             data-anim-wing
             className="absolute top-0 flex flex-col items-center justify-center shadow-xl"
             style={{
-              left: '438px',
-              width: '128px',
+              left: '472px',
+              width: '138px',
               height: '72px',
+              paddingLeft: v.skewPx > 0 ? `${Math.round(v.skewPx * 0.5)}px` : 0,
+              paddingRight: v.skewPx > 0 ? `${Math.round(v.skewPx * 0.5)}px` : 0,
               transform: `translateX(${shiftStatic}px)`,
               background: resolveSurfaceCss(v.wingBg, shadeHex(v.wingBg, 0.72), v.raw?.bgOpacity ?? 0.92, v.raw?.surfaceStyle || 'faceted'),
               clipPath: skewCss,
@@ -588,8 +615,8 @@ export const PmgcEventBannerView = React.forwardRef(function PmgcEventBannerView
               color: v.wingText,
             }}
           >
-            <span className="text-[26px] font-extrabold leading-none tabular-nums">{copy.wingTop}</span>
-            <span className="text-[11px] font-bold tracking-[0.12em] uppercase opacity-90 mt-1">
+            <span className="text-[26px] font-extrabold leading-none tabular-nums tracking-tight">{copy.wingTop}</span>
+            <span className="text-[11px] font-bold tracking-[0.14em] uppercase opacity-90 mt-1">
               {copy.wingBottom}
             </span>
           </div>
@@ -600,7 +627,7 @@ export const PmgcEventBannerView = React.forwardRef(function PmgcEventBannerView
           data-anim-body
           className="relative flex items-center overflow-hidden shadow-2xl"
           style={{
-            width: '432px',
+            width: '460px',
             height: '72px',
             transform: `translateX(${shiftStatic}px)`,
             background: v.bgSurface,
@@ -611,44 +638,51 @@ export const PmgcEventBannerView = React.forwardRef(function PmgcEventBannerView
             fontStyle: v.fontStyle,
           }}
         >
-          {/* Stage 1 Left Pill (hidden in static Stage 2, fades out in Fasa 2 morph) */}
+          {/* Stage 1 Left Pill (hidden during Slam & static Stage 2, fades out cleanly in Fasa 2 morph) */}
           <div
             data-anim-pill
-            className="absolute left-3.5 top-3.5 flex items-center justify-center"
+            className="absolute left-5 top-4 flex items-center justify-center"
             style={{
-              width: '62px',
-              height: '44px',
+              width: '56px',
+              height: '40px',
               opacity: 0,
-              backgroundColor: 'rgba(12, 4, 7, 0.42)',
-              clipPath: v.skewPx > 0 ? `polygon(${Math.round(v.skewPx * 0.55)}px 0, 100% 0, calc(100% - ${Math.round(v.skewPx * 0.55)}px) 100%, 0 100%)` : undefined,
+              backgroundColor: 'rgba(9, 11, 16, 0.58)',
+              border: '1px solid rgba(255, 255, 255, 0.22)',
+              clipPath: v.skewPx > 0 ? `polygon(${Math.round(v.skewPx * 0.45)}px 0, 100% 0, calc(100% - ${Math.round(v.skewPx * 0.45)}px) 100%, 0 100%)` : undefined,
               color: v.tagText,
             }}
           >
-            <span className="text-[20px] font-extrabold tabular-nums">{copy.leftPill}</span>
+            <span className="text-[19px] font-extrabold leading-none tabular-nums tracking-tight">
+              {copy.leftPill}
+            </span>
           </div>
 
-          {/* Stage 1 Text (hidden in static Stage 2, cross-wipes out left in Fasa 2) */}
+          {/* Stage 1 Text (hidden during giant Slam & static Stage 2 — ZERO overlap!) */}
           <div
             data-anim-s1
-            className="absolute inset-0 flex items-center justify-center pointer-events-none px-20"
+            className={`absolute inset-0 flex items-center justify-center pointer-events-none ${
+              v.showLogo ? 'pl-[84px] pr-[80px]' : 'pl-[84px] pr-8'
+            }`}
             style={{ opacity: 0 }}
           >
             <span
-              className="font-extrabold uppercase tracking-[0.04em] truncate"
-              style={{ color: v.tagText, fontSize: `${Math.max(18, v.fontSize + 4)}px` }}
+              className="font-extrabold uppercase tracking-[0.05em] truncate leading-none"
+              style={{ color: v.tagText, fontSize: `${Math.max(18, Math.min(34, v.fontSize + 4))}px` }}
             >
               {copy.stage1Text}
             </span>
           </div>
 
-          {/* Stage 2 Text (visible settled in static preview, pops 1.16→1.0 in Fasa 2) */}
+          {/* Stage 2 Text (re-centers symmetrically when logo is OFF!) */}
           <div
             data-anim-s2
-            className="absolute inset-0 flex items-center justify-center pointer-events-none pl-24 pr-6"
+            className={`absolute inset-0 flex items-center justify-center pointer-events-none ${
+              v.showLogo ? 'pl-[92px] pr-[34px]' : 'px-9'
+            }`}
           >
             <span
-              className="font-extrabold uppercase tracking-[0.04em] truncate drop-shadow"
-              style={{ color: v.textColor, fontSize: `${Math.max(18, v.fontSize + 6)}px` }}
+              className="font-extrabold uppercase tracking-[0.04em] truncate drop-shadow leading-none"
+              style={{ color: v.textColor, fontSize: `${Math.max(18, Math.min(34, v.fontSize + 4))}px` }}
             >
               {copy.stage2Text}
             </span>
@@ -675,8 +709,8 @@ export const PmgcEventBannerView = React.forwardRef(function PmgcEventBannerView
             className="absolute top-[72px] flex items-center justify-center shadow-lg"
             style={{
               height: '26px',
-              width: v.showWing ? '254px' : '432px',
-              transform: `translateX(${shiftStatic - (v.showWing ? 89 : 0)}px)`,
+              width: v.showWing ? '278px' : '460px',
+              transform: `translateX(${shiftStatic - (v.showWing ? 91 : 0)}px)`,
               backgroundColor: v.barBg,
               clipPath: v.skewPx > 0 ? `polygon(${Math.round(v.skewPx * 0.45)}px 0, 100% 0, calc(100% - ${Math.round(v.skewPx * 0.45)}px) 100%, 0 100%)` : undefined,
               border: borderCss,
@@ -685,7 +719,7 @@ export const PmgcEventBannerView = React.forwardRef(function PmgcEventBannerView
             }}
           >
             <span
-              className="text-[13px] font-extrabold tracking-[0.08em] uppercase truncate px-4"
+              className="text-[13px] font-extrabold tracking-[0.08em] uppercase truncate px-5"
               style={{ color: v.textColor }}
             >
               {copy.barText}
@@ -693,25 +727,27 @@ export const PmgcEventBannerView = React.forwardRef(function PmgcEventBannerView
           </div>
         )}
 
-        {/* Floating Team Crest (Right in Stage 1 → glides -306px Left in Stage 2!) */}
-        <div
-          data-anim-logo
-          className="pointer-events-none absolute top-[6px] flex items-center justify-center"
-          style={{
-            left: '372px',
-            width: '60px',
-            height: '60px',
-            transform: 'translateX(-306px)',
-          }}
-        >
-          <TeamBadge
-            tag={event?.teamTag || 'TM'}
-            logoPath={event?.teamLogoPath}
-            baseOrigin={baseOrigin}
-            sizeClass="w-14 h-14 shadow-xl"
-            fontFamily={v.fontFamily}
-          />
-        </div>
+        {/* Floating Team Crest (Right in Stage 1 → glides -328px Left in Stage 2; hidden cleanly when showLogo=false) */}
+        {v.showLogo && (
+          <div
+            data-anim-logo
+            className="pointer-events-none absolute top-[8px] flex items-center justify-center"
+            style={{
+              left: '404px',
+              width: '56px',
+              height: '56px',
+              transform: 'translateX(-328px)',
+            }}
+          >
+            <TeamBadge
+              tag={event?.teamTag || 'TM'}
+              logoPath={event?.teamLogoPath}
+              baseOrigin={baseOrigin}
+              sizeClass="w-12 h-12 shadow-xl"
+              fontFamily={v.fontFamily}
+            />
+          </div>
+        )}
 
         {/* FASA 1 Kinetic White Shutter Bars (hidden statically) */}
         <div
@@ -778,19 +814,15 @@ export function Top4EndgameHudView({
   const w = widgetStyle;
   const displayFont = resolveWidgetFont(w.displayFont, "'Oswald', sans-serif");
   const numberFont = resolveWidgetFont(w.numberFont, "'JetBrains Mono', monospace");
-  const surface = resolveSurfaceCss(w.bgColor, w.bgColor2, w.bgOpacity, w.surfaceStyle || 'faceted');
-  const subText = hexToRgba(w.textColor, 0.65);
+  const leftSurface = resolveSurfaceCss(w.accentColor, w.bgColor2 || shadeHex(w.accentColor, 0.55), w.bgOpacity, w.surfaceStyle || 'faceted');
+  const rightBg = hexToRgba(w.bgColor || '#090B10', Math.min(1, w.bgOpacity + 0.04));
   const lineCol = hexToRgba(w.borderColor || '#FFFFFF', w.borderOpacity ?? 0.14);
   const lineCss = (w.borderWidth ?? 1) > 0 ? `${w.borderWidth ?? 1}px solid ${lineCol}` : 'none';
-  const hdrBg = w.badgeBgColor || w.accentColor;
-  const hdrTxt = w.badgeTextColor || getContrastTextColor(hdrBg);
-  const hdrBarBg = hexToRgba(w.headerBgColor || '#090B10', Math.min(1, w.bgOpacity + 0.12));
-  const padX = w.padX ?? 16;
-  const padY = w.padY ?? 12;
-  const teamFontSize = w.fontSize;
-  const ptsFontSize = Math.round(teamFontSize * 1.2);
-  const statFontSize = Math.max(12, Math.round(teamFontSize * 0.75));
-  const hdrFontSize = Math.max(10, Math.round(teamFontSize * 0.62));
+  const hdrTxt = w.badgeTextColor || getContrastTextColor(w.accentColor);
+  const showLogo = w.showLogo !== false;
+  const aliveHelmetCol =
+    w.leaderBarColor && w.leaderBarColor !== '#FFFFFF' ? w.leaderBarColor : '#2DD4A0';
+  const teamFontSize = Math.max(16, Math.min(30, w.fontSize + 2));
   const introTitle = String(w.stage1Text || 'TOP 4 ENDGAME').toUpperCase();
 
   useEffect(() => {
@@ -814,180 +846,113 @@ export function Top4EndgameHudView({
         ...style,
       }}
     >
+      {/* 4 separate sleek PMGC-style horizontal team cards with helmet icons */}
       <div
         data-top4-body
-        className="relative overflow-hidden shadow-2xl"
-        style={{
-          background: surface,
-          border: lineCss,
-          borderRadius: `${w.borderRadius}px`,
-        }}
+        className="relative grid grid-cols-4 gap-3.5"
       >
-        <div
-          className="flex items-center justify-between"
-          style={{ backgroundColor: hdrBarBg, borderBottom: lineCss }}
-        >
-          <div
-            style={{
-              backgroundColor: hdrBg,
-              color: hdrTxt,
-              padding: `${Math.max(4, Math.round(padY * 0.5))}px ${padX}px`,
-              borderRight: lineCss,
-            }}
-          >
-            <span
-              className="font-bold tracking-[0.12em] uppercase leading-none"
-              style={{ fontFamily: displayFont, fontSize: `${hdrFontSize}px` }}
+        {teams.map((team) => {
+          const overallRank = rankBySlot?.get(team.slotNumber) ?? '-';
+          const aliveArr = normalizeAliveMask(team.aliveMask, team.aliveCount ?? 0);
+          const eliminated = Boolean(team.isEliminated || (team.aliveCount ?? 0) === 0);
+          const winProb = top4Probs.get(team.slotNumber) ?? 0;
+          const isProbLeader = !eliminated && winProb > 0 && winProb === top4LeaderPct;
+
+          return (
+            <div
+              key={team.slotNumber}
+              className="relative overflow-hidden shadow-2xl"
+              style={{
+                opacity: eliminated ? 0.48 : 1,
+                border: isProbLeader ? `1px solid ${hexToRgba(w.lastManColor || '#FFFFFF', 0.65)}` : lineCss,
+                borderRadius: `${w.borderRadius}px`,
+              }}
             >
-              {introTitle}
-            </span>
-          </div>
-          <span
-            className="text-[10px] font-bold tracking-[0.12em] uppercase"
-            style={{
-              fontFamily: numberFont,
-              color: hexToRgba(w.textColor, 0.72),
-              padding: `${Math.max(4, Math.round(padY * 0.5))}px ${padX}px`,
-            }}
-          >
-            {(w.wingBottomText || 'ENDGAME').toUpperCase()}
-          </span>
-        </div>
-
-        <div className="grid grid-cols-4">
-          {teams.map((team, tIdx) => {
-            const overallRank = rankBySlot?.get(team.slotNumber) ?? '-';
-            const aliveArr = normalizeAliveMask(team.aliveMask, team.aliveCount ?? 0);
-            const aliveCount = aliveArr.filter(Boolean).length;
-            const eliminated = Boolean(team.isEliminated || (team.aliveCount ?? 0) === 0);
-            const winProb = top4Probs.get(team.slotNumber) ?? 0;
-            const isProbLeader = !eliminated && winProb > 0 && winProb === top4LeaderPct;
-
-            return (
-              <div
-                key={team.slotNumber}
-                className="flex flex-col justify-between"
-                style={{
-                  opacity: eliminated ? 0.5 : 1,
-                  backgroundColor: hexToRgba(w.bgColor, Math.max(0, w.bgOpacity - 0.08)),
-                  borderLeft: tIdx > 0 ? lineCss : 'none',
-                }}
-              >
-                <div className="flex flex-col justify-between" style={{ padding: `${padY}px ${padX}px` }}>
-                  <div className="flex items-center justify-between gap-3 mb-3">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <TeamBadge
-                        tag={team.teamTag}
-                        logoPath={team.teamLogoPath}
-                        baseOrigin={baseOrigin}
-                        sizeClass="w-9 h-9"
-                        eliminated={eliminated}
-                        fontFamily={displayFont}
-                      />
-                      <div className="min-w-0">
-                        <div
-                          className="font-bold tracking-wider uppercase leading-none truncate"
-                          style={{ fontFamily: displayFont, fontSize: `${teamFontSize}px`, color: w.textColor }}
-                        >
-                          {team.teamTag}
-                        </div>
-                        <div className="flex items-center gap-1.5 mt-1">
-                          <span className="text-[10px] tracking-wider uppercase truncate" style={{ color: subText }}>
-                            OVERALL #{overallRank}
-                          </span>
-                          {!eliminated && aliveCount === 1 && (
-                            <span
-                              className="px-1 py-[1px] rounded-[2px] border text-[8px] font-bold tracking-widest uppercase"
-                              style={{
-                                color: w.lastManColor,
-                                borderColor: hexToRgba(w.lastManColor, 0.35),
-                                backgroundColor: hexToRgba(w.lastManColor, 0.14),
-                              }}
-                            >
-                              LAST MAN
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="text-right shrink-0">
-                      <div className="text-[10px] font-semibold tracking-widest uppercase" style={{ color: subText }}>
-                        PTS
-                      </div>
-                      <AnimatedCounter
-                        value={computeLiveOverallPts(team)}
-                        className="font-extrabold leading-none tabular-nums"
-                        style={{ fontFamily: numberFont, fontSize: `${ptsFontSize}px`, color: w.textColor }}
-                      />
-                    </div>
+              <div className="flex items-stretch h-[54px]">
+                {/* Left Colored/Gradient Team Section */}
+                <div
+                  className="flex items-center gap-2 px-3 shrink-0 min-w-[134px]"
+                  style={{ background: leftSurface }}
+                >
+                  <div className="flex flex-col items-center justify-center leading-none shrink-0 w-[26px]">
+                    <span
+                      className="text-[10px] font-bold opacity-80 tabular-nums"
+                      style={{ color: hdrTxt, fontFamily: numberFont }}
+                    >
+                      #{overallRank}
+                    </span>
+                    <span
+                      className="text-[9px] font-bold uppercase opacity-65 mt-0.5 tabular-nums"
+                      style={{ color: hdrTxt, fontFamily: numberFont }}
+                    >
+                      {winProb}%
+                    </span>
                   </div>
-
-                  <div className="flex items-center justify-between pt-2.5 border-t border-white/[0.11]">
-                    <div className="flex items-center gap-1.5">
-                      {aliveArr.map((isAlive, idx) => (
-                        <span
-                          key={idx}
-                          className="w-4 h-2.5"
-                          style={{ backgroundColor: isAlive ? w.leaderBarColor : 'rgba(113,113,122,0.45)' }}
-                        />
-                      ))}
-                    </div>
-                    <div className="flex items-center gap-3">
-                      <div className="flex items-baseline gap-1">
-                        <span className="text-[9px] font-semibold tracking-widest uppercase" style={{ color: subText }}>
-                          ELIM
-                        </span>
-                        <AnimatedCounter
-                          value={team.teamKills ?? 0}
-                          className="font-bold leading-none tabular-nums"
-                          style={{ fontFamily: numberFont, fontSize: `${statFontSize}px`, color: w.textColor }}
-                        />
-                      </div>
-                      <div className="flex items-baseline gap-1">
-                        <span className="text-[9px] font-semibold tracking-widest uppercase" style={{ color: subText }}>
-                          WWCD
-                        </span>
-                        <AnimatedCounter
-                          value={winProb}
-                          suffix="%"
-                          className="font-extrabold leading-none tabular-nums"
-                          style={{
-                            fontFamily: numberFont,
-                            fontSize: `${statFontSize}px`,
-                            color: isProbLeader ? w.leaderBarColor : hexToRgba(w.textColor, 0.85),
-                          }}
-                        />
-                      </div>
-                    </div>
-                  </div>
+                  {showLogo && (
+                    <TeamBadge
+                      tag={team.teamTag}
+                      logoPath={team.teamLogoPath}
+                      baseOrigin={baseOrigin}
+                      sizeClass="w-8 h-8"
+                      eliminated={eliminated}
+                      fontFamily={displayFont}
+                    />
+                  )}
+                  <span
+                    className="font-extrabold tracking-[0.06em] uppercase leading-none truncate"
+                    style={{
+                      fontFamily: displayFont,
+                      fontSize: `${teamFontSize}px`,
+                      color: w.textColor,
+                    }}
+                  >
+                    {team.teamTag}
+                  </span>
                 </div>
-                <SurvivalBar percent={winProb} isLeader={isProbLeader} leaderColor={w.leaderBarColor} />
-              </div>
-            );
-          })}
-        </div>
 
-        {/* Intro Sheen & Impact Flash */}
-        <div
-          data-top4-sheen
-          className="pointer-events-none absolute inset-y-0 left-0 w-[26%] opacity-0"
-          style={{
-            background:
-              'linear-gradient(115deg, rgba(255,255,255,0) 0%, rgba(255,255,245,0.3) 50%, rgba(255,255,255,0) 100%)',
-          }}
-        />
+                {/* Right Dark Status Section with 4 PUBG Helmet Icons */}
+                <div
+                  className="flex items-center justify-center gap-1.5 px-3 flex-1"
+                  style={{ backgroundColor: rightBg, borderLeft: lineCss }}
+                >
+                  {aliveArr.map((isAlive, idx) => (
+                    <HelmetIcon key={idx} alive={isAlive} aliveColor={aliveHelmetCol} />
+                  ))}
+                </div>
+              </div>
+
+              {/* Thin Bottom Survival % Progress Bar */}
+              <SurvivalBar
+                percent={winProb}
+                isLeader={isProbLeader}
+                leaderColor={isProbLeader ? aliveHelmetCol : 'rgba(255,255,255,0.4)'}
+              />
+
+              {/* Subtle sheen sweep across each card */}
+              <div
+                data-top4-sheen
+                className="pointer-events-none absolute inset-y-0 left-0 w-[34%] opacity-0"
+                style={{
+                  background:
+                    'linear-gradient(115deg, rgba(255,255,255,0) 0%, rgba(255,255,245,0.34) 50%, rgba(255,255,255,0) 100%)',
+                }}
+              />
+            </div>
+          );
+        })}
+
+        {/* Shared Impact Flash */}
         <div data-top4-flash className="pointer-events-none absolute inset-0 bg-[#FFFFF5] opacity-0" />
       </div>
 
       {/* Intro Shutter Bars & Giant 1.78× Split Text (NO OUTRO) */}
       <div
         data-top4-shutter-top
-        className="pointer-events-none absolute top-[18px] left-1/2 -translate-x-1/2 w-[900px] h-[14px] bg-white opacity-0"
+        className="pointer-events-none absolute top-[6px] left-1/2 -translate-x-1/2 w-[900px] h-[12px] bg-white opacity-0"
       />
       <div
         data-top4-shutter-bot
-        className="pointer-events-none absolute bottom-[18px] left-1/2 -translate-x-1/2 w-[900px] h-[12px] bg-white opacity-0"
+        className="pointer-events-none absolute bottom-[6px] left-1/2 -translate-x-1/2 w-[900px] h-[10px] bg-white opacity-0"
       />
       <div
         data-top4-split-wrap
@@ -998,14 +963,14 @@ export function Top4EndgameHudView({
           <span
             data-top4-split-top
             className="absolute font-extrabold uppercase tracking-[0.08em] whitespace-nowrap drop-shadow-lg"
-            style={{ color: hdrTxt, fontSize: '56px', clipPath: 'inset(0 0 50% 0)' }}
+            style={{ color: hdrTxt, fontSize: '52px', clipPath: 'inset(0 0 50% 0)' }}
           >
             {introTitle}
           </span>
           <span
             data-top4-split-bot
             className="absolute font-extrabold uppercase tracking-[0.08em] whitespace-nowrap drop-shadow-lg"
-            style={{ color: hdrTxt, fontSize: '56px', clipPath: 'inset(50% 0 0 0)' }}
+            style={{ color: hdrTxt, fontSize: '52px', clipPath: 'inset(50% 0 0 0)' }}
           >
             {introTitle}
           </span>

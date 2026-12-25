@@ -480,6 +480,7 @@ export default function PmgcAnimStudioSection({
               <span className="text-[11px] font-medium text-zinc-300">Elemen &amp; Kesan</span>
               <div className="grid grid-cols-2 gap-2 text-[11px] text-zinc-300">
                 {[
+                  { key: 'showLogo', label: 'Logo & Badge' },
                   { key: 'showShutterBars', label: 'Shutter Bars' },
                   { key: 'showSlamFlash', label: 'Flash Impact' },
                   { key: 'showSheen', label: 'Diagonal Sheen' },
