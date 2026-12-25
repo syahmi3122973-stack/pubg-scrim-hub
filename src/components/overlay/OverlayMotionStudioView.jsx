@@ -175,6 +175,8 @@ import {
   uploadTeamLogoToStorage,
 } from './sync';
 import { exportOverlayWebm, getSupportedWebmMimeType } from './webmExporter';
+import { extractImagesFromDropEvent } from '../../utils/extractDroppedImages';
+import { processTeamLogoAutoCut } from '../../utils/logoAutoCutout';
 
 import { ScrimOcrAutoPanel, TeamDataManagerPanel } from './StudioExtrasPanel';
 
@@ -1421,6 +1423,18 @@ export default function OverlayMotionStudioView({
   const [logoCropTarget, setLogoCropTarget] = useState(null);
   const [logoUploading, setLogoUploading] = useState(false);
   const [logoUploadError, setLogoUploadError] = useState('');
+  const [autoCutLogoBg, setAutoCutLogoBg] = useState(() => {
+    try {
+      const saved = localStorage.getItem('scrimhub_auto_cut_logo_bg_v1');
+      return saved == null ? true : saved === '1';
+    } catch {
+      return true;
+    }
+  });
+  const [dragOverLogoRowId, setDragOverLogoRowId] = useState(null);
+  const [uploadingLogoRowId, setUploadingLogoRowId] = useState(null);
+  const [logoQuickStatus, setLogoQuickStatus] = useState('');
+  const logoQuickTimerRef = useRef(null);
   const [fontUploading, setFontUploading] = useState(false);
   const [fontUploadError, setFontUploadError] = useState('');
   const [selectedTeamFontRowId, setSelectedTeamFontRowId] = useState('__ALL__');
@@ -4293,6 +4307,80 @@ export default function OverlayMotionStudioView({
     return notice;
   };
 
+  const isImageDragEvent = (e) => {
+    const types = Array.from(e?.dataTransfer?.types || []);
+    return types.includes('Files') || types.includes('text/uri-list') || types.includes('text/html');
+  };
+
+  const flashLogoStatus = (msg) => {
+    if (logoQuickTimerRef.current) clearTimeout(logoQuickTimerRef.current);
+    setLogoQuickStatus(msg);
+    logoQuickTimerRef.current = setTimeout(() => {
+      setLogoQuickStatus('');
+    }, 4500);
+  };
+
+  const toggleAutoCutLogoBg = () => {
+    setAutoCutLogoBg((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('scrimhub_auto_cut_logo_bg_v1', next ? '1' : '0');
+      } catch {
+        // Ignore storage quota errors
+      }
+      return next;
+    });
+  };
+
+  const handleQuickLogoForRow = async (row, slotNum, { dataTransfer = null, file = null } = {}) => {
+    if (isStandingsOnly && !config.standings?.allowAdminLogoEdit) return;
+    if (!row?.id || row.locked || uploadingLogoRowId) return;
+    setDragOverLogoRowId(null);
+    setLogoUploadError('');
+
+    let sourceFile = file;
+    if (!sourceFile && dataTransfer) {
+      const { files, error } = await extractImagesFromDropEvent(dataTransfer);
+      if (!files.length) {
+        setLogoUploadError(
+          error && error.includes('CORS')
+            ? 'Discord/WhatsApp Web sekat seret terus (CORS). Klik kanan gambar → Copy Image, klik kotak LOGO slot ini & tekan Ctrl+V.'
+            : error || 'Tiada gambar dikesan. Seret fail PNG/JPG/WebP dari File Manager, Discord atau WhatsApp.'
+        );
+        return;
+      }
+      sourceFile = files[0];
+    }
+    if (!sourceFile) return;
+
+    setUploadingLogoRowId(row.id);
+    setLogoUploading(true);
+    try {
+      const processed = await processTeamLogoAutoCut(sourceFile, {
+        autoCut: autoCutLogoBg,
+        tolerance: 42,
+      });
+      const publicUrl = await uploadTeamLogoToStorage(processed.file, roomId);
+      updateStandingsRow(row.id, { logoUrl: publicUrl });
+      const slotTag = `Slot #${String(slotNum).padStart(2, '0')}`;
+      if (processed.cutApplied) {
+        flashLogoStatus(`${slotTag} • Logo disimpan (BG dibuang auto)`);
+      } else if (
+        processed.reason === 'ALREADY_TRANSPARENT' ||
+        processed.reason === 'SVG_PRESERVED'
+      ) {
+        flashLogoStatus(`${slotTag} • Logo lutsinar disimpan`);
+      } else {
+        flashLogoStatus(`${slotTag} • Logo disimpan`);
+      }
+    } catch (err) {
+      setLogoUploadError(err?.message || 'Gagal memuat naik logo pasukan.');
+    } finally {
+      setUploadingLogoRowId(null);
+      setLogoUploading(false);
+    }
+  };
+
   const handleOpenTeamLogoPicker = (row) => {
     if (isStandingsOnly && !config.standings?.allowAdminLogoEdit) return;
     if (!row?.id || row.locked || logoUploading) return;
@@ -6782,48 +6870,86 @@ export default function OverlayMotionStudioView({
         )
       : slotSortedRows;
 
-    const renderTeamLogoBox = (row, slotNum, isLocked) => (
-      <div className="relative shrink-0">
-        <button
-          type="button"
-          disabled={isLocked}
-          onClick={() => handleOpenTeamLogoPicker(row)}
-          title={
-            isLocked
-              ? 'Baris dikunci'
-              : row.logoUrl
-              ? `Tukar & crop logo ${row.teamName || `Slot ${slotNum}`}`
-              : `Muat naik & crop logo ${row.teamName || `Slot ${slotNum}`}`
-          }
-          aria-label={`Logo pasukan slot ${slotNum}`}
-          className="w-8 h-8 rounded-lg bg-[#141418] border border-white/[0.12] hover:border-[#D7FF00] disabled:opacity-50 disabled:hover:border-white/[0.12] flex items-center justify-center overflow-hidden transition cursor-pointer disabled:cursor-not-allowed"
+    const renderTeamLogoBox = (row, slotNum, isLocked) => {
+      const isDragTarget = dragOverLogoRowId === row.id;
+      const isRowUploading = uploadingLogoRowId === row.id;
+      return (
+        <div
+          className="relative shrink-0"
+          onDragOver={(e) => {
+            if (isLocked || !isImageDragEvent(e)) return;
+            e.preventDefault();
+            e.stopPropagation();
+            e.dataTransfer.dropEffect = 'copy';
+            if (dragOverLogoRowId !== row.id) setDragOverLogoRowId(row.id);
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget)) {
+              setDragOverLogoRowId((cur) => (cur === row.id ? null : cur));
+            }
+          }}
+          onDrop={(e) => {
+            if (isLocked || !isImageDragEvent(e)) return;
+            e.preventDefault();
+            e.stopPropagation();
+            handleQuickLogoForRow(row, slotNum, { dataTransfer: e.dataTransfer });
+          }}
+          onPaste={(e) => {
+            if (isLocked) return;
+            const items = Array.from(e.clipboardData?.items || []);
+            const imgItem = items.find((it) => it.kind === 'file' && it.type.startsWith('image/'));
+            const pastedFile = imgItem?.getAsFile?.();
+            if (!pastedFile) return;
+            e.preventDefault();
+            e.stopPropagation();
+            handleQuickLogoForRow(row, slotNum, { file: pastedFile });
+          }}
         >
-          {row.logoUrl ? (
-            <img
-              src={row.logoUrl}
-              alt={row.teamName || `Slot ${slotNum}`}
-              className="w-full h-full object-contain p-0.5 bg-black"
-            />
-          ) : (
-            <ImagePlus className="w-3.5 h-3.5 text-zinc-400" />
-          )}
-        </button>
-        {row.logoUrl && !isLocked && (
           <button
             type="button"
-            aria-label={`Buang logo slot ${slotNum}`}
-            title="Buang logo pasukan"
-            onClick={(e) => {
-              e.stopPropagation();
-              updateStandingsRow(row.id, { logoUrl: '' });
-            }}
-            className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-zinc-900 border border-white/20 text-zinc-300 hover:bg-rose-600 hover:text-white flex items-center justify-center cursor-pointer"
+            disabled={isLocked || isRowUploading}
+            onClick={() => handleOpenTeamLogoPicker(row)}
+            title={
+              isLocked
+                ? 'Baris dikunci'
+                : `${row.logoUrl ? 'Tukar' : 'Tambah'} logo ${row.teamName || `Slot ${slotNum}`} • Klik untuk crop, seret dari File/Discord/WhatsApp, atau Ctrl+V`
+            }
+            aria-label={`Logo pasukan slot ${slotNum}`}
+            className={`w-8 h-8 rounded-lg flex items-center justify-center overflow-hidden transition cursor-pointer disabled:cursor-not-allowed ${
+              isDragTarget
+                ? 'bg-[#D7FF00]/20 border-2 border-dashed border-[#D7FF00] scale-110 shadow-[0_0_12px_rgba(215,255,0,0.4)]'
+                : 'bg-[#141418] border border-white/[0.12] hover:border-[#D7FF00] disabled:opacity-50 disabled:hover:border-white/[0.12]'
+            }`}
           >
-            <X className="w-2.5 h-2.5" />
+            {isRowUploading ? (
+              <RefreshCw className="w-3.5 h-3.5 text-[#D7FF00] animate-spin" />
+            ) : row.logoUrl ? (
+              <img
+                src={row.logoUrl}
+                alt={row.teamName || `Slot ${slotNum}`}
+                className="w-full h-full object-contain p-0.5 bg-[radial-gradient(#26262f_1px,transparent_1px)] [background-size:6px_6px] bg-[#141418]"
+              />
+            ) : (
+              <ImagePlus className={`w-3.5 h-3.5 ${isDragTarget ? 'text-[#D7FF00]' : 'text-zinc-400'}`} />
+            )}
           </button>
-        )}
-      </div>
-    );
+          {row.logoUrl && !isLocked && !isRowUploading && (
+            <button
+              type="button"
+              aria-label={`Buang logo slot ${slotNum}`}
+              title="Buang logo pasukan"
+              onClick={(e) => {
+                e.stopPropagation();
+                updateStandingsRow(row.id, { logoUrl: '' });
+              }}
+              className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-zinc-900 border border-white/20 text-zinc-300 hover:bg-rose-600 hover:text-white flex items-center justify-center cursor-pointer"
+            >
+              <X className="w-2.5 h-2.5" />
+            </button>
+          )}
+        </div>
+      );
+    };
 
     const renderTeamInputs = (
       row,
@@ -8315,6 +8441,22 @@ export default function OverlayMotionStudioView({
                         ? `MASTER • ${standingsMatches.length} MATCH`
                         : `MATCH ${activeMatchIdx + 1} • ${activeMapName.toUpperCase()}`}
                     </span>
+                    {canEditTeamLogo && (
+                      <button
+                        type="button"
+                        onClick={toggleAutoCutLogoBg}
+                        aria-pressed={autoCutLogoBg}
+                        title="Buang latar belakang solid (putih/hitam/warna) secara automatik apabila seret atau muat naik logo dari File Manager, Discord atau WhatsApp"
+                        className={`px-2 py-0.5 rounded-md border text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer transition ${
+                          autoCutLogoBg
+                            ? 'bg-[#D7FF00]/15 hover:bg-[#D7FF00]/25 border-[#D7FF00]/45 text-[#D7FF00]'
+                            : 'bg-zinc-800/80 hover:bg-zinc-700/80 border-white/15 text-zinc-400'
+                        }`}
+                      >
+                        <Sparkles className="w-2.5 h-2.5" />
+                        <span>Auto BG: {autoCutLogoBg ? 'ON' : 'OFF'}</span>
+                      </button>
+                    )}
                     {showStatusControl && (
                       <button
                         type="button"
@@ -8842,8 +8984,36 @@ export default function OverlayMotionStudioView({
                           return (
                             <tr
                               key={row.id}
+                              onDragOver={(e) => {
+                                if (!canEditTeamLogo || isLocked || !isImageDragEvent(e)) return;
+                                e.preventDefault();
+                                e.dataTransfer.dropEffect = 'copy';
+                                if (dragOverLogoRowId !== row.id) setDragOverLogoRowId(row.id);
+                              }}
+                              onDragLeave={(e) => {
+                                if (!e.currentTarget.contains(e.relatedTarget)) {
+                                  setDragOverLogoRowId((cur) => (cur === row.id ? null : cur));
+                                }
+                              }}
+                              onDrop={(e) => {
+                                if (!canEditTeamLogo || isLocked || !isImageDragEvent(e)) return;
+                                e.preventDefault();
+                                handleQuickLogoForRow(row, slotNum, { dataTransfer: e.dataTransfer });
+                              }}
+                              onPaste={(e) => {
+                                if (!canEditTeamLogo || isLocked) return;
+                                const items = Array.from(e.clipboardData?.items || []);
+                                const imgItem = items.find((it) => it.kind === 'file' && it.type.startsWith('image/'));
+                                const pastedFile = imgItem?.getAsFile?.();
+                                if (!pastedFile) return;
+                                e.preventDefault();
+                                e.stopPropagation();
+                                handleQuickLogoForRow(row, slotNum, { file: pastedFile });
+                              }}
                               className={`border-b border-white/[0.07] transition-colors ${
-                                isHidden
+                                dragOverLogoRowId === row.id
+                                  ? 'bg-[#D7FF00]/[0.12] ring-1 ring-inset ring-[#D7FF00]/70'
+                                  : isHidden
                                   ? 'bg-zinc-900/40 opacity-55'
                                   : isEliminated
                                   ? 'bg-rose-950/15 opacity-75'
@@ -9557,6 +9727,25 @@ export default function OverlayMotionStudioView({
           <span>Live OBS • Status IN (Hijau) / OUT (Merah)</span>
         </div>
 
+        {canEditTeamLogo && logoQuickStatus && !logoUploadError && (
+          <div
+            role="status"
+            className="px-3 py-1.5 rounded-xl bg-[#D7FF00]/12 border border-[#D7FF00]/35 text-xs text-[#D7FF00] font-medium flex items-center justify-between gap-2"
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5 shrink-0" />
+              <span>{logoQuickStatus}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setLogoQuickStatus('')}
+              className="text-[#D7FF00]/80 hover:text-white cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
         {canEditTeamLogo && logoUploadError && (
           <div
             role="alert"
@@ -9709,6 +9898,7 @@ export default function OverlayMotionStudioView({
           <TeamLogoCropper
             imageSrc={logoCropTarget.imageSrc}
             teamName={logoCropTarget.teamName}
+            defaultAutoCut={autoCutLogoBg}
             isSubmitting={logoUploading}
             onCancel={closeLogoCropModal}
             onConfirm={handleConfirmTeamLogoCrop}

@@ -1,15 +1,17 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { Crop, RotateCw, ZoomIn, ZoomOut, RefreshCw, Check, X } from 'lucide-react';
+import { Crop, RotateCw, ZoomIn, ZoomOut, RefreshCw, Check, X, Sparkles } from 'lucide-react';
+import { cutSolidBackgroundInPlace } from '../utils/logoAutoCutout';
 
 const CROP_VIEWPORT_PX = 240;
 const EXPORT_SIZE_PX = 512;
+const CUT_WORK_MAX_PX = 512;
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 4.5;
 
 const BG_MODES = [
-  { key: 'transparent', label: 'Lutsinar', fill: null, previewBg: '#000000' },
-  { key: 'dark', label: 'Gelap', fill: '#000000', previewBg: '#000000' },
-  { key: 'light', label: 'Putih', fill: '#ffffff', previewBg: '#ffffff' }
+  { key: 'transparent', label: 'Lutsinar', fill: null, previewBg: '#121216', isChecker: true },
+  { key: 'dark', label: 'Gelap', fill: '#000000', previewBg: '#000000', isChecker: false },
+  { key: 'light', label: 'Putih', fill: '#ffffff', previewBg: '#ffffff', isChecker: false }
 ];
 
 const clamp = (val, min, max) => Math.min(max, Math.max(min, val));
@@ -17,6 +19,7 @@ const clamp = (val, min, max) => Math.min(max, Math.max(min, val));
 export default function TeamLogoCropper({
   imageSrc,
   teamName = '',
+  defaultAutoCut = true,
   isSubmitting = false,
   onCancel,
   onConfirm
@@ -26,10 +29,15 @@ export default function TeamLogoCropper({
   const [zoom, setZoom] = useState(1);
   const [rotation, setRotation] = useState(0);
   const [bgMode, setBgMode] = useState('transparent');
+  const [autoCutBg, setAutoCutBg] = useState(Boolean(defaultAutoCut));
+  const [cutTolerance, setCutTolerance] = useState(42);
+  const [cutPreviewUrl, setCutPreviewUrl] = useState('');
+  const [cutMeta, setCutMeta] = useState(null);
   const [loadError, setLoadError] = useState('');
   const [isExporting, setIsExporting] = useState(false);
 
   const imgRef = useRef(null);
+  const cutCanvasRef = useRef(null);
   const activePointersRef = useRef(new Map());
   const pinchStartDistRef = useRef(null);
   const pinchStartZoomRef = useRef(1);
@@ -44,6 +52,45 @@ export default function TeamLogoCropper({
       }
     }
   }, [imageSrc]);
+
+  useEffect(() => {
+    const el = imgRef.current;
+    const natW = naturalSize.width;
+    const natH = naturalSize.height;
+    if (!autoCutBg || !el || !natW || !natH) {
+      cutCanvasRef.current = null;
+      setCutPreviewUrl('');
+      setCutMeta(null);
+      return;
+    }
+
+    try {
+      const scale = Math.min(1, CUT_WORK_MAX_PX / Math.max(natW, natH));
+      const workW = Math.max(16, Math.round(natW * scale));
+      const workH = Math.max(16, Math.round(natH * scale));
+      const off = document.createElement('canvas');
+      off.width = workW;
+      off.height = workH;
+      const ctx = off.getContext('2d', { willReadFrequently: true });
+      if (!ctx) return;
+      ctx.drawImage(el, 0, 0, workW, workH);
+      const imgData = ctx.getImageData(0, 0, workW, workH);
+      const res = cutSolidBackgroundInPlace(imgData.data, workW, workH, { tolerance: cutTolerance });
+      if (res.cutApplied) {
+        ctx.putImageData(imgData, 0, 0);
+        cutCanvasRef.current = off;
+        setCutPreviewUrl(off.toDataURL('image/png'));
+      } else {
+        cutCanvasRef.current = null;
+        setCutPreviewUrl('');
+      }
+      setCutMeta(res);
+    } catch {
+      cutCanvasRef.current = null;
+      setCutPreviewUrl('');
+      setCutMeta({ cutApplied: false, reason: 'CORS_TAINTED' });
+    }
+  }, [autoCutBg, cutTolerance, naturalSize.width, naturalSize.height, imageSrc]);
 
   const baseScale = naturalSize.width > 0 && naturalSize.height > 0
     ? CROP_VIEWPORT_PX / Math.max(naturalSize.width, naturalSize.height)
@@ -171,11 +218,12 @@ export default function TeamLogoCropper({
       const drawW = natW * effBaseScale * ratio;
       const drawH = natH * effBaseScale * ratio;
 
+      const drawSource = autoCutBg && cutCanvasRef.current ? cutCanvasRef.current : imgEl;
       ctx.save();
       ctx.translate(EXPORT_SIZE_PX / 2 + pan.x * ratio, EXPORT_SIZE_PX / 2 + pan.y * ratio);
       ctx.rotate((rotation * Math.PI) / 180);
       ctx.scale(zoom, zoom);
-      ctx.drawImage(imgEl, -drawW / 2, -drawH / 2, drawW, drawH);
+      ctx.drawImage(drawSource, -drawW / 2, -drawH / 2, drawW, drawH);
       ctx.restore();
 
       const previewDataUrl = canvas.toDataURL('image/png');
@@ -234,31 +282,47 @@ export default function TeamLogoCropper({
           style={{
             width: `${CROP_VIEWPORT_PX}px`,
             height: `${CROP_VIEWPORT_PX}px`,
-            backgroundColor: activeBgObj.previewBg
+            backgroundColor: activeBgObj.previewBg,
+            ...(activeBgObj.isChecker
+              ? {
+                  backgroundImage:
+                    'linear-gradient(45deg, #1f1f27 25%, transparent 25%), linear-gradient(-45deg, #1f1f27 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #1f1f27 75%), linear-gradient(-45deg, transparent 75%, #1f1f27 75%)',
+                  backgroundSize: '16px 16px',
+                  backgroundPosition: '0 0, 0 8px, 8px -8px, -8px 0px'
+                }
+              : {})
           }}
           className="relative rounded-3xl overflow-hidden border-2 border-[#D7FF00]/75 shadow-[0_12px_36px_rgba(0,0,0,0.65)] touch-none select-none cursor-grab active:cursor-grabbing flex items-center justify-center"
         >
           {imageSrc && (
-            <img
-              ref={imgRef}
-              src={imageSrc}
-              crossOrigin={imageSrc.startsWith('data:') || imageSrc.startsWith('blob:') ? undefined : 'anonymous'}
-              alt="Preview Crop Logo"
-              onLoad={handleImageLoad}
-              onError={() =>
-                setLoadError('Link gambar luar kena block CORS. Cuba upload gambar terus dari device.')
-              }
-              draggable={false}
-              style={{
-                width: naturalSize.width ? `${naturalSize.width * baseScale}px` : 'auto',
-                height: naturalSize.height ? `${naturalSize.height * baseScale}px` : 'auto',
-                maxWidth: 'none',
-                maxHeight: 'none',
-                transform: `translate3d(${pan.x}px, ${pan.y}px, 0) rotate(${rotation}deg) scale(${zoom})`,
-                transformOrigin: 'center center'
-              }}
-              className="pointer-events-none select-none"
-            />
+            <>
+              <img
+                ref={imgRef}
+                src={imageSrc}
+                crossOrigin={imageSrc.startsWith('data:') || imageSrc.startsWith('blob:') ? undefined : 'anonymous'}
+                alt=""
+                aria-hidden="true"
+                onLoad={handleImageLoad}
+                onError={() =>
+                  setLoadError('Link gambar luar kena block CORS. Cuba upload gambar terus dari device.')
+                }
+                className="hidden"
+              />
+              <img
+                src={autoCutBg && cutPreviewUrl ? cutPreviewUrl : imageSrc}
+                alt="Preview Crop Logo"
+                draggable={false}
+                style={{
+                  width: naturalSize.width ? `${naturalSize.width * baseScale}px` : 'auto',
+                  height: naturalSize.height ? `${naturalSize.height * baseScale}px` : 'auto',
+                  maxWidth: 'none',
+                  maxHeight: 'none',
+                  transform: `translate3d(${pan.x}px, ${pan.y}px, 0) rotate(${rotation}deg) scale(${zoom})`,
+                  transformOrigin: 'center center'
+                }}
+                className="pointer-events-none select-none"
+              />
+            </>
           )}
 
           {/* Subtle Alignment Rule-of-Thirds & Safe Rounded Frame Guide */}
@@ -367,6 +431,58 @@ export default function TeamLogoCropper({
               <span>Reset</span>
             </button>
           </div>
+        </div>
+        {/* Auto Background Cutout Controls */}
+        <div className="pt-2 border-t border-white/[0.07] space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setAutoCutBg((v) => !v)}
+              aria-pressed={autoCutBg}
+              className={`px-2.5 py-1.5 rounded-full text-[11px] font-bold inline-flex items-center gap-1.5 transition cursor-pointer border ${
+                autoCutBg
+                  ? 'bg-[#D7FF00]/15 border-[#D7FF00]/50 text-[#D7FF00]'
+                  : 'bg-zinc-900 border-white/10 text-zinc-400 hover:text-white'
+              }`}
+            >
+              <Sparkles className="w-3 h-3" />
+              <span>Buang BG Auto: {autoCutBg ? 'ON' : 'OFF'}</span>
+            </button>
+            <span className="text-[10px] font-mono text-zinc-400 truncate">
+              {!autoCutBg
+                ? 'Kekalkan latar asal'
+                : cutMeta?.cutApplied
+                ? `BG dibuang (${Math.round((cutMeta.removedRatio || 0) * 100)}%)`
+                : cutMeta?.reason === 'ALREADY_TRANSPARENT'
+                ? 'Logo sudah lutsinar'
+                : cutMeta?.reason === 'NON_UNIFORM_BORDER'
+                ? 'Latar tepi bercorak (dikekalkan)'
+                : cutMeta?.reason === 'SAFETY_ABORT_OVER_CUT'
+                ? 'Kurangkan toleransi'
+                : 'Sedia'}
+            </span>
+          </div>
+
+          {autoCutBg && (
+            <div className="flex items-center gap-2.5">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 shrink-0">
+                Sensitiviti
+              </span>
+              <input
+                type="range"
+                aria-label="Sensitiviti buang latar belakang"
+                min={18}
+                max={85}
+                step={1}
+                value={cutTolerance}
+                onChange={(e) => setCutTolerance(Number(e.target.value))}
+                className="flex-1 accent-[#D7FF00] cursor-pointer h-1.5"
+              />
+              <span className="text-[10px] font-mono font-bold text-[#D7FF00] w-7 text-right tabular-nums shrink-0">
+                {cutTolerance}
+              </span>
+            </div>
+          )}
         </div>
       </div>
 
