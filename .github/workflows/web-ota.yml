@@ -34,7 +34,7 @@ jobs:
       - name: Package web-dist.zip and web-manifest.json
         id: pkg
         env:
-          GITHUB_REPO: ${{ github.repository }}
+          RELEASES_REPO: syahmi3122973-stack/pubg-scrim-hub-releases
           GITHUB_SHA: ${{ github.sha }}
         run: |
           SHORT_SHA="${GITHUB_SHA:0:7}"
@@ -47,31 +47,33 @@ jobs:
             "version": "${VERSION}",
             "commit": "${GITHUB_SHA}",
             "sha256": "${SHA256}",
-            "zip_url": "https://github.com/${GITHUB_REPO}/releases/download/web-ota-latest/web-dist.zip",
+            "zip_url": "https://github.com/${RELEASES_REPO}/releases/download/web-ota-latest/web-dist.zip",
             "min_rust_version": "${MIN_RUST}"
           }
           EOF
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           cat web-manifest.json
 
-      - name: Publish rolling web-ota-latest release
+      - name: Publish rolling web-ota-latest release to public releases repo
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.RELEASES_PAT }}
+          RELEASES_REPO: syahmi3122973-stack/pubg-scrim-hub-releases
         run: |
           set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -f web-ota-latest "${{ github.sha }}"
-          git push -f origin web-ota-latest
-          if gh release view web-ota-latest >/dev/null 2>&1; then
-            gh release upload web-ota-latest web-dist.zip web-manifest.json --clobber
+          if [ -z "${GH_TOKEN}" ]; then
+            echo "ERROR: Missing secret RELEASES_PAT (fine-grained PAT with Contents: Read & write on ${RELEASES_REPO})."
+            exit 1
+          fi
+          if gh release view web-ota-latest --repo "${RELEASES_REPO}" >/dev/null 2>&1; then
+            gh release upload web-ota-latest web-dist.zip web-manifest.json --repo "${RELEASES_REPO}" --clobber
             gh release edit web-ota-latest \
+              --repo "${RELEASES_REPO}" \
               --latest=false \
               --title "ScrimHub Web OTA (${{ steps.pkg.outputs.version }})" \
               --notes "Hot Web-Bundle OTA (${{ steps.pkg.outputs.version }}) untuk Desktop Studio, OBS /overlay & Tablet /deck."
           else
             gh release create web-ota-latest web-dist.zip web-manifest.json \
-              --target "${{ github.sha }}" \
+              --repo "${RELEASES_REPO}" \
               --latest=false \
               --title "ScrimHub Web OTA (${{ steps.pkg.outputs.version }})" \
               --notes "Hot Web-Bundle OTA (${{ steps.pkg.outputs.version }}) untuk Desktop Studio, OBS /overlay & Tablet /deck."

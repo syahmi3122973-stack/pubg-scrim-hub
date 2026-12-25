@@ -13,7 +13,7 @@ use zip::ZipArchive;
 use crate::broadcast::db::{AppOtaStateRow, BroadcastDb};
 
 pub const WEB_OTA_MANIFEST_URL: &str =
-    "https://github.com/syahmi3122973-stack/pubg-scrim-hub/releases/download/web-ota-latest/web-manifest.json";
+    "https://github.com/syahmi3122973-stack/pubg-scrim-hub-releases/releases/download/web-ota-latest/web-manifest.json";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WebOtaManifest {
@@ -459,7 +459,7 @@ mod tests {
         assert!(semver_gte("1.2.0", "1.1.17"));
         assert!(!semver_gte("1.1.16", "1.1.17"));
         assert!(is_allowed_download_url(
-            "https://github.com/syahmi3122973-stack/pubg-scrim-hub/releases/download/web-ota-latest/web-dist.zip"
+            "https://github.com/syahmi3122973-stack/pubg-scrim-hub-releases/releases/download/web-ota-latest/web-dist.zip"
         ));
         assert!(!is_allowed_download_url("http://evil.example/web-dist.zip"));
 

@@ -38,11 +38,13 @@ jobs:
         shell: pwsh
       - uses: tauri-apps/tauri-action@v0
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.RELEASES_PAT }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           projectPath: .
+          owner: syahmi3122973-stack
+          repo: pubg-scrim-hub-releases
           tagName: ${{ github.ref_name }}
           releaseName: 'ScrimHub Overlay Station ${{ github.ref_name }}'
           releaseBody: 'Kemaskini rasmi aplikasi desktop ScrimHub Overlay Station.'
