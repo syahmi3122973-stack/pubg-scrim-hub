@@ -562,7 +562,7 @@ export function resetBroadcastBanner(containerEl) {
   ];
   for (const sel of selectors) {
     const node = containerEl.querySelector(sel);
-    if (node) gsap.set(node, { clearProps: 'all' });
+    if (node) gsap.killTweensOf(node);
   }
 }
 
@@ -1600,6 +1600,7 @@ export function PmgcWidgetPreviewLayer({
             >
               {renderCanvaHandles(activeBannerKey, OVERLAY_WIDGET_META[activeBannerKey]?.label || activeBannerKey, merged[activeBannerKey])}
               <PmgcEventBannerView
+                key={`${activeBannerKey}:${testEvent?._ts || 'static'}:${resolveEffectiveAnimStyle(activeBannerEvent, merged)}`}
                 ref={previewBannerRef}
                 event={activeBannerEvent}
                 widgets={merged}
@@ -1625,6 +1626,7 @@ export function PmgcWidgetPreviewLayer({
             >
               {renderCanvaHandles('top4Endgame', OVERLAY_WIDGET_META.top4Endgame.label, merged.top4Endgame)}
               <Top4EndgameHudView
+                key={`top4:${testEvent?._ts || 'static'}`}
                 teams={SAMPLE_TOP4_TEAMS}
                 rankBySlot={sampleRankMap}
                 top4Probs={sampleProbs}
