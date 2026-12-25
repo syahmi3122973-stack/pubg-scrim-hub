@@ -6478,48 +6478,88 @@ export default function OverlayMotionStudioView({
             </div>
           )}
           {showAlive && showLegend && (
-            <div className="pt-1 border-t border-white/[0.06] grid grid-cols-2 gap-x-2.5">
-              <div>
-                <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
-                  <span>Tinggi Legend</span>
-                  <span className="font-mono tabular-nums text-[#D7FF00]">
-                    {Number(st.ingameLegendH) >= 16 ? `${Math.round(Number(st.ingameLegendH))}px` : 'Auto'}
-                  </span>
+            <div className="pt-1 border-t border-white/[0.06] space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-medium text-zinc-300">Warna Kotak Legend</span>
+                <div className="flex items-center gap-1.5">
+                  <label
+                    className="flex items-center gap-1.5 rounded-md bg-[#0A0A0C] border border-white/[0.08] px-1.5 py-0.5 cursor-pointer hover:border-white/25 transition"
+                    title="Pilih warna kotak Legend Bawah"
+                  >
+                    <input
+                      type="color"
+                      aria-label="Warna kotak legend bawah"
+                      value={
+                        /^#[0-9a-f]{6}$/i.test(String(st.ingameLegendBgColor || ''))
+                          ? String(st.ingameLegendBgColor)
+                          : /^#[0-9a-f]{6}$/i.test(String(st.ingameHeaderTeamBgColor || ''))
+                          ? String(st.ingameHeaderTeamBgColor)
+                          : '#090B10'
+                      }
+                      onChange={(e) => patchStandings({ ingameLegendBgColor: e.target.value }, false)}
+                      className="w-6 h-4 rounded bg-transparent border-0 cursor-pointer"
+                    />
+                    <span className="font-mono text-[10px] uppercase text-zinc-400">
+                      {/^#[0-9a-f]{6}$/i.test(String(st.ingameLegendBgColor || ''))
+                        ? String(st.ingameLegendBgColor)
+                        : 'Auto'}
+                    </span>
+                  </label>
+                  {st.ingameLegendBgColor ? (
+                    <button
+                      type="button"
+                      onClick={() => patchStandings({ ingameLegendBgColor: '' }, true)}
+                      className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[9px] font-bold text-zinc-200 cursor-pointer"
+                      title="Reset warna kotak legend ikut header"
+                    >
+                      Auto
+                    </button>
+                  ) : null}
                 </div>
-                <input
-                  type="range"
-                  aria-label="Tinggi bar legend bawah"
-                  min={15}
-                  max={44}
-                  step={1}
-                  value={Number(st.ingameLegendH) >= 16 ? Math.min(44, Math.round(Number(st.ingameLegendH))) : 15}
-                  onChange={(e) => {
-                    const v = Number(e.target.value);
-                    patchStandings({ ingameLegendH: v <= 15 ? 0 : v }, false);
-                  }}
-                  className="w-full accent-[#D7FF00]"
-                />
               </div>
-              <div>
-                <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
-                  <span>Saiz Teks Legend</span>
-                  <span className="font-mono tabular-nums text-[#D7FF00]">
-                    {Number(st.ingameLegendFontPx) >= 8 ? `${Math.round(Number(st.ingameLegendFontPx))}px` : 'Auto'}
-                  </span>
+              <div className="grid grid-cols-2 gap-x-2.5">
+                <div>
+                  <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
+                    <span>Tinggi Legend</span>
+                    <span className="font-mono tabular-nums text-[#D7FF00]">
+                      {Number(st.ingameLegendH) >= 16 ? `${Math.round(Number(st.ingameLegendH))}px` : 'Auto'}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    aria-label="Tinggi bar legend bawah"
+                    min={15}
+                    max={44}
+                    step={1}
+                    value={Number(st.ingameLegendH) >= 16 ? Math.min(44, Math.round(Number(st.ingameLegendH))) : 15}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      patchStandings({ ingameLegendH: v <= 15 ? 0 : v }, false);
+                    }}
+                    className="w-full accent-[#D7FF00]"
+                  />
                 </div>
-                <input
-                  type="range"
-                  aria-label="Saiz teks legend bawah"
-                  min={7}
-                  max={20}
-                  step={1}
-                  value={Number(st.ingameLegendFontPx) >= 8 ? Math.min(20, Math.round(Number(st.ingameLegendFontPx))) : 7}
-                  onChange={(e) => {
-                    const v = Number(e.target.value);
-                    patchStandings({ ingameLegendFontPx: v <= 7 ? 0 : v }, false);
-                  }}
-                  className="w-full accent-[#D7FF00]"
-                />
+                <div>
+                  <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
+                    <span>Saiz Teks Legend</span>
+                    <span className="font-mono tabular-nums text-[#D7FF00]">
+                      {Number(st.ingameLegendFontPx) >= 8 ? `${Math.round(Number(st.ingameLegendFontPx))}px` : 'Auto'}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    aria-label="Saiz teks legend bawah"
+                    min={7}
+                    max={20}
+                    step={1}
+                    value={Number(st.ingameLegendFontPx) >= 8 ? Math.min(20, Math.round(Number(st.ingameLegendFontPx))) : 7}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      patchStandings({ ingameLegendFontPx: v <= 7 ? 0 : v }, false);
+                    }}
+                    className="w-full accent-[#D7FF00]"
+                  />
+                </div>
               </div>
             </div>
           )}

@@ -3181,7 +3181,13 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
 
   // Footer Legend: ALIVE & DEAD only (matching PMGC footer bar)
   if (showLegend && legendH > 0) {
-    ctx.fillStyle = `rgba(${hdrTeamR}, ${hdrTeamG}, ${hdrTeamB}, ${Math.max(0.75, hdrAlpha)})`;
+    const hasCustomLegBg = Boolean(String(st?.ingameLegendBgColor || '').trim());
+    const legBgHex = hasCustomLegBg
+      ? resolveHexColor(st.ingameLegendBgColor, '#090B10')
+      : rgbToHex(hdrTeamR, hdrTeamG, hdrTeamB);
+    const [lgR, lgG, lgB] = parseMasterAccentRgb(legBgHex);
+    const legBgIsDark = isDarkHexColor(legBgHex);
+    ctx.fillStyle = `rgba(${lgR}, ${lgG}, ${lgB}, ${Math.max(0.75, hdrAlpha)})`;
     fillSnappedRect(tblLeft, rowsBot, tblW, legendH);
     const legMidY = rowsBot + legendH / 2 + 0.5;
     const rawLegFont = Number(st?.ingameLegendFontPx);
@@ -3203,13 +3209,13 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
     ctx.fillStyle = aliveBarHex;
     ctx.fillRect(lx, legMidY - sq / 2, sq, sq);
     lx += sq + gapSq;
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+    ctx.fillStyle = legBgIsDark ? 'rgba(255, 255, 255, 0.92)' : 'rgba(9, 9, 11, 0.94)';
     ctx.fillText(aliveLbl, lx, legMidY);
     lx += ctx.measureText(aliveLbl).width + gapItem;
-    ctx.fillStyle = 'rgba(148, 163, 184, 0.4)';
+    ctx.fillStyle = legBgIsDark ? 'rgba(148, 163, 184, 0.4)' : 'rgba(63, 63, 70, 0.45)';
     ctx.fillRect(lx, legMidY - sq / 2, sq, sq);
     lx += sq + gapSq;
-    ctx.fillStyle = 'rgba(148, 163, 184, 0.85)';
+    ctx.fillStyle = legBgIsDark ? 'rgba(148, 163, 184, 0.85)' : 'rgba(39, 39, 42, 0.78)';
     ctx.fillText(deadLbl, lx, legMidY);
     ctx.restore();
   }

@@ -724,6 +724,7 @@ export function normalizeOverlayConfig(raw) {
         'ingameHeaderPtsBgColor',
         'ingameHeaderTextColor',
         'ingameAliveBarColor',
+        'ingameLegendBgColor',
       ].reduce((acc, key) => {
         if (raw.standings[key]) acc[key] = String(raw.standings[key]).slice(0, 16);
         return acc;
