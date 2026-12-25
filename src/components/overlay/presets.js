@@ -739,6 +739,8 @@ export function normalizeOverlayConfig(raw) {
         ['ingameLogoFlagIntervalSec', 2, 10, 4],
         ['ingameRowH', 0, 54, 0],
         ['ingameHeaderH', 0, 56, 0],
+        ['ingameLegendH', 0, 44, 0],
+        ['ingameLegendFontPx', 0, 20, 0],
         ['ingameRankFontPx', 0, 28, 0],
         ['ingameTeamFontPx', 0, 28, 0],
         ['ingameElmFontPx', 0, 28, 0],

@@ -2306,7 +2306,12 @@ function getMaster1HudLayout(st, rowCount) {
     Number.isFinite(rawHdrH) && rawHdrH >= 16
       ? clamp(Math.round(rawHdrH), 16, 56)
       : Math.max(22, Math.min(32, Math.round(rowH * 0.74)));
-  const legendH = showLegend ? Math.max(18, Math.min(24, Math.round(rowH * 0.58))) : 0;
+  const rawLegendH = Number(st?.ingameLegendH);
+  const legendH = showLegend
+    ? Number.isFinite(rawLegendH) && rawLegendH >= 16
+      ? clamp(Math.round(rawLegendH), 16, 44)
+      : Math.max(18, Math.min(24, Math.round(rowH * 0.58)))
+    : 0;
   const hdrTop = Math.min(244, Math.max(12, STAGE_HEIGHT - 10 - hdrH - count * rowH - legendH));
   const rowsTop = hdrTop + hdrH;
   const rowsBot = rowsTop + count * rowH;
@@ -3179,8 +3184,12 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
     ctx.fillStyle = `rgba(${hdrTeamR}, ${hdrTeamG}, ${hdrTeamB}, ${Math.max(0.75, hdrAlpha)})`;
     fillSnappedRect(tblLeft, rowsBot, tblW, legendH);
     const legMidY = rowsBot + legendH / 2 + 0.5;
-    const sq = Math.max(7, Math.min(10, Math.round(legendH * 0.44)));
-    const legFontPx = Math.max(8, Math.min(11, Math.round(legendH * 0.5)));
+    const rawLegFont = Number(st?.ingameLegendFontPx);
+    const legFontPx =
+      Number.isFinite(rawLegFont) && rawLegFont >= 8
+        ? clamp(Math.round(rawLegFont), 8, 20)
+        : Math.max(8, Math.min(11, Math.round(legendH * 0.5)));
+    const sq = Math.max(6, Math.min(Math.max(8, legendH - 6), Math.round(legFontPx * 0.92)));
     ctx.save();
     ctx.font = `700 ${legFontPx}px ${fontFamily}`;
     ctx.textBaseline = 'middle';

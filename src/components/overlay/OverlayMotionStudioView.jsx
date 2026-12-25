@@ -5673,6 +5673,8 @@ export default function OverlayMotionStudioView({
                   ingamePtsW: 0,
                   ingameRowH: 0,
                   ingameHeaderH: 0,
+                  ingameLegendH: 0,
+                  ingameLegendFontPx: 0,
                 })
               }
               className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[9px] font-bold text-zinc-200 cursor-pointer"
@@ -6463,6 +6465,52 @@ export default function OverlayMotionStudioView({
                 }
                 className="w-full accent-[#D7FF00]"
               />
+            </div>
+          )}
+          {showAlive && showLegend && (
+            <div className="pt-1 border-t border-white/[0.06] grid grid-cols-2 gap-x-2.5">
+              <div>
+                <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
+                  <span>Tinggi Legend</span>
+                  <span className="font-mono tabular-nums text-[#D7FF00]">
+                    {Number(st.ingameLegendH) >= 16 ? `${Math.round(Number(st.ingameLegendH))}px` : 'Auto'}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  aria-label="Tinggi bar legend bawah"
+                  min={15}
+                  max={44}
+                  step={1}
+                  value={Number(st.ingameLegendH) >= 16 ? Math.min(44, Math.round(Number(st.ingameLegendH))) : 15}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    patchStandings({ ingameLegendH: v <= 15 ? 0 : v }, false);
+                  }}
+                  className="w-full accent-[#D7FF00]"
+                />
+              </div>
+              <div>
+                <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
+                  <span>Saiz Teks Legend</span>
+                  <span className="font-mono tabular-nums text-[#D7FF00]">
+                    {Number(st.ingameLegendFontPx) >= 8 ? `${Math.round(Number(st.ingameLegendFontPx))}px` : 'Auto'}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  aria-label="Saiz teks legend bawah"
+                  min={7}
+                  max={20}
+                  step={1}
+                  value={Number(st.ingameLegendFontPx) >= 8 ? Math.min(20, Math.round(Number(st.ingameLegendFontPx))) : 7}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    patchStandings({ ingameLegendFontPx: v <= 7 ? 0 : v }, false);
+                  }}
+                  className="w-full accent-[#D7FF00]"
+                />
+              </div>
             </div>
           )}
         </div>
