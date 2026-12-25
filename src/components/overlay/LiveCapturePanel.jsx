@@ -31,13 +31,17 @@ import {
   EMULATOR_CROP_PRESETS,
   computeSpectatorGridLayout,
   connectAdbTarget,
+  createAdbScrollMemory,
   createSpectatorWorkerPool,
   evaluateCaptureSensorHealth,
   findElimsBadgeRightEdgeX,
+  learnFromAdbScan,
   packKillBatchBinary,
+  planNextSmartAdbSwipe,
   playSensorTone,
   probeAdbBridge,
   resetSpectatorKillCache,
+  saveAdbScrollCalibration,
   scanSpectatorCanvas,
   sendAdbScrollSwipe,
   stepSquadAliveState,
@@ -587,6 +591,15 @@ export default function LiveCapturePanel({
   const intervalMsRef = useRef(intervalMs);
   const endgameTurboRef = useRef(false);
   const adbZoneRef = useRef('top');
+  const adbScrollMemRef = useRef(createAdbScrollMemory('default'));
+  const [adbMemoryUi, setAdbMemoryUi] = useState({
+    routeText: 'TOP → MID → BOT',
+    xPct: 50,
+    midLowPct: 73,
+    midHighPct: 31,
+    tunedCount: 0,
+    lastDriftNote: '',
+  });
 
   useEffect(() => {
     roomIdRef.current = roomId;
@@ -680,6 +693,10 @@ export default function LiveCapturePanel({
       adbPageStepRef.current = 0;
       adbLastScrollAtRef.current = 0;
       adbSettlingUntilRef.current = 0;
+      adbZoneRef.current = 'top';
+      adbScrollMemRef.current.pageSlots = { top: [], mid: [], bot: [] };
+      adbScrollMemRef.current.lastTransition = null;
+      adbScrollMemRef.current.needsReanchorTop = false;
       setSensorAlertBanner('');
     }
   }, [roomId, activeMatchIdx]);
@@ -948,6 +965,45 @@ export default function LiveCapturePanel({
     const scanMs = Math.round(performance.now() - scanT0);
     forensicStatsRef.current.lastScanMs = scanMs;
     lastScanRefs.current[slotKey] = scan;
+
+    // Closed-loop ADB Scroll Memory: learn exact page slot map + safe X + auto-tune Y drag from scanned boxes
+    if (slotKey === 'A' && scan?.ok && Array.isArray(scan.cards) && scan.cards.length > 0) {
+      const resKey = video.videoWidth && video.videoHeight ? `${video.videoWidth}x${video.videoHeight}` : 'default';
+      if (adbScrollMemRef.current.resKey !== resKey) {
+        const nextMem = createAdbScrollMemory(resKey);
+        nextMem.pageSlots = adbScrollMemRef.current.pageSlots;
+        adbScrollMemRef.current = nextMem;
+      }
+      const tuneRes = learnFromAdbScan(adbScrollMemRef.current, {
+        zone: adbZoneRef.current || 'top',
+        scan,
+        canvasW: wCanvas.width,
+        canvasH: wCanvas.height,
+      });
+      if (tuneRes.tuned) {
+        const calNow = adbScrollMemRef.current.cal;
+        setAdbMemoryUi((prev) => ({
+          ...prev,
+          xPct: calNow.xPct,
+          midLowPct: calNow.midLowPct,
+          midHighPct: calNow.midHighPct,
+          tunedCount: calNow.tunedCount,
+          lastDriftNote: tuneRes.note,
+        }));
+        appendLog('info', `🎯 Memori ADB Auto-Laras: ${tuneRes.note}`);
+        recordForensic({
+          category: 'ADB_SENSOR',
+          action: 'ADB_MEMORY_TUNE',
+          reasonCode: 'ADB_Y_AUTO_TUNE',
+          priority: 'normal',
+          source: 'A',
+          canvas: wCanvas,
+          message: `Memori ADB Auto-Laras (${resKey}): ${tuneRes.note}`,
+          details: { resKey, cal: { ...calNow }, pageSlots: { ...adbScrollMemRef.current.pageSlots } },
+          captureSnapshot: true,
+        });
+      }
+    }
 
     // Auto Phase 1 -> Phase 2 IGN Bootstrap Gate: runs fresh for EVERY match (handles sub-players/roster swaps),
     // sweeps TOP -> MID -> BOTTOM with RapidOCR + Sobel 64x16, then stops RapidOCR cleanly in PHASE_2_LIVE.
@@ -2542,11 +2598,13 @@ export default function LiveCapturePanel({
     const tracked = trackedSlotsRef.current || {};
     const { rows: activeRows, hasConfiguredRoster } = getActiveSheetRows(rowsRef.current || []);
     const trackedCount = Object.keys(tracked).length;
+    const inPhase1 = Boolean(bootstrapGateRef.current && bootstrapGateRef.current.phase === 'PHASE_1_BOOTSTRAP');
 
-    // Determine which scroll zones still have at least 1 ALIVE squad once teams are tracked
-    let neededZones = pagesMode === 2 ? ['top', 'bot'] : ['top', 'mid', 'bot'];
-    if (trackedCount >= 4) {
-      const aliveSlots = (hasConfiguredRoster
+    // Compute ALL non-eliminated slots (no <= 8 artificial cap!) so Minimum-Page Set Cover
+    // skips ANY page whose squads are all eliminated (e.g. only Page 1 + Page 3 alive -> 2 scrolls TOP <-> BOT!)
+    let aliveSlots = [];
+    if (!inPhase1 && trackedCount >= 4) {
+      aliveSlots = (hasConfiguredRoster
         ? activeRows.map((r, idx) => {
             const sn = Number(r?.slot) || idx + 1;
             const eliminated = Boolean(tracked[sn]?.eliminated ?? r.eliminated);
@@ -2554,38 +2612,36 @@ export default function LiveCapturePanel({
           })
         : Object.values(tracked).map((t) => (t.eliminated ? null : Number(t.slot)))
       ).filter((s) => Number.isFinite(s) && s >= 1);
-
-      if (aliveSlots.length > 0 && aliveSlots.length <= 8) {
-        const zones = [];
-        if (aliveSlots.some((s) => s <= 11)) zones.push('top');
-        if (pagesMode === 3 && aliveSlots.some((s) => s >= 12 && s <= 14)) zones.push('mid');
-        if (aliveSlots.some((s) => (pagesMode === 2 ? s >= 12 : s >= 15))) zones.push('bot');
-        if (zones.length > 0) neededZones = zones;
-      }
     }
 
-    const curZone = adbZoneRef.current || 'top';
-    // Lock on current page when all alive teams sit on that single page (zero scroll delay!)
-    if (neededZones.length === 1 && curZone === neededZones[0]) {
-      return null;
-    }
-
-    const idx = neededZones.indexOf(curZone);
-    const targetZone = idx >= 0 ? neededZones[(idx + 1) % neededZones.length] : neededZones[0];
-
-    if (curZone === 'top' && targetZone === 'mid') {
-      return { direction: 'down', durationMs: 1150, lowPct: 73, highPct: 31, toZone: 'mid', desc: 'Halaman Tengah (#09–#17)' };
-    }
-    if (curZone === 'top' && targetZone === 'bot') {
-      return { direction: 'down', durationMs: 480, lowPct: 84, highPct: 24, toZone: 'bot', desc: 'Halaman Bawah (#14–#22)' };
-    }
-    if (curZone === 'mid' && targetZone === 'bot') {
-      return { direction: 'down', durationMs: 1150, lowPct: 73, highPct: 31, toZone: 'bot', desc: 'Halaman Bawah (#15–#22)' };
-    }
-    if (curZone === 'bot' && targetZone === 'mid') {
-      return { direction: 'up', durationMs: 420, lowPct: 88, highPct: 26, toZone: 'top', desc: 'Kembali Atas (#03–#11)' };
-    }
-    return { direction: 'up', durationMs: 420, lowPct: 88, highPct: 26, toZone: 'top', desc: 'Kembali Atas (#03–#11)' };
+    const mem = adbScrollMemRef.current;
+    const plan = planNextSmartAdbSwipe(mem, {
+      pagesMode,
+      curZone: adbZoneRef.current || 'top',
+      aliveSlots,
+      forceAllPages: inPhase1 || trackedCount < 4,
+    });
+    const routeList = mem?.activeRouteZones || (pagesMode === 2 ? ['top', 'bot'] : ['top', 'mid', 'bot']);
+    const routeText =
+      routeList.length === 1
+        ? `KUNCI ${routeList[0].toUpperCase()} (0 scroll)`
+        : routeList.map((z) => z.toUpperCase()).join(' ↔ ');
+    setAdbMemoryUi((prev) =>
+      prev.routeText === routeText &&
+      prev.xPct === mem.cal.xPct &&
+      prev.midLowPct === mem.cal.midLowPct &&
+      prev.midHighPct === mem.cal.midHighPct
+        ? prev
+        : {
+            routeText,
+            xPct: mem.cal.xPct,
+            midLowPct: mem.cal.midLowPct,
+            midHighPct: mem.cal.midHighPct,
+            tunedCount: mem.cal.tunedCount,
+            lastDriftNote: mem.cal.lastDriftNote || '',
+          }
+    );
+    return plan;
   }, []);
 
   const runSingleCaptureCycle = useCallback(async () => {
@@ -2631,10 +2687,12 @@ export default function LiveCapturePanel({
             adbLastScrollAtRef.current = now;
           } else {
             adbPageStepRef.current += 1;
+            const prevZoneBeforeSwipe = adbZoneRef.current || 'top';
             const swipeRes = await sendAdbScrollSwipe({
               serial: adb.serial,
               direction: swipeCfg.direction,
               durationMs: swipeCfg.durationMs,
+              xPct: swipeCfg.xPct ?? 50,
               lowPct: swipeCfg.lowPct,
               highPct: swipeCfg.highPct,
             });
@@ -2670,8 +2728,13 @@ export default function LiveCapturePanel({
                 setAdbConfig((p) => ({ ...p, serial: swipeRes.serial, lastError: '' }));
               }
               adbZoneRef.current = swipeCfg.toZone;
+              adbScrollMemRef.current.lastTransition = {
+                fromZone: prevZoneBeforeSwipe === 'bottom' ? 'bot' : prevZoneBeforeSwipe,
+                toZone: swipeCfg.toZone === 'bottom' ? 'bot' : swipeCfg.toZone,
+                atMs: Date.now(),
+              };
               if (bootstrapGateRef.current && bootstrapGateRef.current.phase === 'PHASE_1_BOOTSTRAP') {
-                if (swipeCfg.toZone === 'bottom') {
+                if (swipeCfg.toZone === 'bot' || swipeCfg.toZone === 'bottom') {
                   bootstrapGateRef.current.bottomWallHit = true;
                 } else if (swipeCfg.toZone === 'top') {
                   bootstrapGateRef.current.sweepCycles += 1;
@@ -2689,7 +2752,17 @@ export default function LiveCapturePanel({
                 reasonCode: `ADB_${String(swipeCfg.toZone || 'SCROLL').toUpperCase()}`,
                 priority: 'low',
                 message: `ADB Auto-Scroll → ${swipeCfg.desc}`,
-                details: { toZone: swipeCfg.toZone, settleMs, turbo },
+                details: {
+                  fromZone: prevZoneBeforeSwipe,
+                  toZone: swipeCfg.toZone,
+                  xPct: swipeCfg.xPct,
+                  lowPct: swipeCfg.lowPct,
+                  highPct: swipeCfg.highPct,
+                  durationMs: swipeCfg.durationMs,
+                  routeZones: swipeCfg.routeZones || [],
+                  settleMs,
+                  turbo,
+                },
                 captureSnapshot: false,
               });
             }
@@ -4751,15 +4824,17 @@ export default function LiveCapturePanel({
                 type="button"
                 disabled={!adbConfig.bridgeOnline || !adbConfig.serial}
                 onClick={async () => {
+                  const cal = adbScrollMemRef.current.cal;
                   const res = await sendAdbScrollSwipe({
                     serial: adbConfig.serial,
                     direction: 'down',
-                    durationMs: 1150,
-                    lowPct: 73,
-                    highPct: 31,
+                    durationMs: cal.midDurationMs,
+                    xPct: cal.xPct,
+                    lowPct: cal.midLowPct,
+                    highPct: cal.midHighPct,
                   });
                   if (res.ok) slotCacheRefs.current.A.clear();
-                  appendLog(res.ok ? 'info' : 'error', res.ok ? 'Test ADB Scroll Bawah (1 Halaman) berjaya!' : `Gagal scroll: ${res.error}`);
+                  appendLog(res.ok ? 'info' : 'error', res.ok ? `Test ADB Scroll Bawah (X ${cal.xPct}% · Y ${cal.midLowPct}%→${cal.midHighPct}%) berjaya!` : `Gagal scroll: ${res.error}`);
                 }}
                 className="h-8 px-2.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 disabled:opacity-40 border border-sky-500/40 text-xs font-bold text-sky-200 cursor-pointer"
               >
@@ -4769,12 +4844,14 @@ export default function LiveCapturePanel({
                 type="button"
                 disabled={!adbConfig.bridgeOnline || !adbConfig.serial}
                 onClick={async () => {
+                  const cal = adbScrollMemRef.current.cal;
                   const res = await sendAdbScrollSwipe({
                     serial: adbConfig.serial,
                     direction: 'up',
-                    durationMs: 420,
-                    lowPct: 88,
-                    highPct: 26,
+                    durationMs: cal.topDurationMs,
+                    xPct: cal.xPct,
+                    lowPct: cal.topLowPct,
+                    highPct: cal.topHighPct,
                   });
                   if (res.ok) slotCacheRefs.current.A.clear();
                   appendLog(res.ok ? 'info' : 'error', res.ok ? 'Test ADB Scroll Atas (#03) berjaya!' : `Gagal scroll: ${res.error}`);
@@ -4783,6 +4860,44 @@ export default function LiveCapturePanel({
               >
                 Test Scroll Atas
               </button>
+              <div className="col-span-full flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-white/[0.06] text-[10px] font-mono text-zinc-400">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-bold">
+                    Laluan Pintar: {adbMemoryUi.routeText}
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-white/[0.04] border border-white/10 text-zinc-300">
+                    Memori Paksi: X {adbMemoryUi.xPct}% · Y {adbMemoryUi.midLowPct}%→{adbMemoryUi.midHighPct}%
+                    {adbMemoryUi.tunedCount > 0 ? ` (auto-laras ${adbMemoryUi.tunedCount}×)` : ''}
+                  </span>
+                  {adbMemoryUi.lastDriftNote && (
+                    <span className="text-amber-300 truncate max-w-[380px]" title={adbMemoryUi.lastDriftNote}>
+                      {adbMemoryUi.lastDriftNote}
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const rk = adbScrollMemRef.current.resKey || 'default';
+                    const fresh = createAdbScrollMemory('__reset__');
+                    fresh.resKey = rk;
+                    saveAdbScrollCalibration(rk, fresh.cal);
+                    adbScrollMemRef.current = fresh;
+                    setAdbMemoryUi({
+                      routeText: adbConfig.pagesMode === 2 ? 'TOP ↔ BOT' : 'TOP ↔ MID ↔ BOT',
+                      xPct: fresh.cal.xPct,
+                      midLowPct: fresh.cal.midLowPct,
+                      midHighPct: fresh.cal.midHighPct,
+                      tunedCount: 0,
+                      lastDriftNote: '',
+                    });
+                    appendLog('info', `Memori paksi Y/X ADB (${rk}) direset ke lalai.`);
+                  }}
+                  className="px-2 py-0.5 rounded bg-white/[0.04] hover:bg-white/[0.1] border border-white/10 text-zinc-300 cursor-pointer"
+                >
+                  Reset Memori Y/X
+                </button>
+              </div>
             </div>
           )}
         </div>

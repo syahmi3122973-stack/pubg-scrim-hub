@@ -2592,6 +2592,296 @@ export async function connectAdbTarget(target = '127.0.0.1:5555') {
   return out.data;
 }
 
+const ADB_SCROLL_MEMORY_PREFIX = 'scrimhub_adb_scroll_memory_v1:';
+
+export function loadAdbScrollCalibration(resKey = 'default') {
+  const defaults = {
+    xPct: 50,
+    midLowPct: 73,
+    midHighPct: 31,
+    midDurationMs: 1150,
+    topLowPct: 88,
+    topHighPct: 24,
+    topDurationMs: 420,
+    botLowPct: 86,
+    botHighPct: 22,
+    botDurationMs: 460,
+    tunedCount: 0,
+    lastDriftNote: '',
+  };
+  if (typeof window === 'undefined' || !window.localStorage) return defaults;
+  try {
+    const raw = window.localStorage.getItem(`${ADB_SCROLL_MEMORY_PREFIX}${resKey}`);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw);
+    return {
+      ...defaults,
+      ...(parsed && typeof parsed === 'object' ? parsed : {}),
+      xPct: Math.max(38, Math.min(62, Number(parsed?.xPct) || defaults.xPct)),
+      midLowPct: Math.max(60, Math.min(84, Number(parsed?.midLowPct) || defaults.midLowPct)),
+      midHighPct: Math.max(16, Math.min(54, Number(parsed?.midHighPct) || defaults.midHighPct)),
+      midDurationMs: Math.max(850, Math.min(1500, Number(parsed?.midDurationMs) || defaults.midDurationMs)),
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+export function saveAdbScrollCalibration(resKey = 'default', cal = {}) {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.setItem(`${ADB_SCROLL_MEMORY_PREFIX}${resKey}`, JSON.stringify(cal));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+export function createAdbScrollMemory(resKey = 'default') {
+  return {
+    resKey,
+    cal: loadAdbScrollCalibration(resKey),
+    pageSlots: { top: [], mid: [], bot: [] },
+    lastTransition: null, // { fromZone, toZone, atMs }
+    needsReanchorTop: false,
+    activeRouteZones: ['top', 'mid', 'bot'],
+  };
+}
+
+/**
+ * Feeds the latest scanner result (detected slots + grid card coordinates) back into ADB Memory:
+ *  1) Records exact slots visible on each zone (`top`, `mid`, `bot`) for minimum-page routing.
+ *  2) Learns exact safe `xPct` from the scanned 3x3 card center column.
+ *  3) Closed-loop auto-tunes `midHighPct` whenever a `top -> mid` swipe skips slots (overshoot),
+ *     barely moves (undershoot), or lands half-cut / drifted.
+ */
+export function learnFromAdbScan(mem, { zone = 'top', scan = null, canvasW = 0, canvasH = 0 } = {}) {
+  if (!mem || !scan?.ok || !Array.isArray(scan.cards)) return { tuned: false, note: '' };
+  const normZone = zone === 'bot' || zone === 'bottom' ? 'bot' : zone === 'mid' ? 'mid' : 'top';
+  const occSlots = scan.cards
+    .filter((c) => c.isOccupied && Number.isFinite(Number(c.slot)) && Number(c.slot) >= 1)
+    .map((c) => Number(c.slot))
+    .sort((a, b) => a - b);
+  const uniqueSlots = [...new Set(occSlots)];
+
+  // Learn safe X coordinate from the center column of the actual scanned 3x3 boxes
+  if (canvasW > 0 && Array.isArray(scan.layout?.cards) && scan.layout.cards.length === 9) {
+    const midCol = scan.layout.cards[1];
+    const centerXPct = Math.round(((midCol.x + midCol.w * 0.5) / canvasW) * 100);
+    if (centerXPct >= 40 && centerXPct <= 60) {
+      mem.cal.xPct = centerXPct;
+    }
+  }
+
+  const unresolvedCount = scan.cards.filter((c) => c.isOccupied && !c.slot).length;
+  const shiftedCount = scan.cards.filter((c) => c.shiftedFrameSuspect).length;
+
+  // Store clean slot membership for this page
+  if (uniqueSlots.length >= 2 && unresolvedCount <= 2) {
+    mem.pageSlots[normZone] = uniqueSlots;
+  }
+
+  // Closed-loop auto-calibration strictly on `top -> mid` landing
+  let tuned = false;
+  let note = '';
+  const tr = mem.lastTransition;
+  if (tr && tr.fromZone === 'top' && tr.toZone === 'mid' && normZone === 'mid') {
+    mem.lastTransition = null;
+    const topSlots = mem.pageSlots.top || [];
+    const topMin = topSlots.length > 0 ? topSlots[0] : 3;
+    const topMax = topSlots.length > 0 ? topSlots[topSlots.length - 1] : 11;
+    const midMin = uniqueSlots.length > 0 ? uniqueSlots[0] : null;
+    const curDelta = mem.cal.midLowPct - mem.cal.midHighPct;
+    const rowStepPct =
+      canvasH > 0 && Array.isArray(scan.layout?.cards) && scan.layout.cards.length >= 6
+        ? ((scan.layout.cards[3].y - scan.layout.cards[0].y) / canvasH) * 100
+        : 26;
+
+    if (midMin !== null && midMin > topMax + 1) {
+      // OVERSHOOT: skipped slots between TOP and MID (e.g. TOP ended #11, MID started #14 -> skipped #12,#13!)
+      const skippedRows = Math.max(1, Math.ceil((midMin - (topMax + 1)) / 3));
+      const shrink = Math.min(10, Math.max(3, Math.round(skippedRows * 4.5)));
+      const nextDelta = Math.max(20, curDelta - shrink);
+      mem.cal.midHighPct = Math.round(mem.cal.midLowPct - nextDelta);
+      mem.cal.tunedCount += 1;
+      tuned = true;
+      note = `Overshoot (langkau #${topMax + 1}..#${midMin - 1}): pendekkan drag Y -${shrink}% (${mem.cal.midLowPct}%→${mem.cal.midHighPct}%)`;
+    } else if (midMin !== null && midMin <= topMin + 2 && uniqueSlots.length >= 6) {
+      // UNDERSHOOT: barely moved off TOP
+      const grow = Math.min(9, Math.max(4, Math.round(rowStepPct * 0.22)));
+      const nextDelta = Math.min(58, curDelta + grow);
+      mem.cal.midHighPct = Math.round(mem.cal.midLowPct - nextDelta);
+      mem.cal.tunedCount += 1;
+      tuned = true;
+      note = `Undershoot (masih di #${midMin}): panjangkan drag Y +${grow}% (${mem.cal.midLowPct}%→${mem.cal.midHighPct}%)`;
+    } else if (unresolvedCount >= 3 || shiftedCount >= 2) {
+      // HALF-CUT / MISALIGNED landing on MID -> nudge drag slightly & re-anchor cleanly at TOP next cycle
+      const nextDelta = Math.max(22, curDelta - 2);
+      mem.cal.midHighPct = Math.round(mem.cal.midLowPct - nextDelta);
+      mem.cal.tunedCount += 1;
+      mem.needsReanchorTop = true;
+      tuned = true;
+      note = `Kad separuh terpotong (unresolved=${unresolvedCount}, shifted=${shiftedCount}): laras Y (${mem.cal.midLowPct}%→${mem.cal.midHighPct}%) + re-anchor TOP`;
+    }
+
+    if (tuned) {
+      mem.cal.lastDriftNote = note;
+      saveAdbScrollCalibration(mem.resKey, mem.cal);
+    }
+  } else if (normZone === 'top') {
+    mem.needsReanchorTop = false;
+  }
+
+  return { tuned, note };
+}
+
+/**
+ * Plans the next ADB swipe using:
+ *  - Minimum-Page Set Cover over remembered `pageSlots` (skips any dead/eliminated page;
+ *    e.g. only Slot #3 + #19 alive -> 2-page direct TOP <-> BOT, skipping MID completely;
+ *    all alive on 1 page -> returns null to LOCK with zero scrolling!).
+ *  - Always approaches MID cleanly from TOP wall (zero cumulative drift / zero half-cut cards).
+ *  - Uses scanner-calibrated (xPct, lowPct, highPct, durationMs) from persistent ADB memory.
+ */
+export function planNextSmartAdbSwipe(
+  mem,
+  {
+    pagesMode = 3,
+    curZone = 'top',
+    aliveSlots = [],
+    forceAllPages = false,
+  } = {}
+) {
+  const cal = mem?.cal || loadAdbScrollCalibration('default');
+  const normCur = curZone === 'bot' || curZone === 'bottom' ? 'bot' : curZone === 'mid' ? 'mid' : 'top';
+  const allZones = pagesMode === 2 ? ['top', 'bot'] : ['top', 'mid', 'bot'];
+
+  // Determine exact slot coverage per page (learned from scanner, with sensible fallback before full sweep)
+  const slotMap = {
+    top: mem?.pageSlots?.top?.length ? mem.pageSlots.top : [3, 4, 5, 6, 7, 8, 9, 10, 11],
+    mid: mem?.pageSlots?.mid?.length ? mem.pageSlots.mid : [9, 10, 11, 12, 13, 14, 15, 16, 17],
+    bot: mem?.pageSlots?.bot?.length ? mem.pageSlots.bot : [15, 16, 17, 18, 19, 20, 21, 22],
+  };
+
+  let neededZones = allZones;
+  if (!forceAllPages && Array.isArray(aliveSlots) && aliveSlots.length > 0) {
+    const aliveUnique = [...new Set(aliveSlots.map((n) => Number(n)).filter((n) => Number.isFinite(n) && n >= 1))];
+    // Candidate subsets ordered by fewest pages first, preferring wall-anchored (top/bot) over mid
+    const candidates =
+      pagesMode === 2
+        ? [['top'], ['bot'], ['top', 'bot']]
+        : [
+            ['top'],
+            ['bot'],
+            ['mid'],
+            ['top', 'bot'],
+            ['top', 'mid'],
+            ['mid', 'bot'],
+            ['top', 'mid', 'bot'],
+          ];
+    // On equal page count & wall preference, prefer keeping current zone to avoid redundant jump
+    let best = null;
+    for (const subset of candidates) {
+      const covered = new Set();
+      for (const z of subset) {
+        for (const s of slotMap[z] || []) covered.add(s);
+      }
+      const coversAll = aliveUnique.every((s) => covered.has(s));
+      if (!coversAll) continue;
+      if (!best) {
+        best = subset;
+        break;
+      }
+    }
+    // Check if a same-size subset containing normCur also covers all (avoid jumping away from current lock)
+    if (best && best.length === 1 && !best.includes(normCur)) {
+      const curCovered = new Set(slotMap[normCur] || []);
+      if (aliveUnique.every((s) => curCovered.has(s))) {
+        best = [normCur];
+      }
+    }
+    if (best && best.length > 0) neededZones = best;
+  }
+
+  if (mem) mem.activeRouteZones = neededZones;
+
+  // Re-anchor at TOP if MID landed crooked/cut on previous sweep
+  if (mem?.needsReanchorTop && normCur !== 'top') {
+    return {
+      direction: 'up',
+      durationMs: cal.topDurationMs,
+      xPct: cal.xPct,
+      lowPct: cal.topLowPct,
+      highPct: cal.topHighPct,
+      toZone: 'top',
+      routeZones: neededZones,
+      desc: `Re-Anchor Atas (#${slotMap.top[0] || 3}–#${slotMap.top[slotMap.top.length - 1] || 11})`,
+    };
+  }
+
+  // Lock on current page when all alive squads fit on this single page (0 scrolls!)
+  if (neededZones.length === 1 && normCur === neededZones[0]) {
+    return null;
+  }
+
+  const idx = neededZones.indexOf(normCur);
+  const targetZone = idx >= 0 ? neededZones[(idx + 1) % neededZones.length] : neededZones[0];
+
+  const zoneLabel = (z) => {
+    const arr = slotMap[z] || [];
+    const span = arr.length > 0 ? `#${arr[0]}–#${arr[arr.length - 1]}` : z.toUpperCase();
+    return z === 'top' ? `Atas (${span})` : z === 'mid' ? `Tengah (${span})` : `Bawah (${span})`;
+  };
+
+  // Direct wall-to-wall or calibrated TOP -> MID transitions (NEVER enter MID blind from BOT!)
+  if (normCur === 'top' && targetZone === 'mid') {
+    return {
+      direction: 'down',
+      durationMs: cal.midDurationMs,
+      xPct: cal.xPct,
+      lowPct: cal.midLowPct,
+      highPct: cal.midHighPct,
+      toZone: 'mid',
+      routeZones: neededZones,
+      desc: `Halaman ${zoneLabel('mid')} [Y ${cal.midLowPct}%→${cal.midHighPct}%]`,
+    };
+  }
+  if (normCur === 'top' && targetZone === 'bot') {
+    return {
+      direction: 'down',
+      durationMs: cal.botDurationMs,
+      xPct: cal.xPct,
+      lowPct: cal.botLowPct,
+      highPct: cal.botHighPct,
+      toZone: 'bot',
+      routeZones: neededZones,
+      desc: `Terus ke ${zoneLabel('bot')} (Langkau Tengah)`,
+    };
+  }
+  if (normCur === 'mid' && targetZone === 'bot') {
+    return {
+      direction: 'down',
+      durationMs: cal.botDurationMs,
+      xPct: cal.xPct,
+      lowPct: cal.botLowPct,
+      highPct: cal.botHighPct,
+      toZone: 'bot',
+      routeZones: neededZones,
+      desc: `Halaman ${zoneLabel('bot')}`,
+    };
+  }
+  // From BOT -> TOP or BOT -> MID (always anchor TOP first so MID never lands half-cut!)
+  return {
+    direction: 'up',
+    durationMs: cal.topDurationMs,
+    xPct: cal.xPct,
+    lowPct: cal.topLowPct,
+    highPct: cal.topHighPct,
+    toZone: 'top',
+    routeZones: neededZones,
+    desc: `Kembali ${zoneLabel('top')}`,
+  };
+}
+
 export async function sendAdbScrollSwipe({
   serial = '',
   direction = 'down',
