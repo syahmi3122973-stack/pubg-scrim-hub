@@ -640,6 +640,16 @@ export default function LiveCapturePanel({
       slotCacheRefs.current.A.clear();
       slotCacheRefs.current.B.clear();
       ignCacheRef.current.clear();
+      visualIdentitiesRef.current.clear();
+      bootstrapGateRef.current = null;
+      prevPageSlotsKeyRef.current = '';
+      setBootstrapPhase('IDLE');
+      setBootstrapProgress({ done: 0, total: 0 });
+      resetSpectatorKillCache();
+      remPlayersConsensusRef.current = { candidate: null, count: 0, committed: null };
+      initialPlayersRef.current = null;
+      forensicRecorderRef.current?.reset({ matchNo: activeMatchIdx + 1 });
+      lastHeaderMathSigRef.current = '';
       adbPageStepRef.current = 0;
       adbLastScrollAtRef.current = 0;
       adbSettlingUntilRef.current = 0;
@@ -912,26 +922,45 @@ export default function LiveCapturePanel({
     forensicStatsRef.current.lastScanMs = scanMs;
     lastScanRefs.current[slotKey] = scan;
 
-    // Auto Phase 1 Bootstrap Gate: initialize on first live scan & stop calling RapidOCR once PHASE_2_LIVE
+    // Auto Phase 1 -> Phase 2 IGN Bootstrap Gate: runs fresh for EVERY match (handles sub-players/roster swaps),
+    // sweeps TOP -> MID -> BOTTOM with RapidOCR + Sobel 64x16, then stops RapidOCR cleanly in PHASE_2_LIVE.
     if (isRunningRef.current && slotKey === 'A' && scan?.ok && Array.isArray(scan.cards) && scan.cards.length > 0) {
-      if (!bootstrapGateRef.current && visualIdentitiesRef.current.size === 0) {
+      const curMatchIdx = activeMatchIdxRef.current;
+      const needFreshPhase1 =
+        !bootstrapGateRef.current || bootstrapGateRef.current.matchIdx !== curMatchIdx;
+      if (needFreshPhase1) {
+        visualIdentitiesRef.current.clear();
+        ignCacheRef.current.clear();
+        prevPageSlotsKeyRef.current = '';
+        const activeRosterRows = (rowsRef.current || []).filter((r) => !r?.hidden && r?.teamName);
+        const rosterSlotNums = activeRosterRows.map((r, i) => Number(r?.slot) || i + 1).filter((n) => n >= 1 && n <= 25);
+        const slotMin = rosterSlotNums.length > 0 ? Math.min(...rosterSlotNums) : 3;
+        const slotMax = rosterSlotNums.length > 0 ? Math.max(...rosterSlotNums) : 22;
         const expected = Math.max(
           4,
-          Math.min(
-            20,
-            Number(scan.remainingTeams) || (rowsRef.current || []).filter((r) => !r?.hidden && r?.teamName).length || 20
-          )
+          Math.min(25, Number(scan.remainingTeams) || activeRosterRows.length || 20)
         );
-        bootstrapGateRef.current = createBootstrapGate({
+        const newGate = createBootstrapGate({
           expectedTeams: expected,
-          validSlotMin: 3,
-          validSlotMax: 22,
+          validSlotMin: slotMin,
+          validSlotMax: slotMax,
           maxCycles: 2,
           timeoutMs: 25000,
           startedAtMs: Date.now(),
         });
+        newGate.matchIdx = curMatchIdx;
+        bootstrapGateRef.current = newGate;
         setBootstrapPhase('PHASE_1_BOOTSTRAP');
-        setBootstrapProgress({ done: 0, total: bootstrapGateRef.current.expectedTeams });
+        setBootstrapProgress({ done: 0, total: newGate.expectedTeams });
+        recordForensic({
+          category: 'BOOTSTRAP_IGN',
+          action: 'PHASE_1_START',
+          reasonCode: 'PHASE_1_MATCH_INIT',
+          priority: 'normal',
+          message: `Match ${curMatchIdx + 1}: Mula Fasa 1 Ekstrak IGN (sasaran ${newGate.expectedTeams} pasukan, slot #${slotMin}..#${slotMax})`,
+          details: { matchNo: curMatchIdx + 1, expectedTeams: newGate.expectedTeams, slotMin, slotMax },
+          captureSnapshot: false,
+        });
       }
       const gate = bootstrapGateRef.current;
       if (gate && gate.phase === 'PHASE_1_BOOTSTRAP') {
@@ -953,6 +982,15 @@ export default function LiveCapturePanel({
         const evalBefore = evaluateBootstrapGate(gate, { nowMs: Date.now() });
         if (evalBefore.complete) {
           setBootstrapPhase('PHASE_2_LIVE');
+          recordForensic({
+            category: 'BOOTSTRAP_IGN',
+            action: 'PHASE_2_ENTER',
+            reasonCode: `PHASE_1_${evalBefore.reason}`,
+            priority: 'normal',
+            message: `Match ${curMatchIdx + 1}: Fasa 1 tamat (${evalBefore.validCount}/${gate.expectedTeams} slot, ${evalBefore.reason}) → beralih ke Fasa 2 Live`,
+            details: { matchNo: curMatchIdx + 1, validCount: evalBefore.validCount, expectedTeams: gate.expectedTeams, reason: evalBefore.reason },
+            captureSnapshot: false,
+          });
         } else {
           runPhase1BootstrapRef.current?.(wCanvas, scan.cards, { silent: true });
         }
@@ -2897,6 +2935,8 @@ export default function LiveCapturePanel({
     );
     if (unbootstrapped.length === 0) return;
 
+    const ctx = wCanvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return;
     const cardsPayload = unbootstrapped.map((c) => {
       const bands = (c.bands || []).map((b) => ({ y: b.y, h: b.h }));
       const row4StartX =
@@ -2913,7 +2953,6 @@ export default function LiveCapturePanel({
       };
     });
     const cardBySlot = new Map(unbootstrapped.map((c) => [Number(c.slot), c]));
-    const ctx = wCanvas.getContext('2d', { willReadFrequently: true });
 
     bootstrapBusyRef.current = true;
     setIsBootstrappingIgns(true);
@@ -3013,6 +3052,41 @@ export default function LiveCapturePanel({
       if (updatedSlots > 0) {
         trackedSlotsRef.current = nextTracked;
         setTrackedSlots(nextTracked);
+        // Sync freshly extracted per-match IGNs to Sheets/Standings (protected from sandbox/locked rows)
+        if (
+          syncModeRef.current === 'live' &&
+          !(replayActiveRef.current && replaySandboxRef.current)
+        ) {
+          const ignSheetBatch = [];
+          const activeRowsNow = rowsRef.current || [];
+          for (const item of data.results) {
+            const sNum = Number(item.slot);
+            const namesForSlot = ignCacheRef.current.get(sNum);
+            if (!sNum || !Array.isArray(namesForSlot) || namesForSlot.length === 0) continue;
+            const sr = activeRowsNow.find((r) => Number(r?.slot) === sNum);
+            if (!sr || sr.locked) continue;
+            const prevTr = nextTracked[sNum];
+            ignSheetBatch.push({
+              slot: sNum,
+              rowId: sr.id,
+              kills: Math.max(Number(sr.kills) || 0, Number(prevTr?.kills) || 0),
+              eliminated: Boolean(sr.eliminated || prevTr?.eliminated),
+              players: namesForSlot.join(', '),
+              forcePlayers: true,
+              playerStats: (prevTr?.players || []).map((p) => ({
+                ign: p.ign,
+                kills: Number(p.kills) || 0,
+              })),
+            });
+          }
+          if (ignSheetBatch.length > 0) {
+            onApplyLiveCaptureUpdate?.(
+              ignSheetBatch,
+              activeMatchIdxRef.current,
+              computeMatchMvpFromTracked(nextTracked)
+            );
+          }
+        }
         recordForensic({
           category: 'BOOTSTRAP_IGN',
           action: 'RAPIDOCR_PAGE_COMMIT',
@@ -3020,15 +3094,18 @@ export default function LiveCapturePanel({
           priority: 'normal',
           source: 'A',
           canvas: wCanvas,
-          message: `Phase 1 RapidOCR: ${updatedSlots} slot + Sobel 64x16 dikunci (${data.totalMs} ms)`,
-          details: { updatedSlots, totalMs: data.totalMs, slots: dbEntries.map((e) => `${e.slotNumber}:${e.canonicalIgn}`) },
+          message: `Match ${activeMatchIdxRef.current + 1} Phase 1 RapidOCR: ${updatedSlots} slot + Sobel 64x16 dikunci (${data.totalMs} ms)`,
+          details: { matchNo: activeMatchIdxRef.current + 1, updatedSlots, totalMs: data.totalMs, slots: dbEntries.map((e) => `${e.slotNumber}:${e.canonicalIgn}`) },
           captureSnapshot: true,
         });
         fetch('http://127.0.0.1:3030/api/engine/visual-identities', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            matchId: replayActiveRef.current && replayMatchIdRef.current ? replayMatchIdRef.current : `match-${activeMatchIdxRef.current + 1}`,
+            matchId:
+              replayActiveRef.current && replayMatchIdRef.current
+                ? replayMatchIdRef.current
+                : forensicRecorderRef.current?.matchId || `match-${activeMatchIdxRef.current + 1}`,
             entries: dbEntries,
           }),
         }).catch(() => {});
@@ -3036,7 +3113,7 @@ export default function LiveCapturePanel({
           setSensorAlertBanner('');
           appendLog(
             'info',
-            `IGN Bootstrap (AI Lokal): ${updatedSlots} slot + Sobel 64×16 disimpan (${data.totalMs} ms).`
+            `Match ${activeMatchIdxRef.current + 1} IGN Bootstrap (AI Lokal): ${updatedSlots} slot + Sobel 64×16 disimpan (${data.totalMs} ms).`
           );
         }
       }
@@ -3049,9 +3126,18 @@ export default function LiveCapturePanel({
         });
         if (evalRes.complete) {
           setBootstrapPhase('PHASE_2_LIVE');
+          recordForensic({
+            category: 'BOOTSTRAP_IGN',
+            action: 'PHASE_2_ENTER',
+            reasonCode: `PHASE_1_${evalRes.reason}`,
+            priority: 'normal',
+            message: `Match ${activeMatchIdxRef.current + 1}: Fasa 1 tamat (${evalRes.validCount}/${bootstrapGateRef.current.expectedTeams} slot, ${evalRes.reason}) → Fasa 2 Live aktif (RapidOCR dihentikan)`,
+            details: { matchNo: activeMatchIdxRef.current + 1, validCount: evalRes.validCount, expectedTeams: bootstrapGateRef.current.expectedTeams, reason: evalRes.reason },
+            captureSnapshot: false,
+          });
           appendLog(
             'info',
-            `PHASE 1 TAMAT (${evalRes.reason}): ${evalRes.validCount}/${bootstrapGateRef.current.expectedTeams} slot dikunci — beralih ke PHASE 2 LIVE (RapidOCR dihentikan).`
+            `MATCH ${activeMatchIdxRef.current + 1} PHASE 1 TAMAT (${evalRes.reason}): ${evalRes.validCount}/${bootstrapGateRef.current.expectedTeams} slot dikunci — beralih ke PHASE 2 LIVE (RapidOCR dihentikan).`
           );
         }
       }
@@ -3077,6 +3163,14 @@ export default function LiveCapturePanel({
     if (!wCanvas || !wCanvas.width || !lastScan?.cards?.length) {
       setSensorAlertBanner('Sambung tingkap GameLoop & pastikan kad team kelihatan sebelum Bootstrap IGN.');
       return;
+    }
+    // Allow 1-click re-arm of Phase 1 for the current match if already in Phase 2
+    if (bootstrapGateRef.current?.phase === 'PHASE_2_LIVE') {
+      visualIdentitiesRef.current.clear();
+      ignCacheRef.current.clear();
+      bootstrapGateRef.current = null;
+      setBootstrapPhase('IDLE');
+      setBootstrapProgress({ done: 0, total: 0 });
     }
     await runPhase1BootstrapForCards(wCanvas, lastScan.cards, { silent: false });
   };
