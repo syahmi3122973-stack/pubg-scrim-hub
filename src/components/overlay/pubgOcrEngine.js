@@ -1145,9 +1145,35 @@ export function analyzeKillDigitStructure(
     botBar >= 0.3;
   const sixStrict = looksLikeSix && trUpper <= 0.18 && mlBay >= 0.46;
 
+  // Structural 0 vs 1 disambiguation for PUBG condensed font (prevents '/0' misread as '|'/'[1]'/'1]')
+  const centerHole = boxRatio(0.3, 0.7, 0.34, 0.66);
+  const aspectRatio = sliceW / Math.max(1, inkH);
+  const looksLikeZero =
+    singleDigitLikely &&
+    !looksLikeFive &&
+    !looksLikeSix &&
+    !looksLikeNine &&
+    aspectRatio >= 0.35 &&
+    aspectRatio <= 0.88 &&
+    topBar >= 0.24 &&
+    botBar >= 0.24 &&
+    tlUpper >= 0.26 &&
+    trUpper >= 0.26 &&
+    mrBot >= 0.26 &&
+    centerHole <= 0.15;
+  const looksLikeOne =
+    singleDigitLikely &&
+    !looksLikeZero &&
+    !looksLikeFive &&
+    !looksLikeSix &&
+    !looksLikeNine &&
+    aspectRatio <= 0.32;
+
   return {
     singleDigitLikely,
     twoDigitLikely,
+    looksLikeZero,
+    looksLikeOne,
     looksLikeFive,
     looksLikeSix,
     sixStrict,

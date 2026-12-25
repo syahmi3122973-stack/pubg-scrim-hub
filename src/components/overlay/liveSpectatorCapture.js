@@ -699,12 +699,47 @@ async function readSpectatorTeamCounter(worker, canvas, rect) {
     const parsedRemPlayers = mRem
       ? clampInt(mRem[1].replace(/[|!lI]/g, '1').replace(/[Oo]/g, '0').replace(/S/g, '5').replace(/\D/g, '').slice(0, 3), 1, 100, 0)
       : 0;
-    const remPlayersVal = parsedRemPlayers >= 1 && parsedRemPlayers <= 100 ? parsedRemPlayers : null;
     const mTeam = text.match(/t[ea]{1,2}[mn]s?\s*[:-]?\s*([|!/\\]?\s*[0-9lIoOS]{1,2}(?:\s*[0-9lIoOS])?)/i);
     if (mTeam) {
       const norm = mTeam[1].replace(/[|!lI]/g, '1').replace(/[Oo]/g, '0').replace(/S/g, '5').replace(/\D/g, '').slice(0, 2);
       const val = clampInt(norm, 1, 25, 0);
       if (val >= 1 && val <= 25) {
+        // Physics invariant: remaining players can NEVER be less than remaining teams or > teams * 4
+        let remPlayersVal =
+          parsedRemPlayers >= val && parsedRemPlayers <= Math.min(100, val * 4)
+            ? parsedRemPlayers
+            : null;
+        if (remPlayersVal === null) {
+          // Dedicated numeric-only crop on the "Remaining XX" slot (between "Remaining" and "Team")
+          for (const remMargin of [18, 11]) {
+            const remCrop = prepareOcrCropCanvas(
+              canvas,
+              rect.x + rect.w * 0.34,
+              rect.y + rect.h * 0.12,
+              rect.w * 0.24,
+              rect.h * 0.86,
+              {
+                scale: fullScale,
+                mode: 'luma',
+                adaptiveBg: true,
+                autoStretch: true,
+                bgMargin: remMargin,
+                pad: 12,
+              }
+            );
+            await worker.setParameters({
+              tessedit_char_whitelist: '0123456789',
+              tessedit_pageseg_mode: '7',
+            });
+            const rRes = await worker.recognize(remCrop);
+            const rDigits = String(rRes?.data?.text || '').replace(/\D/g, '').slice(0, 3);
+            const rNum = clampInt(rDigits, 1, 100, 0);
+            if (rNum >= val && rNum <= Math.min(100, val * 4)) {
+              remPlayersVal = rNum;
+              break;
+            }
+          }
+        }
         return { raw: text.trim(), remainingTeams: val, remainingPlayers: remPlayersVal };
       }
     }
@@ -796,7 +831,7 @@ function eraseLeadingSlashFromCrop(cropCanvas, isDimmed = false) {
   return cropCanvas;
 }
 
-function parseKillLineString(raw) {
+export function parseKillLineString(raw) {
   const cleaned = String(raw || '')
     .trim()
     .replace(/^[/?\\+]+/, '')
@@ -812,6 +847,10 @@ function parseKillLineString(raw) {
   }
   const noBrackets = rawPrefix.replace(/[()[\]{}?]+/g, '');
   const hasSplitLoopSuffix = /[)\]}]$/.test(rawPrefix);
+  // Broken '0' frequently reads as '[1]' or '1]' — never assume 1, force isolated digit verification!
+  if (hasSplitLoopSuffix && /^[|!lI1]+$/.test(noBrackets)) {
+    return null;
+  }
   const numPart = /\d/.test(noBrackets)
     ? noBrackets.replace(/^[|!lI]+(?=\d)/, '').replace(/[OoQD]/g, '0')
     : !hasSplitLoopSuffix
@@ -1118,6 +1157,8 @@ function isolateKillDigitCrop(cropCanvas) {
     canvas: numCanvas,
     singleDigitLikely: struct.singleDigitLikely,
     twoDigitLikely: struct.twoDigitLikely,
+    looksLikeZero: struct.looksLikeZero,
+    looksLikeOne: struct.looksLikeOne,
     looksLikeFive: struct.looksLikeFive,
     looksLikeSix: struct.looksLikeSix,
     sixStrict: struct.sixStrict,
@@ -1164,17 +1205,66 @@ export function packKillBatchBinary(ctx, cards = []) {
   const crops = [];
   for (const card of cards) {
     if (!card?.isOccupied || !card.slot || !Array.isArray(card.bands)) continue;
-    const kx = Math.max(0, Math.round(card.x + card.w * 0.708));
-    const kw = Math.max(8, Math.min(ctx.canvas.width - kx, Math.round(card.w * 0.125)));
+    const scanX = Math.max(0, Math.round(card.x + card.w * 0.705));
+    const scanW = Math.max(12, Math.min(ctx.canvas.width - scanX, Math.round(card.w * 0.115)));
     for (let r = 0; r < Math.min(4, card.bands.length); r += 1) {
       const b = card.bands[r];
       const by = Math.max(0, Math.round(b.y - 1));
       const bh = Math.max(8, Math.min(ctx.canvas.height - by, Math.round(b.h + 2)));
-      if (kw <= 0 || bh <= 0 || crops.length >= 64) continue;
-      const rgba = ctx.getImageData(kx, by, kw, bh).data;
+      if (scanW <= 0 || bh <= 0 || crops.length >= 64) continue;
+      const rgba = ctx.getImageData(scanX, by, scanW, bh).data;
+      const fullLuma = new Uint8Array(scanW * bh);
+      let minRowLuma = 255;
+      let maxRowLuma = 0;
+      for (let i = 0, p = 0; i < fullLuma.length; i += 1, p += 4) {
+        const v = Math.round(rgba[p] * 0.299 + rgba[p + 1] * 0.587 + rgba[p + 2] * 0.114);
+        fullLuma[i] = v;
+        if (v < minRowLuma) minRowLuma = v;
+        if (v > maxRowLuma) maxRowLuma = v;
+      }
+      // Locate horizontal bright ink runs in "/X Eliminations": Run #0 = '/', Run #1 = digit X (stop before 'Eliminations')
+      const inkThresh = Math.max(minRowLuma + 22, Math.round(minRowLuma + (maxRowLuma - minRowLuma) * 0.42));
+      const runs = [];
+      let inRun = false;
+      let rStart = 0;
+      for (let x = 0; x < scanW; x += 1) {
+        let cnt = 0;
+        for (let y = 0; y < bh; y += 1) {
+          if (fullLuma[y * scanW + x] >= inkThresh) cnt += 1;
+        }
+        if (cnt >= 2) {
+          if (!inRun) {
+            inRun = true;
+            rStart = x;
+          }
+        } else if (inRun) {
+          runs.push({ s: rStart, e: x - 1, w: x - rStart });
+          inRun = false;
+        }
+      }
+      if (inRun) runs.push({ s: rStart, e: scanW - 1, w: scanW - rStart });
+
+      // Pick the digit run (skip thin leftmost '/' slash run if a second run follows cleanly)
+      let dx0 = Math.round(scanW * 0.22);
+      let dx1 = Math.min(scanW - 1, Math.round(scanW * 0.62));
+      if (runs.length >= 2 && runs[0].w <= Math.max(5, Math.round(bh * 0.48))) {
+        dx0 = Math.max(0, runs[1].s - 2);
+        let endIdx = runs[1].e;
+        // Include second digit of a 2-digit number (e.g. "10") if gap is tight (< 0.25*bh)
+        if (runs.length >= 3 && runs[2].s - runs[1].e <= Math.max(3, Math.round(bh * 0.26)) && runs[2].e - runs[1].s <= Math.round(bh * 1.15)) {
+          endIdx = runs[2].e;
+        }
+        dx1 = Math.min(scanW - 1, endIdx + 2);
+      } else if (runs.length === 1) {
+        dx0 = Math.max(0, runs[0].s - 2);
+        dx1 = Math.min(scanW - 1, Math.min(runs[0].e + 2, dx0 + Math.round(bh * 1.15)));
+      }
+      const kw = Math.max(6, dx1 - dx0 + 1);
       const luma = new Uint8Array(kw * bh);
-      for (let i = 0, p = 0; i < luma.length; i += 1, p += 4) {
-        luma[i] = Math.round(rgba[p] * 0.299 + rgba[p + 1] * 0.587 + rgba[p + 2] * 0.114);
+      for (let y = 0; y < bh; y += 1) {
+        for (let x = 0; x < kw; x += 1) {
+          luma[y * kw + x] = fullLuma[y * scanW + (dx0 + x)];
+        }
       }
       crops.push({ slot: Number(card.slot) & 0xff, row: r & 0xff, w: kw, h: bh, luma });
     }
@@ -1331,7 +1421,10 @@ export async function readSpectatorCardKills(
       const iso = isolateKillDigitCrop(crop);
       let resolvedDigit = null;
       if (iso) {
-        if (iso.looksLikeFive) {
+        if (iso.looksLikeZero) {
+          resolvedDigit = 0;
+          digitRaw = 'struct:0';
+        } else if (iso.looksLikeFive) {
           resolvedDigit = 5;
           digitRaw = 'struct:5';
         } else if (iso.looksLikeNine && (kills === null || kills === 6 || kills === 9 || kills === 8)) {
@@ -1364,7 +1457,12 @@ export async function readSpectatorCardKills(
           } else if (!dMatch && iso.looksLikeEleven) {
             dMatch = '11';
           }
-          if (dMatch) resolvedDigit = clampInt(dMatch, 0, 25, 0);
+          if (dMatch) {
+            resolvedDigit = clampInt(dMatch, 0, 25, 0);
+          } else if (iso.looksLikeOne && /^[|!lI1]+$/.test(rawLeadToken)) {
+            resolvedDigit = 1;
+            digitRaw = 'struct:1';
+          }
         }
       }
 
@@ -1381,7 +1479,10 @@ export async function readSpectatorCardKills(
         eraseLeadingSlashFromCrop(softCrop, isDimmedCard);
         const softIso = isolateKillDigitCrop(softCrop);
         if (softIso) {
-          if (softIso.looksLikeFive) {
+          if (softIso.looksLikeZero) {
+            resolvedDigit = 0;
+            digitRaw = digitRaw ? `${digitRaw}/struct:0` : 'struct:0';
+          } else if (softIso.looksLikeFive) {
             resolvedDigit = 5;
             digitRaw = digitRaw ? `${digitRaw}/struct:5` : 'struct:5';
           } else if (softIso.looksLikeNine && (kills === null || kills === 6 || kills === 9 || kills === 8)) {
@@ -1408,6 +1509,9 @@ export async function readSpectatorCardKills(
               resolvedDigit = clampInt(finalStr, 0, 25, 0);
             } else if (softIso.looksLikeEleven) {
               resolvedDigit = 11;
+            } else if (softIso.looksLikeOne && /^[|!lI1]+$/.test(rawLeadToken)) {
+              resolvedDigit = 1;
+              digitRaw = digitRaw ? `${digitRaw}/struct:1` : 'struct:1';
             }
           }
         }
@@ -1417,10 +1521,15 @@ export async function readSpectatorCardKills(
         rawLeadToken.length <= 2 &&
         !/elim|imin|bimin|gimin/i.test(rawLeadToken) &&
         /^[BbGg]/.test(rawLeadToken);
+      const isAmbiguousSlashOrBracketOne =
+        kills === 1 && (/[|\][!lI{}()]/.test(rawLeadToken) || /^[|!lI]+$/.test(rawLeadToken));
       if (resolvedDigit !== null) {
         // PUBG condensed '6' often reads as 'B' on full-line OCR and '0' on isolated digits — never wipe 'B'/'G' down to 0
         kills = resolvedDigit === 0 && hasElimWord && isShortBG ? 6 : resolvedDigit;
-      } else if (kills === null || (isDimmedCard && !hasElimWord && kills === 1 && /^[|!lI[\]{}]+$/.test(rawLeadToken))) {
+      } else if (isAmbiguousSlashOrBracketOne) {
+        // NEVER commit phantom +1 when '|' / '[1]' / '1]' failed isolated digit verification ([d:s:])!
+        kills = null;
+      } else if (kills === null) {
         kills = hasElimWord && isShortBG ? 6 : 0;
       }
     }

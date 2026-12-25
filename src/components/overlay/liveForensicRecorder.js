@@ -369,10 +369,7 @@ export class LiveForensicRecorder {
   }
 
   getStats() {
-    const rejectedCount =
-      (this.categoryCounts.KILL_REJECTED || 0) +
-      (this.reasonCounts.TESS_ONNX_DISAGREE || 0) +
-      (this.reasonCounts.PHYSICS_ANOMALY || 0);
+    const rejectedCount = this.categoryCounts.KILL_REJECTED || 0;
     return {
       matchId: this.matchId,
       totalEvents: this.events.length,

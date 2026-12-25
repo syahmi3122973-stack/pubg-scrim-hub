@@ -1267,7 +1267,23 @@ export default function LiveCapturePanel({
       let stableRemainingPlayers = remPlayersConsensusRef.current.committed;
       const rawRemPlayersList = validResults
         .map((r) => r.scan?.remainingPlayers)
-        .filter((n) => Number.isFinite(n) && n >= 1 && n <= 100);
+        .filter((n) => {
+          if (!Number.isFinite(n) || n < 1 || n > 100) return false;
+          if (Number.isFinite(stableRemainingTeams) && stableRemainingTeams >= 2) {
+            if (n < stableRemainingTeams || n > Math.min(100, stableRemainingTeams * 4)) return false;
+          }
+          return true;
+        });
+      if (
+        Number.isFinite(stableRemainingPlayers) &&
+        Number.isFinite(stableRemainingTeams) &&
+        stableRemainingTeams >= 2 &&
+        (stableRemainingPlayers < stableRemainingTeams || stableRemainingPlayers > Math.min(100, stableRemainingTeams * 4))
+      ) {
+        // Reject stale impossible committed value (e.g. "Remaining 1" while 17 teams are alive)
+        remPlayersConsensusRef.current = { candidate: null, count: 0, committed: null };
+        stableRemainingPlayers = null;
+      }
       if (rawRemPlayersList.length > 0) {
         const rawRP = Math.min(...rawRemPlayersList);
         const rpc = remPlayersConsensusRef.current;
@@ -1389,7 +1405,7 @@ export default function LiveCapturePanel({
               reasonCode: 'UNRESOLVED_SLOT_DIGIT',
               priority: 'high',
               source: slotKey,
-              cardRect: card.rect,
+              cardRect: card.rect || (Number.isFinite(card.x) ? { x: card.x, y: card.y, w: card.w, h: card.h } : null),
               message: `Kad #${card.index} aktif tetapi nombor slot gagal dibaca`,
               details: { cardIndex: card.index, rawKillLines: card.rawKillLines || [], players: card.players || [] },
               captureSnapshot: true,
@@ -1404,7 +1420,7 @@ export default function LiveCapturePanel({
               priority: 'high',
               slot: Number(card.slot),
               source: slotKey,
-              cardRect: card.rect,
+              cardRect: card.rect || (Number.isFinite(card.x) ? { x: card.x, y: card.y, w: card.w, h: card.h } : null),
               message: `Slot #${card.slot} ditolak oleh Cross-Slot Shift Guard (frame berganjak)`,
               details: { players: card.players || [], totalKills: card.totalKills, rawKillLines: card.rawKillLines || [] },
               captureSnapshot: true,
@@ -1419,7 +1435,7 @@ export default function LiveCapturePanel({
               priority: 'high',
               slot: Number(card.slot),
               source: slotKey,
-              cardRect: card.rect,
+              cardRect: card.rect || (Number.isFinite(card.x) ? { x: card.x, y: card.y, w: card.w, h: card.h } : null),
               message: `Slot #${card.slot} ditolak — badgeDensity=${Number(card.badgeDensity).toFixed(2)} >= 0.45 (skrin cerah/transisi)`,
               details: { badgeDensity: card.badgeDensity, p98IgnLuma: card.p98IgnLuma, totalKills: card.totalKills },
               captureSnapshot: true,
@@ -1435,7 +1451,7 @@ export default function LiveCapturePanel({
               priority: 'low',
               slot: slotNum,
               source: slotKey,
-              cardRect: card.rect,
+              cardRect: card.rect || (Number.isFinite(card.x) ? { x: card.x, y: card.y, w: card.w, h: card.h } : null),
               message: `Slot #${slotNum} tiada dalam roster Sheets aktif`,
               details: { totalKills: card.totalKills },
               captureSnapshot: false,
@@ -1547,7 +1563,7 @@ export default function LiveCapturePanel({
                   before: nextKills,
                   after: card.totalKills,
                   source: slotKey,
-                  cardRect: card.rect,
+                  cardRect: card.rect || (Number.isFinite(card.x) ? { x: card.x, y: card.y, w: card.w, h: card.h } : null),
                   message: `Siling global sekat Slot #${slotNum}: ${nextKills} -> ${card.totalKills}K (ceiling=${globalKillCeiling}, lobbyOther=${currentLobbyKillsOther})`,
                   details: {
                     readConf,
@@ -1583,7 +1599,7 @@ export default function LiveCapturePanel({
                   before: prevCommitted,
                   after: nextKills,
                   source: slotKey,
-                  cardRect: card.rect,
+                  cardRect: card.rect || (Number.isFinite(card.x) ? { x: card.x, y: card.y, w: card.w, h: card.h } : null),
                   message: `Kill disahkan Slot #${slotNum}: ${prevCommitted} -> ${nextKills}K (${readConf}% conf, w=${candidateWeight.toFixed(2)}/${neededKillFrames})`,
                   details: {
                     readConf,
@@ -1614,7 +1630,7 @@ export default function LiveCapturePanel({
                   before: nextKills,
                   after: card.totalKills,
                   source: slotKey,
-                  cardRect: card.rect,
+                  cardRect: card.rect || (Number.isFinite(card.x) ? { x: card.x, y: card.y, w: card.w, h: card.h } : null),
                   message: `Slot #${slotNum} tahan ${nextKills} -> ${card.totalKills}K (berat undi ${candidateWeight.toFixed(2)} < ${neededKillFrames})`,
                   details: {
                     readConf,
@@ -1652,7 +1668,7 @@ export default function LiveCapturePanel({
                     before: prevCommitted,
                     after: nextKills,
                     source: slotKey,
-                    cardRect: card.rect,
+                    cardRect: card.rect || (Number.isFinite(card.x) ? { x: card.x, y: card.y, w: card.w, h: card.h } : null),
                     message: `Pembetulan turun Slot #${slotNum}: ${prevCommitted} -> ${nextKills}K (${readConf}% conf)`,
                     details: {
                       readConf,
@@ -1679,7 +1695,7 @@ export default function LiveCapturePanel({
                     before: nextKills,
                     after: card.totalKills,
                     source: slotKey,
-                    cardRect: card.rect,
+                    cardRect: card.rect || (Number.isFinite(card.x) ? { x: card.x, y: card.y, w: card.w, h: card.h } : null),
                     message: `Slot #${slotNum} tahan turun ${nextKills} -> ${card.totalKills}K (w=${candidateWeight.toFixed(2)}/${neededLowerFrames})`,
                     details: { readConf, candidateWeight, neededLowerFrames, rawKillLines: card.rawKillLines || [] },
                     captureSnapshot: false,
@@ -1703,7 +1719,7 @@ export default function LiveCapturePanel({
                   before: nextKills,
                   after: card.totalKills,
                   source: slotKey,
-                  cardRect: card.rect,
+                  cardRect: card.rect || (Number.isFinite(card.x) ? { x: card.x, y: card.y, w: card.w, h: card.h } : null),
                   message: `Tolak turun kill Slot #${slotNum}: ${nextKills} -> ${card.totalKills}K (${blockReason}, bands=${card.rowBandCount}/${knownRowCount}, conf=${readConf}%)`,
                   details: {
                     readConf,
@@ -1736,7 +1752,7 @@ export default function LiveCapturePanel({
               before: nextKills,
               after: card.totalKills,
               source: slotKey,
-              cardRect: card.rect,
+              cardRect: card.rect || (Number.isFinite(card.x) ? { x: card.x, y: card.y, w: card.w, h: card.h } : null),
               message: `Bacaan kill Slot #${slotNum} ditolak (${rejCode}, conf=${readConf}%, raw=${card.totalKills}K)`,
               details: {
                 readConf,
@@ -1794,7 +1810,7 @@ export default function LiveCapturePanel({
                 before: 'OUT',
                 after: 'ALIVE',
                 source: slotKey,
-                cardRect: card.rect,
+                cardRect: card.rect || (Number.isFinite(card.x) ? { x: card.x, y: card.y, w: card.w, h: card.h } : null),
                 message: `Pemulihan ALIVE Slot #${slotNum} (p98IgnLuma=${card.p98IgnLuma})`,
                 details: { p98IgnLuma: card.p98IgnLuma, rowMaxLumas: card.rowMaxLumas || [], badgeDensity: card.badgeDensity },
                 captureSnapshot: true,
@@ -1834,7 +1850,7 @@ export default function LiveCapturePanel({
                   before: null,
                   after: 1,
                   source: slotKey,
-                  cardRect: card.rect,
+                  cardRect: card.rect || (Number.isFinite(card.x) ? { x: card.x, y: card.y, w: card.w, h: card.h } : null),
                   message: `Slot #${slotNum} dikunci sebagai #1 WWCD (${usedRanks.size}/${totalSquads - 1} rank lain terisi)`,
                   captureSnapshot: true,
                 });
@@ -1900,7 +1916,7 @@ export default function LiveCapturePanel({
                   before: 'ALIVE',
                   after: `OUT #${nextElimRank} (${nextKills}K)`,
                   source: slotKey,
-                  cardRect: card.rect,
+                  cardRect: card.rect || (Number.isFinite(card.x) ? { x: card.x, y: card.y, w: card.w, h: card.h } : null),
                   message: `ELIMINATED Slot #${slotNum}: Rank #${nextElimRank} (target=#${targetRank}, raw=#${rawCandidate}) • ${nextKills}K`,
                   details: {
                     nextElimRank,
@@ -2202,8 +2218,10 @@ export default function LiveCapturePanel({
               rows: (c.players || []).map((p, idx) => {
                 const oPred = onnxMap[`${Number(c.slot)}:${idx}`];
                 const tessK = Number.isFinite(Number(p.kills)) ? Number(p.kills) : null;
-                const onnxK = oPred && Number.isFinite(Number(oPred.kills)) ? Number(oPred.kills) : null;
+                const rawOnnxK = oPred && Number.isFinite(Number(oPred.kills)) ? Number(oPred.kills) : null;
                 const onnxC = oPred && Number.isFinite(Number(oPred.conf)) ? Number(oPred.conf) : null;
+                // Ignore low-confidence ONNX guesses (< 70%) so ambiguous/dim crops abstain instead of causing false disagrees
+                const onnxK = rawOnnxK !== null && onnxC !== null && onnxC >= 0.7 ? rawOnnxK : null;
                 if (tessK !== null && onnxK !== null && tessK !== onnxK) {
                   recordForensic({
                     category: 'KILL_REJECTED',
@@ -2216,7 +2234,7 @@ export default function LiveCapturePanel({
                     after: onnxK,
                     source: 'A',
                     canvas: wCanvas,
-                    cardRect: c.rect,
+                    cardRect: c.rect || (Number.isFinite(c.x) ? { x: c.x, y: c.y, w: c.w, h: c.h } : null),
                     simNowMs,
                     message: `Tesseract (${tessK}K) vs ONNX (${onnxK}K, ${Math.round((onnxC || 0) * 100)}%) tak sepadan di Slot #${c.slot} baris ${idx + 1}`,
                     details: {
@@ -2244,6 +2262,14 @@ export default function LiveCapturePanel({
                 };
               }),
             }));
+            const safeRemPlayers =
+              Number.isFinite(stableRemainingPlayers) &&
+              (!Number.isFinite(stableRemainingTeams) ||
+                stableRemainingTeams < 2 ||
+                (stableRemainingPlayers >= stableRemainingTeams &&
+                  stableRemainingPlayers <= Math.min(100, stableRemainingTeams * 4)))
+                ? stableRemainingPlayers
+                : null;
             const r = await fetch('http://127.0.0.1:3030/api/engine/observe', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
@@ -2255,7 +2281,7 @@ export default function LiveCapturePanel({
                 fullSweepCompleted: adbZoneRef.current === 'bottom',
                 phase1Complete: !bootstrapGateRef.current || bootstrapGateRef.current.phase === 'PHASE_2_LIVE',
                 isPostMatchResult: Boolean(primaryScan?.isPostMatchResult),
-                remainingPlayers: stableRemainingPlayers,
+                remainingPlayers: safeRemPlayers,
                 remainingTeams: stableRemainingTeams,
                 cards: obsCards,
               }),
