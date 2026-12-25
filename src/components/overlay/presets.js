@@ -671,6 +671,8 @@ export function normalizeOverlayConfig(raw) {
         ...(r?.disqualified ? { disqualified: true } : {}),
         ...(tagFontPx >= 8 ? { tagFontPx } : {}),
         ...(r?.logoUrl ? { logoUrl: String(r.logoUrl) } : {}),
+        ...(r?.countryFlag ? { countryFlag: String(r.countryFlag).trim().slice(0, 12) } : {}),
+        ...(r?.countryCode ? { countryCode: String(r.countryCode).trim().toUpperCase().slice(0, 4) } : {}),
         ...normalizeMatchScore(r),
       };
     });
@@ -734,6 +736,7 @@ export function normalizeOverlayConfig(raw) {
         ['ingameAliveBarH', 0, 28, 0],
         ['ingameElmW', 36, 130, 64],
         ['ingamePtsW', 36, 130, 64],
+        ['ingameLogoFlagIntervalSec', 2, 10, 4],
         ['ingameRowH', 0, 54, 0],
         ['ingameHeaderH', 0, 56, 0],
         ['ingameRankFontPx', 0, 28, 0],
@@ -761,11 +764,29 @@ export function normalizeOverlayConfig(raw) {
       ...(typeof raw.standings.ingameShowLogo === 'boolean'
         ? { ingameShowLogo: raw.standings.ingameShowLogo }
         : {}),
+      ...(typeof raw.standings.ingameShowFlag === 'boolean'
+        ? { ingameShowFlag: raw.standings.ingameShowFlag }
+        : {}),
+      ...(typeof raw.standings.ingameLogoFlagSlideshow === 'boolean'
+        ? { ingameLogoFlagSlideshow: raw.standings.ingameLogoFlagSlideshow }
+        : {}),
+      ...(typeof raw.standings.ingameShowTeam === 'boolean'
+        ? { ingameShowTeam: raw.standings.ingameShowTeam }
+        : {}),
+      ...(typeof raw.standings.ingameShowAlive === 'boolean'
+        ? { ingameShowAlive: raw.standings.ingameShowAlive }
+        : {}),
+      ...(typeof raw.standings.ingameShowPts === 'boolean'
+        ? { ingameShowPts: raw.standings.ingameShowPts }
+        : {}),
       ...(typeof raw.standings.ingameShowTotalElm === 'boolean'
         ? { ingameShowTotalElm: raw.standings.ingameShowTotalElm }
         : {}),
       ...(typeof raw.standings.ingameShowMatchElm === 'boolean'
         ? { ingameShowMatchElm: raw.standings.ingameShowMatchElm }
+        : {}),
+      ...(typeof raw.standings.ingameShowLegend === 'boolean'
+        ? { ingameShowLegend: raw.standings.ingameShowLegend }
         : {}),
       ...(typeof raw.standings.allowAdminLogoEdit === 'boolean'
         ? { allowAdminLogoEdit: raw.standings.allowAdminLogoEdit }

@@ -2032,6 +2032,8 @@ export function computeStandingsSorted(standings) {
         teamTag,
         tagFontPx: Number(r?.tagFontPx) >= 8 ? clamp(Math.round(Number(r.tagFontPx)), 8, 28) : 0,
         logoUrl: r?.logoUrl ? String(r.logoUrl) : '',
+        countryFlag: r?.countryFlag ? String(r.countryFlag).trim() : '',
+        countryCode: r?.countryCode ? String(r.countryCode).trim().toUpperCase() : '',
         rank: isDisqualified ? 0 : rankNum,
         wwcd: isDisqualified ? 0 : wwcd,
         placePts: isDisqualified ? 0 : placePts,
@@ -2264,19 +2266,6 @@ function rgbToHex(r, g, b) {
 
 function getMaster1HudLayout(st, rowCount) {
   const count = Math.max(1, rowCount);
-  const rankW = clamp(Math.round(Number(st?.ingameRankW) || 34), 24, 100);
-  const teamBoxW = clamp(Math.round(Number(st?.ingameTeamW) || 170), 90, 360);
-  const aliveW = clamp(Math.round(Number(st?.ingameAliveW) || 50), 34, 120);
-  const showTotalElm = st?.ingameShowTotalElm !== false;
-  const showMatchElm = Boolean(st?.ingameShowMatchElm);
-  const singleElmW = clamp(Math.round(Number(st?.ingameElmW) || 64), 36, 130);
-  const matchElmW = showMatchElm ? singleElmW : 0;
-  const totalElmW = showTotalElm ? singleElmW : 0;
-  const elmW = matchElmW + totalElmW;
-  const ptsW = clamp(Math.round(Number(st?.ingamePtsW) || 64), 36, 130);
-  const tblW = rankW + teamBoxW + aliveW + elmW + ptsW;
-  const tblLeft = STAGE_WIDTH - tblW;
-
   const rawRowH = Number(st?.ingameRowH);
   const rowH =
     Number.isFinite(rawRowH) && rawRowH >= 22
@@ -2284,30 +2273,69 @@ function getMaster1HudLayout(st, rowCount) {
       : count <= 18
       ? 36
       : Math.max(27, Math.floor(684 / count));
+
+  const showLogo = st?.ingameShowLogo !== false;
+  const showFlag = Boolean(st?.ingameShowFlag);
+  const logoFlagSlideshow = Boolean(st?.ingameLogoFlagSlideshow) && showLogo && showFlag;
+  const showTeam = st?.ingameShowTeam !== false;
+  const showAlive = st?.ingameShowAlive !== false;
+  const showPts = st?.ingameShowPts !== false;
+  const showTotalElm = st?.ingameShowTotalElm !== false;
+  const showMatchElm = Boolean(st?.ingameShowMatchElm);
+  const showLegend = st?.ingameShowLegend !== false && showAlive;
+
+  const rawTeamW = clamp(Math.round(Number(st?.ingameTeamW) || 170), 90, 360);
+  const logoSlotW = showLogo ? Math.max(22, Math.min(42, Math.round(rowH * 0.96), Math.round(rawTeamW * 0.3))) : 0;
+  const flagSlotW = showFlag ? Math.max(26, Math.min(38, Math.round(rowH * 0.94))) : 0;
+  const mediaW = logoFlagSlideshow ? Math.max(logoSlotW, flagSlotW) : logoSlotW + flagSlotW;
+
+  const rankW = clamp(Math.round(Number(st?.ingameRankW) || 34), 24, 100);
+  const teamBoxW = showTeam ? Math.max(rawTeamW, mediaW + 48) : mediaW > 0 ? mediaW + 6 : 0;
+  const aliveW = showAlive ? clamp(Math.round(Number(st?.ingameAliveW) || 50), 34, 120) : 0;
+  const ptsW = showPts ? clamp(Math.round(Number(st?.ingamePtsW) || 64), 36, 130) : 0;
+  const singleElmW = clamp(Math.round(Number(st?.ingameElmW) || 64), 36, 130);
+  const matchElmW = showMatchElm ? singleElmW : 0;
+  const totalElmW = showTotalElm ? singleElmW : 0;
+  const elmW = matchElmW + totalElmW;
+  const tblW = rankW + teamBoxW + aliveW + ptsW + elmW;
+  const tblLeft = STAGE_WIDTH - tblW;
+
   const rawHdrH = Number(st?.ingameHeaderH);
   const hdrH =
     Number.isFinite(rawHdrH) && rawHdrH >= 16
       ? clamp(Math.round(rawHdrH), 16, 56)
       : Math.max(22, Math.min(32, Math.round(rowH * 0.74)));
-  const hdrTop = Math.min(244, Math.max(12, STAGE_HEIGHT - 10 - hdrH - count * rowH));
+  const legendH = showLegend ? Math.max(18, Math.min(24, Math.round(rowH * 0.58))) : 0;
+  const hdrTop = Math.min(244, Math.max(12, STAGE_HEIGHT - 10 - hdrH - count * rowH - legendH));
   const rowsTop = hdrTop + hdrH;
   const rowsBot = rowsTop + count * rowH;
-  const totalH = hdrH + count * rowH;
+  const totalH = hdrH + count * rowH + legendH;
   return {
     count,
     rankW,
     teamBoxW,
+    logoSlotW,
+    flagSlotW,
+    mediaW,
     aliveW,
+    ptsW,
+    showLogo,
+    showFlag,
+    logoFlagSlideshow,
+    showTeam,
+    showAlive,
+    showPts,
     showTotalElm,
     showMatchElm,
+    showLegend,
     matchElmW,
     totalElmW,
     elmW,
-    ptsW,
     tblW,
     tblLeft,
     rowH,
     hdrH,
+    legendH,
     hdrTop,
     rowsTop,
     rowsBot,
@@ -2654,31 +2682,67 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
   const {
     rankW,
     teamBoxW,
+    logoSlotW,
+    flagSlotW,
+    mediaW,
     aliveW,
+    ptsW,
+    showLogo: layoutShowLogo,
+    showFlag,
+    logoFlagSlideshow,
+    showTeam,
+    showAlive,
+    showPts,
     showTotalElm,
     showMatchElm,
+    showLegend,
     matchElmW,
     totalElmW,
-    ptsW,
     tblW,
     tblLeft,
     rowH,
     hdrH,
+    legendH,
     hdrTop,
     rowsTop,
     rowsBot,
   } = hudStyle.layout;
+  const effectiveShowLogo = showLogo && layoutShowLogo;
+  const aliveBarHex = resolveHexColor(st.ingameAliveBarColor, '#38BDF8');
+  const [abR, abG, abB] = parseMasterAccentRgb(aliveBarHex);
 
-  const logoW = showLogo
-    ? Math.max(22, Math.min(48, Math.round(rowH), Math.round(teamBoxW * 0.35)))
-    : 0;
+  // PMGC column order: RANK | TEAM ([Flag] [Logo] [Tag]) | ALIVE | PTS | [M.ELM] | [T.ELM]
   const teamX = tblLeft + rankW;
-  const teamColX = teamX + logoW;
-  const teamColW = Math.max(32, teamBoxW - logoW);
+  const teamColX = teamX + (logoFlagSlideshow ? mediaW : flagSlotW + logoSlotW) + (showTeam ? 0 : 0);
+  const teamColW = showTeam ? Math.max(24, teamBoxW - (teamColX - teamX)) : 0;
   const aliveX = teamX + teamBoxW;
-  const matchElmX = aliveX + aliveW;
+  const ptsX = aliveX + aliveW;
+  const matchElmX = ptsX + ptsW;
   const totalElmX = matchElmX + matchElmW;
-  const ptsX = totalElmX + totalElmW;
+
+  // Slideshow cross-fade between Team Logo and Country Flag (driven by frame clock, zero timers)
+  const slideIntervalMs = clamp(Number(st.ingameLogoFlagIntervalSec) || 4, 2, 10) * 1000;
+  const slideFadeMs = Math.min(450, slideIntervalMs * 0.22);
+  let slideLogoAlpha = 1;
+  let slideFlagAlpha = 1;
+  if (logoFlagSlideshow) {
+    const cyclePos = now % (slideIntervalMs * 2);
+    if (cyclePos < slideIntervalMs - slideFadeMs) {
+      slideLogoAlpha = 1;
+      slideFlagAlpha = 0;
+    } else if (cyclePos < slideIntervalMs) {
+      const t = (cyclePos - (slideIntervalMs - slideFadeMs)) / slideFadeMs;
+      slideLogoAlpha = 1 - t;
+      slideFlagAlpha = t;
+    } else if (cyclePos < slideIntervalMs * 2 - slideFadeMs) {
+      slideLogoAlpha = 0;
+      slideFlagAlpha = 1;
+    } else {
+      const t = (cyclePos - (slideIntervalMs * 2 - slideFadeMs)) / slideFadeMs;
+      slideLogoAlpha = t;
+      slideFlagAlpha = 1 - t;
+    }
+  }
 
   const resolveFontPx = (val, min, max, autoPx) => {
     const n = Number(val);
@@ -2718,14 +2782,22 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
     ctx.restore();
   };
 
-  // Header bar (RANK | TEAM | ALIVE | [M.ELM] | [T.ELM] | PTS)
+  // Header bar (RANK | TEAM | ALIVE | PTS | [M.ELM] | [T.ELM])
   if (hdrAlpha > 0.01) {
     ctx.fillStyle = `rgba(${hdrRankR}, ${hdrRankG}, ${hdrRankB}, ${hdrAlpha})`;
     fillSnappedRect(tblLeft, hdrTop, rankW, hdrH);
-    ctx.fillStyle = `rgba(${hdrTeamR}, ${hdrTeamG}, ${hdrTeamB}, ${hdrAlpha})`;
-    fillSnappedRect(teamX, hdrTop, teamBoxW, hdrH);
-    ctx.fillStyle = `rgba(${hdrTeamR}, ${hdrTeamG}, ${hdrTeamB}, ${hdrAlpha})`;
-    fillSnappedRect(aliveX, hdrTop, aliveW, hdrH);
+    if (teamBoxW > 0) {
+      ctx.fillStyle = `rgba(${hdrTeamR}, ${hdrTeamG}, ${hdrTeamB}, ${hdrAlpha})`;
+      fillSnappedRect(teamX, hdrTop, teamBoxW, hdrH);
+    }
+    if (showAlive) {
+      ctx.fillStyle = `rgba(${hdrTeamR}, ${hdrTeamG}, ${hdrTeamB}, ${hdrAlpha})`;
+      fillSnappedRect(aliveX, hdrTop, aliveW, hdrH);
+    }
+    if (showPts) {
+      ctx.fillStyle = `rgba(${hdrPtsR}, ${hdrPtsG}, ${hdrPtsB}, ${hdrAlpha})`;
+      fillSnappedRect(ptsX, hdrTop, ptsW, hdrH);
+    }
     if (showMatchElm) {
       ctx.fillStyle = `rgba(${hdrElmR}, ${hdrElmG}, ${hdrElmB}, ${hdrAlpha})`;
       fillSnappedRect(matchElmX, hdrTop, matchElmW, hdrH);
@@ -2734,8 +2806,6 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
       ctx.fillStyle = `rgba(${hdrElmR}, ${hdrElmG}, ${hdrElmB}, ${hdrAlpha})`;
       fillSnappedRect(totalElmX, hdrTop, totalElmW, hdrH);
     }
-    ctx.fillStyle = `rgba(${hdrPtsR}, ${hdrPtsG}, ${hdrPtsB}, ${hdrAlpha})`;
-    fillSnappedRect(ptsX, hdrTop, ptsW, hdrH);
   }
 
   const resolveAlign = (val, fallback) =>
@@ -2746,14 +2816,16 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
     if (align === 'right') return { x: boxX + boxW - padR, maxW: usableW, align: 'right' };
     return { x: boxX + boxW / 2, maxW: usableW, align: 'center' };
   };
-  const teamPadLeft = showLogo ? 4 : 10;
+  const teamPadLeft = effectiveShowLogo || showFlag ? 4 : 10;
   const elmAlign = resolveAlign(st.ingameElmTextAlign, 'center');
   const rankPos = alignedTextPos(tblLeft, rankW, resolveAlign(st.ingameRankTextAlign, 'center'), 4, 4);
-  const teamPos = alignedTextPos(teamColX, teamColW, resolveAlign(st.ingameTeamTextAlign, 'left'), teamPadLeft, 6);
-  const alivePos = alignedTextPos(aliveX, aliveW, 'center', 2, 2);
+  const teamPos = showTeam
+    ? alignedTextPos(teamColX, teamColW, resolveAlign(st.ingameTeamTextAlign, 'left'), teamPadLeft, 6)
+    : null;
+  const alivePos = showAlive ? alignedTextPos(aliveX, aliveW, 'center', 2, 2) : null;
+  const ptsPos = showPts ? alignedTextPos(ptsX, ptsW, resolveAlign(st.ingamePtsTextAlign, 'center'), 6, 6) : null;
   const matchElmPos = showMatchElm ? alignedTextPos(matchElmX, matchElmW, elmAlign, 4, 4) : null;
   const totalElmPos = showTotalElm ? alignedTextPos(totalElmX, totalElmW, elmAlign, 4, 4) : null;
-  const ptsPos = alignedTextPos(ptsX, ptsW, resolveAlign(st.ingamePtsTextAlign, 'center'), 6, 6);
 
   ctx.save();
   ctx.fillStyle = st.ingameHeaderTextColor ? hdrTextColor : 'rgba(255, 255, 255, 0.92)';
@@ -2764,20 +2836,29 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
   const hdrMidY = hdrTop + hdrH / 2;
   ctx.textAlign = rankPos.align;
   ctx.fillText('RANK', rankPos.x, hdrMidY, rankPos.maxW);
-  ctx.textAlign = teamPos.align;
-  ctx.fillText('TEAM', teamPos.x, hdrMidY, teamPos.maxW);
-  ctx.textAlign = alivePos.align;
-  ctx.fillText('ALIVE', alivePos.x, hdrMidY, alivePos.maxW);
+  if (teamBoxW > 0) {
+    const teamHdrPos = showTeam
+      ? teamPos
+      : alignedTextPos(teamX, teamBoxW, 'center', 2, 2);
+    ctx.textAlign = teamHdrPos.align;
+    ctx.fillText('TEAM', teamHdrPos.x, hdrMidY, teamHdrPos.maxW);
+  }
+  if (alivePos) {
+    ctx.textAlign = alivePos.align;
+    ctx.fillText('ALIVE', alivePos.x, hdrMidY, alivePos.maxW);
+  }
+  if (ptsPos) {
+    ctx.textAlign = ptsPos.align;
+    ctx.fillText('PTS', ptsPos.x, hdrMidY, ptsPos.maxW);
+  }
   if (matchElmPos) {
     ctx.textAlign = matchElmPos.align;
-    ctx.fillText(showTotalElm ? 'M.ELM' : 'ELM', matchElmPos.x, hdrMidY, matchElmPos.maxW);
+    ctx.fillText(showTotalElm ? 'M.ELM' : 'ELIMS', matchElmPos.x, hdrMidY, matchElmPos.maxW);
   }
   if (totalElmPos) {
     ctx.textAlign = totalElmPos.align;
-    ctx.fillText(showMatchElm ? 'T.ELM' : 'ELM', totalElmPos.x, hdrMidY, totalElmPos.maxW);
+    ctx.fillText(showMatchElm ? 'T.ELM' : 'ELIMS', totalElmPos.x, hdrMidY, totalElmPos.maxW);
   }
-  ctx.textAlign = ptsPos.align;
-  ctx.fillText('PTS', ptsPos.x, hdrMidY, ptsPos.maxW);
   ctx.restore();
 
   // Clip sliding rows cleanly within table body
@@ -2833,31 +2914,30 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
       fillSnappedRect(tblLeft, rowTop, rankW, rowH, isSliding);
     }
 
-    // 2. Center Logo + Team Name Box
+    // 2. Center [Flag] + [Logo] + Team Name Box & 2b. ALIVE box
     if (teamAlpha > 0.01) {
       ctx.fillStyle = isDimmed
         ? `rgba(${Math.round(teamBgR * 0.55)}, ${Math.round(teamBgG * 0.55)}, ${Math.round(teamBgB * 0.55)}, ${Math.min(1, teamAlpha + 0.08)})`
         : `rgba(${teamBgR}, ${teamBgG}, ${teamBgB}, ${teamAlpha})`;
-      fillSnappedRect(teamX, rowTop, teamBoxW, rowH, isSliding);
-      // 2b. ALIVE 4-mini-bar background box (same surface layer as Team box)
-      fillSnappedRect(aliveX, rowTop, aliveW, rowH, isSliding);
+      if (teamBoxW > 0) fillSnappedRect(teamX, rowTop, teamBoxW, rowH, isSliding);
+      if (showAlive) fillSnappedRect(aliveX, rowTop, aliveW, rowH, isSliding);
     }
 
-    // 3. ELM Box(es): Current Match &/or Total Tournament
+    // 3. PTS Box (PMGC order: before ELIMS)
+    if (ptsAlpha > 0.01 && showPts) {
+      ctx.fillStyle = isDimmed
+        ? `rgba(${Math.round(ptsBgR * 0.45)}, ${Math.round(ptsBgG * 0.45)}, ${Math.round(ptsBgB * 0.45)}, ${Math.min(1, ptsAlpha + 0.06)})`
+        : `rgba(${ptsBgR}, ${ptsBgG}, ${ptsBgB}, ${ptsAlpha})`;
+      fillSnappedRect(ptsX, rowTop, ptsW, rowH, isSliding);
+    }
+
+    // 4. ELM Box(es): Current Match &/or Total Tournament
     if (elmAlpha > 0.01 && (showMatchElm || showTotalElm)) {
       ctx.fillStyle = isDimmed
         ? `rgba(${Math.round(elmBgR * 0.45)}, ${Math.round(elmBgG * 0.45)}, ${Math.round(elmBgB * 0.45)}, ${Math.min(1, elmAlpha + 0.06)})`
         : `rgba(${elmBgR}, ${elmBgG}, ${elmBgB}, ${elmAlpha})`;
       if (showMatchElm) fillSnappedRect(matchElmX, rowTop, matchElmW, rowH, isSliding);
       if (showTotalElm) fillSnappedRect(totalElmX, rowTop, totalElmW, rowH, isSliding);
-    }
-
-    // 4. PTS Box
-    if (ptsAlpha > 0.01) {
-      ctx.fillStyle = isDimmed
-        ? `rgba(${Math.round(ptsBgR * 0.45)}, ${Math.round(ptsBgG * 0.45)}, ${Math.round(ptsBgB * 0.45)}, ${Math.min(1, ptsAlpha + 0.06)})`
-        : `rgba(${ptsBgR}, ${ptsBgG}, ${ptsBgB}, ${ptsAlpha})`;
-      fillSnappedRect(ptsX, rowTop, ptsW, rowH, isSliding);
     }
 
     // Subtle crisp horizontal hairline border only
@@ -2882,49 +2962,101 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
     ctx.font = rankFont;
     ctx.fillText(String(i + 1), rankPos.x, ry, rankPos.maxW);
 
-    // Optional Team Logo
-    if (showLogo) {
-      const logoImg = row.logoUrl ? getCachedImage(row.logoUrl) : null;
-      if (logoImg) {
+    // Country Flag Emoji + Code & Optional Team Logo (side-by-side or cross-fade slideshow)
+    {
+      const flagEmoji = String(row.countryFlag || '').trim();
+      const flagCode = String(row.countryCode || '').trim().toUpperCase();
+      const hasFlag = showFlag && Boolean(flagEmoji || flagCode);
+      const logoImg = effectiveShowLogo && row.logoUrl ? getCachedImage(row.logoUrl) : null;
+      const hasLogo = Boolean(logoImg);
+      const rowAlphaDim = isDimmed ? 0.45 : 1;
+
+      const flagDrawAlpha = logoFlagSlideshow
+        ? hasLogo
+          ? slideFlagAlpha
+          : 1
+        : 1;
+      const logoDrawAlpha = logoFlagSlideshow
+        ? hasFlag
+          ? slideLogoAlpha
+          : 1
+        : 1;
+
+      const flagBoxX = logoFlagSlideshow ? teamX + 2 : teamX + 2;
+      const flagBoxW = logoFlagSlideshow ? Math.max(20, mediaW - 4) : Math.max(20, flagSlotW - 4);
+      const logoBoxCx = logoFlagSlideshow ? teamX + mediaW / 2 : teamX + flagSlotW + logoSlotW / 2;
+      const logoBoxMax = logoFlagSlideshow ? mediaW - 4 : logoSlotW - 2;
+
+      if (hasFlag && flagDrawAlpha > 0.02) {
+        ctx.save();
+        ctx.globalAlpha = opacity * rowAlphaDim * flagDrawAlpha;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const fcx = flagBoxX + flagBoxW / 2;
+        if (flagEmoji && flagCode) {
+          const emojiPx = Math.max(12, Math.min(18, Math.round(rowH * 0.42)));
+          const codePx = Math.max(8, Math.min(10, Math.round(rowH * 0.25)));
+          ctx.shadowBlur = 0;
+          ctx.font = `400 ${emojiPx}px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif`;
+          ctx.fillText(flagEmoji, fcx, rowTop + rowH * 0.36, flagBoxW);
+          ctx.fillStyle = isDimmed ? 'rgba(161, 161, 170, 0.7)' : 'rgba(255, 255, 255, 0.92)';
+          ctx.font = `700 ${codePx}px ${fontFamily}`;
+          ctx.fillText(flagCode, fcx, rowTop + rowH * 0.78, flagBoxW);
+        } else if (flagEmoji) {
+          const emojiPx = Math.max(14, Math.min(24, Math.round(rowH * 0.56)));
+          ctx.shadowBlur = 0;
+          ctx.font = `400 ${emojiPx}px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif`;
+          ctx.fillText(flagEmoji, fcx, ry, flagBoxW);
+        } else {
+          const codePx = Math.max(9, Math.min(13, Math.round(rowH * 0.32)));
+          ctx.fillStyle = isDimmed ? 'rgba(161, 161, 170, 0.7)' : 'rgba(255, 255, 255, 0.92)';
+          ctx.font = `700 ${codePx}px ${fontFamily}`;
+          ctx.fillText(flagCode, fcx, ry, flagBoxW);
+        }
+        ctx.restore();
+      }
+
+      if (hasLogo && logoDrawAlpha > 0.02) {
         const drawable = getNormalizedLogoDrawable(logoImg);
         const srcW = drawable.naturalWidth || drawable.width || 1;
         const srcH = drawable.naturalHeight || drawable.height || 1;
         const pad = 2;
-        const box = Math.max(14, Math.min(logoW - 2, rowH - pad * 2));
+        const box = Math.max(14, Math.min(logoBoxMax, rowH - pad * 2));
         const aspect = srcW / Math.max(1, srcH);
         const dw = aspect >= 1 ? box : box * aspect;
         const dh = aspect >= 1 ? box / aspect : box;
-        if (isDimmed) ctx.globalAlpha *= 0.45;
+        ctx.save();
+        ctx.globalAlpha = opacity * rowAlphaDim * logoDrawAlpha;
         ctx.shadowColor = 'rgba(0, 0, 0, 0.7)';
         ctx.shadowBlur = 4;
         ctx.drawImage(
           drawable,
-          teamX + logoW / 2 - dw / 2,
+          logoBoxCx - dw / 2,
           rowTop + (rowH - dh) / 2,
           dw,
           dh
         );
-        if (isDimmed) ctx.globalAlpha = opacity;
+        ctx.restore();
       }
     }
 
     // Team Name (condensed PMGC style, supporting custom alignment & per-team font size)
-    ctx.textAlign = teamPos.align;
-    ctx.shadowColor = isDarkHexColor(teamTextColor) ? 'transparent' : 'rgba(0, 0, 0, 0.85)';
-    ctx.shadowBlur = isDarkHexColor(teamTextColor) ? 0 : textShadowBlur;
-    ctx.fillStyle = isDimmed ? 'rgba(161, 161, 170, 0.58)' : teamTextColor;
-    ctx.font = row.tagFontPx >= 8 ? `700 ${clamp(row.tagFontPx, 8, 28)}px ${fontFamily}` : teamFont;
-    ctx.fillText(
-      String(row.teamTag || row.teamName || '').trim().toUpperCase(),
-      teamPos.x,
-      ry,
-      teamPos.maxW
-    );
+    if (teamPos) {
+      ctx.textAlign = teamPos.align;
+      ctx.shadowColor = isDarkHexColor(teamTextColor) ? 'transparent' : 'rgba(0, 0, 0, 0.85)';
+      ctx.shadowBlur = isDarkHexColor(teamTextColor) ? 0 : textShadowBlur;
+      ctx.fillStyle = isDimmed ? 'rgba(161, 161, 170, 0.58)' : teamTextColor;
+      ctx.font = row.tagFontPx >= 8 ? `700 ${clamp(row.tagFontPx, 8, 28)}px ${fontFamily}` : teamFont;
+      ctx.fillText(
+        String(row.teamTag || row.teamName || '').trim().toUpperCase(),
+        teamPos.x,
+        ry,
+        teamPos.maxW
+      );
+    }
 
     // ALIVE 4 mini bars (default biru #38BDF8 = hidup, dimmed = mati; compact kiri->kanan)
-    {
-      const aliveBarHex = resolveHexColor(st.ingameAliveBarColor, '#38BDF8');
-      const [abR, abG, abB] = parseMasterAccentRgb(aliveBarHex);
+    if (showAlive) {
       const rawBarW = Number(st.ingameAliveBarW);
       const rawBarH = Number(st.ingameAliveBarH);
       const barGap = 3;
@@ -2967,7 +3099,21 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
       ctx.restore();
     }
 
-    // ELM (Current Match &/or Total Tournament) & PTS (tabular condensed PMGC style)
+    // PTS (PMGC order: before ELIMS)
+    if (ptsPos) {
+      ctx.textAlign = ptsPos.align;
+      ctx.font = ptsFont;
+      ctx.shadowColor = isDarkHexColor(ptsTextColor) ? 'transparent' : 'rgba(0, 0, 0, 0.85)';
+      ctx.shadowBlur = isDarkHexColor(ptsTextColor) ? 0 : textShadowBlur;
+      ctx.fillStyle = row.disqualified
+        ? 'rgba(251, 113, 133, 0.92)'
+        : isDimmed
+        ? 'rgba(161, 161, 170, 0.58)'
+        : ptsTextColor;
+      ctx.fillText(row.disqualified ? 'DISQ' : padMasterStat(row.totalPts), ptsPos.x, ry, ptsPos.maxW);
+    }
+
+    // ELM (Current Match &/or Total Tournament)
     if (matchElmPos || totalElmPos) {
       ctx.font = elmFont;
       ctx.shadowColor = isDarkHexColor(elmTextColor) ? 'transparent' : 'rgba(0, 0, 0, 0.85)';
@@ -2986,17 +3132,6 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
         ctx.fillText(row.disqualified ? '-' : padMasterStat(row.kills), totalElmPos.x, ry, totalElmPos.maxW);
       }
     }
-
-    ctx.textAlign = ptsPos.align;
-    ctx.font = ptsFont;
-    ctx.shadowColor = isDarkHexColor(ptsTextColor) ? 'transparent' : 'rgba(0, 0, 0, 0.85)';
-    ctx.shadowBlur = isDarkHexColor(ptsTextColor) ? 0 : textShadowBlur;
-    ctx.fillStyle = row.disqualified
-      ? 'rgba(251, 113, 133, 0.92)'
-      : isDimmed
-      ? 'rgba(161, 161, 170, 0.58)'
-      : ptsTextColor;
-    ctx.fillText(row.disqualified ? 'DISQ' : padMasterStat(row.totalPts), ptsPos.x, ry, ptsPos.maxW);
     ctx.restore();
 
     if (row.eliminated && motion?.justEliminated) {
@@ -3011,6 +3146,38 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
   }
 
   ctx.restore();
+
+  // Footer Legend: ALIVE & DEAD only (matching PMGC footer bar)
+  if (showLegend && legendH > 0) {
+    ctx.fillStyle = `rgba(${hdrTeamR}, ${hdrTeamG}, ${hdrTeamB}, ${Math.max(0.75, hdrAlpha)})`;
+    fillSnappedRect(tblLeft, rowsBot, tblW, legendH);
+    const legMidY = rowsBot + legendH / 2 + 0.5;
+    const sq = Math.max(7, Math.min(10, Math.round(legendH * 0.44)));
+    const legFontPx = Math.max(8, Math.min(11, Math.round(legendH * 0.5)));
+    ctx.save();
+    ctx.font = `700 ${legFontPx}px ${fontFamily}`;
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    const aliveLbl = 'ALIVE';
+    const deadLbl = 'DEAD';
+    const gapItem = 14;
+    const gapSq = 5;
+    const totalLegW = sq + gapSq + ctx.measureText(aliveLbl).width + gapItem + sq + gapSq + ctx.measureText(deadLbl).width;
+    let lx = tblLeft + Math.max(8, (tblW - totalLegW) / 2);
+    ctx.fillStyle = aliveBarHex;
+    ctx.fillRect(lx, legMidY - sq / 2, sq, sq);
+    lx += sq + gapSq;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+    ctx.fillText(aliveLbl, lx, legMidY);
+    lx += ctx.measureText(aliveLbl).width + gapItem;
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.4)';
+    ctx.fillRect(lx, legMidY - sq / 2, sq, sq);
+    lx += sq + gapSq;
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.85)';
+    ctx.fillText(deadLbl, lx, legMidY);
+    ctx.restore();
+  }
+
   ctx.restore();
 }
 

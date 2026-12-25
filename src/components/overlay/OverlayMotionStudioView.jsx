@@ -3734,6 +3734,8 @@ export default function OverlayMotionStudioView({
               ...(row.disqualified ? { disqualified: true } : {}),
               ...(Number(row.tagFontPx) >= 8 ? { tagFontPx: Number(row.tagFontPx) } : {}),
               ...(row.logoUrl ? { logoUrl: row.logoUrl } : {}),
+              ...(row.countryFlag ? { countryFlag: row.countryFlag } : {}),
+              ...(row.countryCode ? { countryCode: row.countryCode } : {}),
               ...(targetScores[row.id]
                 ? {
                     rank: targetScores[row.id].rank ?? '',
@@ -3823,6 +3825,8 @@ export default function OverlayMotionStudioView({
                     ...(row.disqualified ? { disqualified: true } : {}),
                     ...(Number(row.tagFontPx) >= 8 ? { tagFontPx: Number(row.tagFontPx) } : {}),
                     ...(row.logoUrl ? { logoUrl: row.logoUrl } : {}),
+                    ...(row.countryFlag ? { countryFlag: row.countryFlag } : {}),
+                    ...(row.countryCode ? { countryCode: row.countryCode } : {}),
                     ...(targetScores[row.id]
                       ? {
                           rank: targetScores[row.id].rank ?? '',
@@ -3900,6 +3904,12 @@ export default function OverlayMotionStudioView({
     }
     if ('teamTag' in normalizedPatch) {
       normalizedPatch.teamTag = String(normalizedPatch.teamTag || '').toUpperCase();
+    }
+    if ('countryCode' in normalizedPatch) {
+      normalizedPatch.countryCode = String(normalizedPatch.countryCode || '').toUpperCase().slice(0, 4);
+    }
+    if ('countryFlag' in normalizedPatch) {
+      normalizedPatch.countryFlag = String(normalizedPatch.countryFlag || '').trim().slice(0, 12);
     }
 
     let recalledDirRow = null;
@@ -4150,6 +4160,8 @@ export default function OverlayMotionStudioView({
       const existingTag = shouldResetEmpty ? '' : String(existing?.teamTag || '').trim();
       const existingTagFont = Number(existing?.tagFontPx) >= 8 ? Number(existing.tagFontPx) : 0;
       const existingLogoUrl = shouldResetEmpty ? '' : existing?.logoUrl || '';
+      const existingFlag = shouldResetEmpty ? '' : String(existing?.countryFlag || '').trim();
+      const existingCode = shouldResetEmpty ? '' : String(existing?.countryCode || '').trim();
       const nextPlayers = shouldResetEmpty
         ? ''
         : importedPlayers || String(existing?.players || '').trim();
@@ -4162,6 +4174,8 @@ export default function OverlayMotionStudioView({
         ...(nextPlayers ? { players: nextPlayers.slice(0, 160) } : {}),
         ...(existingTagFont >= 8 ? { tagFontPx: existingTagFont } : {}),
         ...(existingLogoUrl ? { logoUrl: existingLogoUrl } : {}),
+        ...(existingFlag ? { countryFlag: existingFlag } : {}),
+        ...(existingCode ? { countryCode: existingCode } : {}),
         rank: shouldResetEmpty ? '' : existing?.rank ?? '',
         kills: shouldResetEmpty ? 0 : Math.max(0, Number(existing?.kills) || 0),
         bonusPts: shouldResetEmpty ? 0 : Number(existing?.bonusPts) || 0,
@@ -5340,8 +5354,15 @@ export default function OverlayMotionStudioView({
       ingamePtsBgColor: defaultStatsHex,
     };
     const showLogo = st.ingameShowLogo !== false;
+    const showFlag = Boolean(st.ingameShowFlag);
+    const logoFlagSlideshow = Boolean(st.ingameLogoFlagSlideshow);
+    const slideIntervalSec = Math.max(2, Math.min(10, Number(st.ingameLogoFlagIntervalSec) || 4));
+    const showTeam = st.ingameShowTeam !== false;
+    const showAlive = st.ingameShowAlive !== false;
+    const showPts = st.ingameShowPts !== false;
     const showTotalElm = st.ingameShowTotalElm !== false;
     const showMatchElm = Boolean(st.ingameShowMatchElm);
+    const showLegend = st.ingameShowLegend !== false;
     const rawOp = st.ingameBgOpacity;
     const bgOpacity =
       rawOp !== null && rawOp !== undefined && rawOp !== '' && Number.isFinite(Number(rawOp))
@@ -6358,81 +6379,91 @@ export default function OverlayMotionStudioView({
           </div>
         </div>
 
-        {/* Toggle Paparan Kolum ELM: Total ELM & Current Match ELM */}
+        {/* Live Rank Editor: 8 ON/OFF Switches + Slideshow + Legend (PMGC Order) */}
         <div className="pt-2 border-t border-white/[0.06] space-y-2">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-medium text-zinc-200">
-              Paparan Kolum ELM
+              Live Rank Editor (Paparan & Kolum)
             </span>
             <span className="font-mono text-[9px] text-zinc-400">
               {[
                 'RANK',
-                'TEAM',
-                'ALIVE',
-                showMatchElm ? (showTotalElm ? 'M.ELM' : 'ELM') : null,
-                showTotalElm ? (showMatchElm ? 'T.ELM' : 'ELM') : null,
-                'PTS',
+                showFlag || showLogo || showTeam ? 'TEAM' : null,
+                showAlive ? 'ALIVE' : null,
+                showPts ? 'PTS' : null,
+                showMatchElm ? (showTotalElm ? 'M.ELM' : 'ELIMS') : null,
+                showTotalElm ? (showMatchElm ? 'T.ELM' : 'ELIMS') : null,
               ]
                 .filter(Boolean)
                 .join(' · ')}
             </span>
           </div>
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] text-zinc-300">
-              Total ELM (Semua Match)
-            </span>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={showTotalElm}
-              onClick={() => patchStandings({ ingameShowTotalElm: !showTotalElm }, true)}
-              className={`px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider border transition cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/60 ${
-                showTotalElm
-                  ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300'
-                  : 'bg-zinc-800 border-white/10 text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              {showTotalElm ? 'ON' : 'OFF'}
-            </button>
+          <div className="space-y-1.5">
+            {[
+              { label: 'Logo Team', key: 'ingameShowLogo', value: showLogo },
+              { label: 'Logo Negara (Emoji + Kod)', key: 'ingameShowFlag', value: showFlag },
+              {
+                label: 'Slideshow Logo & Negara',
+                key: 'ingameLogoFlagSlideshow',
+                value: logoFlagSlideshow,
+                disabled: !(showLogo && showFlag),
+              },
+              { label: 'Team (Nama / Tag)', key: 'ingameShowTeam', value: showTeam },
+              { label: 'Alive (4 Mini Bar)', key: 'ingameShowAlive', value: showAlive },
+              { label: 'PTS (Mata)', key: 'ingameShowPts', value: showPts },
+              { label: 'ELM Total (Semua Match)', key: 'ingameShowTotalElm', value: showTotalElm },
+              { label: 'ELM Current (Match Semasa)', key: 'ingameShowMatchElm', value: showMatchElm },
+              {
+                label: 'Legend Bawah (Alive / Dead)',
+                key: 'ingameShowLegend',
+                value: showLegend,
+                disabled: !showAlive,
+              },
+            ].map((item) => (
+              <div
+                key={item.key}
+                className={`flex items-center justify-between gap-2 ${
+                  item.disabled ? 'opacity-45' : ''
+                }`}
+              >
+                <span className="text-[11px] text-zinc-300">{item.label}</span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={item.value}
+                  disabled={item.disabled}
+                  onClick={() => patchStandings({ [item.key]: !item.value }, true)}
+                  className={`px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider border transition cursor-pointer disabled:cursor-not-allowed focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/60 ${
+                    item.value
+                      ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300'
+                      : 'bg-zinc-800 border-white/10 text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  {item.value ? 'ON' : 'OFF'}
+                </button>
+              </div>
+            ))}
           </div>
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] text-zinc-300">
-              Current ELM (Match Semasa)
-            </span>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={showMatchElm}
-              onClick={() => patchStandings({ ingameShowMatchElm: !showMatchElm }, true)}
-              className={`px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider border transition cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/60 ${
-                showMatchElm
-                  ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300'
-                  : 'bg-zinc-800 border-white/10 text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              {showMatchElm ? 'ON' : 'OFF'}
-            </button>
-          </div>
-        </div>
-
-        {/* Toggle Logo On / Off */}
-        <div className="pt-2 border-t border-white/[0.06] flex items-center justify-between gap-2">
-          <span className="text-[11px] font-medium text-zinc-200">
-            Logo Pasukan di Side Ranking
-          </span>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={showLogo}
-            onClick={() => patchStandings({ ingameShowLogo: !showLogo }, true)}
-            className={`px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider border transition cursor-pointer ${
-              showLogo
-                ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300'
-                : 'bg-zinc-800 border-white/10 text-zinc-400 hover:text-zinc-200'
-            }`}
-          >
-            {showLogo ? 'ON' : 'OFF'}
-          </button>
+          {logoFlagSlideshow && showLogo && showFlag && (
+            <div className="pt-1">
+              <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
+                <span>Tempoh Giliran Slideshow</span>
+                <span className="font-mono tabular-nums text-[#D7FF00]">{slideIntervalSec}s</span>
+              </div>
+              <input
+                type="range"
+                aria-label="Tempoh giliran slideshow logo dan negara"
+                min={2}
+                max={10}
+                step={0.5}
+                value={slideIntervalSec}
+                onChange={(e) =>
+                  patchStandings({ ingameLogoFlagIntervalSec: Number(e.target.value) }, false)
+                }
+                className="w-full accent-[#D7FF00]"
+              />
+            </div>
+          )}
         </div>
       </div>
     );
@@ -6558,6 +6589,40 @@ export default function OverlayMotionStudioView({
       <div className="space-y-1.5 min-w-0 flex-1">
         <div className="flex items-center gap-1.5 min-w-0">
           {canEditTeamLogo && renderTeamLogoBox(row, slotNum, isLocked)}
+          <input
+            type="text"
+            disabled={isLocked}
+            value={row.countryFlag || ''}
+            maxLength={12}
+            aria-label={`Emoji bendera slot ${slotNum}`}
+            title="Emoji bendera negara (cth: Win+. atau paste emoji 🇲🇾)"
+            placeholder="🏳"
+            onChange={(e) =>
+              updateStandingsRow(
+                row.id,
+                { countryFlag: e.target.value },
+                { immediateRemote: false }
+              )
+            }
+            className="w-[34px] shrink-0 bg-[#141418] border border-white/[0.08] rounded-lg px-0.5 py-1.5 text-[13px] text-center focus:outline-none focus:ring-1 focus:ring-[#D7FF00] placeholder:opacity-40 disabled:opacity-60 disabled:cursor-not-allowed"
+          />
+          <input
+            type="text"
+            disabled={isLocked}
+            value={row.countryCode || ''}
+            maxLength={4}
+            aria-label={`Kod negara slot ${slotNum}`}
+            title="Kod negara 3 huruf di bawah bendera (cth: MAS, INA, TUR)"
+            placeholder="MAS"
+            onChange={(e) =>
+              updateStandingsRow(
+                row.id,
+                { countryCode: e.target.value.toUpperCase() },
+                { immediateRemote: false }
+              )
+            }
+            className="w-[42px] shrink-0 bg-[#141418] border border-white/[0.08] rounded-lg px-1 py-1.5 text-[10px] font-mono font-bold uppercase text-center text-zinc-200 focus:outline-none focus:ring-1 focus:ring-[#D7FF00] placeholder:text-zinc-600 disabled:opacity-60 disabled:cursor-not-allowed"
+          />
           <input
             type="text"
             disabled={isLocked}
