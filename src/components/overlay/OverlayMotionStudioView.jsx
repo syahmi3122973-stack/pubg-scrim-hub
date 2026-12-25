@@ -5644,6 +5644,7 @@ export default function OverlayMotionStudioView({
                   ingameAliveW: 0,
                   ingameAliveBarW: 0,
                   ingameAliveBarH: 0,
+                  ingameAliveBarColor: '',
                   ingameElmW: 0,
                   ingamePtsW: 0,
                   ingameRowH: 0,
@@ -5683,10 +5684,79 @@ export default function OverlayMotionStudioView({
             })}
           </div>
           <div className="pt-1 border-t border-white/[0.06] space-y-1.5">
+            {(() => {
+              const aliveBarHex = String(st.ingameAliveBarColor || '').trim() || '#38BDF8';
+              const alivePresets = [
+                { hex: '#38BDF8', label: 'Biru' },
+                { hex: '#2DD4A0', label: 'Mint' },
+                { hex: '#CCFF00', label: 'Lime' },
+                { hex: '#F59E0B', label: 'Emas' },
+                { hex: '#EF4444', label: 'Merah' },
+                { hex: '#FFFFFF', label: 'Putih' },
+              ];
+              return (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-medium text-zinc-300">Alive Color</span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-mono text-[10px] tabular-nums text-zinc-400">
+                        {aliveBarHex.toUpperCase()}
+                      </span>
+                      {st.ingameAliveBarColor ? (
+                        <button
+                          type="button"
+                          onClick={() => patchStandings({ ingameAliveBarColor: '' }, true)}
+                          className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[9px] font-bold text-zinc-200 cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/60"
+                          title="Reset Alive Color ke biru asal (#38BDF8)"
+                        >
+                          Auto
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <label
+                      className="flex items-center gap-1.5 rounded-md bg-[#0A0A0C] border border-white/[0.08] px-1.5 py-1 cursor-pointer hover:border-white/25 transition focus-within:border-white/40"
+                      title="Pilih warna kustom untuk 4 mini bar ALIVE"
+                    >
+                      <input
+                        type="color"
+                        aria-label="Alive Color"
+                        value={/^#[0-9a-fA-F]{6}$/.test(aliveBarHex) ? aliveBarHex : '#38BDF8'}
+                        onChange={(e) => patchStandings({ ingameAliveBarColor: e.target.value }, false)}
+                        className="w-6 h-4 rounded bg-transparent border-0 cursor-pointer"
+                      />
+                      <span className="text-[9px] font-semibold text-zinc-300">Pilih</span>
+                    </label>
+                    {alivePresets.map((p) => {
+                      const active = aliveBarHex.toUpperCase() === p.hex;
+                      return (
+                        <button
+                          key={p.hex}
+                          type="button"
+                          aria-label={`Alive Color ${p.label}`}
+                          title={`${p.label} (${p.hex})`}
+                          onClick={() => patchStandings({ ingameAliveBarColor: p.hex }, true)}
+                          className={`w-5 h-5 rounded-md border transition cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/70 ${
+                            active
+                              ? 'border-white ring-1 ring-white/80 scale-105'
+                              : 'border-white/20 hover:border-white/50'
+                          }`}
+                          style={{ backgroundColor: p.hex }}
+                        />
+                      );
+                    })}
+                  </div>
+                </>
+              );
+            })()}
             <div>
               <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
                 <span>Lebar Kotak ALIVE (4 Mini Bar)</span>
-                <span className="font-mono tabular-nums text-[#38BDF8]">
+                <span
+                  className="font-mono tabular-nums"
+                  style={{ color: String(st.ingameAliveBarColor || '').trim() || '#38BDF8' }}
+                >
                   {Number(st.ingameAliveW) >= 34 ? `${Math.round(Number(st.ingameAliveW))}px` : '50px'}
                 </span>
               </div>
@@ -5698,14 +5768,18 @@ export default function OverlayMotionStudioView({
                 step={2}
                 value={Number(st.ingameAliveW) >= 34 ? Math.min(120, Math.round(Number(st.ingameAliveW))) : 50}
                 onChange={(e) => patchStandings({ ingameAliveW: Number(e.target.value) }, false)}
-                className="w-full accent-[#38BDF8]"
+                className="w-full"
+                style={{ accentColor: String(st.ingameAliveBarColor || '').trim() || '#38BDF8' }}
               />
             </div>
             <div className="grid grid-cols-2 gap-x-2.5">
               <div>
                 <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
                   <span>Lebar Bar</span>
-                  <span className="font-mono tabular-nums text-[#38BDF8]">
+                  <span
+                    className="font-mono tabular-nums"
+                    style={{ color: String(st.ingameAliveBarColor || '').trim() || '#38BDF8' }}
+                  >
                     {Number(st.ingameAliveBarW) >= 4 ? `${Math.round(Number(st.ingameAliveBarW))}px` : 'Auto'}
                   </span>
                 </div>
@@ -5720,13 +5794,17 @@ export default function OverlayMotionStudioView({
                     const v = Number(e.target.value);
                     patchStandings({ ingameAliveBarW: v <= 3 ? 0 : v }, false);
                   }}
-                  className="w-full accent-[#38BDF8]"
+                  className="w-full"
+                  style={{ accentColor: String(st.ingameAliveBarColor || '').trim() || '#38BDF8' }}
                 />
               </div>
               <div>
                 <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
                   <span>Tinggi Bar</span>
-                  <span className="font-mono tabular-nums text-[#38BDF8]">
+                  <span
+                    className="font-mono tabular-nums"
+                    style={{ color: String(st.ingameAliveBarColor || '').trim() || '#38BDF8' }}
+                  >
                     {Number(st.ingameAliveBarH) >= 6 ? `${Math.round(Number(st.ingameAliveBarH))}px` : 'Auto'}
                   </span>
                 </div>
@@ -5741,7 +5819,8 @@ export default function OverlayMotionStudioView({
                     const v = Number(e.target.value);
                     patchStandings({ ingameAliveBarH: v <= 5 ? 0 : v }, false);
                   }}
-                  className="w-full accent-[#38BDF8]"
+                  className="w-full"
+                  style={{ accentColor: String(st.ingameAliveBarColor || '').trim() || '#38BDF8' }}
                 />
               </div>
             </div>

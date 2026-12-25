@@ -2862,8 +2862,10 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
       teamPos.maxW
     );
 
-    // ALIVE 4 mini bars (cerah biru #38BDF8 = hidup, dimmed = mati; compact kiri->kanan)
+    // ALIVE 4 mini bars (default biru #38BDF8 = hidup, dimmed = mati; compact kiri->kanan)
     {
+      const aliveBarHex = resolveHexColor(st.ingameAliveBarColor, '#38BDF8');
+      const [abR, abG, abB] = parseMasterAccentRgb(aliveBarHex);
       const rawBarW = Number(st.ingameAliveBarW);
       const rawBarH = Number(st.ingameAliveBarH);
       const barGap = 3;
@@ -2893,8 +2895,8 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
       for (let b = 0; b < 4; b++) {
         const bx = startBarX + b * (barW + barGap);
         if (b < aliveNum) {
-          ctx.fillStyle = '#38BDF8';
-          ctx.shadowColor = 'rgba(56, 189, 248, 0.55)';
+          ctx.fillStyle = aliveBarHex;
+          ctx.shadowColor = `rgba(${abR}, ${abG}, ${abB}, 0.55)`;
           ctx.shadowBlur = 4;
         } else {
           ctx.fillStyle = 'rgba(148, 163, 184, 0.24)';
