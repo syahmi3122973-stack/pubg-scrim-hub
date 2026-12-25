@@ -51,9 +51,8 @@ const FALLBACK_EVENT_ACCENTS = {
 const MOST_ELIMS_COOLDOWN_MS = 60_000;
 const THRONE_OVERTAKE_COOLDOWN_MS = 45_000;
 
-function resolveWidgetFont(fontName, fallback = "'Oswald', sans-serif") {
-  const key = String(fontName || '').trim();
-  if (!key) return fallback;
+function resolveWidgetFont(fontName) {
+  const key = String(fontName || 'default').trim();
   if (key === 'JetBrains Mono') return "'JetBrains Mono', ui-monospace, monospace";
   if (key === 'Inter') return "'Inter', sans-serif";
   return resolveFontFamilyByName(key);
@@ -196,13 +195,12 @@ function resolveBannerVisual(eventType, widgets) {
     };
   }
   const w = widgets[widgetKey];
-  const isSolidTag = eventType !== 'MOST_KILL' && eventType !== 'SQUAD_WIPE';
   return {
     widgetKey,
     badge: OVERLAY_WIDGET_META[widgetKey]?.badge || fallback.badge,
     accent: w.accentColor,
-    tagBg: isSolidTag ? w.accentColor : hexToRgba(w.bgColor, 0.85),
-    tagText: isSolidTag ? getContrastTextColor(w.accentColor) : w.accentColor,
+    tagBg: w.accentColor,
+    tagText: getContrastTextColor(w.accentColor),
     bgColor: hexToRgba(w.bgColor, w.bgOpacity),
     textColor: w.textColor,
     fontFamily: resolveWidgetFont(w.fontFamily),
@@ -220,15 +218,15 @@ export const PmgcEventBannerView = React.forwardRef(function PmgcEventBannerView
   ref
 ) {
   const v = resolveBannerVisual(event?.eventType, widgets);
-  const badgeFontSize = Math.max(9, Math.round(v.fontSize * 0.44));
-  const slotFontSize = Math.max(10, Math.round(v.fontSize * 0.52));
+  const badgeFontSize = Math.max(10, Math.round(v.fontSize * 0.5));
+  const slotFontSize = Math.max(11, Math.round(v.fontSize * 0.6));
 
   return (
     <div
       ref={ref}
       data-testid="event-banner"
       onPointerDown={onPointerDown}
-      className={`min-w-[540px] max-w-[760px] border border-white/20 overflow-hidden shadow-2xl ${className}`}
+      className={`flex items-stretch min-w-[440px] max-w-[700px] border border-white/[0.11] overflow-hidden ${className}`}
       style={{
         backgroundColor: v.bgColor,
         borderRadius: `${v.borderRadius}px`,
@@ -237,33 +235,35 @@ export const PmgcEventBannerView = React.forwardRef(function PmgcEventBannerView
         ...style,
       }}
     >
-      <div className="h-[3px] w-full" style={{ backgroundColor: v.accent }} />
-      <div className="flex items-center justify-between gap-6 px-6 py-4">
-        <div className="flex items-center gap-4 min-w-0">
+      {/* Left solid accent label block (matches Side Ranking Rank cell) */}
+      <div
+        className="flex items-center px-3.5 py-2.5 shrink-0 border-r border-white/[0.11]"
+        style={{
+          backgroundColor: v.tagBg,
+          color: v.tagText,
+          fontFamily: v.fontFamily,
+          fontSize: `${badgeFontSize}px`,
+        }}
+      >
+        <span className="font-bold tracking-[0.1em] uppercase whitespace-nowrap leading-none">
+          {v.badge}
+        </span>
+      </div>
+
+      {/* Main data block (matches Side Ranking Team cell) */}
+      <div className="flex items-center justify-between gap-4 px-4 py-2 flex-1 min-w-0">
+        <div className="flex items-center gap-2.5 min-w-0">
           {event?.teamLogoPath || event?.teamTag ? (
             <TeamBadge
               tag={event.teamTag || 'TM'}
               logoPath={event.teamLogoPath}
               baseOrigin={baseOrigin}
-              sizeClass="w-9 h-9"
+              sizeClass="w-7 h-7"
               fontFamily={v.fontFamily}
             />
           ) : null}
           <span
-            className="px-2.5 py-1 font-extrabold tracking-[0.18em] uppercase rounded-[2px] shrink-0"
-            style={{
-              backgroundColor: v.tagBg,
-              color: v.tagText,
-              border: event?.eventType === 'MOST_KILL' || event?.eventType === 'SQUAD_WIPE' ? `1px solid ${hexToRgba(v.accent, 0.45)}` : undefined,
-              fontFamily: v.fontFamily,
-              fontSize: `${badgeFontSize}px`,
-              lineHeight: 1.15,
-            }}
-          >
-            {v.badge}
-          </span>
-          <span
-            className="truncate font-bold tracking-wide uppercase leading-none"
+            className="truncate font-bold tracking-[0.04em] uppercase leading-none"
             style={{
               color: v.textColor,
               fontFamily: v.fontFamily,
@@ -277,8 +277,8 @@ export const PmgcEventBannerView = React.forwardRef(function PmgcEventBannerView
           <span
             className="font-bold tabular-nums shrink-0"
             style={{
-              color: hexToRgba(v.textColor, 0.65),
-              fontFamily: "'JetBrains Mono', monospace",
+              color: hexToRgba(v.textColor, 0.72),
+              fontFamily: v.fontFamily,
               fontSize: `${slotFontSize}px`,
             }}
           >
@@ -314,7 +314,7 @@ export function Top4EndgameHudView({
   return (
     <div
       onPointerDown={onPointerDown}
-      className={`border border-white/15 overflow-hidden shadow-2xl ${className}`}
+      className={`border border-white/[0.11] overflow-hidden ${className}`}
       style={{
         backgroundColor: bg,
         borderRadius: `${w.borderRadius}px`,
@@ -323,27 +323,29 @@ export function Top4EndgameHudView({
       }}
     >
       <div
-        className="flex items-center justify-between px-4 py-1.5 border-b border-white/10"
-        style={{ backgroundColor: hexToRgba(w.bgColor, Math.min(1, w.bgOpacity + 0.04)) }}
+        className="flex items-center justify-between border-b border-white/[0.11]"
+        style={{ backgroundColor: hexToRgba('#090B10', Math.min(1, w.bgOpacity + 0.14)) }}
       >
-        <div className="flex items-center gap-2">
-          <span className="w-1.5 h-3.5" style={{ backgroundColor: w.accentColor }} />
+        <div
+          className="px-3.5 py-1.5 border-r border-white/[0.11]"
+          style={{ backgroundColor: w.accentColor, color: getContrastTextColor(w.accentColor) }}
+        >
           <span
-            className="font-bold tracking-[0.18em] uppercase"
-            style={{ fontFamily: displayFont, fontSize: `${hdrFontSize}px`, color: w.textColor }}
+            className="font-bold tracking-[0.12em] uppercase leading-none"
+            style={{ fontFamily: displayFont, fontSize: `${hdrFontSize}px` }}
           >
-            TOP 4 ENDGAME COMPARISON
+            TOP 4
           </span>
         </div>
         <span
-          className="text-[11px] font-semibold tracking-[0.14em] uppercase"
-          style={{ fontFamily: numberFont, color: w.accentColor }}
+          className="px-3.5 py-1.5 text-[10px] font-bold tracking-[0.12em] uppercase"
+          style={{ fontFamily: numberFont, color: hexToRgba(w.textColor, 0.72) }}
         >
-          ENDGAME LOCKED
+          ENDGAME
         </span>
       </div>
 
-      <div className="grid grid-cols-4 divide-x divide-white/10">
+      <div className="grid grid-cols-4 divide-x divide-white/[0.11]">
         {teams.map((team) => {
           const overallRank = rankBySlot?.get(team.slotNumber) ?? '-';
           const aliveArr = normalizeAliveMask(team.aliveMask, team.aliveCount ?? 0);
@@ -406,18 +408,18 @@ export function Top4EndgameHudView({
                     <AnimatedCounter
                       value={computeLiveOverallPts(team)}
                       className="font-extrabold leading-none tabular-nums"
-                      style={{ fontFamily: numberFont, fontSize: `${ptsFontSize}px`, color: w.accentColor }}
+                      style={{ fontFamily: numberFont, fontSize: `${ptsFontSize}px`, color: w.textColor }}
                     />
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between pt-2.5 border-t border-white/10">
+                <div className="flex items-center justify-between pt-2.5 border-t border-white/[0.11]">
                   <div className="flex items-center gap-1.5">
                     {aliveArr.map((isAlive, idx) => (
                       <span
                         key={idx}
-                        className="w-4 h-2.5 rounded-[1px]"
-                        style={{ backgroundColor: isAlive ? w.accentColor : 'rgba(113,113,122,0.55)' }}
+                        className="w-4 h-2.5"
+                        style={{ backgroundColor: isAlive ? w.leaderBarColor : 'rgba(113,113,122,0.45)' }}
                       />
                     ))}
                   </div>
@@ -479,7 +481,7 @@ export function StatusPillView({
     <div
       data-testid="status-pill"
       onPointerDown={onPointerDown}
-      className={`flex items-center border border-white/15 px-5 py-2 shadow-2xl ${className}`}
+      className={`flex items-stretch border border-white/[0.11] overflow-hidden ${className}`}
       style={{
         backgroundColor: bg,
         borderRadius: `${w.borderRadius}px`,
@@ -487,22 +489,21 @@ export function StatusPillView({
         transformOrigin: 'center top',
       }}
     >
-      <div className="flex items-center gap-2 pr-4 border-r border-white/10">
+      <div
+        className="flex items-center px-3 py-1.5 border-r border-white/[0.11]"
+        style={{ backgroundColor: w.accentColor, color: getContrastTextColor(w.accentColor) }}
+      >
         <span
-          className="w-2 h-2 rounded-full"
-          style={{ backgroundColor: wsConnected ? w.accentColor : 'rgba(113,113,122,0.8)' }}
-        />
-        <span
-          className="font-bold tracking-[0.2em] uppercase"
-          style={{ fontFamily: displayFont, fontSize: `${labelFontSize}px`, color: hexToRgba(w.textColor, 0.78) }}
+          className="font-bold tracking-[0.12em] uppercase leading-none"
+          style={{ fontFamily: displayFont, fontSize: `${labelFontSize}px` }}
         >
-          LIVE STANDINGS
+          {wsConnected ? 'LIVE' : 'OFFLINE'}
         </span>
       </div>
 
-      <div className="flex items-baseline gap-2.5 px-4 border-r border-white/10">
+      <div className="flex items-baseline gap-2 px-3.5 py-1.5 border-r border-white/[0.11]">
         <span
-          className="font-semibold tracking-[0.16em] uppercase"
+          className="font-bold tracking-[0.1em] uppercase"
           style={{ fontFamily: displayFont, fontSize: `${labelFontSize}px`, color: subText }}
         >
           ALIVE
@@ -510,13 +511,13 @@ export function StatusPillView({
         <AnimatedCounter
           value={playersRemaining}
           className="leading-none font-bold tabular-nums"
-          style={{ fontFamily: numberFont, fontSize: `${w.fontSize}px`, color: w.accentColor }}
+          style={{ fontFamily: numberFont, fontSize: `${w.fontSize}px`, color: w.textColor }}
         />
       </div>
 
-      <div className="flex items-baseline gap-2.5 pl-4">
+      <div className="flex items-baseline gap-2 px-3.5 py-1.5">
         <span
-          className="font-semibold tracking-[0.16em] uppercase"
+          className="font-bold tracking-[0.1em] uppercase"
           style={{ fontFamily: displayFont, fontSize: `${labelFontSize}px`, color: subText }}
         >
           TEAMS
@@ -592,7 +593,7 @@ export const LiveSidebarView = React.forwardRef(function LiveSidebarView(
         >
           <span className="text-center">STAT</span>
           <span>ELIM</span>
-          <span style={{ color: w.accentColor }}>PTS</span>
+          <span style={{ color: w.textColor }}>PTS</span>
         </div>
       </div>
 
@@ -651,7 +652,7 @@ export const LiveSidebarView = React.forwardRef(function LiveSidebarView(
                     style={{
                       fontFamily: displayFont,
                       fontSize: `${rankFontSize}px`,
-                      color: rank <= 3 && !eliminated ? w.accentColor : subText,
+                      color: rank <= 3 && !eliminated ? w.textColor : subText,
                     }}
                   >
                     {rank}
@@ -690,8 +691,8 @@ export const LiveSidebarView = React.forwardRef(function LiveSidebarView(
                     {aliveArr.map((isAlive, pIdx) => (
                       <span
                         key={pIdx}
-                        className="w-[7px] h-[14px] rounded-[1px]"
-                        style={{ backgroundColor: isAlive ? w.accentColor : 'rgba(113,113,122,0.75)' }}
+                        className="w-[7px] h-[14px]"
+                        style={{ backgroundColor: isAlive ? w.textColor : 'rgba(113,113,122,0.5)' }}
                       />
                     ))}
                   </div>
@@ -705,7 +706,7 @@ export const LiveSidebarView = React.forwardRef(function LiveSidebarView(
                   <AnimatedCounter
                     value={computeLiveOverallPts(team)}
                     className="text-right font-extrabold tabular-nums"
-                    style={{ fontFamily: numberFont, fontSize: `${ptsFontSize}px`, color: w.accentColor }}
+                    style={{ fontFamily: numberFont, fontSize: `${ptsFontSize}px`, color: w.textColor }}
                   />
                 </div>
               </div>
@@ -816,7 +817,7 @@ export function PmgcWidgetPreviewLayer({
               wsConnected
               widgetStyle={merged.statusPill}
               onPointerDown={(e) => startDrag('statusPill', e)}
-              className="ring-2 ring-dashed ring-[#D7FF00]/65"
+              className="outline outline-1 outline-white/35"
             />
           </div>
         )}
@@ -830,7 +831,7 @@ export function PmgcWidgetPreviewLayer({
               widgetStyle={merged.liveSidebar}
               crownCfg={merged.throneCrown}
               onPointerDown={(e) => startDrag('liveSidebar', e)}
-              className="ring-2 ring-dashed ring-[#D7FF00]/65"
+              className="outline outline-1 outline-white/35"
             />
           </div>
         )}
@@ -841,7 +842,7 @@ export function PmgcWidgetPreviewLayer({
               event={activeBannerEvent}
               widgets={merged}
               onPointerDown={(e) => startDrag(activeBannerKey, e)}
-              className="ring-2 ring-dashed ring-[#D7FF00]/65"
+              className="outline outline-1 outline-white/35"
             />
           </div>
         )}
@@ -855,13 +856,13 @@ export function PmgcWidgetPreviewLayer({
               top4LeaderPct={sampleLeaderPct}
               widgetStyle={merged.top4Endgame}
               onPointerDown={(e) => startDrag('top4Endgame', e)}
-              className="ring-2 ring-dashed ring-[#D7FF00]/65"
+              className="outline outline-1 outline-white/35"
             />
           </div>
         )}
 
         {showCrown && (
-          <div className="absolute top-14 right-10 bg-[#0A0A0A]/95 border border-[#D7FF00]/50 rounded-sm px-5 py-3 flex items-center gap-3 shadow-2xl">
+          <div className="absolute top-14 right-10 bg-[#0B0D12]/90 border border-white/[0.11] px-4 py-2 flex items-center gap-2.5">
             <span
               className="text-[20px] font-bold tracking-wider text-white uppercase inline-flex items-center gap-2"
               style={{ fontFamily: "'Oswald', sans-serif" }}

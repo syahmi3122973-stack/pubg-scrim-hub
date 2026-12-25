@@ -10760,10 +10760,10 @@ export default function OverlayMotionStudioView({
                   <button
                     type="button"
                     onClick={() => handleTogglePinPmgcWidget(null)}
-                    title="Klik untuk unpin preview sekarang"
-                    className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/50 text-[10px] font-black tracking-wider text-amber-200 hover:bg-amber-500/30 transition cursor-pointer animate-pulse"
+                    title="Klik untuk unpin dari OBS sekarang"
+                    className="inline-flex items-center px-2 py-0.5 rounded bg-amber-500/15 border border-amber-400/40 text-[10px] font-bold text-amber-200 hover:bg-amber-500/25 transition cursor-pointer"
                   >
-                    <span>PREVIEW DIPIN — AUTO-UNPIN BILA MATCH AKTIF</span>
+                    Dipin ke OBS · Unpin
                   </button>
                 )}
                 <label className="inline-flex items-center gap-1.5 text-xs text-zinc-400 cursor-pointer">
