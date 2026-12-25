@@ -730,6 +730,7 @@ fn main() {
                 .min_inner_size(1024.0, 680.0)
                 .resizable(true)
                 .center()
+                .disable_drag_drop_handler()
                 .initialization_script("window.__SCRIMHUB_DESKTOP__ = true;")
                 .on_new_window(move |url, _features| {
                     // Open target="_blank" & window.open() links (e.g. Buka Paparan OBS, Scan OCR) in system browser

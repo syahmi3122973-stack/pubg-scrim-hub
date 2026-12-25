@@ -1,6 +1,6 @@
 [package]
 name = "scrimhub-overlay-station"
-version = "1.1.21"
+version = "1.1.22"
 description = "ScrimHub Overlay Station — Live Desktop Shell with Local 127.0.0.1 OBS WebSocket Bridge"
 authors = ["SCRIMHUB (scrim.rykhor.my)"]
 edition = "2021"

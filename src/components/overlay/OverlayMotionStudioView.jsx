@@ -2946,6 +2946,24 @@ export default function OverlayMotionStudioView({
     standingsRowsRef.current = Array.isArray(config.standings?.rows) ? config.standings.rows : [];
   }, [config.standings?.rows]);
 
+  // Prevent browser/WebView2 from navigating away when a user drags & drops an image slightly outside a row
+  useEffect(() => {
+    if (route.isObs) return undefined;
+    const preventNav = (e) => {
+      if (e.defaultPrevented) return;
+      const types = Array.from(e?.dataTransfer?.types || []);
+      if (types.some((t) => /file|uri|html|image|url/i.test(String(t)))) {
+        e.preventDefault();
+      }
+    };
+    window.addEventListener('dragover', preventNav);
+    window.addEventListener('drop', preventNav);
+    return () => {
+      window.removeEventListener('dragover', preventNav);
+      window.removeEventListener('drop', preventNav);
+    };
+  }, [route.isObs]);
+
   // Tauri v2 Desktop intercepts OS file drag-and-drop (File Explorer, Discord Desktop, WhatsApp Desktop)
   // via webview-scoped events (emit_to_webview -> getCurrentWebview().onDragDropEvent) instead of HTML5 ondrop.
   useEffect(() => {
@@ -4483,7 +4501,7 @@ export default function OverlayMotionStudioView({
     if (!dt) return false;
     if (dt.files && dt.files.length > 0) return true;
     const types = Array.from(dt.types || []);
-    return types.some((t) => /file|uri|html|image|url/i.test(String(t)));
+    return types.some((t) => /file|uri|html|image|url|text\/plain/i.test(String(t)));
   };
 
   const flashLogoStatus = (msg) => {

@@ -803,6 +803,7 @@ pub async fn start_server(state: BroadcastServerState) {
         .route("/api/forensic/sessions", get(api_forensic_sessions))
         .route("/api/forensic/export/{match_id}", get(api_forensic_export))
         .route("/api/forensic/clear", post(api_forensic_clear))
+        .route("/api/proxy-image", post(api_proxy_image))
         .fallback(serve_static_fallback)
         .layer(CorsLayer::permissive())
         .with_state(state.clone());
@@ -832,6 +833,154 @@ async fn api_lan_urls(State(state): State<BroadcastServerState>) -> Json<Value> 
 async fn api_dummy_tick(State(state): State<BroadcastServerState>) -> Json<Value> {
     let tick = state.emit_dummy_tick().await;
     Json(json!({ "ok": true, "tick": tick }))
+}
+
+#[derive(Deserialize)]
+struct ProxyImageRequest {
+    url: String,
+}
+
+fn is_blocked_proxy_host(host: &str) -> bool {
+    let h = host.trim().to_ascii_lowercase();
+    if h.is_empty() || h == "localhost" || h.ends_with(".local") || h == "::1" || h == "[::1]" {
+        return true;
+    }
+    if let Ok(ip) = h.trim_matches(|c| c == '[' || c == ']').parse::<std::net::IpAddr>() {
+        return match ip {
+            std::net::IpAddr::V4(v4) => {
+                v4.is_loopback()
+                    || v4.is_private()
+                    || v4.is_link_local()
+                    || v4.is_unspecified()
+                    || v4.is_broadcast()
+            }
+            std::net::IpAddr::V6(v6) => v6.is_loopback() || v6.is_unspecified(),
+        };
+    }
+    false
+}
+
+fn sniff_image_mime(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.len() >= 8 && &bytes[0..8] == b"\x89PNG\r\n\x1a\n" {
+        return Some("image/png");
+    }
+    if bytes.len() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
+        return Some("image/jpeg");
+    }
+    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return Some("image/webp");
+    }
+    if bytes.len() >= 6 && (&bytes[0..6] == b"GIF87a" || &bytes[0..6] == b"GIF89a") {
+        return Some("image/gif");
+    }
+    let head = std::str::from_utf8(&bytes[..bytes.len().min(256)]).unwrap_or("");
+    if head.trim_start().starts_with("<svg") || head.contains("<svg") {
+        return Some("image/svg+xml");
+    }
+    None
+}
+
+async fn api_proxy_image(Json(req): Json<ProxyImageRequest>) -> Response {
+    let raw_url = req.url.trim();
+    let parsed = match reqwest::Url::parse(raw_url) {
+        Ok(u) if u.scheme() == "https" || u.scheme() == "http" => u,
+        _ => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": "URL imej tidak sah." })),
+            )
+                .into_response();
+        }
+    };
+    let host = parsed.host_str().unwrap_or("");
+    if is_blocked_proxy_host(host) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "ok": false, "error": "Host URL tidak dibenarkan." })),
+        )
+            .into_response();
+    }
+
+    let client = match reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(12))
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36")
+        .build()
+    {
+        Ok(c) => c,
+        Err(err) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": format!("HTTP client error: {err}") })),
+            )
+                .into_response();
+        }
+    };
+
+    let resp = match client.get(parsed).send().await {
+        Ok(r) => r,
+        Err(err) => {
+            return (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({ "ok": false, "error": format!("Gagal muat turun imej: {err}") })),
+            )
+                .into_response();
+        }
+    };
+    if !resp.status().is_success() {
+        return (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({ "ok": false, "error": format!("Pelayan imej balas HTTP {}", resp.status().as_u16()) })),
+        )
+            .into_response();
+    }
+    let header_mime = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.split(';').next().unwrap_or("").trim().to_ascii_lowercase())
+        .unwrap_or_default();
+
+    let bytes = match resp.bytes().await {
+        Ok(b) => b,
+        Err(err) => {
+            return (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({ "ok": false, "error": format!("Gagal baca bait imej: {err}") })),
+            )
+                .into_response();
+        }
+    };
+    const MAX_IMAGE_BYTES: usize = 15 * 1024 * 1024;
+    if bytes.is_empty() || bytes.len() > MAX_IMAGE_BYTES {
+        return (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            Json(json!({ "ok": false, "error": "Saiz imej kosong atau melebihi 15MB." })),
+        )
+            .into_response();
+    }
+
+    let mime = if header_mime.starts_with("image/") {
+        header_mime
+    } else if let Some(sniffed) = sniff_image_mime(&bytes) {
+        sniffed.to_string()
+    } else {
+        return (
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            Json(json!({ "ok": false, "error": "Pautan bukan fail gambar yang sah." })),
+        )
+            .into_response();
+    };
+
+    let mut out = Response::new(Body::from(bytes));
+    *out.status_mut() = StatusCode::OK;
+    if let Ok(hv) = HeaderValue::from_str(&mime) {
+        out.headers_mut().insert(header::CONTENT_TYPE, hv);
+    }
+    out.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("no-store"),
+    );
+    out
 }
 
 #[derive(Deserialize)]
