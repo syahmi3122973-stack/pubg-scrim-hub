@@ -2038,15 +2038,22 @@ export default function LiveCapturePanel({
               : 1;
           const cardP94 = Number(card.p94IgnLuma ?? 0);
           const cardP98 = Number(card.p98IgnLuma ?? 0);
+          const brightAliveRowCount = Array.isArray(card.rowMaxLumas)
+            ? card.rowMaxLumas.filter((v) => Number(v) >= 185).length
+            : 0;
           const wasAbsentDns = Boolean(prevSt.absentDns);
           const isRanklessGhostOut = Boolean(prevSt.eliminated && !prevSt.elimRank);
+          const gainedKillWhileOut = Boolean(
+            prevSt.eliminated && killChanged && nextKills > (Number(prevSt.kills) || 0) && !card.isEliminated && !card.hasElimsBadge
+          );
           const dnsVisibleAliveOnScreen =
-            (wasAbsentDns || isRanklessGhostOut) && !card.isEliminated && !card.hasElimsBadge;
-          // Clearly alive bright-white players (even if a shifted next-team slot digit triggers hasElimsBadge in bottom-left ROI)
+            (wasAbsentDns || isRanklessGhostOut || gainedKillWhileOut) && !card.isEliminated && !card.hasElimsBadge;
+          // Clearly alive bright-white players (handles partial alive squads like 2/4 alive and shifted slot digits)
           const clearlyAliveOnScreen =
             !card.isEliminated && !card.isDimmed && !card.hasElimsBadge && cardP98 >= 175;
           const strongBrightAlive =
-            !card.isEliminated && cardP94 >= 182 && cardP98 >= 205;
+            !card.isEliminated &&
+            ((cardP94 >= 182 && cardP98 >= 205) || (!card.hasElimsBadge && brightAliveRowCount >= 1 && cardP98 >= 195));
           const neededHealFrames = dnsVisibleAliveOnScreen ? 1 : clearlyAliveOnScreen ? 2 : 3;
           if (prevSt.eliminated && card.isEliminated && card.hasElimsBadge && card.isDimmed && cardP94 < 152) {
             prevSt.settledElimScans = (prevSt.settledElimScans || 0) + 1;
@@ -2067,13 +2074,15 @@ export default function LiveCapturePanel({
               recordForensic({
                 category: 'STATUS_OUT',
                 action: dnsVisibleAliveOnScreen ? 'DNS_REVIVE_INSTANT' : 'ALIVE_REVIVE',
-                reasonCode: wasAbsentDns
-                  ? 'DNS_VISIBLE_ON_SCREEN'
-                  : isRanklessGhostOut
-                    ? 'RANKLESS_GHOST_OUT_REVIVE'
-                    : strongBrightAlive && !clearlyAliveOnScreen
-                      ? 'BRIGHT_ALIVE_OVERRIDE_BADGE'
-                      : 'ALIVE_REVIVE_COMMIT',
+                reasonCode: gainedKillWhileOut
+                  ? 'KILL_WHILE_OUT_REVIVE'
+                  : wasAbsentDns
+                    ? 'DNS_VISIBLE_ON_SCREEN'
+                    : isRanklessGhostOut
+                      ? 'RANKLESS_GHOST_OUT_REVIVE'
+                      : strongBrightAlive && !clearlyAliveOnScreen
+                        ? 'BRIGHT_ALIVE_OVERRIDE_BADGE'
+                        : 'ALIVE_REVIVE_COMMIT',
                 priority: 'high',
                 slot: slotNum,
                 teamName: sheetRow?.teamName || '',
@@ -2081,17 +2090,21 @@ export default function LiveCapturePanel({
                 after: 'ALIVE',
                 source: slotKey,
                 cardRect: card.rect || (Number.isFinite(card.x) ? { x: card.x, y: card.y, w: card.w, h: card.h } : null),
-                message: dnsVisibleAliveOnScreen
-                  ? `Batal OUT/DNS tanpa rank Slot #${slotNum} — pasukan hidup dikesan di skrin`
-                  : `Pemulihan ALIVE Slot #${slotNum} (p94=${cardP94}, p98=${cardP98})`,
-                details: { p94IgnLuma: cardP94, p98IgnLuma: cardP98, rowMaxLumas: card.rowMaxLumas || [], badgeDensity: card.badgeDensity, wasAbsentDns, isRanklessGhostOut, strongBrightAlive },
+                message: gainedKillWhileOut
+                  ? `Batal OUT Slot #${slotNum} — kill bertambah (${prevSt.kills} -> ${nextKills}K) & tiada cop Elims`
+                  : dnsVisibleAliveOnScreen
+                    ? `Batal OUT/DNS tanpa rank Slot #${slotNum} — pasukan hidup dikesan di skrin`
+                    : `Pemulihan ALIVE Slot #${slotNum} (p94=${cardP94}, p98=${cardP98}, brightRows=${brightAliveRowCount})`,
+                details: { p94IgnLuma: cardP94, p98IgnLuma: cardP98, brightAliveRowCount, rowMaxLumas: card.rowMaxLumas || [], badgeDensity: card.badgeDensity, wasAbsentDns, isRanklessGhostOut, gainedKillWhileOut, strongBrightAlive },
                 captureSnapshot: true,
               });
               appendLog(
                 'warn',
-                dnsVisibleAliveOnScreen
-                  ? `BATAL OUT/DNS: Slot #${String(slotNum).padStart(2, '0')} (${sheetRow?.teamName || 'Team'}) dikesan hidup di skrin — status dipulihkan ke IN.`
-                  : `PEMULIHAN ALIVE: Slot #${String(slotNum).padStart(2, '0')} (${sheetRow?.teamName || 'Team'}) masih aktif di skrin.`
+                gainedKillWhileOut
+                  ? `BATAL OUT: Slot #${String(slotNum).padStart(2, '0')} (${sheetRow?.teamName || 'Team'}) mendapat kill baharu (${prevSt.kills}→${nextKills}K) — dipulihkan ke IN.`
+                  : dnsVisibleAliveOnScreen
+                    ? `BATAL OUT/DNS: Slot #${String(slotNum).padStart(2, '0')} (${sheetRow?.teamName || 'Team'}) dikesan hidup di skrin — status dipulihkan ke IN.`
+                    : `PEMULIHAN ALIVE: Slot #${String(slotNum).padStart(2, '0')} (${sheetRow?.teamName || 'Team'}) masih aktif di skrin.`
               );
             }
           }
@@ -2109,8 +2122,9 @@ export default function LiveCapturePanel({
                   ...Object.values(nextTracked).map((t) => Number(t?.elimRank)),
                 ].filter((n) => Number.isFinite(n) && n >= 2 && n <= totalSquads)
               );
-              // If all 2..totalSquads ranks are ALREADY assigned, this sole remaining squad is #1 WWCD (e.g. end-screen fade-out) — never assign a duplicate Rank 02
-              if (usedRanks.size >= totalSquads - 1) {
+              // If all 2..totalSquads ranks are ALREADY assigned AND GameLoop header is NOT showing >= 2 teams alive, this sole remaining squad is #1 WWCD
+              const hudMultipleTeamsAlive = Number.isFinite(stableRemainingTeams) && stableRemainingTeams >= 2;
+              if (usedRanks.size >= totalSquads - 1 && !hudMultipleTeamsAlive) {
                 nextEliminated = false;
                 nextElimRank = 1;
                 prevSt.pendingElimFrames = 0;
@@ -2478,9 +2492,11 @@ export default function LiveCapturePanel({
       }
 
       const lastRemainingHud = stableRemainingTeams === 1;
+      const hudStillHasMultipleTeams = Number.isFinite(stableRemainingTeams) && stableRemainingTeams >= 2;
       if (
         isRunningRef.current &&
         syncModeRef.current === 'live' &&
+        !hudStillHasMultipleTeams &&
         aliveActive.length === 1 &&
         elimActive.length >= Math.max(4, activeTrackedList.length - 1) &&
         (lastRemainingHud || elimActive.length >= totalSquads - 1)
