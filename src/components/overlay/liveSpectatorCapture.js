@@ -1687,8 +1687,9 @@ export async function readSpectatorCardKills(
     if (!cleanRow) allRowsHaveElimWord = false;
     const finalConf = rowFailed ? 35 : rowConf > 0 ? Math.min(100, Math.round(rowConf)) : 50;
     const finalDigitConf = rowFailed ? 35 : digitConf > 0 ? Math.min(100, Math.round(digitConf)) : finalConf;
-    // Never poison px-cache with empty, bare-word, clipped, unanchored, or low-confidence reads
-    if (cacheKey && rawLine && hasElimWord && !isBareElimWord && !rowFailed && finalConf >= 72) {
+    // Never poison px-cache with empty, bare-word, clipped, unanchored, structural fallback, or low-confidence reads
+    const usedStructFallback = /struct:/i.test(digitRaw || '');
+    if (cacheKey && rawLine && hasElimWord && !isBareElimWord && !rowFailed && cleanRow && !usedStructFallback && finalConf >= 72) {
       if (rowKillHashCache.size > 256) rowKillHashCache.clear();
       rowKillHashCache.set(cacheKey, { sig: rowSig, kills, conf: finalConf, rawLine, hasElimWord: true, cleanRow });
     }

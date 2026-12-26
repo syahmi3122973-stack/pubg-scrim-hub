@@ -1103,6 +1103,7 @@ export function analyzeKillDigitStructure(
   };
 
   const tlUpper = boxRatio(0.16, 0.36, 0.0, 0.4);
+  const tlSpine = boxRatio(0.26, 0.44, 0.0, 0.24);
   const trUpper = boxRatio(0.16, 0.36, 0.6, 1.0);
   const mlBay = boxRatio(0.5, 0.68, 0.0, 0.32);
   const midBar = boxRatio(0.38, 0.56, 0.15, 0.85);
@@ -1122,6 +1123,7 @@ export function analyzeKillDigitStructure(
     singleDigitLikely &&
     !looksLikeFive &&
     tlUpper >= 0.38 &&
+    tlSpine >= 0.36 &&
     tlUpper - mlBay >= 0.18 &&
     trUpper >= 0.4 &&
     mlBay <= 0.28 &&

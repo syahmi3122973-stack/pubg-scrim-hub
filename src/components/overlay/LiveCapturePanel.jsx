@@ -1501,10 +1501,22 @@ export default function LiveCapturePanel({
         remPlayersConsensusRef.current = { candidate: null, count: 0, committed: null };
         stableRemainingPlayers = null;
       }
-      if (rawRemPlayersList.length > 0) {
-        const rawRP = Math.min(...rawRemPlayersList);
+      const saneRemPlayersList =
+        Number.isFinite(stableRemainingTeams) && stableRemainingTeams >= 2
+          ? rawRemPlayersList.filter(
+              (v) => v >= stableRemainingTeams && v <= Math.min(100, stableRemainingTeams * 4)
+            )
+          : rawRemPlayersList;
+      if (saneRemPlayersList.length > 0) {
+        const rawRP = Math.min(...saneRemPlayersList);
         const rpc = remPlayersConsensusRef.current;
-        if (!initialPlayersRef.current && curElimSquadCount <= 1 && rawRP >= Math.max(12, totalSquads * 2)) {
+        const maxPossibleLobby = Math.min(100, Math.max(4, totalSquads) * 4);
+        if (
+          curElimSquadCount === 0 &&
+          rawRP >= Math.max(12, totalSquads * 3) &&
+          rawRP <= maxPossibleLobby &&
+          (!initialPlayersRef.current || rawRP > initialPlayersRef.current)
+        ) {
           initialPlayersRef.current = rawRP;
         }
         if (rpc.committed === null) {
