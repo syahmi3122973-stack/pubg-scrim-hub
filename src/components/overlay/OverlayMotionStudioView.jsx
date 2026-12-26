@@ -7326,7 +7326,31 @@ export default function OverlayMotionStudioView({
       );
     };
 
-    const renderRowActions = (row, slotNum, { isHidden, isLocked }) => {
+    const renderEyeToggle = (row, slotNum, { isHidden, isLocked }) => (
+      <button
+        type="button"
+        disabled={isLocked}
+        aria-pressed={isHidden}
+        onClick={() => updateStandingsRow(row.id, { hidden: !isHidden })}
+        title={
+          isLocked
+            ? 'Buka kunci dahulu untuk ubah Hide'
+            : isHidden
+            ? 'Team disembunyikan daripada Side Ranking & Overlay — klik untuk papar semula'
+            : 'Sembunyikan team daripada Side Ranking & Overlay'
+        }
+        aria-label={isHidden ? `Papar slot ${slotNum}` : `Sembunyi slot ${slotNum}`}
+        className={`w-6 h-6 rounded-md border flex items-center justify-center transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+          isHidden
+            ? 'bg-amber-500/20 border-amber-400/60 text-amber-300 hover:bg-amber-500/30'
+            : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/20'
+        }`}
+      >
+        {isHidden ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+      </button>
+    );
+
+    const renderRowActions = (row, slotNum, { isHidden, isLocked, showEye = true }) => {
       const isDisqualified = Boolean(row?.disqualified);
       return (
       <div className="flex items-center justify-center gap-1 shrink-0">
@@ -7352,27 +7376,7 @@ export default function OverlayMotionStudioView({
           DISQ
         </button>
 
-        <button
-          type="button"
-          disabled={isLocked}
-          aria-pressed={isHidden}
-          onClick={() => updateStandingsRow(row.id, { hidden: !isHidden })}
-          title={
-            isLocked
-              ? 'Buka kunci dahulu untuk ubah Hide'
-              : isHidden
-              ? 'Team disembunyikan daripada Side Ranking — klik untuk papar semula'
-              : 'Sembunyikan team daripada Side Ranking / Standings'
-          }
-          aria-label={isHidden ? `Papar slot ${slotNum}` : `Sembunyi slot ${slotNum}`}
-          className={`w-6 h-6 rounded-md border flex items-center justify-center transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
-            isHidden
-              ? 'bg-zinc-700/80 border-white/25 text-zinc-100'
-              : 'bg-[#19191E] border-transparent text-zinc-500 hover:text-zinc-200 hover:border-white/10'
-          }`}
-        >
-          {isHidden ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
-        </button>
+        {showEye && renderEyeToggle(row, slotNum, { isHidden, isLocked })}
 
         <button
           type="button"
@@ -8669,6 +8673,9 @@ export default function OverlayMotionStudioView({
                               <th rowSpan={2} className="w-9 py-1.5 px-1.5 text-center border-r border-white/[0.08] bg-[#15151C]">
                                 Slot
                               </th>
+                              <th rowSpan={2} className="w-8 py-1.5 px-1 text-center border-r border-white/[0.08] bg-[#15151C]" title="On / Off (Hide) team dari Side Ranking & Overlay">
+                                <Eye className="w-3.5 h-3.5 mx-auto text-zinc-400" />
+                              </th>
                               <th rowSpan={2} className="w-[62px] py-1.5 px-1.5 text-center border-r border-white/[0.08]">
                                 Tag
                               </th>
@@ -8740,7 +8747,7 @@ export default function OverlayMotionStudioView({
                             {sheetRows.length === 0 ? (
                               <tr>
                                 <td
-                                  colSpan={7 + standingsMatches.length * 2}
+                                  colSpan={8 + standingsMatches.length * 2}
                                   className="py-8 px-4 text-center font-sans text-xs text-zinc-400"
                                 >
                                   Tiada team padan dengan &ldquo;{standingsSearch}&rdquo;.
@@ -8805,6 +8812,11 @@ export default function OverlayMotionStudioView({
                                       className="py-0 px-1.5 text-center text-[11px] font-bold text-zinc-400 tabular-nums border-r border-white/[0.07] bg-[#101016]"
                                     >
                                       {String(slotNum).padStart(2, '0')}
+                                    </td>
+                                    <td className="p-0 border-r border-white/[0.07] bg-[#101016]">
+                                      <div className="flex items-center justify-center h-8">
+                                        {renderEyeToggle(row, slotNum, { isHidden, isLocked })}
+                                      </div>
                                     </td>
                                     <td className="p-0 border-r border-white/[0.07]">
                                       <SheetCellInput
@@ -8991,6 +9003,9 @@ export default function OverlayMotionStudioView({
                           <th rowSpan={2} className="w-8 py-1.5 px-1.5 text-center border-r border-white/[0.08] bg-[#15151C]">
                             #
                           </th>
+                          <th rowSpan={2} className="w-8 py-1.5 px-1 text-center border-r border-white/[0.08] bg-[#15151C]" title="On / Off (Hide) team dari Side Ranking & Overlay">
+                            <Eye className="w-3.5 h-3.5 mx-auto text-zinc-400" />
+                          </th>
                         <th rowSpan={2} className="w-[68px] py-1.5 px-1.5 text-center border-r border-white/[0.08]">
                           Tag
                         </th>
@@ -9026,7 +9041,7 @@ export default function OverlayMotionStudioView({
                         <th rowSpan={2} className="w-[50px] py-1.5 px-1.5 text-center text-[#D7FF00] border-r border-white/[0.08]">
                           PTS
                         </th>
-                        <th rowSpan={2} className="w-[116px] py-1.5 px-1 text-center">
+                        <th rowSpan={2} className="w-[92px] py-1.5 px-1 text-center">
                           Aksi
                         </th>
                       </tr>
@@ -9046,7 +9061,7 @@ export default function OverlayMotionStudioView({
                       {sheetRows.length === 0 ? (
                         <tr>
                           <td
-                            colSpan={10 + (canEditTeamLogo ? 1 : 0) + (showStandingsIgn ? 1 : 0) + (showStatusControl ? 1 : 0) + (showWwcdControl ? 1 : 0)}
+                            colSpan={11 + (canEditTeamLogo ? 1 : 0) + (showStandingsIgn ? 1 : 0) + (showStatusControl ? 1 : 0) + (showWwcdControl ? 1 : 0)}
                             className="py-8 px-4 text-center font-sans text-xs text-zinc-400"
                           >
                             Tiada team padan dengan &ldquo;{standingsSearch}&rdquo;.
@@ -9125,6 +9140,11 @@ export default function OverlayMotionStudioView({
                                 className="py-0 px-1.5 text-center text-[11px] font-bold text-zinc-400 tabular-nums border-r border-white/[0.07] bg-[#101016]"
                               >
                                 {String(slotNum).padStart(2, '0')}
+                              </td>
+                              <td className="p-0 border-r border-white/[0.07] bg-[#101016]">
+                                <div className="flex items-center justify-center h-8">
+                                  {renderEyeToggle(row, slotNum, { isHidden, isLocked })}
+                                </div>
                               </td>
                               <td className="p-0 border-r border-white/[0.07]">
                                 <SheetCellInput
@@ -9374,7 +9394,7 @@ export default function OverlayMotionStudioView({
                                 {renderTotalPtsReadonly(row, slotNum, total, carryPts, overallTotal, isEliminated)}
                               </td>
                               <td className="py-1 px-1 text-center">
-                                {renderRowActions(row, slotNum, { isHidden, isLocked })}
+                                {renderRowActions(row, slotNum, { isHidden, isLocked, showEye: false })}
                               </td>
                             </tr>
                           );
