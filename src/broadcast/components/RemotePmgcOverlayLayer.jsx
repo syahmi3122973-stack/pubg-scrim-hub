@@ -58,14 +58,27 @@ function standingsToLeaderboard(standings) {
     if (!teamTag && !ov) continue;
 
     const score = matches ? matches[activeIdx]?.scores?.[id] || {} : r;
-    const isEliminated = Boolean(r.disqualified || score.eliminated);
-    const rawAlive = Number(score.aliveCount);
+    const isEliminated = Boolean(r.disqualified || (matches ? score.eliminated : r.eliminated));
+    const pickAliveCount = (val) => {
+      if (val === '' || val === null || val === undefined) return null;
+      const n = Number(val);
+      return Number.isFinite(n) ? Math.max(0, Math.min(4, Math.round(n))) : null;
+    };
+    const maskCount = (m) =>
+      Array.isArray(m) && m.length > 0 ? Math.max(0, Math.min(4, m.slice(0, 4).filter(Boolean).length)) : null;
+    const pStats = Array.isArray(score.playerStats) ? score.playerStats : [];
+    const statsAlive =
+      pStats.length > 0
+        ? Math.max(0, Math.min(4, pStats.slice(0, 4).filter((p) => p && p.alive !== false && !p.dead && !p.eliminated).length))
+        : null;
     const aliveCount = isEliminated
       ? 0
-      : Number.isFinite(rawAlive)
-      ? Math.max(0, Math.min(4, Math.round(rawAlive)))
-      : 4;
-    const pStats = Array.isArray(score.playerStats) ? score.playerStats : [];
+      : pickAliveCount(score.aliveCount) ??
+        maskCount(score.aliveMask) ??
+        pickAliveCount(r.aliveCount) ??
+        maskCount(r.aliveMask) ??
+        statsAlive ??
+        4;
     const playerKills = pStats.map((p) => Math.max(0, Number(p?.kills) || 0));
     const playerIgns = pStats.map((p) => String(p?.ign || p?.name || '').trim());
 
@@ -78,9 +91,7 @@ function standingsToLeaderboard(standings) {
       overallPoints: ov ? ov.totalPts : Math.max(0, Number(score.kills) || 0),
       isEliminated,
       aliveCount,
-      aliveMask: Array.isArray(score.aliveMask)
-        ? score.aliveMask.map(Boolean)
-        : [0, 1, 2, 3].map((idx) => idx < aliveCount),
+      aliveMask: [0, 1, 2, 3].map((idx) => idx < aliveCount),
       playerKills,
       playerIgns,
     });
