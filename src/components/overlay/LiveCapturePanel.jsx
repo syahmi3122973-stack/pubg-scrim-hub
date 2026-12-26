@@ -2055,7 +2055,7 @@ export default function LiveCapturePanel({
             !card.isEliminated &&
             ((cardP94 >= 182 && cardP98 >= 205) || (!card.hasElimsBadge && brightAliveRowCount >= 1 && cardP98 >= 195));
           const neededHealFrames = dnsVisibleAliveOnScreen ? 1 : clearlyAliveOnScreen ? 2 : 3;
-          if (prevSt.eliminated && card.isEliminated && card.hasElimsBadge && card.isDimmed && cardP94 < 152) {
+          if (prevSt.eliminated && card.isEliminated && card.hasElimsBadge && card.isDimmed && cardP98 < 155) {
             prevSt.settledElimScans = (prevSt.settledElimScans || 0) + 1;
             prevSt.aliveHealFrames = 0;
           } else if (prevSt.eliminated && (dnsVisibleAliveOnScreen || clearlyAliveOnScreen || strongBrightAlive)) {
@@ -2108,7 +2108,14 @@ export default function LiveCapturePanel({
               );
             }
           }
-          if (!nextEliminated && card.isEliminated && cardP94 < 158) {
+          // Physics invariant: never allow more OUT teams than (totalSquads - Team YY HUD)
+          const curElimTotalNow = Object.values(nextStability).filter((s) => s?.eliminated).length;
+          const maxAllowedOutByHud =
+            Number.isFinite(stableRemainingTeams) && stableRemainingTeams >= 1 && totalSquads >= stableRemainingTeams
+              ? Math.max(0, totalSquads - stableRemainingTeams)
+              : null;
+          const hudAllowsAnotherOut = maxAllowedOutByHud === null || curElimTotalNow < maxAllowedOutByHud;
+          if (!nextEliminated && card.isEliminated && cardP98 < 162 && hudAllowsAnotherOut) {
             prevSt.aliveHealFrames = 0;
             prevSt.pendingElimFrames += 1;
             if (prevSt.pendingElimFrames >= neededElimFrames) {
@@ -2224,6 +2231,22 @@ export default function LiveCapturePanel({
                 if (audioAlerts) playSensorTone('elim');
               }
             }
+          } else if (!nextEliminated && card.isEliminated && !hudAllowsAnotherOut) {
+            prevSt.pendingElimFrames = 0;
+            recordForensic({
+              category: 'STATUS_OUT',
+              action: 'OUT_BLOCKED_BY_TEAM_HUD',
+              reasonCode: 'TEAM_HUD_CAP_BLOCK',
+              priority: 'high',
+              slot: slotNum,
+              teamName: sheetRow?.teamName || '',
+              before: 'ALIVE',
+              after: 'ALIVE',
+              source: slotKey,
+              message: `Sekat OUT palsu Slot #${slotNum} — header masih Team ${stableRemainingTeams} (${curElimTotalNow}/${maxAllowedOutByHud} OUT maksimum)`,
+              details: { stableRemainingTeams, curElimTotalNow, maxAllowedOutByHud, p94IgnLuma: cardP94, p98IgnLuma: cardP98 },
+              captureSnapshot: false,
+            });
           } else if (!card.isEliminated) {
             prevSt.pendingElimFrames = 0;
           }

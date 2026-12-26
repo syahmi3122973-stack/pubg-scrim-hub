@@ -670,10 +670,10 @@ export function inspectSpectatorCardState(ctx, rect) {
   }
   if (inTextRow && textRowHeight >= 2) activeTextRows += 1;
 
-  // Eliminated squads show circular "Elims" stamp at bottom-left AND uniformly dimmed rows (immune to bright smoke/sky and shifted slot digits)
+  // Eliminated squads show circular "Elims" stamp at bottom-left AND genuinely dimmed text (p98 avoids short-IGN p94 hitting dark bg)
   const isDimmed = (ignContrast < 105 && p94IgnLuma < 178) || p98IgnLuma < 185;
-  const hasElimsBadge = badgeDensity >= 0.055 && badgeDensity < 0.45 && badgePeak - bgMedian >= 35;
-  const isEliminated = Boolean(hasElimsBadge && isDimmed && p94IgnLuma < 152 && activeTextRows >= 2);
+  const hasElimsBadge = badgeDensity >= 0.07 && badgeDensity < 0.38 && badgePeak - bgMedian >= 45;
+  const isEliminated = Boolean(hasElimsBadge && isDimmed && p98IgnLuma < 155 && activeTextRows >= 2);
 
   const isOccupied =
     isEliminated ||
