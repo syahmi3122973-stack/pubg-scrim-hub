@@ -1143,7 +1143,7 @@ export default function LiveCapturePanel({
         if (
           slotsKey &&
           slotsKey === prevPageSlotsKeyRef.current &&
-          (adbZoneRef.current === 'bot' || adbZoneRef.current === 'bottom' || adbZoneRef.current === 'mid') &&
+          (adbZoneRef.current === 'bot' || adbZoneRef.current === 'bottom') &&
           gate.seenPhysicalSlots.size >= Math.min(8, gate.expectedTeams)
         ) {
           gate.bottomWallHit = true;
@@ -2024,16 +2024,20 @@ export default function LiveCapturePanel({
                 ? 1
                 : 2
               : 1;
+          const wasAbsentDns = Boolean(prevSt.absentDns);
+          const dnsVisibleAliveOnScreen =
+            wasAbsentDns && !card.isEliminated && !card.isDimmed && !card.hasElimsBadge;
           const clearlyAliveOnScreen =
             !card.isEliminated && !card.isDimmed && !card.hasElimsBadge && (card.p98IgnLuma ?? 0) >= 175;
           if (prevSt.eliminated && card.isEliminated && card.hasElimsBadge && card.isDimmed) {
             prevSt.settledElimScans = (prevSt.settledElimScans || 0) + 1;
             prevSt.aliveHealFrames = 0;
-          } else if (prevSt.eliminated && clearlyAliveOnScreen) {
+          } else if (prevSt.eliminated && (dnsVisibleAliveOnScreen || clearlyAliveOnScreen)) {
             prevSt.aliveHealFrames = (prevSt.aliveHealFrames || 0) + 1;
             prevSt.settledElimScans = 0;
-            if (prevSt.aliveHealFrames >= 2) {
+            if (dnsVisibleAliveOnScreen || prevSt.aliveHealFrames >= 2) {
               nextEliminated = false;
+              prevSt.absentDns = false;
               nextElimRank = null;
               prevSt.pendingElimFrames = 0;
               prevSt.aliveHealFrames = 0;
@@ -2043,22 +2047,26 @@ export default function LiveCapturePanel({
               }
               recordForensic({
                 category: 'STATUS_OUT',
-                action: 'ALIVE_REVIVE',
-                reasonCode: 'ALIVE_REVIVE_COMMIT',
+                action: dnsVisibleAliveOnScreen ? 'DNS_REVIVE_INSTANT' : 'ALIVE_REVIVE',
+                reasonCode: dnsVisibleAliveOnScreen ? 'DNS_VISIBLE_ON_SCREEN' : 'ALIVE_REVIVE_COMMIT',
                 priority: 'high',
                 slot: slotNum,
                 teamName: sheetRow?.teamName || '',
-                before: 'OUT',
+                before: wasAbsentDns ? 'DNS_OUT' : 'OUT',
                 after: 'ALIVE',
                 source: slotKey,
                 cardRect: card.rect || (Number.isFinite(card.x) ? { x: card.x, y: card.y, w: card.w, h: card.h } : null),
-                message: `Pemulihan ALIVE Slot #${slotNum} (p98IgnLuma=${card.p98IgnLuma})`,
-                details: { p98IgnLuma: card.p98IgnLuma, rowMaxLumas: card.rowMaxLumas || [], badgeDensity: card.badgeDensity },
+                message: dnsVisibleAliveOnScreen
+                  ? `Batal DNS serta-merta Slot #${slotNum} — pasukan hidup dikesan di skrin`
+                  : `Pemulihan ALIVE Slot #${slotNum} (p98IgnLuma=${card.p98IgnLuma})`,
+                details: { p98IgnLuma: card.p98IgnLuma, rowMaxLumas: card.rowMaxLumas || [], badgeDensity: card.badgeDensity, wasAbsentDns },
                 captureSnapshot: true,
               });
               appendLog(
                 'warn',
-                `PEMULIHAN ALIVE: Slot #${String(slotNum).padStart(2, '0')} (${sheetRow?.teamName || 'Team'}) masih aktif di skrin.`
+                dnsVisibleAliveOnScreen
+                  ? `BATAL DNS: Slot #${String(slotNum).padStart(2, '0')} (${sheetRow?.teamName || 'Team'}) dikesan hidup di skrin — status dipulihkan ke IN.`
+                  : `PEMULIHAN ALIVE: Slot #${String(slotNum).padStart(2, '0')} (${sheetRow?.teamName || 'Team'}) masih aktif di skrin.`
               );
             }
           }
@@ -2273,7 +2281,7 @@ export default function LiveCapturePanel({
             .filter((s) => s.length >= 2).length;
           const aliveStep = stepSquadAliveState(updatedState, {
             eliminated: nextEliminated,
-            reviveAlive: reviveAliveCommit,
+            reviveAlive: dnsVisibleAliveOnScreen || reviveAliveCommit,
             isDimmed: smoothDim,
             rowMaxLumas: smoothLumas,
             bgMedian: smoothBg,
