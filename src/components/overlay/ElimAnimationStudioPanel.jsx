@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import UmSlider from './UmSlider';
 import {
   AlignCenter,
   Clock,
@@ -246,28 +247,29 @@ export default function ElimAnimationStudioPanel({
   return (
     <div className="p-4 sm:p-6 overflow-y-auto flex-1">
       <div className="max-w-7xl mx-auto space-y-4">
-        {/* Top Studio Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/[0.08]">
+        {/* Top Studio Bar (Ultramock flat header) */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/[0.06]">
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               <h1 className="text-lg sm:text-xl font-bold tracking-tight text-white">
-                Animation Studio · Notifikasi Eliminated
+                Animation Studio
               </h1>
-              <span className="px-2 py-0.5 rounded-full bg-rose-500/15 border border-rose-500/35 text-[10px] font-mono font-bold text-rose-300 uppercase">
+              <span className="inline-flex items-center gap-1.5 text-[10px] font-medium text-rose-400">
+                <span className="w-1.5 h-1.5 rounded-full bg-rose-400" />
                 Live Sync OBS
               </span>
             </div>
-            <p className="text-xs text-zinc-400">
-              Ubah bentuk kotak badge, warna setiap elemen, kelajuan fasa animasi, font &amp; posisi terus ke stage OBS.
+            <p className="text-[11px] text-zinc-500">
+              Susunan tab: Bentuk → Warna → Timing → Teks &amp; Posisi
             </p>
           </div>
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-1.5 flex-wrap">
             {scenes.length > 1 && (
               <select
                 aria-label="Pilih scene animasi"
                 value={targetScene.id}
                 onChange={(e) => setTargetSceneId(e.target.value)}
-                className="h-8 px-2.5 rounded-lg bg-[#141418] border border-white/[0.10] text-xs font-semibold text-white cursor-pointer"
+                className="h-8 px-2.5 rounded-full bg-[#101012] border border-white/[0.06] text-xs font-medium text-white cursor-pointer"
               >
                 {scenes.map((sc) => (
                   <option key={sc.id} value={sc.id} className="bg-zinc-950">
@@ -280,37 +282,37 @@ export default function ElimAnimationStudioPanel({
               <button
                 type="button"
                 onClick={() => patchElim({}, { immediateRemote: true })}
-                className="h-8 px-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-xs font-bold cursor-pointer"
+                className="h-8 px-3 rounded-full bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-xs font-bold cursor-pointer"
               >
-                + Pasang ke Scene Ini
+                + Pasang ke Scene
               </button>
             )}
             <button
               type="button"
               onClick={resetAllElimToDefault}
-              className="h-8 px-3 rounded-lg bg-[#141418] hover:bg-rose-950/60 border border-white/[0.10] text-xs font-semibold text-zinc-300 hover:text-rose-200 inline-flex items-center gap-1.5 cursor-pointer"
+              className="h-8 px-2.5 rounded-full hover:bg-rose-500/15 text-xs font-medium text-zinc-400 hover:text-rose-300 inline-flex items-center gap-1.5 cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              <span>Reset Semua</span>
+              <span>Reset</span>
             </button>
             <button
               type="button"
               onClick={onSwitchToStage}
-              className="h-8 px-3 rounded-lg bg-[#141418] hover:bg-[#1C1C22] border border-white/[0.10] text-xs font-semibold text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer"
+              className="h-8 px-3 rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer"
             >
-              <span>Buka Stage Penuh →</span>
+              <span>Stage Penuh →</span>
             </button>
           </div>
         </div>
 
-        {/* Layer Switcher: Notifikasi Eliminated + all PMGC layers */}
-        <div className="flex items-center gap-1.5 flex-wrap">
+        {/* Layer Switcher (flat groove pills) */}
+        <div role="group" className="inline-flex items-center gap-0.5 p-1 rounded-full bg-[#101012] flex-wrap">
           {[
-            { id: 'elim', label: 'Notifikasi Eliminated' },
+            { id: 'elim', label: 'Eliminated' },
             { id: 'firstBlood', label: 'First Blood' },
-            { id: 'mostKillLeader', label: 'Most Kill Leader' },
+            { id: 'mostKillLeader', label: 'Most Kill' },
             { id: 'throneOvertake', label: 'Throne Overtake' },
-            { id: 'top4Endgame', label: 'HUD Top 4 %' },
+            { id: 'top4Endgame', label: 'HUD Top 4' },
             { id: 'statusPill', label: 'Status Bar' },
             { id: 'throneCrown', label: 'UNSTOPPABLE' },
           ].map((item) => (
@@ -318,10 +320,10 @@ export default function ElimAnimationStudioPanel({
               key={item.id}
               type="button"
               onClick={() => setSelectedAnimLayer(item.id)}
-              className={`px-2.5 py-1.5 rounded-lg border text-xs font-bold cursor-pointer transition ${
+              className={`px-3 py-1 rounded-full text-[11px] font-semibold cursor-pointer transition whitespace-nowrap ${
                 selectedAnimLayer === item.id
-                  ? 'bg-[#D7FF00] border-[#D7FF00] text-zinc-950'
-                  : 'bg-[#0A0A0D] border-white/[0.08] text-zinc-300 hover:border-white/25 hover:text-white'
+                  ? 'bg-[#D7FF00] text-zinc-950 font-bold'
+                  : 'text-zinc-400 hover:text-white hover:bg-white/[0.05]'
               }`}
             >
               {item.label}
@@ -343,7 +345,7 @@ export default function ElimAnimationStudioPanel({
         <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_440px] gap-4 items-start">
           {/* Left: Live 16:9 Stage Preview + Timeline Controls + Sample Data */}
           <div className="space-y-3 min-w-0">
-            <section className="bg-[#0B0B0E] rounded-2xl border border-white/[0.08] p-3.5 space-y-3">
+            <section className="bg-[#1c1c1f] rounded-[24px] border border-white/[0.055] p-3.5 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 flex-wrap">
                   {[
@@ -697,24 +699,15 @@ export default function ElimAnimationStudioPanel({
                     </div>
 
                     {(elimSource.bannerShape || 'skewed') === 'skewed' && (
-                      <div className="flex items-center gap-2 bg-[#16161B] border border-white/[0.07] rounded-xl px-2.5 py-2">
-                        <span className="text-[11px] font-semibold text-zinc-300 shrink-0">
-                          Sudut Senget
-                        </span>
-                        <input
-                          type="range"
-                          aria-label="Sudut senget banner"
-                          min={0}
-                          max={36}
-                          step={1}
-                          value={Number(elimSource.bannerSkewPx ?? 22)}
-                          onChange={(e) => patchElim({ bannerSkewPx: Number(e.target.value) })}
-                          className="flex-1 accent-[#D7FF00] cursor-pointer"
-                        />
-                        <span className="text-[11px] font-mono text-[#D7FF00] w-9 text-right">
-                          {Number(elimSource.bannerSkewPx ?? 22)}px
-                        </span>
-                      </div>
+                      <UmSlider
+                        label="Sudut Senget"
+                        valueText={`${Number(elimSource.bannerSkewPx ?? 22)}px`}
+                        min={0}
+                        max={36}
+                        step={1}
+                        value={Number(elimSource.bannerSkewPx ?? 22)}
+                        onChange={(e) => patchElim({ bannerSkewPx: Number(e.target.value) })}
+                      />
                     )}
 
                     <div className="grid grid-cols-3 gap-1.5">
@@ -840,56 +833,47 @@ export default function ElimAnimationStudioPanel({
                 </div>
               )}
 
-              {/* TAB 3: TIMING & FX */}
+              {/* TAB 3: TIMING & FX (Ultramock label-inside-slider) */}
               {inspectorTab === 'timing' && (
-                <div className="space-y-3">
+                <div className="space-y-2.5">
+                  <span className="block text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                    Tempoh Fasa Animasi
+                  </span>
                   {ELIM_TIMING_FIELDS.map((tf) => {
                     const val = Number(elimSource[tf.key] ?? tf.def);
                     return (
-                      <div
+                      <UmSlider
                         key={tf.key}
-                        className="rounded-xl bg-[#16161B] border border-white/[0.06] p-2.5 space-y-1.5"
-                      >
-                        <div className="flex items-center justify-between gap-2 text-[11px]">
-                          <span className="font-bold text-white">{tf.label}</span>
-                          <span className="font-mono font-bold text-[#D7FF00] tabular-nums">
-                            {(val / 1000).toFixed(2)}s ({val}ms)
-                          </span>
-                        </div>
-                        <input
-                          type="range"
-                          aria-label={tf.label}
-                          min={tf.min}
-                          max={tf.max}
-                          step={tf.step}
-                          value={val}
-                          onChange={(e) => patchElim({ [tf.key]: Number(e.target.value) })}
-                          className="w-full accent-[#D7FF00] cursor-pointer"
-                        />
-                      </div>
+                        label={tf.label}
+                        valueText={`${(val / 1000).toFixed(2)}s`}
+                        min={tf.min}
+                        max={tf.max}
+                        step={tf.step}
+                        value={val}
+                        onChange={(e) => patchElim({ [tf.key]: Number(e.target.value) })}
+                      />
                     );
                   })}
 
-                  <div className="grid grid-cols-2 gap-2 pt-2 border-t border-white/[0.06]">
+                  <div className="pt-2 border-t border-white/[0.06] divide-y divide-white/[0.045]">
                     {[
                       { key: 'showSheen', label: 'Kilau Cahaya (Sheen)', cur: elimSource.showSheen !== false },
                       { key: 'showSlamFlash', label: 'Kilat Impak Slam', cur: elimSource.showSlamFlash !== false },
                     ].map((fx) => (
-                      <button
-                        key={fx.key}
-                        type="button"
-                        role="switch"
-                        aria-checked={fx.cur}
-                        onClick={() => patchElim({ [fx.key]: !fx.cur })}
-                        className={`min-h-[38px] px-3 rounded-xl border text-[11px] font-bold flex items-center justify-between cursor-pointer ${
-                          fx.cur
-                            ? 'bg-[#D7FF00]/12 border-[#D7FF00]/45 text-white'
-                            : 'bg-[#16161B] border-white/[0.07] text-zinc-500'
-                        }`}
-                      >
-                        <span className="truncate">{fx.label}</span>
-                        <span className="font-mono text-[10px]">{fx.cur ? 'ON' : 'OFF'}</span>
-                      </button>
+                      <div key={fx.key} className="flex items-center justify-between gap-2 py-1.5">
+                        <span className="text-[11px] font-medium text-zinc-200">{fx.label}</span>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={fx.cur}
+                          onClick={() => patchElim({ [fx.key]: !fx.cur })}
+                          className={`h-6 px-2.5 rounded-full text-[9px] font-bold uppercase tracking-wider cursor-pointer transition ${
+                            fx.cur ? 'bg-[#D7FF00]/20 text-[#D7FF00]' : 'bg-white/[0.06] text-zinc-500'
+                          }`}
+                        >
+                          {fx.cur ? 'ON' : 'OFF'}
+                        </button>
+                      </div>
                     ))}
                   </div>
                 </div>
@@ -947,36 +931,27 @@ export default function ElimAnimationStudioPanel({
                     </div>
 
                     {[
-                      { key: 'xPct', label: 'Kiri–Kanan (X %)', min: 4, max: 96, step: 0.5, def: 50, suffix: '%' },
-                      { key: 'yPct', label: 'Atas–Bawah (Y %)', min: 4, max: 96, step: 0.5, def: 18.5, suffix: '%' },
+                      { key: 'xPct', label: 'Posisi X', min: 4, max: 96, step: 0.5, def: 50, suffix: '%' },
+                      { key: 'yPct', label: 'Posisi Y', min: 4, max: 96, step: 0.5, def: 18.5, suffix: '%' },
                       { key: 'scale', label: 'Saiz / Skala', min: 0.35, max: 2.5, step: 0.05, def: 1, suffix: 'x' },
-                      { key: 'opacity', label: 'Kelegapan (Opacity)', min: 0.1, max: 1, step: 0.05, def: 1, suffix: '' },
+                      { key: 'opacity', label: 'Opacity', min: 0.1, max: 1, step: 0.05, def: 1, suffix: '' },
                     ].map((pl) => {
                       const val = Number(elimSource[pl.key] ?? pl.def);
+                      const valueText =
+                        pl.key === 'scale' || pl.key === 'opacity'
+                          ? `${Math.round(val * 100)}%`
+                          : `${val}${pl.suffix}`;
                       return (
-                        <div
+                        <UmSlider
                           key={pl.key}
-                          className="rounded-xl bg-[#16161B] border border-white/[0.06] p-2.5 space-y-1"
-                        >
-                          <div className="flex items-center justify-between text-[11px]">
-                            <span className="font-semibold text-zinc-200">{pl.label}</span>
-                            <span className="font-mono font-bold text-[#D7FF00] tabular-nums">
-                              {pl.key === 'scale' || pl.key === 'opacity'
-                                ? `${Math.round(val * 100)}%`
-                                : `${val}${pl.suffix}`}
-                            </span>
-                          </div>
-                          <input
-                            type="range"
-                            aria-label={pl.label}
-                            min={pl.min}
-                            max={pl.max}
-                            step={pl.step}
-                            value={val}
-                            onChange={(e) => patchElim({ [pl.key]: Number(e.target.value) })}
-                            className="w-full accent-[#D7FF00] cursor-pointer"
-                          />
-                        </div>
+                          label={pl.label}
+                          valueText={valueText}
+                          min={pl.min}
+                          max={pl.max}
+                          step={pl.step}
+                          value={val}
+                          onChange={(e) => patchElim({ [pl.key]: Number(e.target.value) })}
+                        />
                       );
                     })}
                   </div>

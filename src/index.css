@@ -1705,6 +1705,312 @@ dialog.scrim-captcha-dialog::backdrop {
   background: rgba(215, 255, 0, 0.45);
 }
 
+/* =========================================================================
+   Ultramock Label-Inside-Slider (`LIGHT BRIGHTNESS | 100`)
+   ========================================================================= */
+.um-islider {
+  position: relative;
+  height: 32px;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  background: rgba(255, 255, 255, 0.022);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03), 0 0 0 1px rgba(0, 0, 0, 0.22);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 10px;
+  gap: 8px;
+  overflow: hidden;
+  user-select: none;
+  transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.um-islider:hover {
+  border-color: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.038);
+}
+
+.um-islider:focus-within {
+  border-color: rgba(215, 255, 0, 0.6);
+  box-shadow: 0 0 0 2px rgba(215, 255, 0, 0.16);
+}
+
+.um-islider-ticks {
+  position: absolute;
+  inset: 0 8px;
+  pointer-events: none;
+  background-image: repeating-linear-gradient(
+    90deg,
+    transparent 0px,
+    transparent calc(10% - 1px),
+    var(--g-tick, rgba(255, 255, 255, 0.085)) calc(10% - 1px),
+    var(--g-tick, rgba(255, 255, 255, 0.085)) 10%
+  );
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: 100% 6px;
+}
+
+.um-islider-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: var(--um-pct, 0%);
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.03), rgba(255, 255, 255, 0.075));
+  pointer-events: none;
+  transition: width 40ms linear;
+}
+
+.um-islider-blade {
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  left: calc(var(--um-pct, 0%) - 1px);
+  width: 2.5px;
+  border-radius: 2px;
+  background: var(--um-slide-accent, rgba(255, 255, 255, 0.85));
+  box-shadow: 0 0 6px rgba(255, 255, 255, 0.25);
+  pointer-events: none;
+  transition: width 120ms cubic-bezier(0.22, 1, 0.36, 1), background-color 120ms ease, box-shadow 140ms ease;
+}
+
+.um-islider:hover .um-islider-blade,
+.um-islider:active .um-islider-blade {
+  width: 3.5px;
+  background: var(--um-slide-accent, var(--g-accent, #D7FF00));
+  box-shadow: 0 0 10px rgba(215, 255, 0, 0.65);
+}
+
+.um-islider-label {
+  position: relative;
+  z-index: 1;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--g-ink, rgba(255, 255, 255, 0.72));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+.um-islider-val {
+  position: relative;
+  z-index: 1;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--g-ink-strong, #ffffff);
+  white-space: nowrap;
+  flex-shrink: 0;
+  pointer-events: none;
+}
+
+.um-station input[type="range"].um-islider-native {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  box-shadow: none;
+  cursor: ew-resize;
+  z-index: 2;
+}
+
+/* =========================================================================
+   Ultramock Skeuomorphic Half-Moon Light / Dark Toggle
+   ========================================================================= */
+.um-moon-btn {
+  position: relative;
+  width: 26px;
+  height: 26px;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: linear-gradient(135deg, #f4f4f6 0%, #f4f4f6 49%, #16161a 51%, #09090b 100%);
+  box-shadow:
+    inset 0 1px 2px rgba(255, 255, 255, 0.45),
+    inset 0 -1px 2px rgba(0, 0, 0, 0.45),
+    0 1px 3px rgba(0, 0, 0, 0.4);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 180ms ease;
+}
+
+.um-moon-btn::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 6px;
+  height: 6px;
+  transform: translate(-50%, -50%);
+  border-radius: 9999px;
+  background: var(--g-frame, #151517);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+}
+
+.um-moon-btn:hover {
+  transform: rotate(22deg) scale(1.06);
+  box-shadow: 0 0 0 2px rgba(215, 255, 0, 0.25), 0 2px 6px rgba(0, 0, 0, 0.45);
+}
+
+.um-station.um-light .um-moon-btn {
+  transform: rotate(180deg);
+  border-color: rgba(0, 0, 0, 0.18);
+  box-shadow:
+    inset 0 1px 2px rgba(255, 255, 255, 0.8),
+    0 1px 3px rgba(0, 0, 0, 0.14);
+}
+
+.um-station.um-light .um-moon-btn:hover {
+  transform: rotate(202deg) scale(1.06);
+}
+
+/* =========================================================================
+   Ultramock Exact Light Mode Theme (.um-station.um-light)
+   ========================================================================= */
+.um-station.um-light {
+  --g-page: radial-gradient(circle at 50% 0%, #f5f5f7 0%, #e9e9ec 60%, #e1e1e5 100%);
+  --g-frame: #f7f7f9;
+  --g-frame-border: rgba(0, 0, 0, 0.075);
+  --g-card: #ffffff;
+  --g-card-border: rgba(0, 0, 0, 0.07);
+  --g-row-lift: #f3f3f6;
+  --g-groove: #ebebee;
+  --g-well: #ececef;
+  --g-chip-top: #ffffff;
+  --g-chip-bot: #f0f0f3;
+  --g-divider: rgba(0, 0, 0, 0.08);
+  --g-ink-strong: #18181b;
+  --g-ink: rgba(24, 24, 27, 0.72);
+  --g-ink-dim: rgba(24, 24, 27, 0.48);
+  --g-tick: rgba(0, 0, 0, 0.11);
+  --g-tick-active: rgba(0, 0, 0, 0.28);
+  --g-accent: #18181b;
+  color: var(--g-ink-strong);
+}
+
+.um-station.um-light > header.um-topbar,
+.um-station.um-light nav.um-rail,
+.um-station.um-light .um-content-island {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 12px 30px -18px rgba(0, 0, 0, 0.16);
+}
+
+.um-station.um-light .um-card,
+.um-station.um-light aside.um-inspector .um-inspector-header,
+.um-station.um-light aside.um-inspector .um-inspector-scroll > div[class*="rounded-xl"],
+.um-station.um-light aside.um-inspector .um-inspector-scroll > div[class*="rounded-lg"],
+.um-station.um-light aside.um-inspector .um-inspector-scroll > section {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    0 1px 2px rgba(0, 0, 0, 0.05),
+    0 6px 16px -10px rgba(0, 0, 0, 0.1);
+}
+
+.um-station.um-light > header.um-topbar button.um-keycap {
+  color: #18181b;
+  background: linear-gradient(160deg, #ffffff, #f2f2f5);
+  border-color: rgba(0, 0, 0, 0.14);
+  box-shadow: inset 0 1px 0 #fff, 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.um-station.um-light > header.um-topbar button.um-keycap:hover {
+  background: linear-gradient(160deg, #ffffff, #eaeaee);
+}
+
+/* Soft surface remapping for nested dark utility classes in Light Mode */
+.um-station.um-light .bg-\[\#1c1c1f\],
+.um-station.um-light .bg-\[\#0B0B0E\],
+.um-station.um-light .bg-\[\#0F0F13\],
+.um-station.um-light .bg-\[\#111116\],
+.um-station.um-light .bg-\[\#11131B\],
+.um-station.um-light .bg-\[\#0D0E14\],
+.um-station.um-light .bg-\[\#0B0C11\],
+.um-station.um-light .bg-\[\#07080C\],
+.um-station.um-light .bg-\[\#0A0A0D\] {
+  background-color: #ffffff;
+}
+
+.um-station.um-light .bg-\[\#101012\],
+.um-station.um-light .bg-\[\#121216\],
+.um-station.um-light .bg-\[\#121217\],
+.um-station.um-light .bg-\[\#141418\],
+.um-station.um-light .bg-\[\#16161B\],
+.um-station.um-light .bg-\[\#19191E\],
+.um-station.um-light .bg-\[\#0E0E12\],
+.um-station.um-light .bg-\[\#0A0A0E\],
+.um-station.um-light .bg-\[\#090A0E\],
+.um-station.um-light .bg-\[\#050506\],
+.um-station.um-light .bg-\[\#050608\] {
+  background-color: #f1f1f4;
+}
+
+.um-station.um-light .text-white,
+.um-station.um-light .text-zinc-100 {
+  color: #18181b;
+}
+
+.um-station.um-light .text-zinc-200,
+.um-station.um-light .text-zinc-300 {
+  color: #3f3f46;
+}
+
+.um-station.um-light .text-zinc-400,
+.um-station.um-light .text-zinc-500 {
+  color: #71717a;
+}
+
+.um-station.um-light [class*="border-white/"] {
+  border-color: rgba(0, 0, 0, 0.08);
+}
+
+.um-station.um-light [class*="divide-white/"] > :not([hidden]) ~ :not([hidden]) {
+  border-color: rgba(0, 0, 0, 0.07);
+}
+
+.um-station.um-light .um-islider {
+  border-color: rgba(0, 0, 0, 0.08);
+  background: rgba(0, 0, 0, 0.025);
+  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.03);
+}
+
+.um-station.um-light .um-islider:hover {
+  border-color: rgba(0, 0, 0, 0.16);
+  background: rgba(0, 0, 0, 0.04);
+}
+
+.um-station.um-light .um-islider-fill {
+  background: linear-gradient(90deg, rgba(0, 0, 0, 0.04), rgba(0, 0, 0, 0.09));
+}
+
+.um-station.um-light .um-islider-blade {
+  background: #18181b;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+}
+
+.um-station.um-light .um-islider:hover .um-islider-blade,
+.um-station.um-light .um-islider:active .um-islider-blade {
+  background: #5a7800;
+  box-shadow: 0 0 0 3px rgba(163, 210, 0, 0.28);
+}
+
+.um-station.um-light .text-\[\#D7FF00\] {
+  color: #4f6b00;
+}
+
+.um-station.um-light *::-webkit-scrollbar-thumb {
+  background: rgba(0, 0, 0, 0.18);
+}
+
 /* Compact thin scrollbar-style pan slider (used in Sheets Kiri/Kanan & Atas/Bawah) */
 .um-station input[type="range"].um-pan-slider {
   height: 18px;

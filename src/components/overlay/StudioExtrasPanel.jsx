@@ -668,18 +668,16 @@ export function ScrimOcrAutoPanel({
   };
 
   return (
-    <section className="rounded-2xl border border-[#D7FF00]/25 bg-[#111116] p-3.5 sm:p-4 space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <div className="w-8 h-8 rounded-xl bg-[#D7FF00]/15 border border-[#D7FF00]/35 text-[#D7FF00] flex items-center justify-center shrink-0">
-            <ScanText className="w-4 h-4" />
-          </div>
+    <section className="rounded-[24px] border border-white/[0.055] bg-[#1c1c1f] p-4 sm:p-5 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/[0.06]">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <ScanText className="w-4 h-4 text-[#D7FF00] shrink-0" />
           <div className="min-w-0">
-            <h3 className="text-xs font-black uppercase tracking-wider text-white truncate">
-              OCR Auto-Calculate (Attendance + Result SS1–SS7 + MVP)
+            <h3 className="text-xs font-bold uppercase tracking-wider text-white truncate">
+              OCR Auto-Calculate
             </h3>
             <p className="text-[11px] text-zinc-400">
-              Enjin OCR lokal dalam pelayar (Tesseract) • 100% Percuma &amp; Tiada Had Kuota API
+              Attendance + Result SS1–SS7 + MVP · Tesseract Lokal (100% Percuma)
             </p>
           </div>
         </div>
@@ -729,10 +727,10 @@ export function ScrimOcrAutoPanel({
           if (!e.currentTarget.contains(e.relatedTarget)) setDragZone('');
         }}
         onDrop={(e) => handleZoneDrop(e, 'attendance')}
-        className={`rounded-xl bg-[#0A0A0E] border p-3 space-y-3 transition ${
+        className={`rounded-2xl p-3.5 space-y-3 transition ${
           dragZone === 'attendance'
-            ? 'border-dashed border-cyan-400 bg-cyan-500/[0.06] ring-2 ring-cyan-400/40'
-            : 'border-white/[0.08]'
+            ? 'bg-cyan-500/[0.07] ring-2 ring-dashed ring-cyan-400/50'
+            : 'bg-[#101012]'
         }`}
       >
         <div className="flex flex-wrap items-center justify-between gap-2">

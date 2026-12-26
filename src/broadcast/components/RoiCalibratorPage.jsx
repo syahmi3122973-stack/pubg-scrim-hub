@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import UmSlider from '../../components/overlay/UmSlider';
 import {
   Camera,
   Check,
@@ -700,19 +701,17 @@ export default function RoiCalibratorPage() {
         onChange={handleBrowserFileSelected}
       />
 
-      {/* Top Controls Bar */}
-      <div className="px-3 sm:px-4 py-2.5 bg-[#0D0E14] border-b border-white/[0.08] flex items-center justify-between gap-2.5 flex-wrap shrink-0">
-        <div className="flex items-center gap-2.5 flex-wrap">
+      {/* Top Controls Bar (Ultramock flat bar) */}
+      <div className="px-4 py-2.5 bg-[#1c1c1f] border-b border-white/[0.06] flex items-center justify-between gap-2.5 flex-wrap shrink-0">
+        <div className="flex items-center gap-3 flex-wrap">
           <div className="flex items-center gap-2">
-            <div className="w-7 h-7 rounded-lg bg-[#D7FF00]/15 border border-[#D7FF00]/40 flex items-center justify-center text-[#D7FF00]">
-              <Crosshair className="w-4 h-4" />
-            </div>
+            <Crosshair className="w-4 h-4 text-[#D7FF00] shrink-0" />
             <div>
               <h2 className="text-xs sm:text-sm font-bold text-white leading-tight">
                 Visual ROI Calibrator
               </h2>
-              <p className="text-[10px] font-mono text-zinc-400">
-                Normalized 0.0–1.0 · 3x3 Grid &amp; 36-Row Luminance
+              <p className="text-[10px] font-mono text-zinc-500">
+                Normalized 0.0–1.0 · 3×3 Grid
               </p>
             </div>
           </div>
@@ -720,19 +719,19 @@ export default function RoiCalibratorPage() {
           <div
             role="group"
             aria-label="Mod sumber frame kalibrasi"
-            className="inline-flex items-center rounded-lg bg-[#14151D] border border-white/[0.10] p-0.5"
+            className="inline-flex items-center rounded-full bg-[#101012] p-0.5"
           >
             <button
               type="button"
               onClick={() => setSourceMode('live')}
-              className={`px-2.5 py-1 rounded-md text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer ${
+              className={`px-3 py-1 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 transition cursor-pointer ${
                 sourceMode === 'live'
-                  ? 'bg-[#D7FF00] text-zinc-950'
-                  : 'text-zinc-300 hover:text-white'
+                  ? 'bg-[#D7FF00] text-zinc-950 font-bold'
+                  : 'text-zinc-400 hover:text-white'
               }`}
             >
               <Monitor className="w-3.5 h-3.5" />
-              <span>Live GameLoop Window</span>
+              <span>Live Window</span>
             </button>
             <button
               type="button"
@@ -740,14 +739,14 @@ export default function RoiCalibratorPage() {
                 setLiveLoopOn(false);
                 setSourceMode('offline');
               }}
-              className={`px-2.5 py-1 rounded-md text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer ${
+              className={`px-3 py-1 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 transition cursor-pointer ${
                 sourceMode === 'offline'
-                  ? 'bg-[#D7FF00] text-zinc-950'
-                  : 'text-zinc-300 hover:text-white'
+                  ? 'bg-[#D7FF00] text-zinc-950 font-bold'
+                  : 'text-zinc-400 hover:text-white'
               }`}
             >
               <Upload className="w-3.5 h-3.5" />
-              <span>Offline Screenshot File</span>
+              <span>Screenshot</span>
             </button>
           </div>
         </div>
@@ -858,44 +857,38 @@ export default function RoiCalibratorPage() {
           </p>
         </div>
 
-        <aside className="w-full lg:w-[340px] shrink-0 bg-[#0B0C11] border-t lg:border-t-0 lg:border-l border-white/[0.08] p-3 overflow-y-auto space-y-4">
+        <aside className="w-full lg:w-[340px] shrink-0 bg-transparent p-3 overflow-y-auto space-y-2.5">
           {/* Luminance Threshold Slider & 36-row Summary */}
-          <section className="rounded-xl bg-[#11131B] border border-white/[0.08] p-3 space-y-2.5">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-1.5 text-xs font-bold text-white">
-                <Sliders className="w-3.5 h-3.5 text-[#D7FF00]" />
-                <span>Ambang Kecerahan (ALIVE / DEAD)</span>
-              </div>
-              <span className="font-mono text-xs font-black text-[#D7FF00] tabular-nums">
-                {Math.round(roi.lumaThreshold)} / 255
-              </span>
+          <section className="rounded-[24px] bg-[#1c1c1f] border border-white/[0.055] p-3.5 space-y-2.5">
+            <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+              <Sliders className="w-3.5 h-3.5 text-[#D7FF00]" />
+              <span>1 · Ambang Kecerahan</span>
             </div>
-            <input
-              type="range"
+            <UmSlider
+              label="Luma Threshold"
+              valueText={`${Math.round(roi.lumaThreshold)} / 255`}
               min={0}
               max={255}
               step={1}
               value={roi.lumaThreshold}
               onChange={(e) => setRoi((prev) => ({ ...prev, lumaThreshold: Number(e.target.value) }))}
-              aria-label="Ambang kecerahan luma"
-              className="w-full accent-[#D7FF00] cursor-pointer"
             />
             <div className="flex items-center justify-between text-[11px] font-mono">
-              <span className="text-emerald-400 font-bold">ALIVE: {aliveSummary.alive}</span>
-              <span className="text-rose-400 font-bold">DEAD: {aliveSummary.dead}</span>
-              <span className="text-zinc-400">{frameDims.w}×{frameDims.h}</span>
+              <span className="text-emerald-400 font-semibold">ALIVE {aliveSummary.alive}</span>
+              <span className="text-rose-400 font-semibold">DEAD {aliveSummary.dead}</span>
+              <span className="text-zinc-500">{frameDims.w}×{frameDims.h}</span>
             </div>
 
             {lumaResult?.rows && (
-              <div className="grid grid-cols-3 gap-1.5 pt-1">
+              <div className="grid grid-cols-3 gap-1.5 pt-1 border-t border-white/[0.05]">
                 {Array.from({ length: 9 }, (_, cIdx) => {
                   const cardRows = lumaResult.rows.filter((r) => r.cardIndex === cIdx);
                   return (
                     <div
                       key={`luma-card-${cIdx}`}
-                      className="rounded-lg bg-[#090A0E] border border-white/[0.06] p-1.5 space-y-0.5 font-mono text-[10px]"
+                      className="rounded-lg bg-white/[0.025] p-1.5 space-y-0.5 font-mono text-[10px]"
                     >
-                      <div className="text-[9px] text-zinc-500 font-bold">KAD #{cIdx + 1}</div>
+                      <div className="text-[9px] text-zinc-500 font-bold">#{cIdx + 1}</div>
                       {cardRows.map((rw) => (
                         <div key={rw.rowIndex} className="flex items-center justify-between tabular-nums">
                           <span className="text-zinc-500">R{rw.rowIndex + 1}</span>
@@ -912,9 +905,11 @@ export default function RoiCalibratorPage() {
           </section>
 
           {/* Save / Load SQLite Calibration Profiles */}
-          <section className="rounded-xl bg-[#11131B] border border-white/[0.08] p-3 space-y-2.5">
+          <section className="rounded-[24px] bg-[#1c1c1f] border border-white/[0.055] p-3.5 space-y-2.5">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-white">Profil SQLite (calibration_profiles)</span>
+              <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                2 · Profil SQLite
+              </span>
               <button
                 type="button"
                 onClick={() => setRoi(cloneDefaultRoi())}
@@ -931,25 +926,25 @@ export default function RoiCalibratorPage() {
                 value={profileNameInput}
                 onChange={(e) => setProfileNameInput(e.target.value)}
                 placeholder="Nama profil…"
-                className="flex-1 min-w-0 h-8 rounded-lg bg-[#090A0E] border border-white/[0.10] px-2.5 text-xs text-white focus:outline-none focus:border-[#D7FF00]"
+                className="flex-1 min-w-0 h-8 rounded-full bg-[#101012] border border-white/[0.06] px-3 text-xs text-white focus:outline-none focus:border-[#D7FF00]"
               />
               <button
                 type="submit"
                 disabled={savingProfile || !profileNameInput.trim()}
-                className="h-8 px-2.5 rounded-lg bg-[#D7FF00] hover:bg-[#e6ff55] text-zinc-950 text-xs font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-45"
+                className="h-8 px-3 rounded-full bg-[#D7FF00] hover:bg-[#e6ff55] text-zinc-950 text-xs font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-45"
               >
                 <Save className="w-3.5 h-3.5" />
                 <span>Simpan</span>
               </button>
             </form>
-            <div className="space-y-1 max-h-40 overflow-y-auto">
+            <div className="divide-y divide-white/[0.045] max-h-40 overflow-y-auto">
               {profiles.length === 0 ? (
-                <p className="text-[11px] font-mono text-zinc-500">Tiada profil disimpan lagi.</p>
+                <p className="text-[11px] text-zinc-500 pt-1">Tiada profil disimpan lagi.</p>
               ) : (
                 profiles.map((prof) => (
                   <div
                     key={prof.id}
-                    className="flex items-center justify-between gap-2 rounded-lg bg-[#090A0E] border border-white/[0.06] px-2 py-1.5 text-xs"
+                    className="flex items-center justify-between gap-2 py-1.5 text-xs"
                   >
                     <button
                       type="button"
@@ -973,38 +968,36 @@ export default function RoiCalibratorPage() {
           </section>
 
           {/* Player Row Vertical Offset Sliders + Card Strips */}
-          <section className="rounded-xl bg-[#11131B] border border-white/[0.08] p-3 space-y-2 text-[11px] font-mono">
-            <div className="font-sans text-xs font-bold text-white">Pelarasan Dalaman Kad (0.0–1.0)</div>
-            <div className="grid grid-cols-2 gap-2 text-zinc-400">
-              <div>cardW: <span className="text-zinc-200">{roi.cardW.toFixed(3)}</span></div>
-              <div>cardH: <span className="text-zinc-200">{roi.cardH.toFixed(3)}</span></div>
-              <div>ignX: <span className="text-emerald-300">{roi.ignLumaX.start.toFixed(2)}–{roi.ignLumaX.end.toFixed(2)}</span></div>
-              <div>killX: <span className="text-[#D7FF00]">{roi.killStripX.start.toFixed(2)}–{roi.killStripX.end.toFixed(2)}</span></div>
+          <section className="rounded-[24px] bg-[#1c1c1f] border border-white/[0.055] p-3.5 space-y-2 text-[11px] font-mono">
+            <div className="font-sans text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+              3 · Pelarasan Baris Kad (0.0–1.0)
+            </div>
+            <div className="grid grid-cols-2 gap-1.5 text-[10px] text-zinc-500 pb-1">
+              <div>cardW <span className="text-zinc-300">{roi.cardW.toFixed(3)}</span></div>
+              <div>cardH <span className="text-zinc-300">{roi.cardH.toFixed(3)}</span></div>
+              <div>ignX <span className="text-emerald-400">{roi.ignLumaX.start.toFixed(2)}–{roi.ignLumaX.end.toFixed(2)}</span></div>
+              <div>killX <span className="text-[#D7FF00]">{roi.killStripX.start.toFixed(2)}–{roi.killStripX.end.toFixed(2)}</span></div>
             </div>
             {[0, 1, 2, 3].map((rIdx) => (
-              <div key={`pry-${rIdx}`} className="flex items-center gap-2">
-                <span className="w-7 text-zinc-500">R{rIdx + 1} Y</span>
-                <input
-                  type="range"
-                  min={0}
-                  max={0.95}
-                  step={0.01}
-                  value={roi.playerRowY[rIdx].start}
-                  onChange={(e) => {
-                    const st = Number(e.target.value);
-                    setRoi((prev) => {
-                      const nextRows = [...prev.playerRowY];
-                      const height = Math.max(0.06, nextRows[rIdx].end - nextRows[rIdx].start);
-                      nextRows[rIdx] = { start: st, end: Math.min(1, st + height) };
-                      return { ...prev, playerRowY: nextRows };
-                    });
-                  }}
-                  className="flex-1 accent-emerald-400"
-                />
-                <span className="w-20 text-right text-zinc-300 tabular-nums">
-                  {roi.playerRowY[rIdx].start.toFixed(2)}–{roi.playerRowY[rIdx].end.toFixed(2)}
-                </span>
-              </div>
+              <UmSlider
+                key={`pry-${rIdx}`}
+                label={`Baris R${rIdx + 1} Y`}
+                valueText={`${roi.playerRowY[rIdx].start.toFixed(2)}–${roi.playerRowY[rIdx].end.toFixed(2)}`}
+                min={0}
+                max={0.95}
+                step={0.01}
+                value={roi.playerRowY[rIdx].start}
+                accentColor="#34D399"
+                onChange={(e) => {
+                  const st = Number(e.target.value);
+                  setRoi((prev) => {
+                    const nextRows = [...prev.playerRowY];
+                    const height = Math.max(0.06, nextRows[rIdx].end - nextRows[rIdx].start);
+                    nextRows[rIdx] = { start: st, end: Math.min(1, st + height) };
+                    return { ...prev, playerRowY: nextRows };
+                  });
+                }}
+              />
             ))}
           </section>
         </aside>

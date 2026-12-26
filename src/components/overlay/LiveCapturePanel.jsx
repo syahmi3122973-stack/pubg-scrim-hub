@@ -4615,34 +4615,34 @@ export default function LiveCapturePanel({
 
   return (
     <div className="space-y-4">
-      {/* Header & Dual/Single Selector */}
-      <div className="bg-[#0F0F13] border border-white/[0.08] rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+      {/* Header & Dual/Single Selector (Ultramock flat card) */}
+      <div className="bg-[#1c1c1f] border border-white/[0.055] rounded-[24px] p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <div className="flex items-center gap-2">
             <Radio className={`w-4 h-4 ${isRunning ? 'text-emerald-400 animate-pulse' : 'text-[#D7FF00]'}`} />
-            <h2 className="text-sm font-black text-white tracking-tight">
-              LIVE EMULATOR CAPTURE — AUTO KILL, RANK &amp; ELIMINATION
+            <h2 className="text-sm font-bold text-white tracking-tight">
+              Live Emulator Capture
             </h2>
           </div>
-          <p className="text-xs text-zinc-400 mt-1">
+          <p className="text-[11px] text-zinc-400 mt-0.5">
             {engineSource === 'legacy_ocr' ? (
-              <>Sumber utama: <strong className="text-[#D7FF00]">Tesseract OCR (Auto-Fit 3×3 &amp; IGN Langsung)</strong> — termasuk imbasan Result Akhir 3-pusingan (`1→N`, `N→1` &amp; `Micro-Seek`) via ADB.</>
+              <>Tesseract OCR · Auto-Fit 3×3 &amp; IGN Langsung</>
             ) : (
-              <>Mod eksperimen: <strong className="text-zinc-200">Rust `tract-onnx` + Persistent ADB Shell</strong> (`scrimhub.db` &amp; `:3030` WS).</>
+              <>Rust ONNX (Beta) · Persistent ADB Shell</>
             )}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex p-0.5 rounded-lg bg-black border border-[#D7FF00]/35">
+          <div role="group" className="inline-flex p-0.5 rounded-full bg-[#101012]">
             <button
               type="button"
               onClick={() => setEngineSource('legacy_ocr')}
-              className={`px-2.5 py-1 rounded-md text-xs font-extrabold transition cursor-pointer ${
-                engineSource === 'legacy_ocr' ? 'bg-[#D7FF00] text-zinc-950' : 'text-zinc-400 hover:text-white'
+              className={`px-3 py-1 rounded-full text-[11px] font-semibold transition cursor-pointer ${
+                engineSource === 'legacy_ocr' ? 'bg-[#D7FF00] text-zinc-950 font-bold' : 'text-zinc-400 hover:text-white'
               }`}
             >
-              Tesseract OCR (Utama)
+              Tesseract OCR
             </button>
             <button
               type="button"
@@ -4650,30 +4650,30 @@ export default function LiveCapturePanel({
                 setIsRunning(false);
                 setEngineSource('rust_onnx');
               }}
-              className={`px-2.5 py-1 rounded-md text-xs font-bold transition cursor-pointer ${
-                engineSource === 'rust_onnx' ? 'bg-amber-400/90 text-zinc-950' : 'text-zinc-400 hover:text-white'
+              className={`px-3 py-1 rounded-full text-[11px] font-semibold transition cursor-pointer ${
+                engineSource === 'rust_onnx' ? 'bg-amber-400 text-zinc-950 font-bold' : 'text-zinc-400 hover:text-white'
               }`}
             >
-              Rust ONNX (Beta)
+              Rust ONNX
             </button>
           </div>
           {engineSource === 'legacy_ocr' && (
             <>
-              <div className="inline-flex p-0.5 rounded-lg bg-black border border-white/10">
+              <div role="group" className="inline-flex p-0.5 rounded-full bg-[#101012]">
                 <button
                   type="button"
                   onClick={() => setCaptureMode('dual')}
-                  className={`px-2.5 py-1 rounded-md text-xs font-bold transition cursor-pointer ${
-                    captureMode === 'dual' ? 'bg-[#D7FF00] text-zinc-950' : 'text-zinc-400 hover:text-white'
+                  className={`px-3 py-1 rounded-full text-[11px] font-semibold transition cursor-pointer ${
+                    captureMode === 'dual' ? 'bg-white text-zinc-950 font-bold' : 'text-zinc-400 hover:text-white'
                   }`}
                 >
-                  Dual Emulator (A+B)
+                  Dual (A+B)
                 </button>
                 <button
                   type="button"
                   onClick={() => setCaptureMode('single')}
-                  className={`px-2.5 py-1 rounded-md text-xs font-bold transition cursor-pointer ${
-                    captureMode === 'single' ? 'bg-[#D7FF00] text-zinc-950' : 'text-zinc-400 hover:text-white'
+                  className={`px-3 py-1 rounded-full text-[11px] font-semibold transition cursor-pointer ${
+                    captureMode === 'single' ? 'bg-white text-zinc-950 font-bold' : 'text-zinc-400 hover:text-white'
                   }`}
                 >
                   1 Emulator
@@ -4683,7 +4683,7 @@ export default function LiveCapturePanel({
                 <button
                   type="button"
                   onClick={handleSwapSources}
-                  className="h-8 px-2.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 text-xs font-semibold text-zinc-200 inline-flex items-center gap-1.5 transition cursor-pointer"
+                  className="h-7 px-2.5 rounded-full hover:bg-white/[0.06] text-[11px] font-medium text-zinc-300 hover:text-white inline-flex items-center gap-1.5 transition cursor-pointer"
                 >
                   <ArrowLeftRight className="w-3.5 h-3.5" />
                   <span>Tukar A↔B</span>
@@ -4819,65 +4819,72 @@ export default function LiveCapturePanel({
         )}
       </div>
 
-      {/* 1-Emulator ADB Auto-Scroll Controls */}
+      {/* 1-Emulator ADB Auto-Scroll Controls (Ultramock flat card) */}
       {captureMode === 'single' && !replayState.active && (
-        <div className="bg-[#0F0F13] border border-white/[0.08] rounded-xl p-4 space-y-3">
+        <div className="bg-[#1c1c1f] border border-white/[0.055] rounded-[24px] p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-black text-white uppercase tracking-wider">
-                  ADB Auto-Scroll (1 Emulator • Sapu Slot #03 – #22)
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-xs font-bold text-white tracking-tight">
+                  ADB Auto-Scroll
                 </span>
                 <span
-                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                  className={`inline-flex items-center gap-1.5 text-[10px] font-medium ${
                     !adbConfig.enabled
-                      ? 'bg-zinc-800 border-white/10 text-zinc-400'
+                      ? 'text-zinc-500'
                       : adbConfig.bridgeOnline && adbConfig.serial
-                      ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-                      : 'bg-rose-500/15 border-rose-500/40 text-rose-300'
+                      ? 'text-emerald-400'
+                      : 'text-rose-400'
                   }`}
                 >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      !adbConfig.enabled
+                        ? 'bg-zinc-600'
+                        : adbConfig.bridgeOnline && adbConfig.serial
+                        ? 'bg-emerald-400'
+                        : 'bg-rose-400'
+                    }`}
+                  />
                   {!adbConfig.enabled
-                    ? 'DIMATIKAN'
+                    ? 'Dimatikan'
                     : adbConfig.bridgeOnline && adbConfig.serial
-                    ? `ADB SIAP • ${adbConfig.serial}`
+                    ? adbConfig.serial
                     : adbConfig.bridgeOnline
-                    ? 'TIADA PERANTI ADB'
-                    : 'BRIDGE OFFLINE (4178)'}
+                    ? 'Tiada peranti ADB'
+                    : 'Bridge offline'}
                 </span>
               </div>
-              <p className="text-[11px] text-zinc-400 mt-0.5">
-                {adbConfig.adbPath
-                  ? `Enjin ADB ditemui: ${adbConfig.adbPath}`
-                  : 'Overlay Station Desktop ada ADB Bridge terbina (4177); jika guna browser Chrome sahaja, klik scripts\\Start-ADB-Bridge.bat.'}
+              <p className="text-[10px] text-zinc-500 mt-0.5 truncate max-w-[460px]">
+                {adbConfig.adbPath || 'ADB Bridge terbina di port 4177'}
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1">
               <button
                 type="button"
                 onClick={() => setShowAdbGuide((v) => !v)}
-                className="h-8 px-2.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 text-xs font-semibold text-zinc-300 inline-flex items-center gap-1 transition cursor-pointer"
+                className="h-7 px-2.5 rounded-full hover:bg-white/[0.06] text-[11px] font-medium text-zinc-400 hover:text-white inline-flex items-center gap-1 transition cursor-pointer"
               >
                 <HelpCircle className="w-3.5 h-3.5 text-sky-400" />
-                <span>Cara Guna &amp; Setup</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setAdbConfig((p) => ({ ...p, enabled: !p.enabled, lastError: '' }))}
-                className={`h-8 px-3 rounded-lg border text-xs font-bold transition cursor-pointer ${
-                  adbConfig.enabled
-                    ? 'bg-[#D7FF00] border-[#D7FF00] text-zinc-950'
-                    : 'bg-white/[0.04] border-white/10 text-zinc-300'
-                }`}
-              >
-                Auto-Scroll: {adbConfig.enabled ? 'ON' : 'OFF'}
+                <span>Panduan</span>
               </button>
               <button
                 type="button"
                 onClick={() => refreshAdbStatus(true)}
-                className="h-8 px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-semibold text-white transition cursor-pointer"
+                className="h-7 px-2.5 rounded-full hover:bg-white/[0.06] text-[11px] font-medium text-zinc-300 hover:text-white transition cursor-pointer"
               >
-                Semak &amp; Connect 5555
+                Connect 5555
+              </button>
+              <button
+                type="button"
+                onClick={() => setAdbConfig((p) => ({ ...p, enabled: !p.enabled, lastError: '' }))}
+                className={`h-7 px-3 rounded-full text-[11px] font-bold transition cursor-pointer ${
+                  adbConfig.enabled
+                    ? 'bg-[#D7FF00] text-zinc-950'
+                    : 'bg-white/[0.06] text-zinc-300 hover:text-white'
+                }`}
+              >
+                {adbConfig.enabled ? 'Auto-Scroll ON' : 'Auto-Scroll OFF'}
               </button>
             </div>
           </div>

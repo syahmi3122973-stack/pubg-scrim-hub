@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import UmSlider from './UmSlider';
 import {
   AlignCenter,
   AlignLeft,
@@ -1765,8 +1766,8 @@ export default function DerhakaOverallPoster({
         )}
       </div>
 
-      {/* Box Selector Pills */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-2 gap-1.5" role="tablist" aria-label="Pilih kotak poster">
+      {/* Box Selector Pills (flat inside single card) */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-2 gap-1" role="tablist" aria-label="Pilih kotak poster">
         {POSTER_BOX_SPECS.map((spec) => {
           const isSel = selectedBoxKey === spec.key;
           const ov = posterStyle[spec.key] || {};
@@ -1783,22 +1784,22 @@ export default function DerhakaOverallPoster({
               role="tab"
               aria-selected={isSel}
               onClick={() => setSelectedBoxKey(spec.key)}
-              className={`min-h-[42px] px-2.5 py-2 rounded-xl border text-left transition flex items-center gap-2 cursor-pointer ${
+              className={`min-h-[38px] px-2.5 py-1.5 rounded-xl text-left transition flex items-center gap-2 cursor-pointer ${
                 isSel
-                  ? 'bg-[#D7FF00]/12 border-[#D7FF00]/60 text-white shadow-xs'
-                  : 'bg-[#16161B] border-white/[0.07] text-zinc-300 hover:border-white/20 hover:text-white'
+                  ? 'bg-[#D7FF00]/14 text-white font-semibold'
+                  : 'hover:bg-white/[0.04] text-zinc-400 hover:text-zinc-200'
               }`}
             >
               <span
-                className="w-4 h-4 rounded-md border border-white/25 shrink-0"
+                className="w-3.5 h-3.5 rounded-full ring-1 ring-white/25 shrink-0"
                 style={{
                   background: previewBg === 'transparent' ? '#19191E' : previewBg,
                 }}
               />
-              <div className="min-w-0 flex-1">
-                <div className="text-[11px] font-bold truncate">{spec.label}</div>
+              <div className="min-w-0 flex-1 flex items-center justify-between gap-1">
+                <span className="text-[11px] font-semibold truncate">{spec.label}</span>
                 {hasEdited && (
-                  <div className="text-[9px] font-mono text-[#D7FF00] uppercase">Diubah</div>
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#D7FF00] shrink-0" title="Telah diubah" />
                 )}
               </div>
             </button>
@@ -1806,8 +1807,8 @@ export default function DerhakaOverallPoster({
         })}
       </div>
 
-      {/* Active Box Appearance Controls */}
-      <div className="rounded-2xl bg-[#141418] border border-white/[0.07] p-3.5 space-y-3">
+      {/* Active Box Appearance Controls (Flat, role-separated: Warna → Teks/Font → Saiz) */}
+      <div className="pt-3 border-t border-white/[0.06] space-y-3.5">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <div className="text-xs font-black text-white">{activeBoxSpec.label}</div>
@@ -1987,17 +1988,12 @@ export default function DerhakaOverallPoster({
         </div>
         {activeBoxSpec.key === 'header' && (
           <div className="pt-2 border-t border-white/[0.06] space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
-                Teks &amp; Saiz Header Jadual
-              </span>
-              <span className="font-mono text-[10px] font-bold text-[#D7FF00] tabular-nums">
-                {activeHeaderFontPx}px
-              </span>
-            </div>
-            <input
-              type="range"
-              aria-label="Saiz teks header jadual"
+            <span className="block text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+              Saiz &amp; Teks Header Jadual
+            </span>
+            <UmSlider
+              label="Saiz Teks Header"
+              valueText={`${activeHeaderFontPx}px`}
               min={7}
               max={18}
               step={0.5}
@@ -2005,7 +2001,6 @@ export default function DerhakaOverallPoster({
               onChange={(e) =>
                 handlePatchBoxStyle('header', { fontSizePx: Number(e.target.value) })
               }
-              className="w-full accent-[#D7FF00] cursor-pointer"
             />
             <div className="grid grid-cols-5 gap-1.5">
               {[

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import UmSlider from './UmSlider';
 import {
   Activity,
   AlertTriangle,
@@ -998,6 +999,25 @@ export default function OverlayMotionStudioView({
     }
     return route.initialConfig;
   });
+  const [umTheme, setUmTheme] = useState(() => {
+    if (typeof window === 'undefined') return 'dark';
+    try {
+      return window.localStorage.getItem('scrimhub_um_theme') === 'light' ? 'light' : 'dark';
+    } catch {
+      return 'dark';
+    }
+  });
+  const toggleUmTheme = useCallback(() => {
+    setUmTheme((prev) => {
+      const next = prev === 'light' ? 'dark' : 'light';
+      try {
+        window.localStorage.setItem('scrimhub_um_theme', next);
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
   const [activeTab, setActiveTab] = useState(() => {
     if (!route.isObs && mode !== 'standings' && !route.roomId) return 'profiles';
     return isDerhakaMaster ? 'standings' : 'properties';
@@ -5981,13 +6001,9 @@ export default function OverlayMotionStudioView({
           </div>
           {logoFlagSlideshow && showLogo && showFlag && (
             <div className="pt-1">
-              <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
-                <span>Tempoh Giliran Slideshow</span>
-                <span className="font-mono tabular-nums text-[#D7FF00]">{slideIntervalSec}s</span>
-              </div>
-              <input
-                type="range"
-                aria-label="Tempoh giliran slideshow logo dan negara"
+              <UmSlider
+                label="Giliran Slideshow"
+                valueText={`${slideIntervalSec}s`}
                 min={2}
                 max={10}
                 step={0.5}
@@ -5995,7 +6011,6 @@ export default function OverlayMotionStudioView({
                 onChange={(e) =>
                   patchStandings({ ingameLogoFlagIntervalSec: Number(e.target.value) }, false)
                 }
-                className="w-full accent-[#D7FF00]"
               />
             </div>
           )}
@@ -6041,160 +6056,100 @@ export default function OverlayMotionStudioView({
                   ? Math.max(slot.minW, Math.min(slot.maxW, Math.round(Number(st[slot.widthKey]))))
                   : slot.defW;
               return (
-                <div key={slot.widthKey}>
-                  <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
-                    <span>Lebar {slot.label}</span>
-                    <span className="font-mono tabular-nums text-[#D7FF00]">{curW}px</span>
-                  </div>
-                  <input
-                    type="range"
-                    aria-label={`Lebar kotak ${slot.label}`}
-                    min={slot.minW}
-                    max={slot.maxW}
-                    step={2}
-                    value={curW}
-                    onChange={(e) => patchStandings({ [slot.widthKey]: Number(e.target.value) }, false)}
-                    className="w-full accent-[#D7FF00]"
-                  />
-                </div>
+                <UmSlider
+                  key={slot.widthKey}
+                  label={`Lebar ${slot.label}`}
+                  valueText={`${curW}px`}
+                  min={slot.minW}
+                  max={slot.maxW}
+                  step={2}
+                  value={curW}
+                  onChange={(e) => patchStandings({ [slot.widthKey]: Number(e.target.value) }, false)}
+                />
               );
             })}
           </div>
 
           <div className="grid grid-cols-2 gap-x-2.5 gap-y-2">
-            <div>
-              <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
-                <span>Tinggi Baris</span>
-                <span className="font-mono tabular-nums text-[#D7FF00]">
-                  {rowHVal >= 22 ? `${rowHVal}px` : 'Auto'}
-                </span>
-              </div>
-              <input
-                type="range"
-                aria-label="Tinggi baris Side Ranking"
-                min={20}
-                max={54}
-                step={1}
-                value={rowHVal >= 22 ? rowHVal : 20}
-                onChange={(e) => {
-                  const v = Number(e.target.value);
-                  patchStandings({ ingameRowH: v <= 21 ? 0 : v }, false);
-                }}
-                className="w-full accent-[#D7FF00]"
-              />
-            </div>
-            <div>
-              <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
-                <span>Tinggi Header</span>
-                <span className="font-mono tabular-nums text-[#D7FF00]">
-                  {hdrHVal >= 16 ? `${hdrHVal}px` : 'Auto'}
-                </span>
-              </div>
-              <input
-                type="range"
-                aria-label="Tinggi header Side Ranking"
-                min={15}
-                max={56}
-                step={1}
-                value={hdrHVal >= 16 ? hdrHVal : 15}
-                onChange={(e) => {
-                  const v = Number(e.target.value);
-                  patchStandings({ ingameHeaderH: v <= 15 ? 0 : v }, false);
-                }}
-                className="w-full accent-[#D7FF00]"
-              />
-            </div>
+            <UmSlider
+              label="Tinggi Baris"
+              valueText={rowHVal >= 22 ? `${rowHVal}px` : 'Auto'}
+              min={20}
+              max={54}
+              step={1}
+              value={rowHVal >= 22 ? rowHVal : 20}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                patchStandings({ ingameRowH: v <= 21 ? 0 : v }, false);
+              }}
+            />
+            <UmSlider
+              label="Tinggi Header"
+              valueText={hdrHVal >= 16 ? `${hdrHVal}px` : 'Auto'}
+              min={15}
+              max={56}
+              step={1}
+              value={hdrHVal >= 16 ? hdrHVal : 15}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                patchStandings({ ingameHeaderH: v <= 15 ? 0 : v }, false);
+              }}
+            />
           </div>
 
           {showAlive && (
             <div className="space-y-2 pt-2 border-t border-white/[0.045]">
-              <div>
-                <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
-                  <span>Lebar Kotak ALIVE (4 Mini Bar)</span>
-                  <span className="font-mono tabular-nums" style={{ color: aliveBarHex }}>
-                    {Number(st.ingameAliveW) >= 34 ? `${Math.round(Number(st.ingameAliveW))}px` : '50px'}
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  aria-label="Lebar kotak ALIVE"
-                  min={34}
-                  max={120}
-                  step={2}
-                  value={Number(st.ingameAliveW) >= 34 ? Math.min(120, Math.round(Number(st.ingameAliveW))) : 50}
-                  onChange={(e) => patchStandings({ ingameAliveW: Number(e.target.value) }, false)}
-                  className="w-full"
-                  style={{ accentColor: aliveBarHex }}
+              <UmSlider
+                label="Lebar Kotak ALIVE"
+                valueText={Number(st.ingameAliveW) >= 34 ? `${Math.round(Number(st.ingameAliveW))}px` : '50px'}
+                min={34}
+                max={120}
+                step={2}
+                value={Number(st.ingameAliveW) >= 34 ? Math.min(120, Math.round(Number(st.ingameAliveW))) : 50}
+                accentColor={aliveBarHex}
+                onChange={(e) => patchStandings({ ingameAliveW: Number(e.target.value) }, false)}
+              />
+              <div className="grid grid-cols-2 gap-x-2.5">
+                <UmSlider
+                  label="Lebar Bar"
+                  valueText={Number(st.ingameAliveBarW) >= 4 ? `${Math.round(Number(st.ingameAliveBarW))}px` : 'Auto'}
+                  min={3}
+                  max={16}
+                  step={1}
+                  value={Number(st.ingameAliveBarW) >= 4 ? Math.min(16, Math.round(Number(st.ingameAliveBarW))) : 3}
+                  accentColor={aliveBarHex}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    patchStandings({ ingameAliveBarW: v <= 3 ? 0 : v }, false);
+                  }}
+                />
+                <UmSlider
+                  label="Tinggi Bar"
+                  valueText={Number(st.ingameAliveBarH) >= 6 ? `${Math.round(Number(st.ingameAliveBarH))}px` : 'Auto'}
+                  min={5}
+                  max={28}
+                  step={1}
+                  value={Number(st.ingameAliveBarH) >= 6 ? Math.min(28, Math.round(Number(st.ingameAliveBarH))) : 5}
+                  accentColor={aliveBarHex}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    patchStandings({ ingameAliveBarH: v <= 5 ? 0 : v }, false);
+                  }}
                 />
               </div>
-              <div className="grid grid-cols-2 gap-x-2.5">
-                <div>
-                  <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
-                    <span>Lebar Bar</span>
-                    <span className="font-mono tabular-nums" style={{ color: aliveBarHex }}>
-                      {Number(st.ingameAliveBarW) >= 4 ? `${Math.round(Number(st.ingameAliveBarW))}px` : 'Auto'}
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    aria-label="Lebar setiap mini bar ALIVE"
-                    min={3}
-                    max={16}
-                    step={1}
-                    value={Number(st.ingameAliveBarW) >= 4 ? Math.min(16, Math.round(Number(st.ingameAliveBarW))) : 3}
-                    onChange={(e) => {
-                      const v = Number(e.target.value);
-                      patchStandings({ ingameAliveBarW: v <= 3 ? 0 : v }, false);
-                    }}
-                    className="w-full"
-                    style={{ accentColor: aliveBarHex }}
-                  />
-                </div>
-                <div>
-                  <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
-                    <span>Tinggi Bar</span>
-                    <span className="font-mono tabular-nums" style={{ color: aliveBarHex }}>
-                      {Number(st.ingameAliveBarH) >= 6 ? `${Math.round(Number(st.ingameAliveBarH))}px` : 'Auto'}
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    aria-label="Tinggi setiap mini bar ALIVE"
-                    min={5}
-                    max={28}
-                    step={1}
-                    value={Number(st.ingameAliveBarH) >= 6 ? Math.min(28, Math.round(Number(st.ingameAliveBarH))) : 5}
-                    onChange={(e) => {
-                      const v = Number(e.target.value);
-                      patchStandings({ ingameAliveBarH: v <= 5 ? 0 : v }, false);
-                    }}
-                    className="w-full"
-                    style={{ accentColor: aliveBarHex }}
-                  />
-                </div>
-              </div>
               {showLegend && (
-                <div>
-                  <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
-                    <span>Tinggi Bar Legend</span>
-                    <span className="font-mono tabular-nums text-[#D7FF00]">
-                      {Number(st.ingameLegendH) >= 16 ? `${Math.round(Number(st.ingameLegendH))}px` : 'Auto'}
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    aria-label="Tinggi bar legend bawah"
-                    min={15}
-                    max={44}
-                    step={1}
-                    value={Number(st.ingameLegendH) >= 16 ? Math.min(44, Math.round(Number(st.ingameLegendH))) : 15}
-                    onChange={(e) => {
-                      const v = Number(e.target.value);
-                      patchStandings({ ingameLegendH: v <= 15 ? 0 : v }, false);
-                    }}
-                    className="w-full accent-[#D7FF00]"
-                  />
-                </div>
+                <UmSlider
+                  label="Tinggi Legend"
+                  valueText={Number(st.ingameLegendH) >= 16 ? `${Math.round(Number(st.ingameLegendH))}px` : 'Auto'}
+                  min={15}
+                  max={44}
+                  step={1}
+                  value={Number(st.ingameLegendH) >= 16 ? Math.min(44, Math.round(Number(st.ingameLegendH))) : 15}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    patchStandings({ ingameLegendH: v <= 15 ? 0 : v }, false);
+                  }}
+                />
               )}
             </div>
           )}
@@ -6214,80 +6169,48 @@ export default function OverlayMotionStudioView({
               )}
             </div>
             <div className="grid grid-cols-2 gap-x-2.5">
-              <div>
-                <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
-                  <span>RANK → Flag</span>
-                  <span className="font-mono tabular-nums text-[#D7FF00]">{leftGapVal}px</span>
-                </div>
-                <input
-                  type="range"
-                  aria-label="Jarak ruang antara RANK dan Flag atau Logo"
-                  min={0}
-                  max={36}
-                  step={1}
-                  value={leftGapVal}
-                  onChange={(e) => patchStandings({ ingameRankTeamGap: Number(e.target.value) }, false)}
-                  className="w-full accent-[#D7FF00]"
-                />
-              </div>
-              <div>
-                <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
-                  <span>Team → ALIVE</span>
-                  <span className="font-mono tabular-nums text-[#D7FF00]">{rightGapVal}px</span>
-                </div>
-                <input
-                  type="range"
-                  aria-label="Jarak ruang antara Tag Team dan ALIVE"
-                  min={0}
-                  max={36}
-                  step={1}
-                  value={rightGapVal}
-                  onChange={(e) => patchStandings({ ingameTeamAliveGap: Number(e.target.value) }, false)}
-                  className="w-full accent-[#D7FF00]"
-                />
-              </div>
+              <UmSlider
+                label="RANK → Flag"
+                valueText={`${leftGapVal}px`}
+                min={0}
+                max={36}
+                step={1}
+                value={leftGapVal}
+                onChange={(e) => patchStandings({ ingameRankTeamGap: Number(e.target.value) }, false)}
+              />
+              <UmSlider
+                label="Team → ALIVE"
+                valueText={`${rightGapVal}px`}
+                min={0}
+                max={36}
+                step={1}
+                value={rightGapVal}
+                onChange={(e) => patchStandings({ ingameTeamAliveGap: Number(e.target.value) }, false)}
+              />
             </div>
           </div>
 
           <div className="space-y-1.5 pt-2 border-t border-white/[0.045]">
             <span className="text-[10px] font-medium text-zinc-300">Garis Pemisah Melintang</span>
             <div className="grid grid-cols-2 gap-x-2.5">
-              <div>
-                <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
-                  <span>Ketebalan</span>
-                  <span className="font-mono tabular-nums text-[#D7FF00]">
-                    {dividerPxVal === 0 ? 'Tiada' : `${dividerPxVal}px`}
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  aria-label="Ketebalan garis putih Side Ranking"
-                  min={0}
-                  max={4}
-                  step={0.5}
-                  value={dividerPxVal}
-                  onChange={(e) => patchStandings({ ingameDividerPx: Number(e.target.value) }, false)}
-                  className="w-full accent-[#D7FF00]"
-                />
-              </div>
-              <div>
-                <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
-                  <span>Kecerahan</span>
-                  <span className="font-mono tabular-nums text-[#D7FF00]">
-                    {Math.round(dividerOpVal * 100)}%
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  aria-label="Kecerahan garis putih Side Ranking"
-                  min={0}
-                  max={1}
-                  step={0.02}
-                  value={dividerOpVal}
-                  onChange={(e) => patchStandings({ ingameDividerOpacity: Number(e.target.value) }, false)}
-                  className="w-full accent-[#D7FF00]"
-                />
-              </div>
+              <UmSlider
+                label="Ketebalan"
+                valueText={dividerPxVal === 0 ? 'Tiada' : `${dividerPxVal}px`}
+                min={0}
+                max={4}
+                step={0.5}
+                value={dividerPxVal}
+                onChange={(e) => patchStandings({ ingameDividerPx: Number(e.target.value) }, false)}
+              />
+              <UmSlider
+                label="Kecerahan"
+                valueText={`${Math.round(dividerOpVal * 100)}%`}
+                min={0}
+                max={1}
+                step={0.02}
+                value={dividerOpVal}
+                onChange={(e) => patchStandings({ ingameDividerOpacity: Number(e.target.value) }, false)}
+              />
             </div>
           </div>
         </section>
@@ -6575,100 +6498,65 @@ export default function OverlayMotionStudioView({
 
           {/* Transparency Sliders */}
           <div className="space-y-2 pt-2 border-t border-white/[0.045]">
-            <div>
-              <div className="flex justify-between text-[10px] text-zinc-300 mb-0.5">
-                <span>Transparency Semua Kotak</span>
-                <span className="font-mono tabular-nums text-[#D7FF00]">
-                  {Math.round(bgOpacity * 100)}%
-                </span>
-              </div>
-              <input
-                type="range"
-                aria-label="Transparency semua kotak Side Ranking"
-                min={0}
-                max={1}
-                step={0.05}
-                value={bgOpacity}
-                onChange={(e) =>
-                  patchStandings(
-                    {
-                      ingameBgOpacity: Number(e.target.value),
-                      ingameRankBgOpacity: null,
-                      ingameTeamBgOpacity: null,
-                      ingameElmBgOpacity: null,
-                      ingamePtsBgOpacity: null,
-                      ingameHeaderBgOpacity: null,
-                      ingameLegendBgOpacity: null,
-                    },
-                    false
-                  )
-                }
-                className="w-full accent-[#D7FF00]"
-              />
-            </div>
+            <UmSlider
+              label="Transparency Semua"
+              valueText={`${Math.round(bgOpacity * 100)}%`}
+              min={0}
+              max={1}
+              step={0.05}
+              value={bgOpacity}
+              onChange={(e) =>
+                patchStandings(
+                  {
+                    ingameBgOpacity: Number(e.target.value),
+                    ingameRankBgOpacity: null,
+                    ingameTeamBgOpacity: null,
+                    ingameElmBgOpacity: null,
+                    ingamePtsBgOpacity: null,
+                    ingameHeaderBgOpacity: null,
+                    ingameLegendBgOpacity: null,
+                  },
+                  false
+                )
+              }
+            />
             <div className="grid grid-cols-2 gap-x-2.5 gap-y-2">
               {MASTER1_COLUMN_SLOTS.map((slot) => {
                 const colOp = resolveColOp(slot.opacityKey, defaultColOp[slot.opacityKey]);
                 return (
-                  <div key={slot.opacityKey}>
-                    <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
-                      <span>Kotak {slot.label}</span>
-                      <span className="font-mono tabular-nums text-[#D7FF00]">
-                        {Math.round(colOp * 100)}%
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      aria-label={`Transparency kotak ${slot.label}`}
-                      min={0}
-                      max={1}
-                      step={0.05}
-                      value={colOp}
-                      onChange={(e) => patchStandings({ [slot.opacityKey]: Number(e.target.value) }, false)}
-                      className="w-full accent-[#D7FF00]"
-                    />
-                  </div>
+                  <UmSlider
+                    key={slot.opacityKey}
+                    label={slot.label}
+                    valueText={`${Math.round(colOp * 100)}%`}
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={colOp}
+                    onChange={(e) => patchStandings({ [slot.opacityKey]: Number(e.target.value) }, false)}
+                  />
                 );
               })}
             </div>
             <div className="grid grid-cols-2 gap-x-2.5">
-              <div>
-                <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
-                  <span>Header</span>
-                  <span className="font-mono tabular-nums text-[#D7FF00]">
-                    {Math.round(hdrOpVal * 100)}%
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  aria-label="Transparency kotak Header Side Ranking"
+              <UmSlider
+                label="Header"
+                valueText={`${Math.round(hdrOpVal * 100)}%`}
+                min={0}
+                max={1}
+                step={0.05}
+                value={hdrOpVal}
+                onChange={(e) => patchStandings({ ingameHeaderBgOpacity: Number(e.target.value) }, false)}
+              />
+              {showAlive && showLegend && (
+                <UmSlider
+                  label="Legend"
+                  valueText={`${Math.round(legOpVal * 100)}%`}
                   min={0}
                   max={1}
                   step={0.05}
-                  value={hdrOpVal}
-                  onChange={(e) => patchStandings({ ingameHeaderBgOpacity: Number(e.target.value) }, false)}
-                  className="w-full accent-[#D7FF00]"
+                  value={legOpVal}
+                  onChange={(e) => patchStandings({ ingameLegendBgOpacity: Number(e.target.value) }, false)}
                 />
-              </div>
-              {showAlive && showLegend && (
-                <div>
-                  <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
-                    <span>Legend</span>
-                    <span className="font-mono tabular-nums text-[#D7FF00]">
-                      {Math.round(legOpVal * 100)}%
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    aria-label="Transparency kotak legend bawah Side Ranking"
-                    min={0}
-                    max={1}
-                    step={0.05}
-                    value={legOpVal}
-                    onChange={(e) => patchStandings({ ingameLegendBgOpacity: Number(e.target.value) }, false)}
-                    className="w-full accent-[#D7FF00]"
-                  />
-                </div>
               )}
             </div>
           </div>
@@ -6843,72 +6731,46 @@ export default function OverlayMotionStudioView({
                     ? Math.max(8, Math.min(28, Math.round(Number(st[slot.fontKey]))))
                     : 0;
                 return (
-                  <div key={slot.fontKey}>
-                    <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
-                      <span>{slot.label}</span>
-                      <span className="font-mono tabular-nums text-[#D7FF00]">
-                        {curFont >= 8 ? `${curFont}px` : 'Auto'}
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      aria-label={`Saiz font ${slot.label}`}
-                      min={7}
-                      max={28}
-                      step={1}
-                      value={curFont >= 8 ? curFont : 7}
-                      onChange={(e) => {
-                        const v = Number(e.target.value);
-                        patchStandings({ [slot.fontKey]: v <= 7 ? 0 : v }, false);
-                      }}
-                      className="w-full accent-[#D7FF00]"
-                    />
-                  </div>
-                );
-              })}
-              <div>
-                <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
-                  <span>Header</span>
-                  <span className="font-mono tabular-nums text-[#D7FF00]">
-                    {hdrFontVal >= 8 ? `${hdrFontVal}px` : 'Auto'}
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  aria-label="Saiz font Header Side Ranking"
-                  min={7}
-                  max={24}
-                  step={1}
-                  value={hdrFontVal >= 8 ? hdrFontVal : 7}
-                  onChange={(e) => {
-                    const v = Number(e.target.value);
-                    patchStandings({ ingameHeaderFontPx: v <= 7 ? 0 : v }, false);
-                  }}
-                  className="w-full accent-[#D7FF00]"
-                />
-              </div>
-              {showAlive && showLegend && (
-                <div>
-                  <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
-                    <span>Legend</span>
-                    <span className="font-mono tabular-nums text-[#D7FF00]">
-                      {Number(st.ingameLegendFontPx) >= 8 ? `${Math.round(Number(st.ingameLegendFontPx))}px` : 'Auto'}
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    aria-label="Saiz teks legend bawah"
+                  <UmSlider
+                    key={slot.fontKey}
+                    label={slot.label}
+                    valueText={curFont >= 8 ? `${curFont}px` : 'Auto'}
                     min={7}
-                    max={20}
+                    max={28}
                     step={1}
-                    value={Number(st.ingameLegendFontPx) >= 8 ? Math.min(20, Math.round(Number(st.ingameLegendFontPx))) : 7}
+                    value={curFont >= 8 ? curFont : 7}
                     onChange={(e) => {
                       const v = Number(e.target.value);
-                      patchStandings({ ingameLegendFontPx: v <= 7 ? 0 : v }, false);
+                      patchStandings({ [slot.fontKey]: v <= 7 ? 0 : v }, false);
                     }}
-                    className="w-full accent-[#D7FF00]"
                   />
-                </div>
+                );
+              })}
+              <UmSlider
+                label="Header"
+                valueText={hdrFontVal >= 8 ? `${hdrFontVal}px` : 'Auto'}
+                min={7}
+                max={24}
+                step={1}
+                value={hdrFontVal >= 8 ? hdrFontVal : 7}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  patchStandings({ ingameHeaderFontPx: v <= 7 ? 0 : v }, false);
+                }}
+              />
+              {showAlive && showLegend && (
+                <UmSlider
+                  label="Legend"
+                  valueText={Number(st.ingameLegendFontPx) >= 8 ? `${Math.round(Number(st.ingameLegendFontPx))}px` : 'Auto'}
+                  min={7}
+                  max={20}
+                  step={1}
+                  value={Number(st.ingameLegendFontPx) >= 8 ? Math.min(20, Math.round(Number(st.ingameLegendFontPx))) : 7}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    patchStandings({ ingameLegendFontPx: v <= 7 ? 0 : v }, false);
+                  }}
+                />
               )}
             </div>
           </div>
@@ -10987,7 +10849,7 @@ export default function OverlayMotionStudioView({
               }`}
             >
               {showLeftStandings && (
-                <div className="rounded-xl border border-white/[0.10] bg-[#07080C] flex flex-col min-h-0 overflow-hidden">
+                <div className="rounded-[24px] border border-white/[0.055] bg-[#1c1c1f] flex flex-col min-h-0 overflow-hidden">
                   {renderDockedHeader(
                     'standings',
                     'Standings & GAP PTS',
@@ -11000,7 +10862,7 @@ export default function OverlayMotionStudioView({
               {showRightCol && (
                 <div className="flex flex-col gap-2.5 min-h-0 overflow-y-auto">
                   {!casterFloats.kills?.open && (
-                    <div className="rounded-xl border border-white/[0.10] bg-[#0A0A0D] flex flex-col shrink-0 overflow-hidden">
+                    <div className="rounded-[24px] border border-white/[0.055] bg-[#1c1c1f] flex flex-col shrink-0 overflow-hidden">
                       {renderDockedHeader(
                         'kills',
                         'Kedudukan Kills Semasa',
@@ -11011,7 +10873,7 @@ export default function OverlayMotionStudioView({
                   )}
 
                   {!casterFloats.alerts?.open && (
-                    <div className="rounded-xl border border-white/[0.10] bg-[#0A0A0D] flex flex-col shrink-0 overflow-hidden">
+                    <div className="rounded-[24px] border border-white/[0.055] bg-[#1c1c1f] flex flex-col shrink-0 overflow-hidden">
                       {renderDockedHeader(
                         'alerts',
                         'Butang Alert Pantas',
@@ -11022,7 +10884,7 @@ export default function OverlayMotionStudioView({
                   )}
 
                   {!casterFloats.notes?.open && (
-                    <div className="rounded-xl border border-white/[0.10] bg-[#0A0A0D] flex flex-col flex-1 min-h-[190px] overflow-hidden">
+                    <div className="rounded-[24px] border border-white/[0.055] bg-[#1c1c1f] flex flex-col flex-1 min-h-[190px] overflow-hidden">
                       {renderDockedHeader(
                         'notes',
                         'Nota Caster',
@@ -11375,7 +11237,7 @@ export default function OverlayMotionStudioView({
   }
 
   return (
-    <div className="um-station min-h-screen lg:h-screen lg:overflow-hidden text-zinc-100 flex flex-col font-sans antialiased selection:bg-[#D7FF00] selection:text-black">
+    <div className={`um-station ${umTheme === 'light' ? 'um-light' : ''} min-h-screen lg:h-screen lg:overflow-hidden text-zinc-100 flex flex-col font-sans antialiased selection:bg-[#D7FF00] selection:text-black`}>
       {/* Top Ultramock Floating Pill Header Bar (Simplified ghost controls + 2 keycaps) */}
       <header className="um-topbar flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-1 sm:gap-1.5 min-w-0">
@@ -11395,6 +11257,14 @@ export default function OverlayMotionStudioView({
           >
             <ArrowLeft className="w-3.5 h-3.5" />
           </button>
+          <button
+            type="button"
+            onClick={toggleUmTheme}
+            title={umTheme === 'light' ? 'Tukar ke Dark Mode' : 'Tukar ke Light Mode (Ultramock)'}
+            aria-label={umTheme === 'light' ? 'Tukar ke Dark Mode' : 'Tukar ke Light Mode'}
+            aria-pressed={umTheme === 'light'}
+            className="um-moon-btn mx-0.5"
+          />
           <img
             src="/logo.png"
             alt="SCRIMHUB"
@@ -11745,14 +11615,14 @@ export default function OverlayMotionStudioView({
 
         {/* Right Feature Content Area (Floating Island) */}
         <div className="um-content-island flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
-          {/* Unified Tools Sub-Tab Bar (shown whenever any Tool tab is active) */}
+          {/* Unified Tools Sub-Tab Bar (Ultramock flat ghost strip) */}
           {TOOL_TAB_ID_SET.has(activeTab) && (
             <div
               role="tablist"
               aria-label="ScrimHub Tools"
-              className="px-3 sm:px-5 py-2 bg-[#0C0C10] border-b border-white/[0.08] flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0"
+              className="px-4 py-2 border-b border-white/[0.06] flex items-center gap-1 overflow-x-auto no-scrollbar shrink-0"
             >
-              <span className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-[#D7FF00]/12 border border-[#D7FF00]/30 text-[10px] font-black uppercase tracking-wider text-[#D7FF00] shrink-0 mr-1">
+              <span className="inline-flex items-center gap-1 pr-2 mr-1 border-r border-white/[0.08] text-[10px] font-bold uppercase tracking-wider text-[#D7FF00] shrink-0">
                 <Wrench className="w-3 h-3" />
                 <span>Tools</span>
               </span>
@@ -11765,10 +11635,10 @@ export default function OverlayMotionStudioView({
                     role="tab"
                     aria-selected={isCur}
                     onClick={() => setActiveTab(t.id)}
-                    className={`h-8 px-2.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer shrink-0 border ${
+                    className={`h-7 px-2.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 transition cursor-pointer shrink-0 whitespace-nowrap ${
                       isCur
-                        ? 'bg-[#D7FF00] text-zinc-950 border-[#D7FF00]'
-                        : 'bg-[#141418] text-zinc-300 border-white/[0.08] hover:text-white hover:border-white/20'
+                        ? 'bg-[#D7FF00] text-zinc-950 font-bold'
+                        : 'text-zinc-400 hover:text-white hover:bg-white/[0.06]'
                     }`}
                   >
                     <t.Icon className="w-3.5 h-3.5" />
