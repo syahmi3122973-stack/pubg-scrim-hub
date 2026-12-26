@@ -2396,22 +2396,24 @@ export function stepSquadAliveState(
     }
 
     // Non-recall maps (or Rondo after recall quota exhausted -> 2nd death is permanent!):
-    // Strict Monotonic Death Lock. Emergency self-correction ONLY on >= 4 ultra-bright frames + physics gap.
+    // Strict Monotonic Death Lock against blurry noise, while allowing ultra-bright white rows (luma>=185, delta>=100)
+    // to self-correct in 2 frames (3 if global sum looks tight/inflated by unseen slots) so live players never stay stuck dead.
     const hasUltraBrightEvidence = ultraBrightRows > prevConfirmed;
     const physicsAllowsRise =
       !Number.isFinite(Number(stableRemainingPlayers)) ||
       !Number.isFinite(Number(globalTrackedAliveSum)) ||
       Number(globalTrackedAliveSum) < Number(stableRemainingPlayers);
+    const neededRiseFrames = physicsAllowsRise ? 2 : 3;
 
-    if (hasUltraBrightEvidence && physicsAllowsRise) {
+    if (hasUltraBrightEvidence) {
       const nextRiseFrames = baseState.pendingAliveRiseFrames + 1;
       const targetRise = Math.min(maxSquadSize, ultraBrightRows);
-      if (nextRiseFrames >= 4) {
+      if (nextRiseFrames >= neededRiseFrames) {
         return {
           aliveCount: targetRise,
           changed: targetRise !== prevConfirmed,
           event: 'ALIVE_SELF_CORRECT_RISE',
-          reason: 'ULTRA_BRIGHT_4F_PHYSICS_HEAL',
+          reason: physicsAllowsRise ? 'ULTRA_BRIGHT_2F_PHYSICS_HEAL' : 'ULTRA_BRIGHT_3F_OVERRIDE',
           state: {
             ...baseState,
             confirmedAliveCount: targetRise,
@@ -2428,8 +2430,8 @@ export function stepSquadAliveState(
         event: 'ALIVE_SPIKE_BLOCKED',
         reason:
           recallMode && remainingRecallBudget === 0
-            ? `RONDO_RECALL_EXHAUSTED_HOLD_${nextRiseFrames}OF4`
-            : `MONOTONIC_HOLD_${nextRiseFrames}OF4`,
+            ? `RONDO_RECALL_EXHAUSTED_HOLD_${nextRiseFrames}OF${neededRiseFrames}`
+            : `MONOTONIC_HOLD_${nextRiseFrames}OF${neededRiseFrames}`,
         state: {
           ...baseState,
           pendingAliveDropTarget: null,
