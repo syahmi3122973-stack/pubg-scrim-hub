@@ -579,6 +579,11 @@ export default function LiveCapturePanel({
       URL.revokeObjectURL(replayUrlRef.current);
       replayUrlRef.current = '';
     }
+    if (killDripTimerRef.current) {
+      window.clearInterval(killDripTimerRef.current);
+      killDripTimerRef.current = null;
+    }
+    killDripRef.current.clear();
   }, []);
   const postMatchConsensusRef = useRef({ key: '', count: 0, committedMatchIdx: null });
   const postResultSweepRef = useRef({ active: false, cancel: false });
@@ -602,6 +607,9 @@ export default function LiveCapturePanel({
   const endgameTurboRef = useRef(false);
   const adbZoneRef = useRef('top');
   const adbScrollMemRef = useRef(createAdbScrollMemory('default'));
+  // Smooth Kill Drip Queue (`+1 kill / 1.00s` with self-canceling correction on over-reads)
+  const killDripRef = useRef(new Map()); // slot -> { targetKills, shownKills, meta, matchIdx }
+  const killDripTimerRef = useRef(null);
   const [adbMemoryUi, setAdbMemoryUi] = useState({
     routeText: 'TOP → MID → BOT',
     xPct: 50,
@@ -704,6 +712,11 @@ export default function LiveCapturePanel({
       adbPageStepRef.current = 0;
       adbLastScrollAtRef.current = 0;
       adbSettlingUntilRef.current = 0;
+    if (killDripTimerRef.current) {
+      window.clearInterval(killDripTimerRef.current);
+      killDripTimerRef.current = null;
+    }
+    killDripRef.current.clear();
       adbZoneRef.current = 'top';
       adbScrollMemRef.current.pageSlots = { top: [], mid: [], bot: [] };
       adbScrollMemRef.current.lastTransition = null;
@@ -991,6 +1004,9 @@ export default function LiveCapturePanel({
         canvasW: wCanvas.width,
         canvasH: wCanvas.height,
       });
+      if (tuneRes.visualZone && tuneRes.visualZone !== adbZoneRef.current) {
+        adbZoneRef.current = tuneRes.visualZone;
+      }
       if (tuneRes.tuned) {
         const calNow = adbScrollMemRef.current.cal;
         setAdbMemoryUi((prev) => ({
@@ -2464,7 +2480,70 @@ export default function LiveCapturePanel({
             captureSnapshot: false,
           });
         } else {
-          onApplyLiveCaptureUpdate?.(batchUpdates, targetMatchIdx, liveMatchMvp);
+          const immediateBatch = [];
+          const nowDripMap = killDripRef.current;
+          for (const upd of batchUpdates) {
+            const slotKey = Number(upd.slot);
+            const targetK = Number(upd.kills);
+            const sheetRowRef = rowBySlot.get(slotKey);
+            const basePrevK = Math.max(0, Number(sheetRowRef?.kills) || 0);
+            const existing = nowDripMap.get(slotKey);
+            const curShownK = existing ? existing.shownKills : basePrevK;
+
+            if (Number.isFinite(targetK) && targetK - curShownK >= 2 && !upd.newlyEliminated) {
+              // Large jump (+2..+5+): push +1 immediately and drip remaining +1 every 1.00s
+              const firstStepK = curShownK + 1;
+              nowDripMap.set(slotKey, {
+                targetKills: targetK,
+                shownKills: firstStepK,
+                meta: upd,
+                matchIdx: targetMatchIdx,
+              });
+              immediateBatch.push({ ...upd, kills: firstStepK });
+            } else {
+              // Self-cancel pending drip if engine corrects downward or normal +1 arrives
+              if (existing) {
+                if (Number.isFinite(targetK) && targetK <= existing.shownKills) {
+                  nowDripMap.delete(slotKey);
+                } else if (Number.isFinite(targetK)) {
+                  existing.targetKills = targetK;
+                  existing.meta = upd;
+                }
+              }
+              immediateBatch.push(upd);
+            }
+          }
+          if (immediateBatch.length > 0) {
+            onApplyLiveCaptureUpdate?.(immediateBatch, targetMatchIdx, liveMatchMvp);
+          }
+          if (nowDripMap.size > 0 && !killDripTimerRef.current) {
+            killDripTimerRef.current = window.setInterval(() => {
+              const m = killDripRef.current;
+              const tickUpdates = [];
+              let tickMatchIdx = activeMatchIdxRef.current;
+              for (const [sNum, entry] of m.entries()) {
+                if (entry.shownKills >= entry.targetKills) {
+                  m.delete(sNum);
+                  continue;
+                }
+                entry.shownKills += 1;
+                tickMatchIdx = entry.matchIdx;
+                tickUpdates.push({ ...entry.meta, kills: entry.shownKills });
+                if (entry.shownKills >= entry.targetKills) m.delete(sNum);
+              }
+              if (tickUpdates.length > 0 && syncModeRef.current === 'live') {
+                onApplyLiveCaptureUpdate?.(
+                  tickUpdates,
+                  tickMatchIdx,
+                  computeMatchMvpFromTracked(trackedSlotsRef.current)
+                );
+              }
+              if (m.size === 0 && killDripTimerRef.current) {
+                window.clearInterval(killDripTimerRef.current);
+                killDripTimerRef.current = null;
+              }
+            }, 1000);
+          }
         }
       }
 
@@ -2672,13 +2751,16 @@ export default function LiveCapturePanel({
       pagesMode,
       curZone: adbZoneRef.current || 'top',
       aliveSlots,
-      forceAllPages: inPhase1 || trackedCount < 4,
+      forceAllPages: inPhase1 && trackedCount < 4,
     });
-    const routeList = mem?.activeRouteZones || (pagesMode === 2 ? ['top', 'bot'] : ['top', 'mid', 'bot']);
+    const allZoneOrder = pagesMode === 2 ? ['top', 'bot'] : ['top', 'mid', 'bot'];
+    const routeList = mem?.activeRouteZones || allZoneOrder;
+    const zoneTag = (z) => (z === 'top' ? 'P1' : z === 'mid' ? 'P2' : 'P3');
+    const skippedZones = allZoneOrder.filter((z) => !routeList.includes(z));
     const routeText =
       routeList.length === 1
-        ? `KUNCI ${routeList[0].toUpperCase()} (0 scroll)`
-        : routeList.map((z) => z.toUpperCase()).join(' ↔ ');
+        ? `KUNCI ${zoneTag(routeList[0])} (0 scroll)`
+        : `${routeList.map(zoneTag).join(' ↔ ')}${skippedZones.length ? ` · Skip ${skippedZones.map(zoneTag).join('/')}` : ''}`;
     setAdbMemoryUi((prev) =>
       prev.routeText === routeText &&
       prev.xPct === mem.cal.xPct &&
@@ -2840,6 +2922,11 @@ export default function LiveCapturePanel({
       adbPageStepRef.current = 0;
       adbLastScrollAtRef.current = 0;
       adbSettlingUntilRef.current = 0;
+    if (killDripTimerRef.current) {
+      window.clearInterval(killDripTimerRef.current);
+      killDripTimerRef.current = null;
+    }
+    killDripRef.current.clear();
       adbZoneRef.current = 'top';
       endgameTurboRef.current = false;
       setEndgameTurbo(false);
@@ -3633,6 +3720,11 @@ export default function LiveCapturePanel({
     adbPageStepRef.current = 0;
     adbLastScrollAtRef.current = 0;
     adbSettlingUntilRef.current = 0;
+    if (killDripTimerRef.current) {
+      window.clearInterval(killDripTimerRef.current);
+      killDripTimerRef.current = null;
+    }
+    killDripRef.current.clear();
     slotCacheRefs.current.A.clear();
     slotCacheRefs.current.B.clear();
     ignCacheRef.current.clear();

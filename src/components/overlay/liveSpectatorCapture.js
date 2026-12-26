@@ -529,8 +529,12 @@ export function inspectSpectatorCardState(ctx, rect) {
       totalSampled += 1;
       if (luma < 56) darkCardPixels += 1;
       // Skip top-left badge overlap zone when sampling card IGN brightness
+      // Dampen high-chroma background pixels (smoke/sky/fire/zone) so neutral white HUD text dominates
       if (y >= Math.round(h * 0.22) || x >= Math.round(w * 0.36)) {
-        ignSamples.push(maxC);
+        const minC = Math.min(r, g, b);
+        const chroma = maxC - minC;
+        const neutralScore = chroma > 55 ? Math.max(0, maxC - chroma * 0.65) : maxC;
+        ignSamples.push(neutralScore);
       }
       if (bgLumas.length < 400 && (x % 6 === 0 || y % 6 === 0)) {
         bgLumas.push(luma);
@@ -541,7 +545,10 @@ export function inspectSpectatorCardState(ctx, rect) {
   bgLumas.sort((a, b) => a - b);
   const bgMedian = bgLumas[Math.floor(bgLumas.length * 0.35)] ?? 20;
   ignSamples.sort((a, b) => a - b);
+  // Trimmed high quantile (p94) + local background subtraction resists 1% glare/noise/smoke spikes
+  const p94IgnLuma = ignSamples[Math.min(ignSamples.length - 1, Math.floor(ignSamples.length * 0.94))] ?? 0;
   const p98IgnLuma = ignSamples[Math.min(ignSamples.length - 1, Math.floor(ignSamples.length * 0.992))] ?? 0;
+  const ignContrast = p94IgnLuma - bgMedian;
 
   // Check right-hand "/X Eliminations" column specifically so empty 9th slots don't look occupied
   let elimColBright = 0;
@@ -615,8 +622,8 @@ export function inspectSpectatorCardState(ctx, rect) {
   }
   if (inTextRow && textRowHeight >= 2) activeTextRows += 1;
 
-  // Eliminated squads show circular "Elims" stamp at bottom-left AND dimmed IGN column (p98 < ~185 vs ~215-255 alive)
-  const isDimmed = p98IgnLuma < 185;
+  // Eliminated squads show circular "Elims" stamp at bottom-left AND low foreground contrast (immune to bright smoke/sky)
+  const isDimmed = (ignContrast < 105 && p94IgnLuma < 178) || p98IgnLuma < 185;
   const hasElimsBadge = badgeDensity >= 0.055 && badgeDensity < 0.45 && badgePeak - bgMedian >= 35;
   const isEliminated = Boolean(hasElimsBadge && isDimmed && activeTextRows >= 2);
 
@@ -634,6 +641,7 @@ export function inspectSpectatorCardState(ctx, rect) {
     hasElimsBadge,
     isDimmed,
     p98IgnLuma: Math.round(p98IgnLuma),
+    ignContrast: Math.round(ignContrast),
     badgeDensity: Number(badgeDensity.toFixed(3)),
     elimColDensity: Number(elimColDensity.toFixed(3)),
     elimColPeak: Math.round(elimColPeak),
@@ -2725,60 +2733,83 @@ export function createAdbScrollMemory(resKey = 'default') {
  *  3) Closed-loop auto-tunes `midHighPct` whenever a `top -> mid` swipe skips slots (overshoot),
  *     barely moves (undershoot), or lands half-cut / drifted.
  */
+/**
+ * Visually localizes which exact 3x3 page zone (`top` #03–#11, `mid` #12–#20, `bot` #21–#23)
+ * is currently visible on screen from detected slot numbers. Returns null if inconclusive.
+ */
+export function inferAdbZoneFromSlots(slots = []) {
+  const nums = (Array.isArray(slots) ? slots : [])
+    .map((n) => Number(n))
+    .filter((n) => Number.isFinite(n) && n >= 1)
+    .sort((a, b) => a - b);
+  if (nums.length < 2) return null;
+  const med = nums[Math.floor(nums.length / 2)];
+  const maxS = nums[nums.length - 1];
+  if (med <= 10 && maxS <= 13) return 'top';
+  if (med >= 19 || (maxS >= 21 && nums[0] >= 14)) return 'bot';
+  return 'mid';
+}
+
 export function learnFromAdbScan(mem, { zone = 'top', scan = null, canvasW = 0, canvasH = 0 } = {}) {
   if (!mem || !scan?.ok || !Array.isArray(scan.cards)) return { tuned: false, note: '' };
-  const normZone = zone === 'bot' || zone === 'bottom' ? 'bot' : zone === 'mid' ? 'mid' : 'top';
   const occSlots = scan.cards
     .filter((c) => c.isOccupied && Number.isFinite(Number(c.slot)) && Number(c.slot) >= 1)
     .map((c) => Number(c.slot))
     .sort((a, b) => a - b);
   const uniqueSlots = [...new Set(occSlots)];
+  // Visual localization overrides blind zone assumption so we never re-tag TOP as MID on undershoot
+  const visualZone = inferAdbZoneFromSlots(uniqueSlots);
+  const normZone =
+    visualZone || (zone === 'bot' || zone === 'bottom' ? 'bot' : zone === 'mid' ? 'mid' : 'top');
 
-  // Learn safe X coordinate from the center column of the actual scanned 3x3 boxes
+  // Learn safe X coordinate & exact pixel-grid row pitch from the actual scanned 3x3 boxes
   if (canvasW > 0 && Array.isArray(scan.layout?.cards) && scan.layout.cards.length === 9) {
     const midCol = scan.layout.cards[1];
     const centerXPct = Math.round(((midCol.x + midCol.w * 0.5) / canvasW) * 100);
     if (centerXPct >= 40 && centerXPct <= 60) {
       mem.cal.xPct = centerXPct;
     }
+    if (canvasH > 0) {
+      const pitchPct = ((scan.layout.cards[3].y - scan.layout.cards[0].y) / canvasH) * 100;
+      if (pitchPct >= 16 && pitchPct <= 36) {
+        mem.cal.rowPitchPct = Number(pitchPct.toFixed(2));
+      }
+    }
   }
 
   const unresolvedCount = scan.cards.filter((c) => c.isOccupied && !c.slot).length;
   const shiftedCount = scan.cards.filter((c) => c.shiftedFrameSuspect).length;
 
-  // Store clean slot membership for this page
+  // Store clean slot membership for this visually confirmed page
   if (uniqueSlots.length >= 2 && unresolvedCount <= 2) {
     mem.pageSlots[normZone] = uniqueSlots;
   }
 
-  // Closed-loop auto-calibration strictly on `top -> mid` landing
+  // Closed-loop pixel-grid auto-calibration strictly on `top -> mid` landing
   let tuned = false;
   let note = '';
   const tr = mem.lastTransition;
-  if (tr && tr.fromZone === 'top' && tr.toZone === 'mid' && normZone === 'mid') {
+  if (tr && tr.fromZone === 'top' && tr.toZone === 'mid') {
     mem.lastTransition = null;
-    const topSlots = mem.pageSlots.top || [];
+    const topSlots = mem.pageSlots.top || [3, 4, 5, 6, 7, 8, 9, 10, 11];
     const topMin = topSlots.length > 0 ? topSlots[0] : 3;
     const topMax = topSlots.length > 0 ? topSlots[topSlots.length - 1] : 11;
     const midMin = uniqueSlots.length > 0 ? uniqueSlots[0] : null;
     const curDelta = mem.cal.midLowPct - mem.cal.midHighPct;
-    const rowStepPct =
-      canvasH > 0 && Array.isArray(scan.layout?.cards) && scan.layout.cards.length >= 6
-        ? ((scan.layout.cards[3].y - scan.layout.cards[0].y) / canvasH) * 100
-        : 26;
+    const rowStepPct = mem.cal.rowPitchPct || 26;
 
     if (midMin !== null && midMin > topMax + 1) {
       // OVERSHOOT: skipped slots between TOP and MID (e.g. TOP ended #11, MID started #14 -> skipped #12,#13!)
       const skippedRows = Math.max(1, Math.ceil((midMin - (topMax + 1)) / 3));
-      const shrink = Math.min(10, Math.max(3, Math.round(skippedRows * 4.5)));
+      const shrink = Math.min(10, Math.max(3, Math.round(skippedRows * rowStepPct * 0.25)));
       const nextDelta = Math.max(20, curDelta - shrink);
       mem.cal.midHighPct = Math.round(mem.cal.midLowPct - nextDelta);
       mem.cal.tunedCount += 1;
       tuned = true;
       note = `Overshoot (langkau #${topMax + 1}..#${midMin - 1}): pendekkan drag Y -${shrink}% (${mem.cal.midLowPct}%→${mem.cal.midHighPct}%)`;
     } else if (midMin !== null && midMin <= topMin + 2 && uniqueSlots.length >= 6) {
-      // UNDERSHOOT: barely moved off TOP
-      const grow = Math.min(9, Math.max(4, Math.round(rowStepPct * 0.22)));
+      // UNDERSHOOT: still sitting on TOP page -> boost drag Y by pixel-grid delta + touch slop
+      const grow = Math.min(12, Math.max(5, Math.round(rowStepPct * 0.28)));
       const nextDelta = Math.min(58, curDelta + grow);
       mem.cal.midHighPct = Math.round(mem.cal.midLowPct - nextDelta);
       mem.cal.tunedCount += 1;
@@ -2802,7 +2833,7 @@ export function learnFromAdbScan(mem, { zone = 'top', scan = null, canvasW = 0, 
     mem.needsReanchorTop = false;
   }
 
-  return { tuned, note };
+  return { tuned, note, visualZone: normZone };
 }
 
 /**
@@ -2826,11 +2857,11 @@ export function planNextSmartAdbSwipe(
   const normCur = curZone === 'bot' || curZone === 'bottom' ? 'bot' : curZone === 'mid' ? 'mid' : 'top';
   const allZones = pagesMode === 2 ? ['top', 'bot'] : ['top', 'mid', 'bot'];
 
-  // Determine exact slot coverage per page (learned from scanner, with sensible fallback before full sweep)
+  // Exact non-overlapping 3x3 slot coverage defaults (P1: #3–#11, P2: #12–#20, P3: #21–#23)
   const slotMap = {
     top: mem?.pageSlots?.top?.length ? mem.pageSlots.top : [3, 4, 5, 6, 7, 8, 9, 10, 11],
-    mid: mem?.pageSlots?.mid?.length ? mem.pageSlots.mid : [9, 10, 11, 12, 13, 14, 15, 16, 17],
-    bot: mem?.pageSlots?.bot?.length ? mem.pageSlots.bot : [15, 16, 17, 18, 19, 20, 21, 22],
+    mid: mem?.pageSlots?.mid?.length ? mem.pageSlots.mid : [12, 13, 14, 15, 16, 17, 18, 19, 20],
+    bot: mem?.pageSlots?.bot?.length ? mem.pageSlots.bot : [21, 22, 23],
   };
 
   let neededZones = allZones;
