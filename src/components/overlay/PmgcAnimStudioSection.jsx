@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Crown, Pause, Play, RotateCcw } from 'lucide-react';
+import UmSlider from './UmSlider';
 import { OVERLAY_FONT_PRESETS } from './overlayEngine';
 import {
   PmgcEventBannerView,
@@ -47,24 +48,18 @@ const ANIM_STYLE_OPTIONS = [
 
 function SliderItem({ label, value, min, max, step = 1, unit = '', onChange }) {
   return (
-    <div>
-      <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
-        <span>{label}</span>
-        <span className="font-mono tabular-nums text-[#D7FF00]">
-          {value}
-          {unit}
-        </span>
-      </div>
-      <input
-        type="range"
+    <div
+      onPointerUp={flushOverlayWidgetsSync}
+      onKeyUp={flushOverlayWidgetsSync}
+    >
+      <UmSlider
+        label={label}
+        valueText={`${value}${unit}`}
         min={min}
         max={max}
         step={step}
         value={value}
         onChange={(e) => onChange(Number(e.target.value))}
-        onPointerUp={flushOverlayWidgetsSync}
-        onKeyUp={flushOverlayWidgetsSync}
-        className="w-full accent-[#D7FF00]"
       />
     </div>
   );
@@ -414,21 +409,20 @@ export default function PmgcAnimStudioSection({
                 />
                 Loop
               </label>
-              <input
-                type="range"
-                min={0}
-                max={durationMs}
-                step={20}
-                value={Math.min(durationMs, scrubMs)}
-                onChange={(e) => {
-                  setIsPlaying(false);
-                  setScrubMs(Number(e.target.value));
-                }}
-                className="flex-1 accent-[#D7FF00]"
-              />
-              <span className="font-mono text-[11px] tabular-nums text-zinc-300 w-20 text-right shrink-0">
-                {(scrubMs / 1000).toFixed(2)}s / {(durationMs / 1000).toFixed(1)}s
-              </span>
+              <div className="flex-1 min-w-[140px]">
+                <UmSlider
+                  label="Timeline"
+                  valueText={`${(scrubMs / 1000).toFixed(2)}s / ${(durationMs / 1000).toFixed(1)}s`}
+                  min={0}
+                  max={durationMs}
+                  step={20}
+                  value={Math.min(durationMs, scrubMs)}
+                  onChange={(e) => {
+                    setIsPlaying(false);
+                    setScrubMs(Number(e.target.value));
+                  }}
+                />
+              </div>
             </div>
             <div className="flex items-center gap-1.5 flex-wrap">
               {checkpoints.map((cp) => (

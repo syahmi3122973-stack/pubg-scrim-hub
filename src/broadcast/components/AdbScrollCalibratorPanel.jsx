@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import UmSlider from '../../components/overlay/UmSlider';
 import {
   ArrowDown,
   ArrowUp,
@@ -518,25 +519,18 @@ export default function AdbScrollCalibratorPanel() {
               { key: 'settleWaitMs', label: 'settle_wait_ms', min: 100, max: 900, unit: 'ms' },
               { key: 'swipeX', label: 'swipe_x', min: 200, max: 1800, unit: 'px' },
             ].map((sl) => (
-              <div key={sl.key} className="space-y-1">
-                <div className="flex justify-between font-mono text-[11px]">
-                  <span className="text-zinc-400">{sl.label}</span>
-                  <span className="text-[#D7FF00] font-bold tabular-nums">
-                    {profile[sl.key]}{sl.unit}
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={sl.min}
-                  max={sl.max}
-                  step={5}
-                  value={profile[sl.key]}
-                  onChange={(e) =>
-                    setProfile((p) => ({ ...p, [sl.key]: Number(e.target.value) }))
-                  }
-                  className="w-full accent-[#D7FF00] cursor-pointer"
-                />
-              </div>
+              <UmSlider
+                key={sl.key}
+                label={sl.label}
+                valueText={`${profile[sl.key]}${sl.unit}`}
+                min={sl.min}
+                max={sl.max}
+                step={5}
+                value={profile[sl.key]}
+                onChange={(e) =>
+                  setProfile((p) => ({ ...p, [sl.key]: Number(e.target.value) }))
+                }
+              />
             ))}
 
             <label className="pt-1 flex items-center justify-between text-[11px] text-zinc-300 cursor-pointer">
@@ -568,19 +562,16 @@ export default function AdbScrollCalibratorPanel() {
               {cycleModeLabel}
             </div>
 
-            <div className="space-y-1">
-              <div className="flex justify-between font-mono text-[11px]">
-                <span className="text-zinc-400">Simulasi teams_alive</span>
-                <span className="text-white font-bold tabular-nums">{teamsAlive} Team</span>
-              </div>
-              <input
-                type="range"
+            <div className="space-y-1.5">
+              <UmSlider
+                label="Simulasi teams_alive"
+                valueText={`${teamsAlive} Team`}
                 min={1}
                 max={20}
                 step={1}
                 value={teamsAlive}
+                accentColor="#34D399"
                 onChange={(e) => handleTeamsAliveChange(e.target.value)}
-                className="w-full accent-emerald-400 cursor-pointer"
               />
               <div className="grid grid-cols-3 gap-1.5 pt-1">
                 {[20, 14, 9].map((preset) => (

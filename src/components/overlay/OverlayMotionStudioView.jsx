@@ -6833,59 +6833,51 @@ export default function OverlayMotionStudioView({
                   );
                 })}
               </select>
-              <div>
-                <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
-                  <span className="truncate">
-                    {isAllTeams
-                      ? 'Semua Nama Team'
-                      : String(targetRow.teamTag || targetRow.teamName || `Slot ${matchedTarget.slotNum}`).toUpperCase()}
-                  </span>
-                  <span className="font-mono tabular-nums text-[#D7FF00] shrink-0">
-                    {curFontPx >= 8 ? `${curFontPx}px` : 'Auto'}
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  aria-label={
-                    isAllTeams
-                      ? 'Saiz font semua nama team'
-                      : `Saiz font ${targetRow.teamName || `Slot ${matchedTarget.slotNum}`}`
+              <UmSlider
+                label={
+                  isAllTeams
+                    ? 'Semua Nama Team'
+                    : String(targetRow.teamTag || targetRow.teamName || `Slot ${matchedTarget.slotNum}`).toUpperCase()
+                }
+                ariaLabel={
+                  isAllTeams
+                    ? 'Saiz font semua nama team'
+                    : `Saiz font ${targetRow.teamName || `Slot ${matchedTarget.slotNum}`}`
+                }
+                valueText={curFontPx >= 8 ? `${curFontPx}px` : 'Auto'}
+                min={7}
+                max={28}
+                step={1}
+                value={curFontPx >= 8 ? curFontPx : 7}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  const nextPx = v <= 7 ? 0 : v;
+                  if (isAllTeams) {
+                    updateConfig(
+                      (cur) => {
+                        const base = cur || config;
+                        return {
+                          ...base,
+                          standings: {
+                            ...base.standings,
+                            ingameTeamFontPx: nextPx,
+                            rows: (base.standings?.rows || []).map(
+                              ({ tagFontPx: _drop, ...rest }) => rest
+                            ),
+                          },
+                        };
+                      },
+                      { immediateRemote: false }
+                    );
+                  } else {
+                    updateStandingsRow(
+                      targetRow.id,
+                      { tagFontPx: nextPx },
+                      { immediateRemote: false }
+                    );
                   }
-                  min={7}
-                  max={28}
-                  step={1}
-                  value={curFontPx >= 8 ? curFontPx : 7}
-                  onChange={(e) => {
-                    const v = Number(e.target.value);
-                    const nextPx = v <= 7 ? 0 : v;
-                    if (isAllTeams) {
-                      updateConfig(
-                        (cur) => {
-                          const base = cur || config;
-                          return {
-                            ...base,
-                            standings: {
-                              ...base.standings,
-                              ingameTeamFontPx: nextPx,
-                              rows: (base.standings?.rows || []).map(
-                                ({ tagFontPx: _drop, ...rest }) => rest
-                              ),
-                            },
-                          };
-                        },
-                        { immediateRemote: false }
-                      );
-                    } else {
-                      updateStandingsRow(
-                        targetRow.id,
-                        { tagFontPx: nextPx },
-                        { immediateRemote: false }
-                      );
-                    }
-                  }}
-                  className="w-full accent-[#D7FF00]"
-                />
-              </div>
+                }}
+              />
             </div>
           )}
         </section>
@@ -12777,71 +12769,53 @@ export default function OverlayMotionStudioView({
                       </button>
                     </div>
 
-                    <div>
-                      <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
-                        <span>Saiz Imej Logo</span>
-                        <span className="font-mono tabular-nums text-[#FACC15]">{scalePct}%</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0.25}
-                        max={3.0}
-                        step={0.05}
-                        value={sp.imgScale ?? 1}
+                    <UmSlider
+                      label="Saiz Imej Logo"
+                      valueText={`${scalePct}%`}
+                      min={0.25}
+                      max={3.0}
+                      step={0.05}
+                      value={sp.imgScale ?? 1}
+                      onChange={(e) =>
+                        updateActiveSceneSponsor(
+                          sp.id,
+                          { imgScale: Number(e.target.value) },
+                          { immediateRemote: false }
+                        )
+                      }
+                    />
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <UmSlider
+                        label="Offset X"
+                        valueText={`${sp.imgOffsetX || 0}px`}
+                        min={-480}
+                        max={480}
+                        step={4}
+                        value={sp.imgOffsetX || 0}
                         onChange={(e) =>
                           updateActiveSceneSponsor(
                             sp.id,
-                            { imgScale: Number(e.target.value) },
+                            { imgOffsetX: Number(e.target.value) },
                             { immediateRemote: false }
                           )
                         }
-                        className="w-full accent-[#D7FF00]"
                       />
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
-                        <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
-                          <span>Offset X</span>
-                          <span className="font-mono tabular-nums">{sp.imgOffsetX || 0}px</span>
-                        </div>
-                        <input
-                          type="range"
-                          min={-480}
-                          max={480}
-                          step={4}
-                          value={sp.imgOffsetX || 0}
-                          onChange={(e) =>
-                            updateActiveSceneSponsor(
-                              sp.id,
-                              { imgOffsetX: Number(e.target.value) },
-                              { immediateRemote: false }
-                            )
-                          }
-                          className="w-full accent-[#D7FF00]"
-                        />
-                      </div>
-                      <div>
-                        <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
-                          <span>Offset Y</span>
-                          <span className="font-mono tabular-nums">{sp.imgOffsetY || 0}px</span>
-                        </div>
-                        <input
-                          type="range"
-                          min={-320}
-                          max={320}
-                          step={4}
-                          value={sp.imgOffsetY || 0}
-                          onChange={(e) =>
-                            updateActiveSceneSponsor(
-                              sp.id,
-                              { imgOffsetY: Number(e.target.value) },
-                              { immediateRemote: false }
-                            )
-                          }
-                          className="w-full accent-[#D7FF00]"
-                        />
-                      </div>
+                      <UmSlider
+                        label="Offset Y"
+                        valueText={`${sp.imgOffsetY || 0}px`}
+                        min={-320}
+                        max={320}
+                        step={4}
+                        value={sp.imgOffsetY || 0}
+                        onChange={(e) =>
+                          updateActiveSceneSponsor(
+                            sp.id,
+                            { imgOffsetY: Number(e.target.value) },
+                            { immediateRemote: false }
+                          )
+                        }
+                      />
                     </div>
 
                     <div className="flex items-center gap-2 pt-1 border-t border-white/[0.06]">
@@ -13040,102 +13014,70 @@ export default function OverlayMotionStudioView({
                   </div>
                 )}
 
-                <div>
-                  <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
-                    <span>Saiz</span>
-                    <span className="font-mono tabular-nums text-[#D7FF00]">
-                      {Math.round((selectedSourceObj.scale ?? 1) * 100)}%
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0.1}
-                    max={4.0}
-                    step={0.02}
-                    value={selectedSourceObj.scale ?? 1}
+                <UmSlider
+                  label="Saiz"
+                  valueText={`${Math.round((selectedSourceObj.scale ?? 1) * 100)}%`}
+                  min={0.1}
+                  max={4.0}
+                  step={0.02}
+                  value={selectedSourceObj.scale ?? 1}
+                  onChange={(e) =>
+                    handleUpdateSource(
+                      selectedSourceObj.id,
+                      { scale: Number(e.target.value) },
+                      { immediateRemote: false }
+                    )
+                  }
+                />
+
+                <div className="grid grid-cols-2 gap-2">
+                  <UmSlider
+                    label="Posisi X"
+                    valueText={`${Math.round((selectedSourceObj.xPct ?? 50) * 10) / 10}%`}
+                    min={-10}
+                    max={110}
+                    step={0.5}
+                    value={selectedSourceObj.xPct ?? 50}
                     onChange={(e) =>
                       handleUpdateSource(
                         selectedSourceObj.id,
-                        { scale: Number(e.target.value) },
+                        { xPct: Number(e.target.value) },
                         { immediateRemote: false }
                       )
                     }
-                    className="w-full accent-[#D7FF00]"
                   />
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
-                      <span>Posisi X</span>
-                      <span className="font-mono tabular-nums">
-                        {Math.round((selectedSourceObj.xPct ?? 50) * 10) / 10}%
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={-10}
-                      max={110}
-                      step={0.5}
-                      value={selectedSourceObj.xPct ?? 50}
-                      onChange={(e) =>
-                        handleUpdateSource(
-                          selectedSourceObj.id,
-                          { xPct: Number(e.target.value) },
-                          { immediateRemote: false }
-                        )
-                      }
-                      className="w-full accent-[#D7FF00]"
-                    />
-                  </div>
-                  <div>
-                    <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
-                      <span>Posisi Y</span>
-                      <span className="font-mono tabular-nums">
-                        {Math.round((selectedSourceObj.yPct ?? 50) * 10) / 10}%
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={-10}
-                      max={110}
-                      step={0.5}
-                      value={selectedSourceObj.yPct ?? 50}
-                      onChange={(e) =>
-                        handleUpdateSource(
-                          selectedSourceObj.id,
-                          { yPct: Number(e.target.value) },
-                          { immediateRemote: false }
-                        )
-                      }
-                      className="w-full accent-[#D7FF00]"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
-                    <span>Kelegapan / Opacity</span>
-                    <span className="font-mono tabular-nums">
-                      {Math.round((selectedSourceObj.opacity ?? 1) * 100)}%
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0.1}
-                    max={1}
-                    step={0.05}
-                    value={selectedSourceObj.opacity ?? 1}
+                  <UmSlider
+                    label="Posisi Y"
+                    valueText={`${Math.round((selectedSourceObj.yPct ?? 50) * 10) / 10}%`}
+                    min={-10}
+                    max={110}
+                    step={0.5}
+                    value={selectedSourceObj.yPct ?? 50}
                     onChange={(e) =>
                       handleUpdateSource(
                         selectedSourceObj.id,
-                        { opacity: Number(e.target.value) },
+                        { yPct: Number(e.target.value) },
                         { immediateRemote: false }
                       )
                     }
-                    className="w-full accent-[#D7FF00]"
                   />
                 </div>
+
+                <UmSlider
+                  label="Opacity"
+                  valueText={`${Math.round((selectedSourceObj.opacity ?? 1) * 100)}%`}
+                  min={0.1}
+                  max={1}
+                  step={0.05}
+                  value={selectedSourceObj.opacity ?? 1}
+                  onChange={(e) =>
+                    handleUpdateSource(
+                      selectedSourceObj.id,
+                      { opacity: Number(e.target.value) },
+                      { immediateRemote: false }
+                    )
+                  }
+                />
 
                 <div className="flex items-center gap-1.5 pt-2 border-t border-white/[0.06]">
                   <label className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#141418] border border-white/[0.10] hover:border-white/[0.24] text-xs font-medium text-zinc-200 cursor-pointer">
@@ -13436,102 +13378,67 @@ export default function OverlayMotionStudioView({
                 )}
 
                 {/* Transform Controls */}
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
-                      <span>Saiz</span>
-                      <span className="font-mono tabular-nums">
-                        {Math.round((selectedSourceObj.scale ?? 1) * 100)}%
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0.35}
-                      max={2.5}
-                      step={0.05}
-                      value={selectedSourceObj.scale ?? 1}
-                      onChange={(e) =>
-                        handleUpdateSource(
-                          selectedSourceObj.id,
-                          { scale: Number(e.target.value) },
-                          { immediateRemote: false }
-                        )
-                      }
-                      className="w-full accent-[#D7FF00]"
-                    />
-                  </div>
-                  <div>
-                    <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
-                      <span>Opacity</span>
-                      <span className="font-mono tabular-nums">
-                        {Math.round((selectedSourceObj.opacity ?? 1) * 100)}%
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0.1}
-                      max={1}
-                      step={0.05}
-                      value={selectedSourceObj.opacity ?? 1}
-                      onChange={(e) =>
-                        handleUpdateSource(
-                          selectedSourceObj.id,
-                          { opacity: Number(e.target.value) },
-                          { immediateRemote: false }
-                        )
-                      }
-                      className="w-full accent-[#D7FF00]"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
-                      <span>Posisi X</span>
-                      <span className="font-mono tabular-nums">
-                        {Math.round((selectedSourceObj.xPct ?? 50) * 10) / 10}%
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={4}
-                      max={96}
-                      step={0.5}
-                      value={selectedSourceObj.xPct ?? 50}
-                      onChange={(e) =>
-                        handleUpdateSource(
-                          selectedSourceObj.id,
-                          { xPct: Number(e.target.value) },
-                          { immediateRemote: false }
-                        )
-                      }
-                      className="w-full accent-[#D7FF00]"
-                    />
-                  </div>
-                  <div>
-                    <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
-                      <span>Posisi Y</span>
-                      <span className="font-mono tabular-nums">
-                        {Math.round((selectedSourceObj.yPct ?? 11.3) * 10) / 10}%
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={4}
-                      max={96}
-                      step={0.5}
-                      value={selectedSourceObj.yPct ?? 11.3}
-                      onChange={(e) =>
-                        handleUpdateSource(
-                          selectedSourceObj.id,
-                          { yPct: Number(e.target.value) },
-                          { immediateRemote: false }
-                        )
-                      }
-                      className="w-full accent-[#D7FF00]"
-                    />
-                  </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <UmSlider
+                    label="Saiz"
+                    valueText={`${Math.round((selectedSourceObj.scale ?? 1) * 100)}%`}
+                    min={0.35}
+                    max={2.5}
+                    step={0.05}
+                    value={selectedSourceObj.scale ?? 1}
+                    onChange={(e) =>
+                      handleUpdateSource(
+                        selectedSourceObj.id,
+                        { scale: Number(e.target.value) },
+                        { immediateRemote: false }
+                      )
+                    }
+                  />
+                  <UmSlider
+                    label="Opacity"
+                    valueText={`${Math.round((selectedSourceObj.opacity ?? 1) * 100)}%`}
+                    min={0.1}
+                    max={1}
+                    step={0.05}
+                    value={selectedSourceObj.opacity ?? 1}
+                    onChange={(e) =>
+                      handleUpdateSource(
+                        selectedSourceObj.id,
+                        { opacity: Number(e.target.value) },
+                        { immediateRemote: false }
+                      )
+                    }
+                  />
+                  <UmSlider
+                    label="Posisi X"
+                    valueText={`${Math.round((selectedSourceObj.xPct ?? 50) * 10) / 10}%`}
+                    min={4}
+                    max={96}
+                    step={0.5}
+                    value={selectedSourceObj.xPct ?? 50}
+                    onChange={(e) =>
+                      handleUpdateSource(
+                        selectedSourceObj.id,
+                        { xPct: Number(e.target.value) },
+                        { immediateRemote: false }
+                      )
+                    }
+                  />
+                  <UmSlider
+                    label="Posisi Y"
+                    valueText={`${Math.round((selectedSourceObj.yPct ?? 11.3) * 10) / 10}%`}
+                    min={4}
+                    max={96}
+                    step={0.5}
+                    value={selectedSourceObj.yPct ?? 11.3}
+                    onChange={(e) =>
+                      handleUpdateSource(
+                        selectedSourceObj.id,
+                        { yPct: Number(e.target.value) },
+                        { immediateRemote: false }
+                      )
+                    }
+                  />
                 </div>
 
                 <div className="flex items-center justify-between pt-2 border-t border-white/[0.06]">
@@ -13623,25 +13530,17 @@ export default function OverlayMotionStudioView({
                 )}
 
                 <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
-                      <span>Saiz</span>
-                      <span className="font-mono tabular-nums">
-                        {Math.round((selectedSourceObj.scale ?? 1) * 100)}%
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0.3}
-                      max={3.5}
-                      step={0.05}
-                      value={selectedSourceObj.scale ?? 1}
-                      onChange={(e) =>
-                        handleUpdateSource(selectedSourceObj.id, { scale: Number(e.target.value) })
-                      }
-                      className="w-full accent-[#D7FF00]"
-                    />
-                  </div>
+                  <UmSlider
+                    label="Saiz"
+                    valueText={`${Math.round((selectedSourceObj.scale ?? 1) * 100)}%`}
+                    min={0.3}
+                    max={3.5}
+                    step={0.05}
+                    value={selectedSourceObj.scale ?? 1}
+                    onChange={(e) =>
+                      handleUpdateSource(selectedSourceObj.id, { scale: Number(e.target.value) })
+                    }
+                  />
                   <div>
                     <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
                       <span>Warna Teks</span>
@@ -13713,105 +13612,72 @@ export default function OverlayMotionStudioView({
                     Edit Mata →
                   </button>
                 </div>
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
-                      <span>Saiz</span>
-                      <span className="font-mono tabular-nums">
-                        {Math.round(
-                          (selectedSourceObj.scale ??
-                            (selectedSourceObj.type === 'standings' ? 0.85 : 1)) * 100
-                        )}
-                        %
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0.25}
-                      max={selectedSourceObj.type === 'ingame-standings' ? 2.5 : 1.5}
-                      step={0.05}
-                      value={
-                        selectedSourceObj.scale ??
-                        (selectedSourceObj.type === 'standings' ? 0.85 : 1)
-                      }
-                      onChange={(e) =>
-                        handleUpdateSource(selectedSourceObj.id, { scale: Number(e.target.value) })
-                      }
-                      className="w-full accent-[#D7FF00]"
-                    />
-                  </div>
-                  <div>
-                    <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
-                      <span>Opacity</span>
-                      <span className="font-mono tabular-nums">
-                        {Math.round((selectedSourceObj.opacity ?? 1) * 100)}%
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0.15}
-                      max={1}
-                      step={0.05}
-                      value={selectedSourceObj.opacity ?? 1}
-                      onChange={(e) =>
-                        handleUpdateSource(selectedSourceObj.id, { opacity: Number(e.target.value) })
-                      }
-                      className="w-full accent-[#D7FF00]"
-                    />
-                  </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <UmSlider
+                    label="Saiz"
+                    valueText={`${Math.round(
+                      (selectedSourceObj.scale ??
+                        (selectedSourceObj.type === 'standings' ? 0.85 : 1)) * 100
+                    )}%`}
+                    min={0.25}
+                    max={selectedSourceObj.type === 'ingame-standings' ? 2.5 : 1.5}
+                    step={0.05}
+                    value={
+                      selectedSourceObj.scale ??
+                      (selectedSourceObj.type === 'standings' ? 0.85 : 1)
+                    }
+                    onChange={(e) =>
+                      handleUpdateSource(selectedSourceObj.id, { scale: Number(e.target.value) })
+                    }
+                  />
+                  <UmSlider
+                    label="Opacity"
+                    valueText={`${Math.round((selectedSourceObj.opacity ?? 1) * 100)}%`}
+                    min={0.15}
+                    max={1}
+                    step={0.05}
+                    value={selectedSourceObj.opacity ?? 1}
+                    onChange={(e) =>
+                      handleUpdateSource(selectedSourceObj.id, { opacity: Number(e.target.value) })
+                    }
+                  />
                 </div>
 
                 {selectedSourceObj.type === 'ingame-standings' && (
                   <div className="space-y-2">
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
-                        <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
-                          <span>Posisi X</span>
-                          <span className="font-mono tabular-nums">
-                            {Math.round((selectedSourceObj.xPct ?? 50) * 10) / 10}%
-                          </span>
-                        </div>
-                        <input
-                          type="range"
-                          aria-label="Posisi X In-Game Standings"
-                          min={-60}
-                          max={160}
-                          step={0.5}
-                          value={selectedSourceObj.xPct ?? 50}
-                          onChange={(e) =>
-                            handleUpdateSource(
-                              selectedSourceObj.id,
-                              { xPct: Number(e.target.value) },
-                              { immediateRemote: false }
-                            )
-                          }
-                          className="w-full accent-[#D7FF00]"
-                        />
-                      </div>
-                      <div>
-                        <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
-                          <span>Posisi Y</span>
-                          <span className="font-mono tabular-nums">
-                            {Math.round((selectedSourceObj.yPct ?? 50) * 10) / 10}%
-                          </span>
-                        </div>
-                        <input
-                          type="range"
-                          aria-label="Posisi Y In-Game Standings"
-                          min={-60}
-                          max={160}
-                          step={0.5}
-                          value={selectedSourceObj.yPct ?? 50}
-                          onChange={(e) =>
-                            handleUpdateSource(
-                              selectedSourceObj.id,
-                              { yPct: Number(e.target.value) },
-                              { immediateRemote: false }
-                            )
-                          }
-                          className="w-full accent-[#D7FF00]"
-                        />
-                      </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <UmSlider
+                        label="Posisi X"
+                        ariaLabel="Posisi X In-Game Standings"
+                        valueText={`${Math.round((selectedSourceObj.xPct ?? 50) * 10) / 10}%`}
+                        min={-60}
+                        max={160}
+                        step={0.5}
+                        value={selectedSourceObj.xPct ?? 50}
+                        onChange={(e) =>
+                          handleUpdateSource(
+                            selectedSourceObj.id,
+                            { xPct: Number(e.target.value) },
+                            { immediateRemote: false }
+                          )
+                        }
+                      />
+                      <UmSlider
+                        label="Posisi Y"
+                        ariaLabel="Posisi Y In-Game Standings"
+                        valueText={`${Math.round((selectedSourceObj.yPct ?? 50) * 10) / 10}%`}
+                        min={-60}
+                        max={160}
+                        step={0.5}
+                        value={selectedSourceObj.yPct ?? 50}
+                        onChange={(e) =>
+                          handleUpdateSource(
+                            selectedSourceObj.id,
+                            { yPct: Number(e.target.value) },
+                            { immediateRemote: false }
+                          )
+                        }
+                      />
                     </div>
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[10px] text-zinc-400">
@@ -14028,45 +13894,29 @@ export default function OverlayMotionStudioView({
                   })}
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
-                      <span>Hold / Sponsor</span>
-                      <span className="font-mono tabular-nums">
-                        {activeSceneConfig.loop.cornerDurationSec}s
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={2}
-                      max={15}
-                      step={0.5}
-                      value={activeSceneConfig.loop.cornerDurationSec}
-                      onChange={(e) =>
-                        updateActiveSceneLoop({ cornerDurationSec: Number(e.target.value) })
-                      }
-                      className="w-full accent-[#D7FF00]"
-                    />
-                  </div>
-                  <div>
-                    <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
-                      <span>Saiz</span>
-                      <span className="font-mono tabular-nums">
-                        {Math.round((activeSceneConfig.loop.cornerScale ?? 1) * 100)}%
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0.35}
-                      max={2.2}
-                      step={0.05}
-                      value={activeSceneConfig.loop.cornerScale ?? 1}
-                      onChange={(e) =>
-                        updateActiveSceneLoop({ cornerScale: Number(e.target.value) })
-                      }
-                      className="w-full accent-[#D7FF00]"
-                    />
-                  </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <UmSlider
+                    label="Hold"
+                    valueText={`${activeSceneConfig.loop.cornerDurationSec}s`}
+                    min={2}
+                    max={15}
+                    step={0.5}
+                    value={activeSceneConfig.loop.cornerDurationSec}
+                    onChange={(e) =>
+                      updateActiveSceneLoop({ cornerDurationSec: Number(e.target.value) })
+                    }
+                  />
+                  <UmSlider
+                    label="Saiz"
+                    valueText={`${Math.round((activeSceneConfig.loop.cornerScale ?? 1) * 100)}%`}
+                    min={0.35}
+                    max={2.2}
+                    step={0.05}
+                    value={activeSceneConfig.loop.cornerScale ?? 1}
+                    onChange={(e) =>
+                      updateActiveSceneLoop({ cornerScale: Number(e.target.value) })
+                    }
+                  />
                 </div>
               </div>
             ) : selectedSourceObj.type === 'ticker' ? (
@@ -14095,45 +13945,29 @@ export default function OverlayMotionStudioView({
                   />
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
-                      <span>Kelajuan</span>
-                      <span className="font-mono tabular-nums">
-                        {activeSceneConfig.loop.tickerSpeed} px/s
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={50}
-                      max={220}
-                      step={10}
-                      value={activeSceneConfig.loop.tickerSpeed}
-                      onChange={(e) =>
-                        updateActiveSceneLoop({ tickerSpeed: Number(e.target.value) })
-                      }
-                      className="w-full accent-[#D7FF00]"
-                    />
-                  </div>
-                  <div>
-                    <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
-                      <span>Saiz</span>
-                      <span className="font-mono tabular-nums">
-                        {Math.round((activeSceneConfig.loop.tickerScale ?? 1) * 100)}%
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0.35}
-                      max={1.5}
-                      step={0.05}
-                      value={activeSceneConfig.loop.tickerScale ?? 1}
-                      onChange={(e) =>
-                        updateActiveSceneLoop({ tickerScale: Number(e.target.value) })
-                      }
-                      className="w-full accent-[#D7FF00]"
-                    />
-                  </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <UmSlider
+                    label="Kelajuan"
+                    valueText={`${activeSceneConfig.loop.tickerSpeed} px/s`}
+                    min={50}
+                    max={220}
+                    step={10}
+                    value={activeSceneConfig.loop.tickerSpeed}
+                    onChange={(e) =>
+                      updateActiveSceneLoop({ tickerSpeed: Number(e.target.value) })
+                    }
+                  />
+                  <UmSlider
+                    label="Saiz"
+                    valueText={`${Math.round((activeSceneConfig.loop.tickerScale ?? 1) * 100)}%`}
+                    min={0.35}
+                    max={1.5}
+                    step={0.05}
+                    value={activeSceneConfig.loop.tickerScale ?? 1}
+                    onChange={(e) =>
+                      updateActiveSceneLoop({ tickerScale: Number(e.target.value) })
+                    }
+                  />
                 </div>
               </div>
             ) : selectedSourceObj.type === 'podium' ? (
@@ -14149,45 +13983,29 @@ export default function OverlayMotionStudioView({
                   />
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
-                      <span>Hold / Kad</span>
-                      <span className="font-mono tabular-nums">
-                        {activeSceneConfig.loop.podiumDurationSec}s
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={3}
-                      max={15}
-                      step={0.5}
-                      value={activeSceneConfig.loop.podiumDurationSec}
-                      onChange={(e) =>
-                        updateActiveSceneLoop({ podiumDurationSec: Number(e.target.value) })
-                      }
-                      className="w-full accent-[#D7FF00]"
-                    />
-                  </div>
-                  <div>
-                    <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
-                      <span>Saiz</span>
-                      <span className="font-mono tabular-nums">
-                        {Math.round((activeSceneConfig.loop.podiumScale ?? 1) * 100)}%
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0.35}
-                      max={2.2}
-                      step={0.05}
-                      value={activeSceneConfig.loop.podiumScale ?? 1}
-                      onChange={(e) =>
-                        updateActiveSceneLoop({ podiumScale: Number(e.target.value) })
-                      }
-                      className="w-full accent-[#D7FF00]"
-                    />
-                  </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <UmSlider
+                    label="Hold"
+                    valueText={`${activeSceneConfig.loop.podiumDurationSec}s`}
+                    min={3}
+                    max={15}
+                    step={0.5}
+                    value={activeSceneConfig.loop.podiumDurationSec}
+                    onChange={(e) =>
+                      updateActiveSceneLoop({ podiumDurationSec: Number(e.target.value) })
+                    }
+                  />
+                  <UmSlider
+                    label="Saiz"
+                    valueText={`${Math.round((activeSceneConfig.loop.podiumScale ?? 1) * 100)}%`}
+                    min={0.35}
+                    max={2.2}
+                    step={0.05}
+                    value={activeSceneConfig.loop.podiumScale ?? 1}
+                    onChange={(e) =>
+                      updateActiveSceneLoop({ podiumScale: Number(e.target.value) })
+                    }
+                  />
                 </div>
               </div>
             ) : (
@@ -14235,82 +14053,47 @@ export default function OverlayMotionStudioView({
                   })}
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
-                      <span>Hold / Logo</span>
-                      <span className="font-mono tabular-nums">
-                        {activeSceneConfig.loop.logoDurationSec ?? 3.2}s
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={1.5}
-                      max={12}
-                      step={0.5}
-                      value={activeSceneConfig.loop.logoDurationSec ?? 3.2}
-                      onChange={(e) =>
-                        updateActiveSceneLoop({ logoDurationSec: Number(e.target.value) })
-                      }
-                      className="w-full accent-[#D7FF00]"
-                    />
-                  </div>
-                  <div>
-                    <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
-                      <span>Saiz Kotak</span>
-                      <span className="font-mono tabular-nums">
-                        {Math.round((activeSceneConfig.loop.logoStageScale ?? 0.88) * 100)}%
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0.25}
-                      max={2.5}
-                      step={0.05}
-                      value={activeSceneConfig.loop.logoStageScale ?? 0.88}
-                      onChange={(e) =>
-                        updateActiveSceneLoop({ logoStageScale: Number(e.target.value) })
-                      }
-                      className="w-full accent-[#D7FF00]"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
-                      <span>Posisi X</span>
-                      <span className="font-mono tabular-nums">
-                        {activeSceneConfig.loop.logoStageX ?? 54}%
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={4}
-                      max={96}
-                      step={1}
-                      value={activeSceneConfig.loop.logoStageX ?? 54}
-                      onChange={(e) => updateActiveSceneLoop({ logoStageX: Number(e.target.value) })}
-                      className="w-full accent-[#D7FF00]"
-                    />
-                  </div>
-                  <div>
-                    <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
-                      <span>Posisi Y</span>
-                      <span className="font-mono tabular-nums">
-                        {activeSceneConfig.loop.logoStageY ?? 89}%
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={4}
-                      max={96}
-                      step={1}
-                      value={activeSceneConfig.loop.logoStageY ?? 89}
-                      onChange={(e) => updateActiveSceneLoop({ logoStageY: Number(e.target.value) })}
-                      className="w-full accent-[#D7FF00]"
-                    />
-                  </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <UmSlider
+                    label="Hold"
+                    valueText={`${activeSceneConfig.loop.logoDurationSec ?? 3.2}s`}
+                    min={1.5}
+                    max={12}
+                    step={0.5}
+                    value={activeSceneConfig.loop.logoDurationSec ?? 3.2}
+                    onChange={(e) =>
+                      updateActiveSceneLoop({ logoDurationSec: Number(e.target.value) })
+                    }
+                  />
+                  <UmSlider
+                    label="Saiz Kotak"
+                    valueText={`${Math.round((activeSceneConfig.loop.logoStageScale ?? 0.88) * 100)}%`}
+                    min={0.25}
+                    max={2.5}
+                    step={0.05}
+                    value={activeSceneConfig.loop.logoStageScale ?? 0.88}
+                    onChange={(e) =>
+                      updateActiveSceneLoop({ logoStageScale: Number(e.target.value) })
+                    }
+                  />
+                  <UmSlider
+                    label="Posisi X"
+                    valueText={`${activeSceneConfig.loop.logoStageX ?? 54}%`}
+                    min={4}
+                    max={96}
+                    step={1}
+                    value={activeSceneConfig.loop.logoStageX ?? 54}
+                    onChange={(e) => updateActiveSceneLoop({ logoStageX: Number(e.target.value) })}
+                  />
+                  <UmSlider
+                    label="Posisi Y"
+                    valueText={`${activeSceneConfig.loop.logoStageY ?? 89}%`}
+                    min={4}
+                    max={96}
+                    step={1}
+                    value={activeSceneConfig.loop.logoStageY ?? 89}
+                    onChange={(e) => updateActiveSceneLoop({ logoStageY: Number(e.target.value) })}
+                  />
                 </div>
               </div>
             )}
@@ -15598,52 +15381,34 @@ export default function OverlayMotionStudioView({
                     </button>
                   </div>
 
-                  <div className="space-y-3 text-xs">
-                    <div>
-                      <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
-                        <span>Hold Logo Box</span>
-                        <span className="font-mono text-zinc-200">{activeSceneConfig.loop.logoDurationSec ?? 3.2}s</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={1.5}
-                        max={12}
-                        step={0.5}
-                        value={activeSceneConfig.loop.logoDurationSec ?? 3.2}
-                        onChange={(e) => updateActiveSceneLoop({ logoDurationSec: Number(e.target.value) })}
-                        className="w-full accent-[#D7FF00]"
-                      />
-                    </div>
-                    <div>
-                      <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
-                        <span>Hold Sponsor Corner</span>
-                        <span className="font-mono text-zinc-200">{activeSceneConfig.loop.cornerDurationSec}s</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={2}
-                        max={15}
-                        step={0.5}
-                        value={activeSceneConfig.loop.cornerDurationSec}
-                        onChange={(e) => updateActiveSceneLoop({ cornerDurationSec: Number(e.target.value) })}
-                        className="w-full accent-[#D7FF00]"
-                      />
-                    </div>
-                    <div>
-                      <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
-                        <span>Hold Podium</span>
-                        <span className="font-mono text-zinc-200">{activeSceneConfig.loop.podiumDurationSec}s</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={3}
-                        max={15}
-                        step={0.5}
-                        value={activeSceneConfig.loop.podiumDurationSec}
-                        onChange={(e) => updateActiveSceneLoop({ podiumDurationSec: Number(e.target.value) })}
-                        className="w-full accent-[#D7FF00]"
-                      />
-                    </div>
+                  <div className="space-y-2 text-xs">
+                    <UmSlider
+                      label="Hold Logo Box"
+                      valueText={`${activeSceneConfig.loop.logoDurationSec ?? 3.2}s`}
+                      min={1.5}
+                      max={12}
+                      step={0.5}
+                      value={activeSceneConfig.loop.logoDurationSec ?? 3.2}
+                      onChange={(e) => updateActiveSceneLoop({ logoDurationSec: Number(e.target.value) })}
+                    />
+                    <UmSlider
+                      label="Hold Sponsor Corner"
+                      valueText={`${activeSceneConfig.loop.cornerDurationSec}s`}
+                      min={2}
+                      max={15}
+                      step={0.5}
+                      value={activeSceneConfig.loop.cornerDurationSec}
+                      onChange={(e) => updateActiveSceneLoop({ cornerDurationSec: Number(e.target.value) })}
+                    />
+                    <UmSlider
+                      label="Hold Podium"
+                      valueText={`${activeSceneConfig.loop.podiumDurationSec}s`}
+                      min={3}
+                      max={15}
+                      step={0.5}
+                      value={activeSceneConfig.loop.podiumDurationSec}
+                      onChange={(e) => updateActiveSceneLoop({ podiumDurationSec: Number(e.target.value) })}
+                    />
                   </div>
 
                   <div className="pt-2.5 border-t border-white/[0.08] flex items-center justify-between gap-2">
@@ -15996,49 +15761,35 @@ export default function OverlayMotionStudioView({
                 )}
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
-                    <span>Durasi</span>
-                    <span className="font-mono tabular-nums">{config.stinger.durationMs}ms</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={700}
-                    max={2500}
-                    step={50}
-                    value={config.stinger.durationMs}
-                    onChange={(e) =>
-                      updateConfig({
-                        ...config,
-                        stinger: { ...config.stinger, durationMs: Number(e.target.value) },
-                      })
-                    }
-                    className="w-full accent-[#D7FF00]"
-                  />
-                </div>
-                <div>
-                  <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
-                    <span>Cut Point</span>
-                    <span className="font-mono tabular-nums">
-                      {Math.round(config.stinger.cutPointRatio * 100)}%
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0.35}
-                    max={0.65}
-                    step={0.01}
-                    value={config.stinger.cutPointRatio}
-                    onChange={(e) =>
-                      updateConfig({
-                        ...config,
-                        stinger: { ...config.stinger, cutPointRatio: Number(e.target.value) },
-                      })
-                    }
-                    className="w-full accent-[#D7FF00]"
-                  />
-                </div>
+              <div className="grid grid-cols-2 gap-2">
+                <UmSlider
+                  label="Durasi"
+                  valueText={`${config.stinger.durationMs}ms`}
+                  min={700}
+                  max={2500}
+                  step={50}
+                  value={config.stinger.durationMs}
+                  onChange={(e) =>
+                    updateConfig({
+                      ...config,
+                      stinger: { ...config.stinger, durationMs: Number(e.target.value) },
+                    })
+                  }
+                />
+                <UmSlider
+                  label="Cut Point"
+                  valueText={`${Math.round(config.stinger.cutPointRatio * 100)}%`}
+                  min={0.35}
+                  max={0.65}
+                  step={0.01}
+                  value={config.stinger.cutPointRatio}
+                  onChange={(e) =>
+                    updateConfig({
+                      ...config,
+                      stinger: { ...config.stinger, cutPointRatio: Number(e.target.value) },
+                    })
+                  }
+                />
               </div>
               </div>
             </div>
@@ -16240,21 +15991,15 @@ export default function OverlayMotionStudioView({
                     </span>
                   </div>
 
-                  <div>
-                    <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
-                      <span>Durasi Export Video Sponsor Loop (.webm)</span>
-                      <span className="font-mono tabular-nums">{loopExportSec}s</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={4}
-                      max={40}
-                      step={1}
-                      value={loopExportSec}
-                      onChange={(e) => setLoopExportSec(Number(e.target.value))}
-                      className="w-full accent-[#D7FF00]"
-                    />
-                  </div>
+                  <UmSlider
+                    label="Durasi Export Loop (.webm)"
+                    valueText={`${loopExportSec}s`}
+                    min={4}
+                    max={40}
+                    step={1}
+                    value={loopExportSec}
+                    onChange={(e) => setLoopExportSec(Number(e.target.value))}
+                  />
 
                   {!supportedMime && (
                     <div

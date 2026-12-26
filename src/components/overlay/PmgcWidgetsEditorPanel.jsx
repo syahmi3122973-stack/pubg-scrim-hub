@@ -1,4 +1,5 @@
 import React from 'react';
+import UmSlider from './UmSlider';
 import { OVERLAY_FONT_PRESETS } from './overlayEngine';
 import {
   DEFAULT_OVERLAY_WIDGETS,
@@ -43,22 +44,19 @@ function SwatchBox({ label, value, onChange, ariaLabel }) {
 
 function SliderRow({ label, value, min, max, step = 1, displayValue, onChange, ariaLabel }) {
   return (
-    <div>
-      <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
-        <span>{label}</span>
-        <span className="font-mono tabular-nums text-[#D7FF00]">{displayValue}</span>
-      </div>
-      <input
-        type="range"
-        aria-label={ariaLabel || label}
+    <div
+      onPointerUp={flushOverlayWidgetsSync}
+      onKeyUp={flushOverlayWidgetsSync}
+    >
+      <UmSlider
+        label={label}
+        ariaLabel={ariaLabel || label}
+        valueText={displayValue}
         min={min}
         max={max}
         step={step}
         value={value}
         onChange={(e) => onChange(Number(e.target.value))}
-        onPointerUp={flushOverlayWidgetsSync}
-        onKeyUp={flushOverlayWidgetsSync}
-        className="w-full accent-[#D7FF00]"
       />
     </div>
   );

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import UmSlider from './UmSlider';
 import {
   Activity,
   AlertTriangle,
@@ -5214,19 +5215,16 @@ export default function LiveCapturePanel({
           >
             +5s
           </button>
-          <div className="flex-1 min-w-[140px] flex items-center gap-2">
-            <span className="text-[11px] font-mono text-zinc-400 tabular-nums">{fmtReplayTime(replayState.currentTime)}</span>
-            <input
-              type="range"
+          <div className="flex-1 min-w-[180px]">
+            <UmSlider
+              label="Replay Timeline"
+              valueText={`${fmtReplayTime(replayState.currentTime)} / ${fmtReplayTime(replayState.duration)}`}
               min={0}
               max={Math.max(1, replayState.duration)}
               step={0.1}
               value={replayState.currentTime}
               onChange={(e) => handleReplaySeek(Number(e.target.value), true)}
-              className="flex-1 accent-[#D7FF00] cursor-pointer"
-              aria-label="Replay timeline"
             />
-            <span className="text-[11px] font-mono text-zinc-400 tabular-nums">{fmtReplayTime(replayState.duration)}</span>
           </div>
           <div className="inline-flex items-center rounded-lg border border-white/10 bg-black/40 p-0.5">
             {[0.5, 1, 1.5, 2].map((spd) => (

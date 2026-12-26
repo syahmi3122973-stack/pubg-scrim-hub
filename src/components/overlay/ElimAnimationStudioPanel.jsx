@@ -438,9 +438,9 @@ export default function ElimAnimationStudioPanel({
                   </label>
                 </div>
 
-                <input
-                  type="range"
-                  aria-label="Timeline scrubber animasi eliminated"
+                <UmSlider
+                  label="Timeline Animasi"
+                  valueText={`${Math.round(scrubMs)}ms / ${durationMs}ms`}
                   min={0}
                   max={durationMs}
                   step={20}
@@ -449,7 +449,6 @@ export default function ElimAnimationStudioPanel({
                     setIsPlayingLoop(false);
                     setScrubMs(Number(e.target.value));
                   }}
-                  className="w-full accent-[#D7FF00] cursor-pointer"
                 />
 
                 <div className="flex items-center gap-1.5 flex-wrap">
@@ -648,8 +647,7 @@ export default function ElimAnimationStudioPanel({
                     </div>
 
                     {elimSource.badgeBorderEnabled && (
-                      <div className="flex items-center gap-2 bg-[#16161B] border border-white/[0.07] rounded-xl px-2.5 py-2">
-                        <span className="text-[11px] font-semibold text-zinc-300">Warna &amp; Tebal Border</span>
+                      <div className="flex items-center gap-2 pt-1">
                         <input
                           type="color"
                           aria-label="Warna border kotak logo"
@@ -657,18 +655,19 @@ export default function ElimAnimationStudioPanel({
                           onChange={(e) =>
                             patchElim({ badgeBorderColor: e.target.value }, { immediateRemote: false })
                           }
-                          className="w-7 h-6 rounded border border-white/15 bg-transparent cursor-pointer"
+                          className="w-8 h-8 rounded-lg border border-white/15 bg-transparent cursor-pointer shrink-0"
                         />
-                        <input
-                          type="range"
-                          aria-label="Ketebalan border kotak logo"
-                          min={1}
-                          max={6}
-                          step={0.5}
-                          value={Number(elimSource.badgeBorderWidth ?? 2)}
-                          onChange={(e) => patchElim({ badgeBorderWidth: Number(e.target.value) })}
-                          className="flex-1 accent-[#D7FF00] cursor-pointer"
-                        />
+                        <div className="flex-1 min-w-0">
+                          <UmSlider
+                            label="Tebal Border"
+                            valueText={`${Number(elimSource.badgeBorderWidth ?? 2)}px`}
+                            min={1}
+                            max={6}
+                            step={0.5}
+                            value={Number(elimSource.badgeBorderWidth ?? 2)}
+                            onChange={(e) => patchElim({ badgeBorderWidth: Number(e.target.value) })}
+                          />
+                        </div>
                       </div>
                     )}
                   </div>

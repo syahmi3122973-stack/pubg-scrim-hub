@@ -1318,18 +1318,19 @@ export default function DerhakaOverallPoster({
             >
               <Minus className="w-3 h-3" />
             </button>
-            <input
-              type="range"
-              aria-label="Saiz logo team poster"
-              min={16}
-              max={48}
-              step={1}
-              value={activeLogoSizePx}
-              onChange={(e) =>
-                handlePatchBoxStyle('table', { logoSizePx: Number(e.target.value) })
-              }
-              className="flex-1 accent-[#D7FF00] cursor-pointer"
-            />
+            <div className="flex-1 min-w-0">
+              <UmSlider
+                label="Saiz Logo Team"
+                valueText={customLogoSizePx ? `${activeLogoSizePx}px` : `Auto ${defaultLogoPx}px`}
+                min={16}
+                max={48}
+                step={1}
+                value={activeLogoSizePx}
+                onChange={(e) =>
+                  handlePatchBoxStyle('table', { logoSizePx: Number(e.target.value) })
+                }
+              />
+            </div>
             <button
               type="button"
               aria-label="Besarkan saiz logo team"
@@ -1375,18 +1376,19 @@ export default function DerhakaOverallPoster({
           >
             <Minus className="w-3 h-3" />
           </button>
-          <input
-            type="range"
-            aria-label="Saiz teks header jadual poster"
-            min={7}
-            max={18}
-            step={0.5}
-            value={activeHeaderFontPx}
-            onChange={(e) =>
-              handlePatchBoxStyle('header', { fontSizePx: Number(e.target.value) })
-            }
-            className="flex-1 accent-[#D7FF00] cursor-pointer"
-          />
+          <div className="flex-1 min-w-0">
+            <UmSlider
+              label="Header"
+              valueText={customHeaderFontPx ? `${activeHeaderFontPx}px` : '10.5px'}
+              min={7}
+              max={18}
+              step={0.5}
+              value={activeHeaderFontPx}
+              onChange={(e) =>
+                handlePatchBoxStyle('header', { fontSizePx: Number(e.target.value) })
+              }
+            />
+          </div>
           <button
             type="button"
             aria-label="Besarkan saiz teks header"
@@ -1462,18 +1464,19 @@ export default function DerhakaOverallPoster({
           >
             <Minus className="w-3 h-3" />
           </button>
-          <input
-            type="range"
-            aria-label="Anjak posisi Header TEAM kiri atau kanan"
-            min={-60}
-            max={60}
-            step={1}
-            value={activeHeaderTeamOffsetX}
-            onChange={(e) =>
-              handlePatchBoxStyle('header', { teamOffsetX: Number(e.target.value) })
-            }
-            className="flex-1 accent-[#D7FF00] cursor-pointer"
-          />
+          <div className="flex-1 min-w-0">
+            <UmSlider
+              label="Anjak X"
+              valueText={activeHeaderTeamOffsetX > 0 ? `+${activeHeaderTeamOffsetX}px` : `${activeHeaderTeamOffsetX}px`}
+              min={-60}
+              max={60}
+              step={1}
+              value={activeHeaderTeamOffsetX}
+              onChange={(e) =>
+                handlePatchBoxStyle('header', { teamOffsetX: Number(e.target.value) })
+              }
+            />
+          </div>
           <button
             type="button"
             aria-label="Anjak Header TEAM ke kanan"
@@ -1549,18 +1552,19 @@ export default function DerhakaOverallPoster({
           >
             <Minus className="w-3 h-3" />
           </button>
-          <input
-            type="range"
-            aria-label="Anjak posisi Nama Team kiri atau kanan"
-            min={-60}
-            max={60}
-            step={1}
-            value={activeRowTeamOffsetX}
-            onChange={(e) =>
-              handlePatchBoxStyle('table', { teamOffsetX: Number(e.target.value) })
-            }
-            className="flex-1 accent-[#D7FF00] cursor-pointer"
-          />
+          <div className="flex-1 min-w-0">
+            <UmSlider
+              label="Anjak X"
+              valueText={activeRowTeamOffsetX > 0 ? `+${activeRowTeamOffsetX}px` : `${activeRowTeamOffsetX}px`}
+              min={-60}
+              max={60}
+              step={1}
+              value={activeRowTeamOffsetX}
+              onChange={(e) =>
+                handlePatchBoxStyle('table', { teamOffsetX: Number(e.target.value) })
+              }
+            />
+          </div>
           <button
             type="button"
             aria-label="Anjak Nama Team ke kanan"
@@ -1604,16 +1608,17 @@ export default function DerhakaOverallPoster({
             >
               <Minus className="w-3 h-3" />
             </button>
-            <input
-              type="range"
-              aria-label={sz.label}
-              min={0.65}
-              max={1.8}
-              step={0.05}
-              value={sz.value}
-              onChange={(e) => sz.onChange(Number(e.target.value))}
-              className="flex-1 accent-[#D7FF00] cursor-pointer"
-            />
+            <div className="flex-1 min-w-0">
+              <UmSlider
+                label={sz.label}
+                valueText={`${Math.round(sz.value * 100)}%`}
+                min={0.65}
+                max={1.8}
+                step={0.05}
+                value={sz.value}
+                onChange={(e) => sz.onChange(Number(e.target.value))}
+              />
+            </div>
             <button
               type="button"
               aria-label={`Besarkan ${sz.label}`}
@@ -1678,16 +1683,17 @@ export default function DerhakaOverallPoster({
             >
               <Minus className="w-3 h-3" />
             </button>
-            <input
-              type="range"
-              aria-label="Saiz teks nama team dipilih"
-              min={8}
-              max={26}
-              step={0.5}
-              value={activeTeamDisplayPx}
-              onChange={(e) => handleSetPerTeamFontPx(activeTeamRow.id, Number(e.target.value))}
-              className="flex-1 accent-[#D7FF00] cursor-pointer"
-            />
+            <div className="flex-1 min-w-0">
+              <UmSlider
+                label="Nama Team"
+                valueText={activeTeamSavedPx >= 7.5 ? `${activeTeamSavedPx}px` : `Auto ${activeTeamAutoPx}px`}
+                min={8}
+                max={26}
+                step={0.5}
+                value={activeTeamDisplayPx}
+                onChange={(e) => handleSetPerTeamFontPx(activeTeamRow.id, Number(e.target.value))}
+              />
+            </div>
             <button
               type="button"
               aria-label="Besarkan saiz nama team dipilih"
@@ -2158,20 +2164,21 @@ export default function DerhakaOverallPoster({
             >
               <Minus className="w-3.5 h-3.5" />
             </button>
-            <input
-              type="range"
-              aria-label={`Skala ${activeMoveSpec.label}`}
-              min={0.65}
-              max={1.35}
-              step={0.01}
-              value={activeMoveBlk.scale}
-              onChange={(e) =>
-                handlePatchBlockLayout(activeMoveSpec.key, {
-                  scale: clampBlockScale(e.target.value),
-                })
-              }
-              className="flex-1 accent-[#D7FF00] cursor-pointer"
-            />
+            <div className="flex-1 min-w-0">
+              <UmSlider
+                label="Skala Blok"
+                valueText={`${Math.round(activeMoveBlk.scale * 100)}%`}
+                min={0.65}
+                max={1.35}
+                step={0.01}
+                value={activeMoveBlk.scale}
+                onChange={(e) =>
+                  handlePatchBlockLayout(activeMoveSpec.key, {
+                    scale: clampBlockScale(e.target.value),
+                  })
+                }
+              />
+            </div>
             <button
               type="button"
               aria-label={`Besarkan saiz ${activeMoveSpec.label}`}
