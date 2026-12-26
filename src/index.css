@@ -1315,3 +1315,235 @@ dialog.scrim-captcha-dialog::backdrop {
   overflow: hidden;
   overscroll-behavior: contain;
 }
+
+/* =========================================================================
+   Ultramock-Inspired Precision Studio UI System (Dark Obsidian + #D7FF00)
+   Scoped cleanly to .um-station (Overlay Station, Poster, Anim, LiveCap)
+   ========================================================================= */
+.um-station {
+  --um-bg: #07070A;
+  --um-panel: #0B0B0F;
+  --um-card: #111116;
+  --um-card-elev: #16161D;
+  --um-track: #09090C;
+  --um-border: rgba(255, 255, 255, 0.085);
+  --um-border-strong: rgba(255, 255, 255, 0.16);
+  --um-accent: #D7FF00;
+  --um-accent-soft: rgba(215, 255, 0, 0.14);
+  background-color: var(--um-bg);
+}
+
+/* Tactile Precision Top Bar */
+.um-station > header.um-topbar {
+  background: linear-gradient(180deg, rgba(16, 16, 22, 0.96) 0%, rgba(11, 11, 15, 0.98) 100%);
+  border-bottom: 1px solid var(--um-border);
+  box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.45), 0 4px 16px rgba(0, 0, 0, 0.35);
+}
+
+/* Left Icon Rail */
+.um-station nav.um-rail {
+  background: linear-gradient(180deg, #0D0D12 0%, #09090C 100%);
+  border-color: var(--um-border);
+}
+
+.um-station nav.um-rail button[role="tab"] {
+  border-radius: 9px;
+  transition: transform 0.12s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.um-station nav.um-rail button[role="tab"][aria-selected="true"] {
+  background: linear-gradient(180deg, #1E1E27 0%, #15151C 100%);
+  border-color: rgba(215, 255, 0, 0.35);
+  color: #D7FF00;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10), 0 0 14px rgba(215, 255, 0, 0.14), 0 2px 6px rgba(0, 0, 0, 0.5);
+}
+
+.um-station nav.um-rail button[role="tab"]:active {
+  transform: scale(0.93);
+}
+
+/* Inspector Dock & Discrete Cards (Ultramock Card Rhythm) */
+.um-station aside.um-inspector {
+  background: #0B0B0F;
+  border-color: var(--um-border);
+}
+
+.um-station .um-card {
+  background: linear-gradient(180deg, #13131A 0%, #101015 100%);
+  border: 1px solid var(--um-border);
+  border-radius: 12px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045), 0 2px 8px rgba(0, 0, 0, 0.32);
+}
+
+.um-station aside.um-inspector > div > div[class*="rounded-xl"],
+.um-station aside.um-inspector > div > div[class*="rounded-lg"] {
+  border-radius: 11px;
+  border-color: var(--um-border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 1px 5px rgba(0, 0, 0, 0.28);
+}
+
+/* Segmented Pill Tracks (CUSTOM | 3D SCENE style) */
+.um-station [role="tablist"]:not(.um-rail),
+.um-station [role="group"].inline-flex {
+  background-color: var(--um-track);
+  border-color: var(--um-border);
+  border-radius: 9px;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45);
+}
+
+.um-station [role="tablist"]:not(.um-rail) button[aria-selected="true"],
+.um-station [role="group"].inline-flex button[aria-pressed="true"] {
+  border-radius: 7px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 1px 4px rgba(0, 0, 0, 0.45);
+}
+
+/* Crisp Tactile Press Feedback on Buttons */
+.um-station button:not(:disabled) {
+  transition-property: color, background-color, border-color, box-shadow, transform, opacity;
+  transition-duration: 140ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.um-station button:not(:disabled):active {
+  transform: scale(0.975);
+}
+
+/* Signature Ultramock Precision Tick-Track Scrubber Sliders (applies to ALL sliders in Overlay Station!) */
+.um-station input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 26px;
+  padding: 0 4px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background-color: #09090D;
+  background-image:
+    repeating-linear-gradient(
+      90deg,
+      transparent 0px,
+      transparent 10px,
+      rgba(255, 255, 255, 0.11) 10px,
+      rgba(255, 255, 255, 0.11) 11px
+    );
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: calc(100% - 12px) 10px;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.52);
+  cursor: ew-resize;
+  transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.um-station input[type="range"]:hover {
+  border-color: rgba(255, 255, 255, 0.18);
+  background-color: #0E0E14;
+}
+
+.um-station input[type="range"]:focus-visible {
+  outline: none;
+  border-color: rgba(215, 255, 0, 0.65);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.52), 0 0 0 2px rgba(215, 255, 0, 0.16);
+}
+
+.um-station input[type="range"]::-webkit-slider-runnable-track {
+  height: 24px;
+  background: transparent;
+  border: none;
+}
+
+.um-station input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 5px;
+  height: 16px;
+  margin-top: 4px;
+  border-radius: 2.5px;
+  background: #D7FF00;
+  border: 1px solid rgba(10, 10, 14, 0.85);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.18), 0 1px 4px rgba(0, 0, 0, 0.65), 0 0 8px rgba(215, 255, 0, 0.35);
+  transition: transform 0.12s cubic-bezier(0.22, 1, 0.36, 1), height 0.12s ease, margin-top 0.12s ease, box-shadow 0.15s ease;
+}
+
+.um-station input[type="range"]:hover::-webkit-slider-thumb,
+.um-station input[type="range"]:active::-webkit-slider-thumb {
+  transform: scaleX(1.28) scaleY(1.08);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.3), 0 0 12px rgba(215, 255, 0, 0.55);
+}
+
+.um-station input[type="range"]::-moz-range-track {
+  height: 24px;
+  background: transparent;
+  border: none;
+}
+
+.um-station input[type="range"]::-moz-range-thumb {
+  width: 5px;
+  height: 16px;
+  border-radius: 2.5px;
+  background: #D7FF00;
+  border: 1px solid rgba(10, 10, 14, 0.85);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.18), 0 1px 4px rgba(0, 0, 0, 0.65), 0 0 8px rgba(215, 255, 0, 0.35);
+}
+
+/* Clean Precision Color Swatches (strip default browser chrome) */
+.um-station input[type="color"] {
+  -webkit-appearance: none;
+  appearance: none;
+  padding: 0;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.35), 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+.um-station input[type="color"]::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+.um-station input[type="color"]::-webkit-color-swatch {
+  border: none;
+  border-radius: 5px;
+}
+
+/* Uniform Precision Select Styling */
+.um-station select {
+  border-radius: 8px;
+  border-color: var(--um-border);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+.um-station select:focus {
+  border-color: rgba(215, 255, 0, 0.65);
+  box-shadow: 0 0 0 2px rgba(215, 255, 0, 0.14);
+}
+
+/* Ultramock-Style Compact Pill Toggle Switches */
+.um-station button[role="switch"] {
+  border-radius: 9999px;
+  letter-spacing: 0.05em;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+/* Ultra-thin Precision Scrollbars inside Overlay Station */
+.um-station *::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+.um-station *::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.um-station *::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 9999px;
+}
+
+.um-station *::-webkit-scrollbar-thumb:hover {
+  background: rgba(215, 255, 0, 0.4);
+}
+
+@media (forced-colors: active) {
+  .um-station input[type="range"] {
+    background-image: none;
+  }
+}

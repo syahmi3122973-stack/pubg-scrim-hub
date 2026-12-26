@@ -1737,7 +1737,7 @@ export default function DerhakaOverallPoster({
   );
 
   const renderBoxInspectorSection = () => (
-    <section className="bg-[#111114] rounded-3xl p-4 sm:p-5 space-y-4 border border-white/[0.06]">
+    <section className="um-card p-3.5 sm:p-4 space-y-3">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <div className="w-7 h-7 rounded-lg bg-[#D7FF00]/15 border border-[#D7FF00]/30 text-[#D7FF00] flex items-center justify-center shrink-0">
@@ -2044,7 +2044,7 @@ export default function DerhakaOverallPoster({
   const hasAnyCustomLayout = Boolean(posterLayout.table || posterLayout.mvp);
 
   const renderLayoutInspectorSection = () => (
-    <section className="bg-[#111114] rounded-3xl p-4 sm:p-5 space-y-4 border border-white/[0.06]">
+    <section className="um-card p-3.5 sm:p-4 space-y-3">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <div className="w-7 h-7 rounded-lg bg-[#D7FF00]/15 border border-[#D7FF00]/30 text-[#D7FF00] flex items-center justify-center shrink-0">

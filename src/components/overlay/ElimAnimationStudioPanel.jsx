@@ -521,7 +521,7 @@ export default function ElimAnimationStudioPanel({
             <div
               role="tablist"
               aria-label="Bahagian Animation Studio"
-              className="grid grid-cols-4 p-1 rounded-2xl bg-[#111114] border border-white/[0.08] gap-1"
+              className="grid grid-cols-4 p-0.5 rounded-[10px] bg-[#09090C] border border-white/[0.085] gap-0.5"
             >
               {[
                 { id: 'shapes', label: 'Bentuk', Icon: Shapes },
@@ -550,7 +550,7 @@ export default function ElimAnimationStudioPanel({
               })}
             </div>
 
-            <section className="bg-[#111114] rounded-2xl border border-white/[0.08] p-4 space-y-4">
+            <section className="um-card p-3.5 space-y-3">
               {/* TAB 1: SHAPES */}
               {inspectorTab === 'shapes' && (
                 <div className="space-y-4">

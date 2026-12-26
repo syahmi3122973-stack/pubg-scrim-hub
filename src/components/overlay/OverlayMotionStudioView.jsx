@@ -7159,7 +7159,7 @@ export default function OverlayMotionStudioView({
   };
 
   const inputClass =
-    'w-full bg-[#070709] border border-white/[0.10] hover:border-white/[0.20] focus:border-[#D7FF00] focus:outline-none rounded-lg px-2.5 py-1.5 text-sm text-zinc-100 transition';
+    'w-full bg-[#09090D] border border-white/[0.085] hover:border-white/[0.18] focus:border-[#D7FF00] focus:ring-2 focus:ring-[#D7FF00]/15 focus:outline-none rounded-[8px] px-2.5 py-1.5 text-xs font-medium text-zinc-100 shadow-[inset_0_1px_2px_rgba(0,0,0,0.45)] transition';
 
   const { matches: standingsMatches, activeIdx: activeMatchIdx } = getStandingsMatchState(
     config.standings
@@ -11507,9 +11507,9 @@ export default function OverlayMotionStudioView({
   }
 
   return (
-    <div className="min-h-screen lg:h-screen lg:overflow-hidden bg-black text-zinc-100 flex flex-col font-sans antialiased selection:bg-[#D7FF00] selection:text-black">
-      {/* Top Supabase-Style Header Bar */}
-      <header className="bg-[#0D0D10] border-b border-white/[0.08] px-3 sm:px-4 h-12 flex items-center justify-between gap-2 shrink-0">
+    <div className="um-station min-h-screen lg:h-screen lg:overflow-hidden bg-[#07070A] text-zinc-100 flex flex-col font-sans antialiased selection:bg-[#D7FF00] selection:text-black">
+      {/* Top Ultramock-Style Precision Header Bar */}
+      <header className="um-topbar bg-[#0D0D12] border-b border-white/[0.085] px-3 sm:px-4 h-11 flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
           <button
             type="button"
@@ -11788,7 +11788,7 @@ export default function OverlayMotionStudioView({
         <nav
           aria-label="Navigasi Overlay Station"
           role="tablist"
-          className="bg-[#0B0B0E] border-b md:border-b-0 md:border-r border-white/[0.08] px-2 py-1.5 md:py-3 md:px-1.5 md:w-12 flex md:flex-col items-center justify-between gap-2 shrink-0 z-40 overflow-x-auto md:overflow-visible no-scrollbar"
+          className="um-rail bg-[#0B0B0E] border-b md:border-b-0 md:border-r border-white/[0.08] px-2 py-1.5 md:py-3 md:px-1.5 md:w-12 flex md:flex-col items-center justify-between gap-2 shrink-0 z-40 overflow-x-auto md:overflow-visible no-scrollbar"
         >
           <div className="flex md:flex-col items-center gap-1.5">
             {visibleTabs.map((tab, idx) => {
@@ -12843,23 +12843,23 @@ export default function OverlayMotionStudioView({
         <aside
           aria-label="Konfigurasi Overlay Studio"
           style={{ '--studio-dock-w': `${studioDockWidth}px` }}
-          className="bg-[#0A0A0A] border-t lg:border-t-0 lg:border-l border-white/[0.08] flex flex-col min-h-0 shrink-0 w-full lg:w-[var(--studio-dock-w)]"
+          className="um-inspector bg-[#0B0B0F] border-t lg:border-t-0 lg:border-l border-white/[0.085] flex flex-col min-h-0 shrink-0 w-full lg:w-[var(--studio-dock-w)]"
         >
-          <div className="px-3 py-2 border-b border-white/[0.08] flex items-center justify-between gap-2 shrink-0">
+          <div className="px-2.5 py-2 border-b border-white/[0.08] flex items-center justify-between gap-2 shrink-0 bg-[#0D0D12]">
             <div
               role="tablist"
               aria-label="Dock Kanan Studio"
-              className="inline-flex items-center p-0.5 rounded-lg bg-[#141418] border border-white/[0.08]"
+              className="inline-flex flex-1 items-center p-0.5 rounded-[9px] bg-[#09090C] border border-white/[0.08]"
             >
               <button
                 type="button"
                 role="tab"
                 aria-selected={studioRightDockTab === 'properties'}
                 onClick={() => setStudioRightDockTab('properties')}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-bold inline-flex items-center gap-1.5 transition cursor-pointer ${
+                className={`flex-1 justify-center px-2.5 py-1 rounded-[7px] text-[10px] font-bold uppercase tracking-[0.06em] inline-flex items-center gap-1.5 transition cursor-pointer ${
                   studioRightDockTab === 'properties'
-                    ? 'bg-white text-zinc-950 shadow-xs'
-                    : 'text-zinc-400 hover:text-white'
+                    ? 'bg-[#1D1D26] text-white border border-white/[0.12] shadow-sm'
+                    : 'text-zinc-400 hover:text-white border border-transparent'
                 }`}
               >
                 <Sliders className="w-3 h-3" />
@@ -12870,19 +12870,19 @@ export default function OverlayMotionStudioView({
                 role="tab"
                 aria-selected={studioRightDockTab === 'standings'}
                 onClick={() => setStudioRightDockTab('standings')}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-bold inline-flex items-center gap-1.5 transition cursor-pointer ${
+                className={`flex-1 justify-center px-2.5 py-1 rounded-[7px] text-[10px] font-bold uppercase tracking-[0.06em] inline-flex items-center gap-1.5 transition cursor-pointer ${
                   studioRightDockTab === 'standings'
-                    ? 'bg-[#D7FF00] text-zinc-950 shadow-xs'
-                    : 'text-zinc-400 hover:text-white'
+                    ? 'bg-[#D7FF00] text-zinc-950 border border-[#D7FF00] shadow-sm'
+                    : 'text-zinc-400 hover:text-white border border-transparent'
                 }`}
               >
                 <Trophy className="w-3 h-3" />
                 <span>Standings</span>
               </button>
             </div>
-            <span className="text-[10px] font-mono text-zinc-500 truncate max-w-[120px]">
+            <span className="hidden xl:inline text-[9px] font-mono uppercase tracking-wider text-zinc-500 truncate max-w-[92px]">
               {studioRightDockTab === 'standings'
-                ? `${config.standings?.rows?.length || 0} Team`
+                ? `${config.standings?.rows?.length || 0} TEAM`
                 : activeSceneObj?.name || config.activeSceneId}
             </span>
           </div>
@@ -12894,7 +12894,7 @@ export default function OverlayMotionStudioView({
               </PanelErrorBoundary>
             </div>
           ) : (
-            <div className="p-4 overflow-y-auto flex-1 space-y-3">
+            <div className="p-2.5 overflow-y-auto flex-1 space-y-2.5">
             {videoUploading && (
               <div className="rounded-lg bg-purple-500/15 border border-purple-500/35 px-3 py-2 text-xs text-purple-200 flex items-center justify-between gap-2">
                 <span>Memuat naik video MP4/WebM ke awan OBS…</span>
