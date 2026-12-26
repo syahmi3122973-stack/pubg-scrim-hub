@@ -7159,7 +7159,7 @@ export default function OverlayMotionStudioView({
   };
 
   const inputClass =
-    'w-full bg-[#09090D] border border-white/[0.085] hover:border-white/[0.18] focus:border-[#D7FF00] focus:ring-2 focus:ring-[#D7FF00]/15 focus:outline-none rounded-[8px] px-2.5 py-1.5 text-xs font-medium text-zinc-100 shadow-[inset_0_1px_2px_rgba(0,0,0,0.45)] transition';
+    'w-full bg-[#101012] border border-white/[0.06] hover:border-white/[0.14] focus:border-[#D7FF00]/65 focus:ring-2 focus:ring-[#D7FF00]/15 focus:outline-none rounded-[12px] px-3 py-1.5 text-xs font-medium text-zinc-100 shadow-[inset_0_1px_2px_rgba(0,0,0,0.55),0_1px_0_rgba(255,255,255,0.03)] transition';
 
   const { matches: standingsMatches, activeIdx: activeMatchIdx } = getStandingsMatchState(
     config.standings
@@ -11507,9 +11507,9 @@ export default function OverlayMotionStudioView({
   }
 
   return (
-    <div className="um-station min-h-screen lg:h-screen lg:overflow-hidden bg-[#07070A] text-zinc-100 flex flex-col font-sans antialiased selection:bg-[#D7FF00] selection:text-black">
-      {/* Top Ultramock-Style Precision Header Bar */}
-      <header className="um-topbar bg-[#0D0D12] border-b border-white/[0.085] px-3 sm:px-4 h-11 flex items-center justify-between gap-2 shrink-0">
+    <div className="um-station min-h-screen lg:h-screen lg:overflow-hidden text-zinc-100 flex flex-col font-sans antialiased selection:bg-[#D7FF00] selection:text-black">
+      {/* Top Ultramock Floating Pill Header Bar */}
+      <header className="um-topbar flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
           <button
             type="button"
@@ -11701,10 +11701,8 @@ export default function OverlayMotionStudioView({
                 setSavingPreset(true);
               }}
               title="Simpan perubahan semasa ke Profile & awan"
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-semibold transition cursor-pointer ${
-                presetSavedFlash
-                  ? 'bg-emerald-500/15 border-emerald-500/45 text-emerald-300'
-                  : 'bg-[#141418] border-white/[0.10] hover:border-white/[0.24] text-zinc-200 hover:text-white'
+              className={`um-keycap inline-flex items-center gap-1.5 transition cursor-pointer ${
+                presetSavedFlash ? '!border-emerald-500/60 !text-emerald-300' : ''
               }`}
             >
               {presetSavedFlash ? <Check className="w-3.5 h-3.5" /> : <Save className="w-3.5 h-3.5 text-zinc-400" />}
@@ -11719,7 +11717,7 @@ export default function OverlayMotionStudioView({
             disabled={undoCount === 0}
             title="Undo perubahan terakhir (Ctrl+Z)"
             aria-label="Undo perubahan terakhir"
-            className="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-white/[0.10] hover:border-[#D7FF00]/50 bg-white/[0.02] hover:bg-white/[0.06] disabled:opacity-35 text-xs font-medium text-zinc-200 transition cursor-pointer disabled:cursor-not-allowed"
+            className="um-keycap hidden sm:inline-flex items-center gap-1 disabled:opacity-35 transition cursor-pointer disabled:cursor-not-allowed"
           >
             <Undo2 className="w-3.5 h-3.5" />
             {undoCount > 0 && (
@@ -11752,7 +11750,7 @@ export default function OverlayMotionStudioView({
             type="button"
             onClick={handleCopyTopObsUrl}
             title="Salin pautan OBS Browser Source"
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white hover:bg-zinc-200 text-zinc-950 text-xs font-bold transition cursor-pointer"
+            className="um-keycap-primary inline-flex items-center gap-1.5 transition cursor-pointer"
           >
             {copiedTopUrl ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
             <span className="hidden sm:inline">{copiedTopUrl ? 'URL Disalin' : 'Salin OBS'}</span>
@@ -11782,8 +11780,8 @@ export default function OverlayMotionStudioView({
         </div>
       </header>
 
-      {/* Main Supabase-Style Workspace (Left Icon Rail + Active Feature Canvas) */}
-      <div className="flex-1 min-h-0 flex flex-col md:flex-row bg-[#08080A] overflow-hidden">
+      {/* Main Ultramock Floating-Island Workspace */}
+      <div className="um-workspace flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden">
         {/* Left Navigation Icon Rail (Desktop: vertical icons only + hover label; Mobile: compact top strip) */}
         <nav
           aria-label="Navigasi Overlay Station"
@@ -11882,8 +11880,8 @@ export default function OverlayMotionStudioView({
           </div>
         </nav>
 
-        {/* Right Feature Content Area */}
-        <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
+        {/* Right Feature Content Area (Floating Island) */}
+        <div className="um-content-island flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
           {/* Unified Tools Sub-Tab Bar (shown whenever any Tool tab is active) */}
           {TOOL_TAB_ID_SET.has(activeTab) && (
             <div
@@ -12843,23 +12841,23 @@ export default function OverlayMotionStudioView({
         <aside
           aria-label="Konfigurasi Overlay Studio"
           style={{ '--studio-dock-w': `${studioDockWidth}px` }}
-          className="um-inspector bg-[#0B0B0F] border-t lg:border-t-0 lg:border-l border-white/[0.085] flex flex-col min-h-0 shrink-0 w-full lg:w-[var(--studio-dock-w)]"
+          className="um-inspector flex flex-col min-h-0 shrink-0 w-full lg:w-[var(--studio-dock-w)] p-2 lg:pl-2.5"
         >
-          <div className="px-2.5 py-2 border-b border-white/[0.08] flex items-center justify-between gap-2 shrink-0 bg-[#0D0D12]">
+          <div className="um-inspector-header px-2.5 py-2 flex items-center justify-between gap-2 shrink-0">
             <div
               role="tablist"
               aria-label="Dock Kanan Studio"
-              className="inline-flex flex-1 items-center p-0.5 rounded-[9px] bg-[#09090C] border border-white/[0.08]"
+              className="inline-flex flex-1 items-center"
             >
               <button
                 type="button"
                 role="tab"
                 aria-selected={studioRightDockTab === 'properties'}
                 onClick={() => setStudioRightDockTab('properties')}
-                className={`flex-1 justify-center px-2.5 py-1 rounded-[7px] text-[10px] font-bold uppercase tracking-[0.06em] inline-flex items-center gap-1.5 transition cursor-pointer ${
+                className={`flex-1 justify-center h-7 px-2.5 text-[9.5px] font-semibold uppercase tracking-[0.06em] inline-flex items-center gap-1.5 transition cursor-pointer ${
                   studioRightDockTab === 'properties'
-                    ? 'bg-[#1D1D26] text-white border border-white/[0.12] shadow-sm'
-                    : 'text-zinc-400 hover:text-white border border-transparent'
+                    ? 'bg-gradient-to-b from-[#2c2c31] to-[#232327] text-white'
+                    : 'text-white/40 hover:text-white/80'
                 }`}
               >
                 <Sliders className="w-3 h-3" />
@@ -12870,17 +12868,17 @@ export default function OverlayMotionStudioView({
                 role="tab"
                 aria-selected={studioRightDockTab === 'standings'}
                 onClick={() => setStudioRightDockTab('standings')}
-                className={`flex-1 justify-center px-2.5 py-1 rounded-[7px] text-[10px] font-bold uppercase tracking-[0.06em] inline-flex items-center gap-1.5 transition cursor-pointer ${
+                className={`flex-1 justify-center h-7 px-2.5 text-[9.5px] font-semibold uppercase tracking-[0.06em] inline-flex items-center gap-1.5 transition cursor-pointer ${
                   studioRightDockTab === 'standings'
-                    ? 'bg-[#D7FF00] text-zinc-950 border border-[#D7FF00] shadow-sm'
-                    : 'text-zinc-400 hover:text-white border border-transparent'
+                    ? 'bg-gradient-to-b from-[#2c2c31] to-[#232327] text-[#D7FF00]'
+                    : 'text-white/40 hover:text-white/80'
                 }`}
               >
                 <Trophy className="w-3 h-3" />
                 <span>Standings</span>
               </button>
             </div>
-            <span className="hidden xl:inline text-[9px] font-mono uppercase tracking-wider text-zinc-500 truncate max-w-[92px]">
+            <span className="hidden xl:inline text-[9px] font-mono uppercase tracking-wider text-white/40 truncate max-w-[82px]">
               {studioRightDockTab === 'standings'
                 ? `${config.standings?.rows?.length || 0} TEAM`
                 : activeSceneObj?.name || config.activeSceneId}
@@ -12888,13 +12886,13 @@ export default function OverlayMotionStudioView({
           </div>
 
           {studioRightDockTab === 'standings' ? (
-            <div className="p-2.5 overflow-y-auto flex-1">
+            <div className="um-card p-2.5 overflow-y-auto flex-1">
               <PanelErrorBoundary key={`dock-standings-${roomId}`} title="Standings Dock">
                 {renderStandingsPanel({ allowSceneSwitch: true, compactDock: true })}
               </PanelErrorBoundary>
             </div>
           ) : (
-            <div className="p-2.5 overflow-y-auto flex-1 space-y-2.5">
+            <div className="um-inspector-scroll py-0.5 pr-0.5 overflow-y-auto flex-1 space-y-2.5">
             {videoUploading && (
               <div className="rounded-lg bg-purple-500/15 border border-purple-500/35 px-3 py-2 text-xs text-purple-200 flex items-center justify-between gap-2">
                 <span>Memuat naik video MP4/WebM ke awan OBS…</span>

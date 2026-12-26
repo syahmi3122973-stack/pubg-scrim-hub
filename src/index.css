@@ -1317,89 +1317,213 @@ dialog.scrim-captcha-dialog::backdrop {
 }
 
 /* =========================================================================
-   Ultramock-Inspired Precision Studio UI System (Dark Obsidian + #D7FF00)
-   Scoped cleanly to .um-station (Overlay Station, Poster, Anim, LiveCap)
+   Ultramock Exact Dark Mode Precision Studio UI System
+   Extracted live from ultramock.io/editor (Dark Mode) + ScrimHub #D7FF00
    ========================================================================= */
 .um-station {
-  --um-bg: #07070A;
-  --um-panel: #0B0B0F;
-  --um-card: #111116;
-  --um-card-elev: #16161D;
-  --um-track: #09090C;
-  --um-border: rgba(255, 255, 255, 0.085);
-  --um-border-strong: rgba(255, 255, 255, 0.16);
-  --um-accent: #D7FF00;
-  --um-accent-soft: rgba(215, 255, 0, 0.14);
-  background-color: var(--um-bg);
+  --g-page: radial-gradient(circle at 50% 0%, #1d1d21 0%, #121214 55%, #0d0d0f 100%);
+  --g-frame: #151517;
+  --g-frame-border: rgba(255, 255, 255, 0.06);
+  --g-card: #1c1c1f;
+  --g-card-border: rgba(255, 255, 255, 0.055);
+  --g-row-lift: #232327;
+  --g-groove: #101012;
+  --g-well: #0e0e10;
+  --g-chip-top: #2c2c31;
+  --g-chip-bot: #232327;
+  --g-divider: rgba(255, 255, 255, 0.08);
+  --g-ink-strong: #ffffff;
+  --g-ink: rgba(255, 255, 255, 0.72);
+  --g-ink-dim: rgba(255, 255, 255, 0.42);
+  --g-tick: rgba(255, 255, 255, 0.085);
+  --g-tick-active: rgba(255, 255, 255, 0.22);
+  --g-accent: #D7FF00;
+  --g-accent-hot: #e8ff66;
+  background: var(--g-page);
+  color: var(--g-ink-strong);
+  padding: 10px;
+  gap: 10px;
 }
 
-/* Tactile Precision Top Bar */
+/* Floating Pill Top Bar (.top-menu-bar — 40px tall, 24px radius, #151517) */
 .um-station > header.um-topbar {
-  background: linear-gradient(180deg, rgba(16, 16, 22, 0.96) 0%, rgba(11, 11, 15, 0.98) 100%);
-  border-bottom: 1px solid var(--um-border);
-  box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.45), 0 4px 16px rgba(0, 0, 0, 0.35);
+  height: 40px;
+  padding: 0 8px;
+  border-radius: 24px;
+  background: var(--g-frame);
+  border: 1px solid var(--g-frame-border);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.05),
+    0 18px 40px -18px rgba(0, 0, 0, 0.8);
 }
 
-/* Left Icon Rail */
+/* Neutral Tactile Keycap Buttons inside Top Bar (Sign in / Templates style) */
+.um-station > header.um-topbar button.um-keycap {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 16px;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: -0.15px;
+  color: #efeff1;
+  background: linear-gradient(160deg, #29292b, #202021);
+  border: 1px solid rgba(0, 0, 0, 0.6);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.08),
+    0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+.um-station > header.um-topbar button.um-keycap:hover {
+  background: linear-gradient(160deg, #323236, #262629);
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+.um-station > header.um-topbar button.um-keycap:active {
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.48);
+  transform: translateY(0.5px);
+}
+
+/* Primary Keycap CTA inside recessed well (Export style, ScrimHub #D7FF00) */
+.um-station > header.um-topbar button.um-keycap-primary {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 16px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: -0.15px;
+  color: #09090b;
+  background: linear-gradient(160deg, #e7ff5e, #D7FF00 55%, #b8db00);
+  border: 1px solid #8ca800;
+  box-shadow:
+    0 0 0 2px var(--g-well),
+    inset 0 1px 0 rgba(255, 255, 255, 0.52),
+    0 2px 6px -1px rgba(215, 255, 0, 0.28);
+}
+
+.um-station > header.um-topbar button.um-keycap-primary:hover {
+  background: linear-gradient(160deg, #f0ff80, #deff1a 55%, #c5eb00);
+}
+
+.um-station > header.um-topbar button.um-keycap-primary:active {
+  transform: translateY(0.5px);
+  box-shadow:
+    0 0 0 2px var(--g-well),
+    inset 0 1px 3px rgba(0, 0, 0, 0.28);
+}
+
+/* Floating Rounded Shell Workspace (10px breathing gaps between islands) */
+.um-station .um-workspace {
+  background: transparent;
+  gap: 10px;
+}
+
+/* Floating Rounded Left Icon Rail (24px radius, #151517) */
 .um-station nav.um-rail {
-  background: linear-gradient(180deg, #0D0D12 0%, #09090C 100%);
-  border-color: var(--um-border);
+  background: var(--g-frame);
+  border: 1px solid var(--g-frame-border);
+  border-radius: 24px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.05),
+    0 18px 40px -20px rgba(0, 0, 0, 0.8);
 }
 
 .um-station nav.um-rail button[role="tab"] {
-  border-radius: 9px;
-  transition: transform 0.12s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+  border-radius: 12px;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), background 0.16s ease, border-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
 }
 
 .um-station nav.um-rail button[role="tab"][aria-selected="true"] {
-  background: linear-gradient(180deg, #1E1E27 0%, #15151C 100%);
-  border-color: rgba(215, 255, 0, 0.35);
-  color: #D7FF00;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10), 0 0 14px rgba(215, 255, 0, 0.14), 0 2px 6px rgba(0, 0, 0, 0.5);
+  background: linear-gradient(180deg, var(--g-chip-top), var(--g-chip-bot));
+  border-color: rgba(255, 255, 255, 0.10);
+  color: var(--g-accent);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.11),
+    0 2px 6px rgba(0, 0, 0, 0.55);
 }
 
 .um-station nav.um-rail button[role="tab"]:active {
-  transform: scale(0.93);
+  transform: scale(0.92);
 }
 
-/* Inspector Dock & Discrete Cards (Ultramock Card Rhythm) */
+/* Floating Content Island Surface */
+.um-station .um-content-island {
+  background: var(--g-frame);
+  border: 1px solid var(--g-frame-border);
+  border-radius: 24px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.045),
+    0 24px 50px -28px rgba(0, 0, 0, 0.85);
+}
+
+/* Right Inspector Rail (.cp-panel — transparent wrapper holding discrete 24px cards with 10px gap) */
 .um-station aside.um-inspector {
-  background: #0B0B0F;
-  border-color: var(--um-border);
+  background: transparent;
+  border: none;
+  gap: 10px;
 }
 
+/* Sculptural 24px Collapsible Section Cards (.cp-folder) */
 .um-station .um-card {
-  background: linear-gradient(180deg, #13131A 0%, #101015 100%);
-  border: 1px solid var(--um-border);
-  border-radius: 12px;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045), 0 2px 8px rgba(0, 0, 0, 0.32);
+  background: var(--g-card);
+  border: 1px solid var(--g-card-border);
+  border-radius: 24px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.045),
+    0 1px 2px rgba(0, 0, 0, 0.45),
+    0 6px 16px -10px rgba(0, 0, 0, 0.7);
 }
 
-.um-station aside.um-inspector > div > div[class*="rounded-xl"],
-.um-station aside.um-inspector > div > div[class*="rounded-lg"] {
-  border-radius: 11px;
-  border-color: var(--um-border);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 1px 5px rgba(0, 0, 0, 0.28);
+.um-station aside.um-inspector .um-inspector-header {
+  background: var(--g-card);
+  border: 1px solid var(--g-card-border);
+  border-radius: 20px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.045),
+    0 1px 2px rgba(0, 0, 0, 0.45);
 }
 
-/* Segmented Pill Tracks (CUSTOM | 3D SCENE style) */
+.um-station aside.um-inspector .um-inspector-scroll > div[class*="rounded-xl"],
+.um-station aside.um-inspector .um-inspector-scroll > div[class*="rounded-lg"],
+.um-station aside.um-inspector .um-inspector-scroll > section {
+  background: var(--g-card);
+  border: 1px solid var(--g-card-border);
+  border-radius: 24px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.045),
+    0 1px 2px rgba(0, 0, 0, 0.45),
+    0 6px 16px -10px rgba(0, 0, 0, 0.7);
+}
+
+/* Exact Ultramock Segmented Control (.um-seg — #101012 groove, 14px radius, 10px elevated active chip) */
 .um-station [role="tablist"]:not(.um-rail),
 .um-station [role="group"].inline-flex {
-  background-color: var(--um-track);
-  border-color: var(--um-border);
-  border-radius: 9px;
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45);
+  background: var(--g-groove);
+  border: 1px solid rgba(0, 0, 0, 0.35);
+  border-radius: 14px;
+  padding: 3px;
+  gap: 2px;
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.65),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.35),
+    0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+.um-station [role="tablist"]:not(.um-rail) button,
+.um-station [role="group"].inline-flex button {
+  border-radius: 10px;
 }
 
 .um-station [role="tablist"]:not(.um-rail) button[aria-selected="true"],
 .um-station [role="group"].inline-flex button[aria-pressed="true"] {
-  border-radius: 7px;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 1px 4px rgba(0, 0, 0, 0.45);
+  border-radius: 10px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 1px 3px rgba(0, 0, 0, 0.55);
 }
 
-/* Crisp Tactile Press Feedback on Buttons */
+/* Crisp Tactile Press Feedback */
 .um-station button:not(:disabled) {
-  transition-property: color, background-color, border-color, box-shadow, transform, opacity;
+  transition-property: color, background, background-color, border-color, box-shadow, transform, opacity;
   transition-duration: 140ms;
   transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -1408,44 +1532,54 @@ dialog.scrim-captcha-dialog::backdrop {
   transform: scale(0.975);
 }
 
-/* Signature Ultramock Precision Tick-Track Scrubber Sliders (applies to ALL sliders in Overlay Station!) */
+/* Exact Ultramock Signature Tick-Track Sliders (.cp-slider-wrapper: 34px tall, 14px radius, 9 ticks, crisp 2px blade) */
 .um-station input[type="range"] {
   -webkit-appearance: none;
   appearance: none;
-  height: 26px;
-  padding: 0 4px;
-  border-radius: 7px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  background-color: #09090D;
+  height: 32px;
+  padding: 0 6px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.055);
+  background-color: rgba(255, 255, 255, 0.018);
   background-image:
     repeating-linear-gradient(
       90deg,
       transparent 0px,
-      transparent 10px,
-      rgba(255, 255, 255, 0.11) 10px,
-      rgba(255, 255, 255, 0.11) 11px
+      transparent calc(10% - 1px),
+      var(--g-tick) calc(10% - 1px),
+      var(--g-tick) 10%
     );
   background-position: center;
   background-repeat: no-repeat;
-  background-size: calc(100% - 12px) 10px;
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.52);
+  background-size: calc(100% - 16px) 6px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.03),
+    0 0 0 1px rgba(0, 0, 0, 0.25);
   cursor: ew-resize;
   transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .um-station input[type="range"]:hover {
-  border-color: rgba(255, 255, 255, 0.18);
-  background-color: #0E0E14;
+  border-color: rgba(255, 255, 255, 0.12);
+  background-color: rgba(255, 255, 255, 0.032);
+  background-image:
+    repeating-linear-gradient(
+      90deg,
+      transparent 0px,
+      transparent calc(10% - 1px),
+      var(--g-tick-active) calc(10% - 1px),
+      var(--g-tick-active) 10%
+    );
 }
 
 .um-station input[type="range"]:focus-visible {
   outline: none;
-  border-color: rgba(215, 255, 0, 0.65);
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.52), 0 0 0 2px rgba(215, 255, 0, 0.16);
+  border-color: rgba(215, 255, 0, 0.55);
+  box-shadow: 0 0 0 2px rgba(215, 255, 0, 0.16);
 }
 
 .um-station input[type="range"]::-webkit-slider-runnable-track {
-  height: 24px;
+  height: 30px;
   background: transparent;
   border: none;
 }
@@ -1453,35 +1587,43 @@ dialog.scrim-captcha-dialog::backdrop {
 .um-station input[type="range"]::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 5px;
+  width: 2.5px;
   height: 16px;
-  margin-top: 4px;
-  border-radius: 2.5px;
-  background: #D7FF00;
-  border: 1px solid rgba(10, 10, 14, 0.85);
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.18), 0 1px 4px rgba(0, 0, 0, 0.65), 0 0 8px rgba(215, 255, 0, 0.35);
-  transition: transform 0.12s cubic-bezier(0.22, 1, 0.36, 1), height 0.12s ease, margin-top 0.12s ease, box-shadow 0.15s ease;
+  margin-top: 7px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.78);
+  border: none;
+  box-shadow: 0 0 4px rgba(255, 255, 255, 0.25), 0 1px 3px rgba(0, 0, 0, 0.7);
+  transition: width 0.12s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.12s ease, box-shadow 0.14s ease, transform 0.12s ease;
 }
 
 .um-station input[type="range"]:hover::-webkit-slider-thumb,
 .um-station input[type="range"]:active::-webkit-slider-thumb {
-  transform: scaleX(1.28) scaleY(1.08);
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.3), 0 0 12px rgba(215, 255, 0, 0.55);
+  width: 4px;
+  background: var(--g-accent);
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.14), 0 0 12px rgba(215, 255, 0, 0.65);
 }
 
 .um-station input[type="range"]::-moz-range-track {
-  height: 24px;
+  height: 30px;
   background: transparent;
   border: none;
 }
 
 .um-station input[type="range"]::-moz-range-thumb {
-  width: 5px;
+  width: 2.5px;
   height: 16px;
-  border-radius: 2.5px;
-  background: #D7FF00;
-  border: 1px solid rgba(10, 10, 14, 0.85);
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.18), 0 1px 4px rgba(0, 0, 0, 0.65), 0 0 8px rgba(215, 255, 0, 0.35);
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.78);
+  border: none;
+  box-shadow: 0 0 4px rgba(255, 255, 255, 0.25), 0 1px 3px rgba(0, 0, 0, 0.7);
+}
+
+.um-station input[type="range"]:hover::-moz-range-thumb,
+.um-station input[type="range"]:active::-moz-range-thumb {
+  width: 4px;
+  background: var(--g-accent);
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.14), 0 0 12px rgba(215, 255, 0, 0.65);
 }
 
 /* Clean Precision Color Swatches (strip default browser chrome) */
@@ -1489,10 +1631,10 @@ dialog.scrim-captcha-dialog::backdrop {
   -webkit-appearance: none;
   appearance: none;
   padding: 0;
-  border-radius: 6px;
+  border-radius: 7px;
   overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.35), 0 1px 2px rgba(0, 0, 0, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.35), 0 1px 2px rgba(0, 0, 0, 0.4);
 }
 
 .um-station input[type="color"]::-webkit-color-swatch-wrapper {
@@ -1501,26 +1643,27 @@ dialog.scrim-captcha-dialog::backdrop {
 
 .um-station input[type="color"]::-webkit-color-swatch {
   border: none;
-  border-radius: 5px;
+  border-radius: 6px;
 }
 
-/* Uniform Precision Select Styling */
+/* Uniform Precision Select & Input Styling */
 .um-station select {
-  border-radius: 8px;
-  border-color: var(--um-border);
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35);
+  border-radius: 12px;
+  border-color: var(--g-card-border);
+  background-color: var(--g-groove);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.5), 0 1px 0 rgba(255, 255, 255, 0.04);
 }
 
 .um-station select:focus {
-  border-color: rgba(215, 255, 0, 0.65);
+  border-color: rgba(215, 255, 0, 0.55);
   box-shadow: 0 0 0 2px rgba(215, 255, 0, 0.14);
 }
 
-/* Ultramock-Style Compact Pill Toggle Switches */
+/* Tactile Skeuomorphic Toggle Switches */
 .um-station button[role="switch"] {
   border-radius: 9999px;
-  letter-spacing: 0.05em;
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35);
+  letter-spacing: 0.06em;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.42), 0 1px 0 rgba(255, 255, 255, 0.04);
 }
 
 /* Ultra-thin Precision Scrollbars inside Overlay Station */
@@ -1539,7 +1682,19 @@ dialog.scrim-captcha-dialog::backdrop {
 }
 
 .um-station *::-webkit-scrollbar-thumb:hover {
-  background: rgba(215, 255, 0, 0.4);
+  background: rgba(215, 255, 0, 0.45);
+}
+
+@media (max-width: 768px) {
+  .um-station {
+    padding: 0;
+    gap: 0;
+  }
+  .um-station > header.um-topbar,
+  .um-station nav.um-rail,
+  .um-station .um-content-island {
+    border-radius: 0;
+  }
 }
 
 @media (forced-colors: active) {
