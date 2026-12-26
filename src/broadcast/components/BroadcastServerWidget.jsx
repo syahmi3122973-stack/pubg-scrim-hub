@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Activity, Check, Copy, Cpu, Crosshair, Eye, Radio, RefreshCw, Send, Smartphone, Tag } from 'lucide-react';
+import { Activity, Check, Copy, Cpu, Crosshair, Eye, RefreshCw, Send, Smartphone, Tag } from 'lucide-react';
 import { fetchBroadcastLanUrls, fireBroadcastDummyTick } from '../api/localSocket';
 
 export default function BroadcastServerWidget({
@@ -91,14 +91,11 @@ export default function BroadcastServerWidget({
         }}
         aria-expanded={open}
         title="Broadcast Server Status (Axum :3030 & SQLite)"
-        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[10px] font-mono font-bold transition cursor-pointer ${
-          online
-            ? 'border-[#D7FF00]/40 bg-[#D7FF00]/10 text-[#D7FF00] hover:bg-[#D7FF00]/20'
-            : 'border-rose-500/40 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20'
+        className={`inline-flex items-center gap-1.5 h-7 px-2 rounded-full text-[11px] font-mono font-medium transition cursor-pointer whitespace-nowrap hover:bg-white/[0.06] ${
+          online ? 'text-zinc-300 hover:text-white' : 'text-rose-400 hover:text-rose-300'
         }`}
       >
-        <span className={`w-1.5 h-1.5 rounded-full ${online ? 'bg-[#D7FF00] animate-pulse' : 'bg-rose-400'}`} />
-        <Radio className="w-3 h-3" />
+        <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${online ? 'bg-[#D7FF00]' : 'bg-rose-400'}`} />
         <span>:3030</span>
       </button>
 

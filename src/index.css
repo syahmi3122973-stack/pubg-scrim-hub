@@ -1494,6 +1494,26 @@ dialog.scrim-captcha-dialog::backdrop {
     0 6px 16px -10px rgba(0, 0, 0, 0.7);
 }
 
+/* Flatten box-in-a-box nesting inside inspector cards (Ultramock single-level rows) */
+.um-station aside.um-inspector .um-inspector-scroll > div[class*="rounded"] div[class*="border"][class*="rounded"],
+.um-station aside.um-inspector .um-inspector-scroll > section div[class*="border"][class*="rounded"] {
+  border-color: rgba(255, 255, 255, 0.045);
+  box-shadow: none;
+}
+
+.um-station aside.um-inspector .um-inspector-scroll > div[class*="rounded"] div[class*="bg-[#0"]:not([role="tablist"]):not([role="group"]),
+.um-station aside.um-inspector .um-inspector-scroll > div[class*="rounded"] div[class*="bg-[#1"]:not([role="tablist"]):not([role="group"]),
+.um-station aside.um-inspector .um-inspector-scroll > section div[class*="bg-[#0"]:not([role="tablist"]):not([role="group"]),
+.um-station aside.um-inspector .um-inspector-scroll > section div[class*="bg-[#1"]:not([role="tablist"]):not([role="group"]) {
+  background-color: rgba(255, 255, 255, 0.025);
+}
+
+/* Soften inner heavy card nesting inside main content islands */
+.um-station .um-content-island div[class*="rounded-xl"][class*="border-white"],
+.um-station .um-content-island div[class*="rounded-2xl"][class*="border-white"] {
+  border-color: rgba(255, 255, 255, 0.055);
+}
+
 /* Exact Ultramock Segmented Control (.um-seg — #101012 groove, 14px radius, 10px elevated active chip) */
 .um-station [role="tablist"]:not(.um-rail),
 .um-station [role="group"].inline-flex {

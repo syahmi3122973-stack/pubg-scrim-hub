@@ -11508,9 +11508,9 @@ export default function OverlayMotionStudioView({
 
   return (
     <div className="um-station min-h-screen lg:h-screen lg:overflow-hidden text-zinc-100 flex flex-col font-sans antialiased selection:bg-[#D7FF00] selection:text-black">
-      {/* Top Ultramock Floating Pill Header Bar */}
+      {/* Top Ultramock Floating Pill Header Bar (Simplified ghost controls + 2 keycaps) */}
       <header className="um-topbar flex items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+        <div className="flex items-center gap-1 sm:gap-1.5 min-w-0">
           <button
             type="button"
             onClick={() => {
@@ -11522,34 +11522,28 @@ export default function OverlayMotionStudioView({
               }
             }}
             title="Kembali ke portal utama SCRIMHUB"
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-white/[0.08] bg-white/[0.03] hover:bg-white/[0.08] text-[11px] font-semibold text-zinc-300 hover:text-white transition cursor-pointer shrink-0"
+            aria-label="Kembali ke ScrimHub"
+            className="w-7 h-7 rounded-full hover:bg-white/[0.07] text-zinc-400 hover:text-white inline-flex items-center justify-center transition cursor-pointer shrink-0"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span className="hidden xl:inline">ScrimHub</span>
           </button>
           <img
             src="/logo.png"
             alt="SCRIMHUB"
-            className="w-6 h-6 rounded-md border border-white/10 object-cover shrink-0"
+            className="w-5 h-5 rounded object-cover shrink-0"
           />
-          <span className="text-zinc-600 text-xs hidden sm:inline">/</span>
           <button
             type="button"
             onClick={() => setActiveTab('profiles')}
-            title="Pilih atau urus Profile Overlay (seperti Projects Supabase)"
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-bold transition cursor-pointer min-w-0 ${
-              activeTab === 'profiles'
-                ? 'bg-[#D7FF00]/15 border-[#D7FF00]/50 text-[#D7FF00]'
-                : 'bg-[#141418] border-white/[0.10] hover:border-white/[0.22] text-zinc-100'
+            title={`Pilih atau urus Profile Overlay (${isLocalOnlyMode ? 'LOCAL' : 'LIVE'})`}
+            className={`inline-flex items-center gap-1 h-7 px-2 rounded-full text-xs font-semibold transition cursor-pointer min-w-0 hover:bg-white/[0.06] ${
+              activeTab === 'profiles' ? 'text-[#D7FF00] bg-[#D7FF00]/10' : 'text-zinc-100'
             }`}
           >
-            <span className="truncate max-w-[140px] sm:max-w-[190px]">
+            <span className="truncate max-w-[130px] sm:max-w-[180px]">
               {(userPresets.find((p) => p.id === selectedPresetId)?.name) || 'Sesi Semasa'}
             </span>
-            <span className="hidden md:inline-block px-1.5 py-0.5 rounded bg-white/[0.06] text-[9px] font-mono uppercase text-zinc-400">
-              {isLocalOnlyMode ? 'LOCAL' : 'LIVE'}
-            </span>
-            <ChevronsUpDown className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+            <ChevronsUpDown className="w-3 h-3 text-zinc-500 shrink-0" />
           </button>
 
           <span
@@ -11562,16 +11556,16 @@ export default function OverlayMotionStudioView({
                 ? `Menyimpan source ke Realtime Database (${roomId}) untuk OBS…`
                 : `Room ${roomId} • Autosave & Sync aktif (${new Date(saveState.savedAt).toLocaleTimeString()})`
             }
-            className={`hidden sm:inline-flex items-center gap-1.5 text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full border shrink-0 ${
+            className={`hidden sm:inline-flex items-center gap-1.5 px-2 h-7 text-[11px] font-medium shrink-0 whitespace-nowrap ${
               !saveState.ok || dbSyncState.status === 'error'
-                ? 'border-rose-500/40 bg-rose-500/15 text-rose-300'
+                ? 'text-rose-400'
                 : dbSyncState.status === 'syncing'
-                ? 'border-amber-500/35 bg-amber-500/10 text-amber-300'
-                : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                ? 'text-amber-300'
+                : 'text-zinc-400'
             }`}
           >
             <span
-              className={`w-1.5 h-1.5 rounded-full ${
+              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                 !saveState.ok || dbSyncState.status === 'error'
                   ? 'bg-rose-400'
                   : dbSyncState.status === 'syncing'
@@ -11580,46 +11574,46 @@ export default function OverlayMotionStudioView({
               }`}
             />
             {!saveState.ok
-              ? 'Storan Penuh'
+              ? 'Penuh'
               : isLocalOnlyMode
-              ? `Local · ${roomId}`
+              ? 'Local'
               : dbSyncState.status === 'error'
               ? 'Ralat DB'
               : dbSyncState.status === 'syncing'
-              ? 'Sync DB…'
-              : `Live · ${roomId}`}
+              ? 'Sync…'
+              : 'Live'}
           </span>
           {isDesktopApp && (
             <div
               role="group"
               aria-label="Mod Sync Overlay Station"
-              className="hidden md:inline-flex items-center p-0.5 rounded-full bg-[#141418] border border-white/[0.10] shrink-0"
+              className="hidden md:inline-flex items-center p-0.5 rounded-full shrink-0"
             >
               <button
                 type="button"
                 aria-pressed={syncMode === 'local'}
                 onClick={() => handleToggleSyncMode('local')}
                 title="Mode 1 PC: Sync terus ke OBS melalui WebSocket local (127.0.0.1:4177) — 0 cloud usage"
-                className={`px-2 py-0.5 rounded-full text-[10px] font-bold transition cursor-pointer ${
+                className={`px-2 py-0.5 rounded-full text-[10px] font-semibold transition cursor-pointer whitespace-nowrap ${
                   syncMode === 'local'
-                    ? 'bg-[#D7FF00] text-zinc-950'
-                    : 'text-zinc-400 hover:text-zinc-200'
+                    ? 'bg-white/[0.12] text-white'
+                    : 'text-zinc-500 hover:text-zinc-200'
                 }`}
               >
-                Local 1 PC
+                Local
               </button>
               <button
                 type="button"
                 aria-pressed={syncMode === 'remote'}
                 onClick={() => handleToggleSyncMode('remote')}
                 title="Mode Remote: Benarkan Admin phone/iOS (Link Admin) sync melalui Cloudflare ke OBS local"
-                className={`px-2 py-0.5 rounded-full text-[10px] font-bold transition cursor-pointer ${
+                className={`px-2 py-0.5 rounded-full text-[10px] font-semibold transition cursor-pointer whitespace-nowrap ${
                   syncMode === 'remote'
-                    ? 'bg-sky-400 text-zinc-950'
-                    : 'text-zinc-400 hover:text-zinc-200'
+                    ? 'bg-sky-400/90 text-zinc-950 font-bold'
+                    : 'text-zinc-500 hover:text-zinc-200'
                 }`}
               >
-                Remote Phone
+                Remote
               </button>
             </div>
           )}
@@ -11637,12 +11631,12 @@ export default function OverlayMotionStudioView({
               type="button"
               onClick={() => setActiveTab('live-capture')}
               title="Status Sensor Live Dual Capture — klik untuk buka Live Capture"
-              className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[10px] font-black uppercase tracking-wider cursor-pointer transition ${
+              className={`hidden sm:inline-flex items-center gap-1.5 px-2 h-7 rounded-full hover:bg-white/[0.06] text-[11px] font-medium cursor-pointer transition whitespace-nowrap ${
                 liveCaptureSensor.overall === 'blocked'
-                  ? 'bg-rose-500/20 border-rose-500/50 text-rose-300 animate-pulse'
+                  ? 'text-rose-400 animate-pulse'
                   : liveCaptureSensor.isRunning
-                  ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-                  : 'bg-sky-500/15 border-sky-500/35 text-sky-300'
+                  ? 'text-emerald-400'
+                  : 'text-sky-400'
               }`}
             >
               <span
@@ -11656,75 +11650,31 @@ export default function OverlayMotionStudioView({
               />
               <span>
                 {liveCaptureSensor.overall === 'blocked'
-                  ? 'SENSOR RALAT'
+                  ? 'Ralat'
                   : liveCaptureSensor.isRunning
-                  ? 'CAPTURE LIVE'
-                  : 'CAPTURE STANDBY'}
+                  ? 'Rec'
+                  : 'Standby'}
               </span>
             </button>
           )}
         </div>
 
-        {/* Right Quick Controls */}
-        <div className="flex items-center gap-1.5 shrink-0">
-          {savingPreset ? (
-            <form onSubmit={handleSaveUserPreset} className="inline-flex items-center gap-1">
-              <input
-                type="text"
-                value={newPresetName}
-                onChange={(e) => setNewPresetName(e.target.value)}
-                placeholder="Nama profile…"
-                maxLength={32}
-                autoFocus
-                className="bg-[#121216] border border-[#D7FF00]/60 rounded-lg px-2 py-1 text-xs text-white focus:outline-none w-32"
-              />
-              <button
-                type="submit"
-                className="px-2 py-1 rounded-lg bg-[#D7FF00] hover:bg-[#e5ff47] text-zinc-950 text-xs font-bold cursor-pointer"
-              >
-                Simpan
-              </button>
-              <button
-                type="button"
-                onClick={() => setSavingPreset(false)}
-                className="px-2 py-1 rounded-lg bg-white/[0.06] text-zinc-400 hover:text-white text-xs cursor-pointer"
-              >
-                Batal
-              </button>
-            </form>
-          ) : (
-            <button
-              type="button"
-              onClick={() => {
-                const currentPreset = userPresets.find((p) => p.id === selectedPresetId);
-                setNewPresetName(currentPreset ? currentPreset.name : '');
-                setSavingPreset(true);
-              }}
-              title="Simpan perubahan semasa ke Profile & awan"
-              className={`um-keycap inline-flex items-center gap-1.5 transition cursor-pointer ${
-                presetSavedFlash ? '!border-emerald-500/60 !text-emerald-300' : ''
-              }`}
-            >
-              {presetSavedFlash ? <Check className="w-3.5 h-3.5" /> : <Save className="w-3.5 h-3.5 text-zinc-400" />}
-              <span className="hidden sm:inline">
-                {presetSavedFlash ? 'Tersimpan!' : 'Save Profile'}
-              </span>
-            </button>
-          )}
+        {/* Right Quick Controls — ghost icons + 2 tactile keycaps only */}
+        <div className="flex items-center gap-1 shrink-0">
+          <DesktopOtaSidecarPills />
           <button
             type="button"
             onClick={handleUndo}
             disabled={undoCount === 0}
             title="Undo perubahan terakhir (Ctrl+Z)"
             aria-label="Undo perubahan terakhir"
-            className="um-keycap hidden sm:inline-flex items-center gap-1 disabled:opacity-35 transition cursor-pointer disabled:cursor-not-allowed"
+            className="hidden sm:inline-flex items-center gap-0.5 h-7 px-1.5 rounded-full hover:bg-white/[0.07] text-zinc-400 hover:text-white disabled:opacity-30 transition cursor-pointer disabled:cursor-not-allowed"
           >
             <Undo2 className="w-3.5 h-3.5" />
             {undoCount > 0 && (
               <span className="font-mono text-[10px] text-zinc-400 tabular-nums">{undoCount}</span>
             )}
           </button>
-          <DesktopOtaSidecarPills />
           {onRefreshApp && (
             <button
               type="button"
@@ -11736,31 +11686,76 @@ export default function OverlayMotionStudioView({
                   : 'Muat semula app untuk semak & tarik kemas kini terkini'
               }
               aria-label="Muat semula Studio"
-              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-xs font-semibold transition cursor-pointer disabled:opacity-60 ${
+              className={`inline-flex items-center gap-1 h-7 px-2 rounded-full text-[11px] font-medium transition cursor-pointer disabled:opacity-60 ${
                 hasAppUpdate
-                  ? 'bg-[#D7FF00] hover:bg-[#e5ff47] border-[#D7FF00] text-zinc-950 font-black'
-                  : 'border-white/[0.10] hover:border-white/[0.24] bg-white/[0.02] hover:bg-white/[0.06] text-zinc-300 hover:text-white'
+                  ? 'bg-[#D7FF00] hover:bg-[#e5ff47] text-zinc-950 font-bold px-2.5'
+                  : 'hover:bg-white/[0.07] text-zinc-400 hover:text-white'
               }`}
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingApp ? 'animate-spin' : ''}`} />
               {hasAppUpdate && <span className="hidden sm:inline">Update</span>}
             </button>
           )}
+          <div className="hidden sm:block w-px h-4 bg-white/[0.08] mx-1" aria-hidden="true" />
+          {savingPreset ? (
+            <form onSubmit={handleSaveUserPreset} className="inline-flex items-center gap-1">
+              <input
+                type="text"
+                value={newPresetName}
+                onChange={(e) => setNewPresetName(e.target.value)}
+                placeholder="Nama profile…"
+                maxLength={32}
+                autoFocus
+                className="bg-[#101012] border border-[#D7FF00]/50 rounded-full px-2.5 py-1 text-xs text-white focus:outline-none w-32"
+              />
+              <button
+                type="submit"
+                className="h-7 px-2.5 rounded-full bg-[#D7FF00] hover:bg-[#e5ff47] text-zinc-950 text-xs font-bold cursor-pointer"
+              >
+                OK
+              </button>
+              <button
+                type="button"
+                onClick={() => setSavingPreset(false)}
+                className="h-7 px-2 rounded-full text-zinc-400 hover:text-white text-xs cursor-pointer"
+              >
+                ×
+              </button>
+            </form>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                const currentPreset = userPresets.find((p) => p.id === selectedPresetId);
+                setNewPresetName(currentPreset ? currentPreset.name : '');
+                setSavingPreset(true);
+              }}
+              title="Simpan perubahan semasa ke Profile & awan"
+              className={`um-keycap inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
+                presetSavedFlash ? '!border-emerald-500/60 !text-emerald-300' : ''
+              }`}
+            >
+              {presetSavedFlash ? <Check className="w-3.5 h-3.5" /> : <Save className="w-3.5 h-3.5 text-zinc-400" />}
+              <span className="hidden sm:inline">
+                {presetSavedFlash ? 'Tersimpan' : 'Save'}
+              </span>
+            </button>
+          )}
           <button
             type="button"
             onClick={handleCopyTopObsUrl}
             title="Salin pautan OBS Browser Source"
-            className="um-keycap-primary inline-flex items-center gap-1.5 transition cursor-pointer"
+            className="um-keycap-primary inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap ml-0.5"
           >
-            {copiedTopUrl ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-            <span className="hidden sm:inline">{copiedTopUrl ? 'URL Disalin' : 'Salin OBS'}</span>
+            {copiedTopUrl ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+            <span className="hidden sm:inline">{copiedTopUrl ? 'Disalin' : 'Salin OBS'}</span>
           </button>
           {!ownerEmail && onOpenAuth ? (
             <button
               type="button"
               onClick={onOpenAuth}
               title="Log masuk akaun (contoh: Master1) untuk tarik Profile, Preset & Data Manager dari awan"
-              className="px-2.5 py-1 rounded-lg bg-[#D7FF00] hover:bg-[#e5ff47] text-zinc-950 text-xs font-black inline-flex items-center gap-1 transition cursor-pointer"
+              className="ml-1 h-7 px-2.5 rounded-full hover:bg-white/[0.08] text-zinc-200 text-xs font-semibold inline-flex items-center gap-1 transition cursor-pointer whitespace-nowrap"
             >
               <LogIn className="w-3.5 h-3.5" />
               <span>Log Masuk</span>
@@ -11771,7 +11766,7 @@ export default function OverlayMotionStudioView({
                 type="button"
                 onClick={() => setActiveTab('profiles')}
                 title={`Log masuk sebagai ${ownerEmail} — klik untuk buka senarai Profile`}
-                className="w-7 h-7 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[11px] font-black uppercase flex items-center justify-center cursor-pointer"
+                className="ml-1 w-7 h-7 rounded-full bg-white/[0.08] hover:bg-white/[0.14] text-emerald-300 text-[11px] font-bold uppercase flex items-center justify-center cursor-pointer transition"
               >
                 {String(ownerEmail).charAt(0)}
               </button>

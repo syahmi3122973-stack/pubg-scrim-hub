@@ -132,7 +132,7 @@ export default function DesktopOtaSidecarPills() {
   const hasWebUpdate = Boolean(otaInfo?.updateAvailable);
   const exeVer = otaStatus?.currentExeVersion || otaInfo?.currentExeVersion || '';
   const bundleVer = (otaStatus?.state?.activeBundleVersion || otaStatus?.activeBundleVersion || otaInfo?.activeBundleVersion || '').replace(/^commit-/, '');
-  const versionBadge = exeVer ? `v${exeVer}${bundleVer ? ` · ${bundleVer}` : ''}` : bundleVer;
+  const versionBadge = exeVer ? `v${exeVer}` : bundleVer;
   const sidecarOk = Boolean(sidecar?.healthy);
   const sidecarReason = sidecarOk
     ? `RapidOCR Sidecar aktif (${sidecar?.url || 'http://127.0.0.1:4178'})`
@@ -146,25 +146,25 @@ export default function DesktopOtaSidecarPills() {
       {versionBadge && (
         <span
           title={`Desktop: ${exeVer ? `v${exeVer}` : '-'} | Web Bundle: ${bundleVer || 'embedded'}`}
-          className="hidden lg:inline-flex items-center px-2 py-1 rounded-lg border border-white/[0.08] bg-white/[0.02] font-mono tabular-nums text-[10px] font-semibold text-zinc-400 select-text"
+          className="hidden xl:inline-flex items-center px-1.5 py-0.5 font-mono tabular-nums text-[10px] font-medium text-zinc-500 hover:text-zinc-300 transition select-text shrink-0"
         >
           {versionBadge}
         </span>
       )}
-      <div className="relative hidden sm:inline-flex">
+      <div className="relative hidden sm:inline-flex shrink-0">
         <button
           type="button"
           onClick={() => setSidecarOpen((v) => !v)}
           title={`${sidecarReason} — klik untuk lihat butiran / restart`}
           aria-label="Status & diagnostik RapidOCR Sidecar"
-          className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border border-white/[0.10] hover:border-white/[0.24] bg-white/[0.02] hover:bg-white/[0.06] text-[11px] font-semibold text-zinc-300 transition cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-2 h-7 rounded-full hover:bg-white/[0.06] text-[11px] font-medium text-zinc-400 hover:text-zinc-100 transition cursor-pointer whitespace-nowrap"
         >
           <span
-            className={`w-2 h-2 rounded-full ${
+            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
               sidecarBusy ? 'bg-amber-400 animate-pulse' : sidecarOk ? 'bg-emerald-400' : 'bg-rose-400'
             }`}
           />
-          <span>IGN AI</span>
+          <span>AI</span>
         </button>
         {sidecarOpen && (
           <div className="absolute right-0 top-full mt-2 w-72 z-50 rounded-xl bg-[#11131A]/95 backdrop-blur-md border border-white/15 p-3 shadow-2xl text-xs space-y-2">
@@ -199,22 +199,22 @@ export default function DesktopOtaSidecarPills() {
         )}
       </div>
 
-      <div className="relative inline-flex">
+      <div className="relative inline-flex shrink-0">
         <button
           type="button"
           disabled={otaBusy}
           onClick={handleApplyOrCheck}
           title={otaInfo?.message || 'Semak & tarik kemaskini Web OTA pantas (~1–2s)'}
           aria-label="Refresh Web Update"
-          className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-xs font-semibold transition cursor-pointer disabled:opacity-60 ${
+          className={`inline-flex items-center gap-1 h-7 px-2 rounded-full text-[11px] font-medium transition cursor-pointer disabled:opacity-60 whitespace-nowrap ${
             hasWebUpdate
-              ? 'bg-[#D7FF00] hover:bg-[#e5ff47] border-[#D7FF00] text-zinc-950 font-black'
-              : 'border-white/[0.10] hover:border-white/[0.24] bg-white/[0.02] hover:bg-white/[0.06] text-zinc-300 hover:text-white'
+              ? 'bg-[#D7FF00] hover:bg-[#e5ff47] text-zinc-950 font-bold px-2.5'
+              : 'hover:bg-white/[0.06] text-zinc-400 hover:text-zinc-100'
           }`}
         >
           <RefreshCw className={`w-3.5 h-3.5 ${otaBusy ? 'animate-spin' : ''}`} />
           <span className="hidden md:inline">
-            {hasWebUpdate ? 'Refresh Web Update' : 'Web OTA'}
+            {hasWebUpdate ? 'Update' : 'OTA'}
           </span>
         </button>
         {otaMsg && (
