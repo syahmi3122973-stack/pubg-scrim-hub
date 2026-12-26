@@ -2788,6 +2788,7 @@ export function learnFromAdbScan(mem, { zone = 'top', scan = null, canvasW = 0, 
   // Closed-loop pixel-grid auto-calibration strictly on `top -> mid` landing
   let tuned = false;
   let note = '';
+  let microSwipe = null;
   const tr = mem.lastTransition;
   if (tr && tr.fromZone === 'top' && tr.toZone === 'mid') {
     mem.lastTransition = null;
@@ -2807,6 +2808,16 @@ export function learnFromAdbScan(mem, { zone = 'top', scan = null, canvasW = 0, 
       mem.cal.tunedCount += 1;
       tuned = true;
       note = `Overshoot (langkau #${topMax + 1}..#${midMin - 1}): pendekkan drag Y -${shrink}% (${mem.cal.midLowPct}%→${mem.cal.midHighPct}%)`;
+      const nudgeDelta = Math.min(28, Math.max(12, Math.round(skippedRows * rowStepPct * 0.72)));
+      microSwipe = {
+        direction: 'up',
+        durationMs: 700,
+        xPct: mem.cal.xPct,
+        lowPct: Math.min(72, 42 + Math.round(nudgeDelta / 2)),
+        highPct: Math.max(24, 42 - Math.round(nudgeDelta / 2)),
+        targetZone: 'mid',
+        reason: `Undur halus +${skippedRows} baris (betulkan langkau #${topMax + 1}..#${midMin - 1})`,
+      };
     } else if (midMin !== null && midMin <= topMin + 2 && uniqueSlots.length >= 6) {
       // UNDERSHOOT: still sitting on TOP page -> boost drag Y by pixel-grid delta + touch slop
       const grow = Math.min(12, Math.max(5, Math.round(rowStepPct * 0.28)));
@@ -2815,6 +2826,15 @@ export function learnFromAdbScan(mem, { zone = 'top', scan = null, canvasW = 0, 
       mem.cal.tunedCount += 1;
       tuned = true;
       note = `Undershoot (masih di #${midMin}): panjangkan drag Y +${grow}% (${mem.cal.midLowPct}%→${mem.cal.midHighPct}%)`;
+      microSwipe = {
+        direction: 'down',
+        durationMs: Math.max(900, mem.cal.midDurationMs),
+        xPct: mem.cal.xPct,
+        lowPct: mem.cal.midLowPct,
+        highPct: mem.cal.midHighPct,
+        targetZone: 'mid',
+        reason: `Swipe semula ke P2 dengan drag Y baharu (${mem.cal.midLowPct}%→${mem.cal.midHighPct}%)`,
+      };
     } else if (unresolvedCount >= 3 || shiftedCount >= 2) {
       // HALF-CUT / MISALIGNED landing on MID -> nudge drag slightly & re-anchor cleanly at TOP next cycle
       const nextDelta = Math.max(22, curDelta - 2);
@@ -2833,7 +2853,7 @@ export function learnFromAdbScan(mem, { zone = 'top', scan = null, canvasW = 0, 
     mem.needsReanchorTop = false;
   }
 
-  return { tuned, note, visualZone: normZone };
+  return { tuned, note, visualZone: normZone, microSwipe };
 }
 
 /**

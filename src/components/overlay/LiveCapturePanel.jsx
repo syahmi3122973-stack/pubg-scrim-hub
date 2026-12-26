@@ -584,6 +584,8 @@ export default function LiveCapturePanel({
       killDripTimerRef.current = null;
     }
     killDripRef.current.clear();
+    cardTemporalBufRef.current.clear();
+    adbMicroAtRef.current = 0;
   }, []);
   const postMatchConsensusRef = useRef({ key: '', count: 0, committedMatchIdx: null });
   const postResultSweepRef = useRef({ active: false, cancel: false });
@@ -610,6 +612,10 @@ export default function LiveCapturePanel({
   // Smooth Kill Drip Queue (`+1 kill / 1.00s` with self-canceling correction on over-reads)
   const killDripRef = useRef(new Map()); // slot -> { targetKills, shownKills, meta, matchIdx }
   const killDripTimerRef = useRef(null);
+  // Temporal 3-frame median ring buffer per slot (suppresses 1-frame flash/smoke/compression glitches)
+  const cardTemporalBufRef = useRef(new Map()); // slot -> { rows: [[],[],[],[]], bg: [], p98: [], dim: [] }
+  // Anti-loop guard for instant post-swipe ADB micro-correction (max 1 retry per 2.5s)
+  const adbMicroAtRef = useRef(0);
   const [adbMemoryUi, setAdbMemoryUi] = useState({
     routeText: 'TOP → MID → BOT',
     xPct: 50,
@@ -717,6 +723,8 @@ export default function LiveCapturePanel({
       killDripTimerRef.current = null;
     }
     killDripRef.current.clear();
+    cardTemporalBufRef.current.clear();
+    adbMicroAtRef.current = 0;
       adbZoneRef.current = 'top';
       adbScrollMemRef.current.pageSlots = { top: [], mid: [], bot: [] };
       adbScrollMemRef.current.lastTransition = null;
@@ -1029,6 +1037,50 @@ export default function LiveCapturePanel({
           details: { resKey, cal: { ...calNow }, pageSlots: { ...adbScrollMemRef.current.pageSlots } },
           captureSnapshot: true,
         });
+      }
+      // Instant 1-shot ADB micro-correction on overshoot/undershoot (with 2.5s anti-loop guard)
+      const adbNow = adbConfigRef.current;
+      if (
+        tuneRes.microSwipe &&
+        isRunningRef.current &&
+        !replayActiveRef.current &&
+        captureModeRef.current === 'single' &&
+        adbNow.enabled &&
+        adbNow.bridgeOnline &&
+        adbNow.serial &&
+        Date.now() - adbMicroAtRef.current >= 2500
+      ) {
+        adbMicroAtRef.current = Date.now();
+        const ms = tuneRes.microSwipe;
+        sendAdbScrollSwipe({
+          serial: adbNow.serial,
+          direction: ms.direction,
+          durationMs: ms.durationMs,
+          xPct: ms.xPct,
+          lowPct: ms.lowPct,
+          highPct: ms.highPct,
+        })
+          .then((res) => {
+            if (res?.ok) {
+              slotCacheRefs.current.A.clear();
+              adbZoneRef.current = ms.targetZone || 'mid';
+              const settleAt = Date.now() + 850;
+              adbSettlingUntilRef.current = settleAt;
+              adbLastScrollAtRef.current = settleAt;
+              appendLog('info', `⚡ ADB Micro-Correct: ${ms.reason}`);
+              recordForensic({
+                category: 'ADB_SENSOR',
+                action: 'ADB_MICRO_CORRECT',
+                reasonCode: 'ADB_INSTANT_CORRECTION',
+                priority: 'normal',
+                source: 'A',
+                message: `ADB Micro-Correct: ${ms.reason}`,
+                details: { ...ms },
+                captureSnapshot: false,
+              });
+            }
+          })
+          .catch(() => {});
       }
     }
 
@@ -2166,6 +2218,35 @@ export default function LiveCapturePanel({
           );
 
           const rawLumas = Array.isArray(card.rowMaxLumas) ? card.rowMaxLumas : null;
+          // Temporal 3-frame median smoothing per slot/row to reject 1-frame flash, smoke or compression spikes
+          const median3 = (arr) => {
+            if (!arr.length) return 0;
+            const sorted = [...arr].sort((a, b) => a - b);
+            return sorted[Math.floor(sorted.length / 2)];
+          };
+          let tBuf = cardTemporalBufRef.current.get(slotNum);
+          if (!tBuf) {
+            tBuf = { rows: [[], [], [], []], bg: [], dim: [] };
+            cardTemporalBufRef.current.set(slotNum, tBuf);
+          }
+          const pushCap = (list, val) => {
+            list.push(val);
+            if (list.length > 3) list.shift();
+          };
+          if (Number.isFinite(Number(card.bgMedian))) pushCap(tBuf.bg, Number(card.bgMedian));
+          pushCap(tBuf.dim, card.isDimmed ? 1 : 0);
+          let smoothLumas = rawLumas;
+          if (rawLumas && rawLumas.length > 0) {
+            smoothLumas = rawLumas.map((v, rIdx) => {
+              if (rIdx < 4 && Number.isFinite(Number(v))) {
+                pushCap(tBuf.rows[rIdx], Number(v));
+                return tBuf.rows[rIdx].length >= 2 ? median3(tBuf.rows[rIdx]) : Number(v);
+              }
+              return v;
+            });
+          }
+          const smoothBg = tBuf.bg.length >= 2 ? median3(tBuf.bg) : card.bgMedian;
+          const smoothDim = tBuf.dim.length >= 2 ? median3(tBuf.dim) === 1 : Boolean(card.isDimmed);
           const prevAliveCount = Number.isFinite(Number(nextTracked[slotNum]?.aliveCount))
             ? Number(nextTracked[slotNum].aliveCount)
             : null;
@@ -2181,9 +2262,9 @@ export default function LiveCapturePanel({
           const aliveStep = stepSquadAliveState(updatedState, {
             eliminated: nextEliminated,
             reviveAlive: reviveAliveCommit,
-            isDimmed: Boolean(card.isDimmed),
-            rowMaxLumas: rawLumas,
-            bgMedian: card.bgMedian,
+            isDimmed: smoothDim,
+            rowMaxLumas: smoothLumas,
+            bgMedian: smoothBg,
             knownRosterCount: knownRosterPlayers,
             stableRemainingPlayers,
             globalTrackedAliveSum,
@@ -2927,6 +3008,8 @@ export default function LiveCapturePanel({
       killDripTimerRef.current = null;
     }
     killDripRef.current.clear();
+    cardTemporalBufRef.current.clear();
+    adbMicroAtRef.current = 0;
       adbZoneRef.current = 'top';
       endgameTurboRef.current = false;
       setEndgameTurbo(false);
@@ -3725,6 +3808,8 @@ export default function LiveCapturePanel({
       killDripTimerRef.current = null;
     }
     killDripRef.current.clear();
+    cardTemporalBufRef.current.clear();
+    adbMicroAtRef.current = 0;
     slotCacheRefs.current.A.clear();
     slotCacheRefs.current.B.clear();
     ignCacheRef.current.clear();
