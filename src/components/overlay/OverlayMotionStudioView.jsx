@@ -1342,6 +1342,8 @@ export default function OverlayMotionStudioView({
     }
   });
   const [showStandingsIgn, setShowStandingsIgn] = useState(true);
+  const [showStandingsLogo, setShowStandingsLogo] = useState(true);
+  const [showStandingsFlag, setShowStandingsFlag] = useState(true);
   const isDesktopApp = useMemo(() => isDesktopOverlayApp(), []);
   const [syncMode, setSyncMode] = useState(() => getOverlaySyncMode());
   const [obsDomainMode, setObsDomainMode] = useState(() =>
@@ -1726,7 +1728,7 @@ export default function OverlayMotionStudioView({
     syncScaledSizer(sheetsSizerRef.current, sheetsTableRef.current, sheetsZoom);
     const id = requestAnimationFrame(syncSheetsPanMetrics);
     return () => cancelAnimationFrame(id);
-  }, [sheetsZoom, standingsInputMode, sheetsViewScope, matchesCountForPan, showStandingsIgn, syncSheetsPanMetrics]);
+  }, [sheetsZoom, standingsInputMode, sheetsViewScope, matchesCountForPan, showStandingsIgn, showStandingsLogo, showStandingsFlag, syncSheetsPanMetrics]);
 
   useEffect(() => {
     casterScaleRef.current = casterScale;
@@ -8534,6 +8536,44 @@ export default function OverlayMotionStudioView({
                         All ({standingsMatches.length})
                       </button>
                     </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowStandingsFlag((p) => !p)}
+                        aria-pressed={showStandingsFlag}
+                        title={showStandingsFlag ? 'Sembunyi lajur Flag' : 'Papar lajur Flag'}
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-medium inline-flex items-center gap-1 cursor-pointer transition whitespace-nowrap ${
+                          showStandingsFlag ? 'bg-white/[0.08] text-zinc-200' : 'text-zinc-500 hover:bg-white/[0.06]'
+                        }`}
+                      >
+                        {showStandingsFlag ? <Eye className="w-2.5 h-2.5" /> : <EyeOff className="w-2.5 h-2.5" />}
+                        <span>Flag</span>
+                      </button>
+                    {canEditTeamLogo && (
+                      <button
+                        type="button"
+                        onClick={() => setShowStandingsLogo((p) => !p)}
+                        aria-pressed={showStandingsLogo}
+                        title={showStandingsLogo ? 'Sembunyi lajur Logo' : 'Papar lajur Logo'}
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-medium inline-flex items-center gap-1 cursor-pointer transition whitespace-nowrap ${
+                          showStandingsLogo ? 'bg-white/[0.08] text-zinc-200' : 'text-zinc-500 hover:bg-white/[0.06]'
+                        }`}
+                      >
+                        {showStandingsLogo ? <Eye className="w-2.5 h-2.5" /> : <EyeOff className="w-2.5 h-2.5" />}
+                        <span>Logo</span>
+                      </button>
+                    )}
+                      <button
+                        type="button"
+                        onClick={() => setShowStandingsIgn((p) => !p)}
+                        aria-pressed={showStandingsIgn}
+                        title={showStandingsIgn ? 'Sembunyi lajur IGN' : 'Papar lajur IGN'}
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-medium inline-flex items-center gap-1 cursor-pointer transition whitespace-nowrap ${
+                          showStandingsIgn ? 'bg-white/[0.08] text-zinc-200' : 'text-zinc-500 hover:bg-white/[0.06]'
+                        }`}
+                      >
+                        {showStandingsIgn ? <Eye className="w-2.5 h-2.5" /> : <EyeOff className="w-2.5 h-2.5" />}
+                        <span>IGN</span>
+                      </button>
                     {canEditTeamLogo && (
                       <button
                         type="button"
@@ -9009,14 +9049,16 @@ export default function OverlayMotionStudioView({
                         <th rowSpan={2} className="w-[68px] py-1.5 px-1.5 text-center border-r border-white/[0.08]">
                           Tag
                         </th>
-                        {canEditTeamLogo && (
+                        {canEditTeamLogo && showStandingsLogo && (
                           <th rowSpan={2} className="w-9 py-1.5 px-1 text-center border-r border-white/[0.08]">
                             Logo
                           </th>
                         )}
-                        <th rowSpan={2} className="w-[88px] py-1.5 px-1 text-center border-r border-white/[0.08]">
-                          Flag
-                        </th>
+                        {showStandingsFlag && (
+                          <th rowSpan={2} className="w-[88px] py-1.5 px-1 text-center border-r border-white/[0.08]">
+                            Flag
+                          </th>
+                        )}
                         <th rowSpan={2} className="min-w-[155px] py-1.5 px-2 text-left border-r border-white/[0.08]">
                           Name Team
                         </th>
@@ -9061,7 +9103,7 @@ export default function OverlayMotionStudioView({
                       {sheetRows.length === 0 ? (
                         <tr>
                           <td
-                            colSpan={11 + (canEditTeamLogo ? 1 : 0) + (showStandingsIgn ? 1 : 0) + (showStatusControl ? 1 : 0) + (showWwcdControl ? 1 : 0)}
+                            colSpan={10 + (showStandingsFlag ? 1 : 0) + (canEditTeamLogo && showStandingsLogo ? 1 : 0) + (showStandingsIgn ? 1 : 0) + (showStatusControl ? 1 : 0) + (showWwcdControl ? 1 : 0)}
                             className="py-8 px-4 text-center font-sans text-xs text-zinc-400"
                           >
                             Tiada team padan dengan &ldquo;{standingsSearch}&rdquo;.
@@ -9170,13 +9212,14 @@ export default function OverlayMotionStudioView({
                                   }`}
                                 />
                               </td>
-                              {canEditTeamLogo && (
+                              {canEditTeamLogo && showStandingsLogo && (
                                 <td className="p-0.5 border-r border-white/[0.07] text-center">
                                   <div className="flex justify-center">
                                     {renderTeamLogoBox(row, slotNum, isLocked)}
                                   </div>
                                 </td>
                               )}
+                              {showStandingsFlag && (
                               <td className="p-0 border-r border-white/[0.07] text-center">
                                 {(() => {
                                   const curCode = String(row.countryCode || '').trim().toUpperCase();
@@ -9253,6 +9296,7 @@ export default function OverlayMotionStudioView({
                                   );
                                 })()}
                               </td>
+                              )}
                               <td className="p-0 border-r border-white/[0.07] font-sans">
                                 <SheetCellInput
                                   cellRef={(el) => {
