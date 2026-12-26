@@ -671,6 +671,7 @@ export async function extractAttendanceFromFiles(
             tessedit_char_whitelist: '0123456789',
             tessedit_pageseg_mode: '7',
           });
+          worker.__shParamKey = null;
           const slotRes = await worker.recognize(slotCrop);
           let rawDigits = String(slotRes?.data?.text || '').replace(/\D/g, '');
           if (rawDigits.length < 2) {
@@ -678,6 +679,7 @@ export async function extractAttendanceFromFiles(
               tessedit_char_whitelist: '0123456789',
               tessedit_pageseg_mode: '8',
             });
+            worker.__shParamKey = null;
             const slotRes8 = await worker.recognize(slotCrop);
             const d8 = String(slotRes8?.data?.text || '').replace(/\D/g, '');
             if (d8.length >= 2 || (!rawDigits && d8)) {
@@ -702,6 +704,7 @@ export async function extractAttendanceFromFiles(
             tessedit_char_whitelist: '',
             tessedit_pageseg_mode: '6',
           });
+          worker.__shParamKey = null;
           const ignRes = await worker.recognize(ignCrop);
           const rawLines = String(ignRes?.data?.text || '')
             .replace(/\r/g, '\n')
@@ -722,6 +725,7 @@ export async function extractAttendanceFromFiles(
                 tessedit_char_whitelist: '',
                 tessedit_pageseg_mode: '7',
               });
+              worker.__shParamKey = null;
               for (let sIdx = 0; sIdx < segs.length; sIdx += 1) {
                 if (rawLines.length === segs.length && rawLines[sIdx]?.length >= 2) {
                   psm7Players.push(rawLines[sIdx]);
@@ -1022,6 +1026,7 @@ async function recognizeCardRankNumber(worker, canvas, { x, y, w, h }) {
       tessedit_char_whitelist: '0123456789',
       tessedit_pageseg_mode: psm,
     });
+    worker.__shParamKey = null;
     const res = await worker.recognize(crop);
     const digits = String(res?.data?.text || '').replace(/\D/g, '');
     const num = clampInt(digits.slice(0, 2), 1, 25, 0);
@@ -1253,6 +1258,7 @@ async function readIsolatedDigitCandidate(worker, lineCanvas, lineHint = null) {
       tessedit_char_whitelist: '0123456789',
       tessedit_pageseg_mode: psm,
     });
+    worker.__shParamKey = null;
     const dRes = await worker.recognize(iso.canvas);
     const dStr = String(dRes?.data?.text || '').replace(/\D/g, '');
     if (!dStr) continue;

@@ -753,9 +753,10 @@ async function readRemainingPlayersCrop(worker, canvas, rect, scale, teamCount) 
           pad: 12,
         }
       );
-      await worker.setParameters({
-        tessedit_char_whitelist: '0123456789',
-        tessedit_pageseg_mode: '7',
+      await setWorkerParamsCached(worker, {
+        whitelist: '0123456789',
+        psm: '7',
+        noDawg: true,
       });
       const rRes = await worker.recognize(remCrop);
       const allDigits = String(rRes?.data?.text || '').replace(/\D/g, '');
@@ -786,9 +787,10 @@ async function readSpectatorTeamCounter(worker, canvas, rect) {
       bgMargin,
       pad: 14,
     });
-    await worker.setParameters({
-      tessedit_char_whitelist: '',
-      tessedit_pageseg_mode: '7',
+    await setWorkerParamsCached(worker, {
+      whitelist: '',
+      psm: '7',
+      noDawg: false,
     });
     const res = await worker.recognize(fullCrop);
     const text = String(res?.data?.text || '');
@@ -830,9 +832,10 @@ async function readSpectatorTeamCounter(worker, canvas, rect) {
         pad: 16,
       });
       for (const psm of ['7', '8']) {
-        await worker.setParameters({
-          tessedit_char_whitelist: '0123456789',
-          tessedit_pageseg_mode: psm,
+        await setWorkerParamsCached(worker, {
+          whitelist: '0123456789',
+          psm,
+          noDawg: true,
         });
         const res = await worker.recognize(crop);
         const digits = String(res?.data?.text || '').replace(/\D/g, '');
