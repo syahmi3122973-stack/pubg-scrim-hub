@@ -2024,19 +2024,25 @@ export default function LiveCapturePanel({
                 ? 1
                 : 2
               : 1;
+          const cardP94 = Number(card.p94IgnLuma ?? 0);
+          const cardP98 = Number(card.p98IgnLuma ?? 0);
           const wasAbsentDns = Boolean(prevSt.absentDns);
           const isRanklessGhostOut = Boolean(prevSt.eliminated && !prevSt.elimRank);
           const dnsVisibleAliveOnScreen =
             (wasAbsentDns || isRanklessGhostOut) && !card.isEliminated && !card.hasElimsBadge;
+          // Clearly alive bright-white players (even if a shifted next-team slot digit triggers hasElimsBadge in bottom-left ROI)
           const clearlyAliveOnScreen =
-            !card.isEliminated && !card.isDimmed && !card.hasElimsBadge && (card.p98IgnLuma ?? 0) >= 175;
-          if (prevSt.eliminated && card.isEliminated && card.hasElimsBadge && card.isDimmed) {
+            !card.isEliminated && !card.isDimmed && !card.hasElimsBadge && cardP98 >= 175;
+          const strongBrightAlive =
+            !card.isEliminated && cardP94 >= 182 && cardP98 >= 205;
+          const neededHealFrames = dnsVisibleAliveOnScreen ? 1 : clearlyAliveOnScreen ? 2 : 3;
+          if (prevSt.eliminated && card.isEliminated && card.hasElimsBadge && card.isDimmed && cardP94 < 152) {
             prevSt.settledElimScans = (prevSt.settledElimScans || 0) + 1;
             prevSt.aliveHealFrames = 0;
-          } else if (prevSt.eliminated && (dnsVisibleAliveOnScreen || clearlyAliveOnScreen)) {
+          } else if (prevSt.eliminated && (dnsVisibleAliveOnScreen || clearlyAliveOnScreen || strongBrightAlive)) {
             prevSt.aliveHealFrames = (prevSt.aliveHealFrames || 0) + 1;
             prevSt.settledElimScans = 0;
-            if (dnsVisibleAliveOnScreen || prevSt.aliveHealFrames >= 2) {
+            if (prevSt.aliveHealFrames >= neededHealFrames) {
               nextEliminated = false;
               prevSt.absentDns = false;
               nextElimRank = null;
@@ -2053,7 +2059,9 @@ export default function LiveCapturePanel({
                   ? 'DNS_VISIBLE_ON_SCREEN'
                   : isRanklessGhostOut
                     ? 'RANKLESS_GHOST_OUT_REVIVE'
-                    : 'ALIVE_REVIVE_COMMIT',
+                    : strongBrightAlive && !clearlyAliveOnScreen
+                      ? 'BRIGHT_ALIVE_OVERRIDE_BADGE'
+                      : 'ALIVE_REVIVE_COMMIT',
                 priority: 'high',
                 slot: slotNum,
                 teamName: sheetRow?.teamName || '',
@@ -2063,8 +2071,8 @@ export default function LiveCapturePanel({
                 cardRect: card.rect || (Number.isFinite(card.x) ? { x: card.x, y: card.y, w: card.w, h: card.h } : null),
                 message: dnsVisibleAliveOnScreen
                   ? `Batal OUT/DNS tanpa rank Slot #${slotNum} — pasukan hidup dikesan di skrin`
-                  : `Pemulihan ALIVE Slot #${slotNum} (p98IgnLuma=${card.p98IgnLuma})`,
-                details: { p98IgnLuma: card.p98IgnLuma, rowMaxLumas: card.rowMaxLumas || [], badgeDensity: card.badgeDensity, wasAbsentDns, isRanklessGhostOut },
+                  : `Pemulihan ALIVE Slot #${slotNum} (p94=${cardP94}, p98=${cardP98})`,
+                details: { p94IgnLuma: cardP94, p98IgnLuma: cardP98, rowMaxLumas: card.rowMaxLumas || [], badgeDensity: card.badgeDensity, wasAbsentDns, isRanklessGhostOut, strongBrightAlive },
                 captureSnapshot: true,
               });
               appendLog(
@@ -2075,7 +2083,7 @@ export default function LiveCapturePanel({
               );
             }
           }
-          if (!nextEliminated && card.isEliminated) {
+          if (!nextEliminated && card.isEliminated && cardP94 < 158) {
             prevSt.aliveHealFrames = 0;
             prevSt.pendingElimFrames += 1;
             if (prevSt.pendingElimFrames >= neededElimFrames) {
