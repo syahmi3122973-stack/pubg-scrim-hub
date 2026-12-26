@@ -1355,6 +1355,7 @@ async function recognizeKillsInRow(worker, canvas, band, x, w, isGoldBg) {
     tessedit_char_whitelist: '',
     tessedit_pageseg_mode: '7',
   });
+  worker.__shParamKey = null;
   const res3 = await worker.recognize(lineCropC);
   const meta3 = parseKillsLineMeta(res3?.data?.text);
   if (meta3.isSingular && (meta3.kills === null || meta3.kills <= 1)) {
@@ -1397,7 +1398,16 @@ async function readRankBlockFromRegion(
   const rank = fixedRank || (await recognizeCardRankNumber(worker, canvas, { x, y, w, h }));
   if (!rank && !allowZeroRank) return null;
 
-  const bands = detectActiveRowBands(ctx, x + w * 0.2, y + h * 0.04, w * 0.48, h * 0.92, 4, isGoldBg);
+  const ignBands = detectActiveRowBands(ctx, x + w * 0.2, y + h * 0.04, w * 0.48, h * 0.92, 4, isGoldBg);
+  // Also scan the right "X eliminations" column so players with blank/invisible IGNs (e.g. Rank 18 row 4: "2 eliminations") are never skipped
+  const killBands = detectActiveRowBands(ctx, x + w * 0.72, y + h * 0.04, w * 0.25, h * 0.92, 4, isGoldBg);
+  const bands = [...ignBands];
+  for (const kb of killBands) {
+    const kMid = kb.y + kb.h / 2;
+    const matched = ignBands.some((ib) => Math.abs(ib.y + ib.h / 2 - kMid) <= Math.max(ib.h, kb.h) * 0.65);
+    if (!matched && bands.length < 4) bands.push(kb);
+  }
+  bands.sort((a, b) => a.y - b.y);
   if (bands.length === 0) return null;
 
   const players = [];
@@ -1416,6 +1426,7 @@ async function readRankBlockFromRegion(
       tessedit_char_whitelist: '',
       tessedit_pageseg_mode: '7',
     });
+    worker.__shParamKey = null;
     const ignRes = await worker.recognize(ignCrop);
     let ign = cleanOcrIgnLine(ignRes?.data?.text);
     if (ign.length < 3) {
