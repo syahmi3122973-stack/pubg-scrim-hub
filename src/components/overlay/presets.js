@@ -387,14 +387,30 @@ function normalizeMatchScore(raw) {
         .map((p) => ({
           ign: String(p?.ign || '').trim().slice(0, 32),
           kills: Math.max(0, Math.min(99, Math.floor(Number(p?.kills) || 0))),
+          ...(p?.alive === false ? { alive: false } : p?.alive === true ? { alive: true } : {}),
         }))
         .filter((p) => p.ign)
     : null;
+  const eliminated = Boolean(raw?.eliminated);
+  const hasRawAliveCount =
+    raw?.aliveCount !== '' && raw?.aliveCount !== null && raw?.aliveCount !== undefined && Number.isFinite(Number(raw.aliveCount));
+  const rawMask = Array.isArray(raw?.aliveMask) && raw.aliveMask.length > 0 ? raw.aliveMask.slice(0, 4) : null;
+  const aliveCount = eliminated
+    ? 0
+    : hasRawAliveCount
+    ? Math.max(0, Math.min(4, Math.round(Number(raw.aliveCount))))
+    : rawMask
+    ? Math.max(0, Math.min(4, rawMask.filter(Boolean).length))
+    : undefined;
+  const aliveMask =
+    aliveCount !== undefined ? [0, 1, 2, 3].map((k) => k < aliveCount) : undefined;
   return {
     rank: raw?.rank === '' || raw?.rank === null || raw?.rank === undefined ? '' : Number(raw.rank),
     kills: Math.max(0, Number(raw?.kills) || 0),
     bonusPts: Number(raw?.bonusPts) || 0,
-    eliminated: Boolean(raw?.eliminated),
+    eliminated,
+    ...(aliveCount !== undefined ? { aliveCount } : {}),
+    ...(aliveMask ? { aliveMask } : {}),
     ...(playerStats && playerStats.length > 0 ? { playerStats } : {}),
   };
 }

@@ -3940,12 +3940,28 @@ export default function OverlayMotionStudioView({
       const nextScores = { ...(m.scores || {}) };
       for (const r of rows) {
         if (!r?.id) continue;
-        const prevPs = nextScores[r.id]?.playerStats;
+        const prevScore = nextScores[r.id] || {};
+        const prevPs = prevScore.playerStats;
+        const aliveCount = Boolean(r.eliminated)
+          ? 0
+          : Number.isFinite(Number(r.aliveCount))
+          ? Math.max(0, Math.min(4, Math.round(Number(r.aliveCount))))
+          : Number.isFinite(Number(prevScore.aliveCount))
+          ? Math.max(0, Math.min(4, Math.round(Number(prevScore.aliveCount))))
+          : undefined;
+        const aliveMask =
+          aliveCount !== undefined
+            ? [0, 1, 2, 3].map((k) => k < aliveCount)
+            : Array.isArray(r.aliveMask)
+            ? r.aliveMask
+            : prevScore.aliveMask;
         nextScores[r.id] = {
           rank: r.rank ?? '',
           kills: Math.max(0, Number(r.kills) || 0),
           bonusPts: Number(r.bonusPts) || 0,
           eliminated: Boolean(r.eliminated),
+          ...(aliveCount !== undefined ? { aliveCount } : {}),
+          ...(Array.isArray(aliveMask) && aliveMask.length === 4 ? { aliveMask } : {}),
           ...(Array.isArray(prevPs) && prevPs.length > 0 ? { playerStats: prevPs } : {}),
         };
       }
@@ -4230,9 +4246,11 @@ export default function OverlayMotionStudioView({
           if (updatedRow) {
             nextMatches = matches.map((m, i) => {
               if (i !== activeIdx) return m;
+              const prevEntry = m.scores?.[rowId] || {};
               const nextScores = {
                 ...(m.scores || {}),
                 [rowId]: {
+                  ...prevEntry,
                   rank: updatedRow.rank ?? '',
                   kills:
                     updatedRow.kills === '' || updatedRow.kills === null || updatedRow.kills === undefined
@@ -4241,6 +4259,16 @@ export default function OverlayMotionStudioView({
                   killsSet: Boolean(updatedRow.killsSet),
                   bonusPts: Number(updatedRow.bonusPts) || 0,
                   eliminated: Boolean(updatedRow.eliminated),
+                  ...(updatedRow.eliminated
+                    ? { aliveCount: 0, aliveMask: [false, false, false, false] }
+                    : Number.isFinite(Number(updatedRow.aliveCount))
+                    ? {
+                        aliveCount: Math.max(0, Math.min(4, Math.round(Number(updatedRow.aliveCount)))),
+                        aliveMask: [0, 1, 2, 3].map(
+                          (k) => k < Math.max(0, Math.min(4, Math.round(Number(updatedRow.aliveCount))))
+                        ),
+                      }
+                    : {}),
                 },
               };
               for (const cid of clearedRowIds) {
