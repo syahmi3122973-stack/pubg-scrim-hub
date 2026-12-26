@@ -2025,8 +2025,9 @@ export default function LiveCapturePanel({
                 : 2
               : 1;
           const wasAbsentDns = Boolean(prevSt.absentDns);
+          const isRanklessGhostOut = Boolean(prevSt.eliminated && !prevSt.elimRank);
           const dnsVisibleAliveOnScreen =
-            wasAbsentDns && !card.isEliminated && !card.isDimmed && !card.hasElimsBadge;
+            (wasAbsentDns || isRanklessGhostOut) && !card.isEliminated && !card.hasElimsBadge;
           const clearlyAliveOnScreen =
             !card.isEliminated && !card.isDimmed && !card.hasElimsBadge && (card.p98IgnLuma ?? 0) >= 175;
           if (prevSt.eliminated && card.isEliminated && card.hasElimsBadge && card.isDimmed) {
@@ -2048,7 +2049,11 @@ export default function LiveCapturePanel({
               recordForensic({
                 category: 'STATUS_OUT',
                 action: dnsVisibleAliveOnScreen ? 'DNS_REVIVE_INSTANT' : 'ALIVE_REVIVE',
-                reasonCode: dnsVisibleAliveOnScreen ? 'DNS_VISIBLE_ON_SCREEN' : 'ALIVE_REVIVE_COMMIT',
+                reasonCode: wasAbsentDns
+                  ? 'DNS_VISIBLE_ON_SCREEN'
+                  : isRanklessGhostOut
+                    ? 'RANKLESS_GHOST_OUT_REVIVE'
+                    : 'ALIVE_REVIVE_COMMIT',
                 priority: 'high',
                 slot: slotNum,
                 teamName: sheetRow?.teamName || '',
@@ -2057,15 +2062,15 @@ export default function LiveCapturePanel({
                 source: slotKey,
                 cardRect: card.rect || (Number.isFinite(card.x) ? { x: card.x, y: card.y, w: card.w, h: card.h } : null),
                 message: dnsVisibleAliveOnScreen
-                  ? `Batal DNS serta-merta Slot #${slotNum} — pasukan hidup dikesan di skrin`
+                  ? `Batal OUT/DNS tanpa rank Slot #${slotNum} — pasukan hidup dikesan di skrin`
                   : `Pemulihan ALIVE Slot #${slotNum} (p98IgnLuma=${card.p98IgnLuma})`,
-                details: { p98IgnLuma: card.p98IgnLuma, rowMaxLumas: card.rowMaxLumas || [], badgeDensity: card.badgeDensity, wasAbsentDns },
+                details: { p98IgnLuma: card.p98IgnLuma, rowMaxLumas: card.rowMaxLumas || [], badgeDensity: card.badgeDensity, wasAbsentDns, isRanklessGhostOut },
                 captureSnapshot: true,
               });
               appendLog(
                 'warn',
                 dnsVisibleAliveOnScreen
-                  ? `BATAL DNS: Slot #${String(slotNum).padStart(2, '0')} (${sheetRow?.teamName || 'Team'}) dikesan hidup di skrin — status dipulihkan ke IN.`
+                  ? `BATAL OUT/DNS: Slot #${String(slotNum).padStart(2, '0')} (${sheetRow?.teamName || 'Team'}) dikesan hidup di skrin — status dipulihkan ke IN.`
                   : `PEMULIHAN ALIVE: Slot #${String(slotNum).padStart(2, '0')} (${sheetRow?.teamName || 'Team'}) masih aktif di skrin.`
               );
             }
@@ -3534,7 +3539,7 @@ export default function LiveCapturePanel({
           absentDns: true,
           elimRank: null,
           confirmedAliveCount: 0,
-          maxSquadSize: 4,
+          maxSquadSize: 0,
           pendingElimFrames: 0,
         };
         nextTracked[a.slot] = {
