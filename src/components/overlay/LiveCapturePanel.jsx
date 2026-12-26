@@ -2356,7 +2356,14 @@ export default function LiveCapturePanel({
           nextStability[slotNum] = updatedState;
           const nextAliveCount = aliveStep.aliveCount;
           const nextAliveMask = [0, 1, 2, 3].map((k) => k < nextAliveCount);
-          const aliveChanged = prevAliveCount !== null && prevAliveCount !== nextAliveCount;
+          const sheetAliveCount = Number.isFinite(Number(sheetRow?.aliveCount))
+            ? Math.max(0, Math.min(4, Math.round(Number(sheetRow.aliveCount))))
+            : sheetRow?.eliminated
+            ? 0
+            : 4;
+          const aliveChanged =
+            (prevAliveCount !== null && prevAliveCount !== nextAliveCount) ||
+            (Boolean(sheetRow && !sheetRow.locked) && sheetAliveCount !== nextAliveCount);
 
           if (aliveStep.event === 'ALIVE_RECALL_CONFIRMED') {
             recordForensic({
