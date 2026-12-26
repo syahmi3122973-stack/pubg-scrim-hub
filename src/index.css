@@ -1705,6 +1705,52 @@ dialog.scrim-captcha-dialog::backdrop {
   background: rgba(215, 255, 0, 0.45);
 }
 
+/* Compact thin scrollbar-style pan slider (used in Sheets Kiri/Kanan & Atas/Bawah) */
+.um-station input[type="range"].um-pan-slider {
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 9999px;
+  background: transparent;
+  box-shadow: none;
+  cursor: pointer;
+}
+
+.um-station input[type="range"].um-pan-slider:hover {
+  border: none;
+  background: transparent;
+  box-shadow: none;
+}
+
+.um-station input[type="range"].um-pan-slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.um-station input[type="range"].um-pan-slider::-webkit-slider-thumb {
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  border-radius: 9999px;
+  background: var(--g-accent);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.65);
+}
+
+.um-station input[type="range"].um-pan-slider::-moz-range-track {
+  height: 4px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.um-station input[type="range"].um-pan-slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: var(--g-accent);
+  border: none;
+}
+
 @media (max-width: 768px) {
   .um-station {
     padding: 0;

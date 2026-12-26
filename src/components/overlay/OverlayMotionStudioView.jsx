@@ -5861,1151 +5861,117 @@ export default function OverlayMotionStudioView({
         setFontUploading(false);
       }
     };
+    const aliveBarHex = String(st.ingameAliveBarColor || '').trim() || '#38BDF8';
+    const alivePresets = [
+      { hex: '#38BDF8', label: 'Biru' },
+      { hex: '#2DD4A0', label: 'Mint' },
+      { hex: '#CCFF00', label: 'Lime' },
+      { hex: '#F59E0B', label: 'Emas' },
+      { hex: '#EF4444', label: 'Merah' },
+      { hex: '#FFFFFF', label: 'Putih' },
+    ];
+    const allRowsCount = (st.rows || []).filter((r) => r && !r.hidden).length;
+    const flaggedCount = (st.rows || []).filter(
+      (r) => r && !r.hidden && (String(r.countryCode || '').trim() || String(r.countryFlag || '').trim())
+    ).length;
+    const rawLeftGap = st.ingameRankTeamGap;
+    const leftGapVal =
+      rawLeftGap !== null && rawLeftGap !== undefined && rawLeftGap !== '' && Number.isFinite(Number(rawLeftGap))
+        ? Math.max(0, Math.min(36, Math.round(Number(rawLeftGap))))
+        : 10;
+    const rawRightGap = st.ingameTeamAliveGap;
+    const rightGapVal =
+      rawRightGap !== null && rawRightGap !== undefined && rawRightGap !== '' && Number.isFinite(Number(rawRightGap))
+        ? Math.max(0, Math.min(36, Math.round(Number(rawRightGap))))
+        : 12;
+    const hasCustomGap =
+      (rawLeftGap !== null && rawLeftGap !== undefined && rawLeftGap !== '') ||
+      (rawRightGap !== null && rawRightGap !== undefined && rawRightGap !== '');
+    const defaultHdrAlign =
+      showLogo || showFlag ? 'center' : st.ingameTeamTextAlign || 'left';
+    const curHdrAlign = st.ingameHeaderTeamAlign || defaultHdrAlign;
+    const teamRows = [...(st.rows || [])]
+      .map((r, idx) => ({ r, slotNum: Number(r?.slot) || idx + 1 }))
+      .sort((a, b) => a.slotNum - b.slotNum);
+    const globalTeamFont =
+      Number(st.ingameTeamFontPx) >= 8
+        ? Math.max(8, Math.min(28, Math.round(Number(st.ingameTeamFontPx))))
+        : 0;
+    const matchedTarget = teamRows.find((it) => it.r.id === selectedTeamFontRowId) || null;
+    const isAllTeams = !matchedTarget;
+    const targetRow = matchedTarget?.r || null;
+    const curFontPx = isAllTeams
+      ? globalTeamFont
+      : Number(targetRow?.tagFontPx) >= 8
+      ? Math.max(8, Math.min(28, Math.round(Number(targetRow.tagFontPx))))
+      : 0;
+    const customCount = teamRows.filter((it) => Number(it.r?.tagFontPx) >= 8).length;
+    const activeColsSummary = [
+      'RANK',
+      showFlag || showLogo || showTeam ? 'TEAM' : null,
+      showAlive ? 'ALIVE' : null,
+      showPts ? 'PTS' : null,
+      showMatchElm ? (showTotalElm ? 'M.ELM' : 'ELIMS') : null,
+      showTotalElm ? (showMatchElm ? 'T.ELM' : 'ELIMS') : null,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+
     return (
-      <div className="rounded-lg bg-[#121216] border border-white/[0.08] p-2.5 space-y-3">
-        <div className="space-y-1.5">
+      <div className="space-y-4">
+        {/* 1. PAPARAN & KOLUM (Suis ON/OFF) */}
+        <section className="space-y-2">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-medium text-zinc-200">
-              Tema Warna Utama Side Ranking
+            <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+              1 · Paparan &amp; Kolum
             </span>
-            <span className="font-mono text-[10px] uppercase text-zinc-400">
-              {accentHex}
-            </span>
-          </div>
-          <div className="flex items-center gap-1.5 flex-wrap">
-            <input
-              type="color"
-              aria-label="Pilih warna utama Side Ranking"
-              value={accentHex}
-              onChange={(e) =>
-                patchStandings(
-                  {
-                    ingameAccentColor: e.target.value,
-                    ingameRankBgColor: '',
-                    ingameElmBgColor: '',
-                    ingamePtsBgColor: '',
-                  },
-                  false
-                )
-              }
-              className="w-8 h-7 rounded bg-transparent border border-white/15 cursor-pointer shrink-0"
-            />
-            {MASTER1_ACCENT_PRESETS.map((p) => {
-              const active = curHex === p.hex.toLowerCase();
-              return (
-                <button
-                  key={p.hex}
-                  type="button"
-                  title={p.label}
-                  aria-label={`Warna ${p.label}`}
-                  onClick={() =>
-                    patchStandings(
-                      {
-                        ingameAccentColor: p.hex,
-                        ingameRankBgColor: '',
-                        ingameElmBgColor: '',
-                        ingamePtsBgColor: '',
-                      },
-                      true
-                    )
-                  }
-                  className={`w-6 h-6 rounded-md border transition cursor-pointer ${
-                    active ? 'border-[#D7FF00] scale-110' : 'border-white/20 hover:border-white/60'
-                  }`}
-                  style={{ backgroundColor: p.hex }}
-                />
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Per-Column Row Box Colors: Rank, Team, ELM, PTS */}
-        <div className="pt-2 border-t border-white/[0.06] space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-medium text-zinc-200">
-              Warna Kotak Baris (Rank / Team / ELM / PTS)
-            </span>
-            <button
-              type="button"
-              onClick={() =>
-                patchStandings({
-                  ingameRankBgColor: '',
-                  ingameTeamBgColor: '',
-                  ingameElmBgColor: '',
-                  ingamePtsBgColor: '',
-                })
-              }
-              className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[9px] font-bold text-zinc-200 cursor-pointer"
-              title="Reset warna kotak ke tema utama"
-            >
-              Reset
-            </button>
-          </div>
-          <div className="grid grid-cols-4 gap-1.5">
-            {MASTER1_COLUMN_SLOTS.map((slot) => {
-              const rawVal = st[slot.bgKey];
-              const colorVal = /^#[0-9a-f]{6}$/i.test(String(rawVal || ''))
-                ? String(rawVal)
-                : defaultBoxColors[slot.bgKey];
-              return (
-                <label
-                  key={slot.bgKey}
-                  className="flex flex-col items-center gap-1 rounded-md bg-[#0A0A0C] border border-white/[0.08] px-1.5 py-1.5 cursor-pointer hover:border-white/25 transition"
-                >
-                  <input
-                    type="color"
-                    aria-label={`Warna kotak ${slot.label}`}
-                    value={colorVal}
-                    onChange={(e) => patchStandings({ [slot.bgKey]: e.target.value }, false)}
-                    className="w-7 h-5 rounded bg-transparent border-0 cursor-pointer"
-                  />
-                  <span className="text-[10px] font-bold text-zinc-300">{slot.label}</span>
-                </label>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Per-Column Header Box Colors: RANK, TEAM, ELM, PTS + Header Text Color */}
-        <div className="pt-2 border-t border-white/[0.06] space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-medium text-zinc-200">
-              Warna Kotak Header (Rank / Team / ELM / PTS)
-            </span>
-            <div className="flex items-center gap-1">
-              <label
-                title="Warna Teks Header"
-                className="inline-flex items-center gap-1 px-1 py-0.5 rounded bg-[#0A0A0C] border border-white/15 cursor-pointer"
-              >
-                <input
-                  type="color"
-                  aria-label="Warna teks header Side Ranking"
-                  value={/^#[0-9a-f]{6}$/i.test(String(st.ingameHeaderTextColor || '')) ? st.ingameHeaderTextColor : '#FFFFFF'}
-                  onChange={(e) => patchStandings({ ingameHeaderTextColor: e.target.value }, false)}
-                  className="w-4 h-4 rounded bg-transparent border-0 cursor-pointer"
-                />
-                <span className="text-[9px] font-bold text-zinc-300">Teks</span>
-              </label>
-              <button
-                type="button"
-                onClick={() =>
-                  patchStandings({
-                    ingameHeaderRankBgColor: '',
-                    ingameHeaderTeamBgColor: '',
-                    ingameHeaderElmBgColor: '',
-                    ingameHeaderPtsBgColor: '',
-                    ingameHeaderTextColor: '',
-                  })
-                }
-                className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[9px] font-bold text-zinc-200 cursor-pointer"
-                title="Reset warna kotak & teks header ke hitam asal"
-              >
-                Reset
-              </button>
-            </div>
-          </div>
-          <div className="grid grid-cols-4 gap-1.5">
-            {MASTER1_COLUMN_SLOTS.map((slot) => {
-              const rawVal = st[slot.hdrBgKey];
-              const colorVal = /^#[0-9a-f]{6}$/i.test(String(rawVal || ''))
-                ? String(rawVal)
-                : '#090B10';
-              return (
-                <label
-                  key={slot.hdrBgKey}
-                  className="flex flex-col items-center gap-1 rounded-md bg-[#0A0A0C] border border-white/[0.08] px-1.5 py-1.5 cursor-pointer hover:border-white/25 transition"
-                >
-                  <input
-                    type="color"
-                    aria-label={`Warna kotak header ${slot.label}`}
-                    value={colorVal}
-                    onChange={(e) => patchStandings({ [slot.hdrBgKey]: e.target.value }, false)}
-                    className="w-7 h-5 rounded bg-transparent border-0 cursor-pointer"
-                  />
-                  <span className="text-[10px] font-bold text-zinc-300">{slot.label}</span>
-                </label>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Per-Column Text Colors: Rank, Team, ELM, PTS */}
-        <div className="pt-2 border-t border-white/[0.06] space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-medium text-zinc-200">
-              Warna Teks (Rank / Team / ELM / PTS)
-            </span>
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() =>
-                  patchStandings({
-                    ingameRankTextColor: '#FFFFFF',
-                    ingameTeamTextColor: '#FFFFFF',
-                    ingameElmTextColor: '#FFFFFF',
-                    ingamePtsTextColor: '#FFFFFF',
-                  })
-                }
-                className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[9px] font-bold text-white cursor-pointer"
-                title="Set semua teks ke Putih"
-              >
-                Putih
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  patchStandings({
-                    ingameRankTextColor: '#09090B',
-                    ingameElmTextColor: '#09090B',
-                    ingamePtsTextColor: '#09090B',
-                  })
-                }
-                className="px-1.5 py-0.5 rounded bg-amber-400/20 hover:bg-amber-400/35 text-[9px] font-bold text-amber-200 cursor-pointer"
-                title="Set teks Rank, ELM & PTS ke Hitam (sesuai kotak cerah)"
-              >
-                Hitam (Kotak)
-              </button>
-            </div>
-          </div>
-          <div className="grid grid-cols-4 gap-1.5">
-            {MASTER1_COLUMN_SLOTS.map((slot) => {
-              const colorVal = st[slot.textKey] || '#FFFFFF';
-              return (
-                <label
-                  key={slot.textKey}
-                  className="flex flex-col items-center gap-1 rounded-md bg-[#0A0A0C] border border-white/[0.08] px-1.5 py-1.5 cursor-pointer hover:border-white/25 transition"
-                >
-                  <input
-                    type="color"
-                    aria-label={`Warna teks ${slot.label}`}
-                    value={colorVal}
-                    onChange={(e) => patchStandings({ [slot.textKey]: e.target.value }, false)}
-                    className="w-7 h-5 rounded bg-transparent border-0 cursor-pointer"
-                  />
-                  <span className="text-[10px] font-bold text-zinc-300">{slot.label}</span>
-                </label>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Column Box Sizes: RANK, TEAM, ELM, PTS + Row Height */}
-        <div className="pt-2 border-t border-white/[0.06] space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-medium text-zinc-200">
-              Saiz Kotak (RANK / TEAM / ELM / PTS)
-            </span>
-            <button
-              type="button"
-              onClick={() =>
-                patchStandings({
-                  ingameRankW: 0,
-                  ingameTeamW: 0,
-                  ingameAliveW: 0,
-                  ingameAliveBarW: 0,
-                  ingameAliveBarH: 0,
-                  ingameAliveBarColor: '',
-                  ingameRankTeamGap: null,
-                  ingameTeamAliveGap: null,
-                  ingameElmW: 0,
-                  ingamePtsW: 0,
-                  ingameRowH: 0,
-                  ingameHeaderH: 0,
-                  ingameLegendH: 0,
-                  ingameLegendFontPx: 0,
-                })
-              }
-              className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[9px] font-bold text-zinc-200 cursor-pointer"
-              title="Reset semua saiz kotak ke asal"
-            >
-              Reset
-            </button>
-          </div>
-          <div className="grid grid-cols-2 gap-x-2.5 gap-y-1.5">
-            {MASTER1_COLUMN_SLOTS.map((slot) => {
-              const curW =
-                Number(st[slot.widthKey]) > 0
-                  ? Math.max(slot.minW, Math.min(slot.maxW, Math.round(Number(st[slot.widthKey]))))
-                  : slot.defW;
-              return (
-                <div key={slot.widthKey}>
-                  <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
-                    <span>Lebar {slot.label}</span>
-                    <span className="font-mono tabular-nums text-[#D7FF00]">{curW}px</span>
-                  </div>
-                  <input
-                    type="range"
-                    aria-label={`Lebar kotak ${slot.label}`}
-                    min={slot.minW}
-                    max={slot.maxW}
-                    step={2}
-                    value={curW}
-                    onChange={(e) => patchStandings({ [slot.widthKey]: Number(e.target.value) }, false)}
-                    className="w-full accent-[#D7FF00]"
-                  />
-                </div>
-              );
-            })}
-          </div>
-          <div className="pt-1 border-t border-white/[0.06] space-y-1.5">
-            {(() => {
-              const aliveBarHex = String(st.ingameAliveBarColor || '').trim() || '#38BDF8';
-              const alivePresets = [
-                { hex: '#38BDF8', label: 'Biru' },
-                { hex: '#2DD4A0', label: 'Mint' },
-                { hex: '#CCFF00', label: 'Lime' },
-                { hex: '#F59E0B', label: 'Emas' },
-                { hex: '#EF4444', label: 'Merah' },
-                { hex: '#FFFFFF', label: 'Putih' },
-              ];
-              return (
-                <>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[10px] font-medium text-zinc-300">Alive Color</span>
-                    <div className="flex items-center gap-1.5">
-                      <span className="font-mono text-[10px] tabular-nums text-zinc-400">
-                        {aliveBarHex.toUpperCase()}
-                      </span>
-                      {st.ingameAliveBarColor ? (
-                        <button
-                          type="button"
-                          onClick={() => patchStandings({ ingameAliveBarColor: '' }, true)}
-                          className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[9px] font-bold text-zinc-200 cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/60"
-                          title="Reset Alive Color ke biru asal (#38BDF8)"
-                        >
-                          Auto
-                        </button>
-                      ) : null}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <label
-                      className="flex items-center gap-1.5 rounded-md bg-[#0A0A0C] border border-white/[0.08] px-1.5 py-1 cursor-pointer hover:border-white/25 transition focus-within:border-white/40"
-                      title="Pilih warna kustom untuk 4 mini bar ALIVE"
-                    >
-                      <input
-                        type="color"
-                        aria-label="Alive Color"
-                        value={/^#[0-9a-fA-F]{6}$/.test(aliveBarHex) ? aliveBarHex : '#38BDF8'}
-                        onChange={(e) => patchStandings({ ingameAliveBarColor: e.target.value }, false)}
-                        className="w-6 h-4 rounded bg-transparent border-0 cursor-pointer"
-                      />
-                      <span className="text-[9px] font-semibold text-zinc-300">Pilih</span>
-                    </label>
-                    {alivePresets.map((p) => {
-                      const active = aliveBarHex.toUpperCase() === p.hex;
-                      return (
-                        <button
-                          key={p.hex}
-                          type="button"
-                          aria-label={`Alive Color ${p.label}`}
-                          title={`${p.label} (${p.hex})`}
-                          onClick={() => patchStandings({ ingameAliveBarColor: p.hex }, true)}
-                          className={`w-5 h-5 rounded-md border transition cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/70 ${
-                            active
-                              ? 'border-white ring-1 ring-white/80 scale-105'
-                              : 'border-white/20 hover:border-white/50'
-                          }`}
-                          style={{ backgroundColor: p.hex }}
-                        />
-                      );
-                    })}
-                  </div>
-                </>
-              );
-            })()}
-            <div>
-              <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
-                <span>Lebar Kotak ALIVE (4 Mini Bar)</span>
-                <span
-                  className="font-mono tabular-nums"
-                  style={{ color: String(st.ingameAliveBarColor || '').trim() || '#38BDF8' }}
-                >
-                  {Number(st.ingameAliveW) >= 34 ? `${Math.round(Number(st.ingameAliveW))}px` : '50px'}
-                </span>
-              </div>
-              <input
-                type="range"
-                aria-label="Lebar kotak ALIVE"
-                min={34}
-                max={120}
-                step={2}
-                value={Number(st.ingameAliveW) >= 34 ? Math.min(120, Math.round(Number(st.ingameAliveW))) : 50}
-                onChange={(e) => patchStandings({ ingameAliveW: Number(e.target.value) }, false)}
-                className="w-full"
-                style={{ accentColor: String(st.ingameAliveBarColor || '').trim() || '#38BDF8' }}
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-x-2.5">
-              <div>
-                <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
-                  <span>Lebar Bar</span>
-                  <span
-                    className="font-mono tabular-nums"
-                    style={{ color: String(st.ingameAliveBarColor || '').trim() || '#38BDF8' }}
-                  >
-                    {Number(st.ingameAliveBarW) >= 4 ? `${Math.round(Number(st.ingameAliveBarW))}px` : 'Auto'}
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  aria-label="Lebar setiap mini bar ALIVE"
-                  min={3}
-                  max={16}
-                  step={1}
-                  value={Number(st.ingameAliveBarW) >= 4 ? Math.min(16, Math.round(Number(st.ingameAliveBarW))) : 3}
-                  onChange={(e) => {
-                    const v = Number(e.target.value);
-                    patchStandings({ ingameAliveBarW: v <= 3 ? 0 : v }, false);
-                  }}
-                  className="w-full"
-                  style={{ accentColor: String(st.ingameAliveBarColor || '').trim() || '#38BDF8' }}
-                />
-              </div>
-              <div>
-                <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
-                  <span>Tinggi Bar</span>
-                  <span
-                    className="font-mono tabular-nums"
-                    style={{ color: String(st.ingameAliveBarColor || '').trim() || '#38BDF8' }}
-                  >
-                    {Number(st.ingameAliveBarH) >= 6 ? `${Math.round(Number(st.ingameAliveBarH))}px` : 'Auto'}
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  aria-label="Tinggi setiap mini bar ALIVE"
-                  min={5}
-                  max={28}
-                  step={1}
-                  value={Number(st.ingameAliveBarH) >= 6 ? Math.min(28, Math.round(Number(st.ingameAliveBarH))) : 5}
-                  onChange={(e) => {
-                    const v = Number(e.target.value);
-                    patchStandings({ ingameAliveBarH: v <= 5 ? 0 : v }, false);
-                  }}
-                  className="w-full"
-                  style={{ accentColor: String(st.ingameAliveBarColor || '').trim() || '#38BDF8' }}
-                />
-              </div>
-            </div>
-          </div>
-          {/* PMGC Column Gaps: RANK -> Flag/Logo & Team -> ALIVE */}
-          {(() => {
-            const rawLeftGap = st.ingameRankTeamGap;
-            const leftGapVal =
-              rawLeftGap !== null && rawLeftGap !== undefined && rawLeftGap !== '' && Number.isFinite(Number(rawLeftGap))
-                ? Math.max(0, Math.min(36, Math.round(Number(rawLeftGap))))
-                : 10;
-            const rawRightGap = st.ingameTeamAliveGap;
-            const rightGapVal =
-              rawRightGap !== null && rawRightGap !== undefined && rawRightGap !== '' && Number.isFinite(Number(rawRightGap))
-                ? Math.max(0, Math.min(36, Math.round(Number(rawRightGap))))
-                : 12;
-            const hasCustomGap =
-              (rawLeftGap !== null && rawLeftGap !== undefined && rawLeftGap !== '') ||
-              (rawRightGap !== null && rawRightGap !== undefined && rawRightGap !== '');
-            return (
-              <div className="pt-1.5 border-t border-white/[0.06] space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-300">
-                    Jarak Ruang PMGC (Gap)
-                  </span>
-                  {hasCustomGap && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        patchStandings({ ingameRankTeamGap: null, ingameTeamAliveGap: null }, true)
-                      }
-                      className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[9px] font-bold text-zinc-200 cursor-pointer"
-                      title="Reset jarak ruang ke default PMGC (10px • 12px)"
-                    >
-                      PMGC Default
-                    </button>
-                  )}
-                </div>
-                <div className="grid grid-cols-2 gap-x-2.5">
-                  <div>
-                    <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
-                      <span>RANK → Flag</span>
-                      <span className="font-mono tabular-nums text-[#D7FF00]">{leftGapVal}px</span>
-                    </div>
-                    <input
-                      type="range"
-                      aria-label="Jarak ruang antara RANK dan Flag atau Logo"
-                      min={0}
-                      max={36}
-                      step={1}
-                      value={leftGapVal}
-                      onChange={(e) =>
-                        patchStandings({ ingameRankTeamGap: Number(e.target.value) }, false)
-                      }
-                      className="w-full accent-[#D7FF00]"
-                    />
-                  </div>
-                  <div>
-                    <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
-                      <span>Team → ALIVE</span>
-                      <span className="font-mono tabular-nums text-[#D7FF00]">{rightGapVal}px</span>
-                    </div>
-                    <input
-                      type="range"
-                      aria-label="Jarak ruang antara Tag Team dan ALIVE"
-                      min={0}
-                      max={36}
-                      step={1}
-                      value={rightGapVal}
-                      onChange={(e) =>
-                        patchStandings({ ingameTeamAliveGap: Number(e.target.value) }, false)
-                      }
-                      className="w-full accent-[#D7FF00]"
-                    />
-                  </div>
-                </div>
-              </div>
-            );
-          })()}
-          <div>
-            <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
-              <span>Tinggi Baris (Row Height)</span>
-              <span className="font-mono tabular-nums text-[#D7FF00]">
-                {rowHVal >= 22 ? `${rowHVal}px` : 'Auto'}
-              </span>
-            </div>
-            <input
-              type="range"
-              aria-label="Tinggi baris Side Ranking"
-              min={20}
-              max={54}
-              step={1}
-              value={rowHVal >= 22 ? rowHVal : 20}
-              onChange={(e) => {
-                const v = Number(e.target.value);
-                patchStandings({ ingameRowH: v <= 21 ? 0 : v }, false);
-              }}
-              className="w-full accent-[#D7FF00]"
-            />
-          </div>
-          <div>
-            <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
-              <span>Tinggi Header (Header Height)</span>
-              <span className="font-mono tabular-nums text-[#D7FF00]">
-                {hdrHVal >= 16 ? `${hdrHVal}px` : 'Auto'}
-              </span>
-            </div>
-            <input
-              type="range"
-              aria-label="Tinggi header Side Ranking"
-              min={15}
-              max={56}
-              step={1}
-              value={hdrHVal >= 16 ? hdrHVal : 15}
-              onChange={(e) => {
-                const v = Number(e.target.value);
-                patchStandings({ ingameHeaderH: v <= 15 ? 0 : v }, false);
-              }}
-              className="w-full accent-[#D7FF00]"
-            />
-          </div>
-        </div>
-
-        {/* Font Family Picker + Custom Font File Upload */}
-        <div className="pt-2 border-t border-white/[0.06] space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-medium text-zinc-200">
-              Jenis Font (Custom Font)
-            </span>
-            {customFontUrl && (
-              <button
-                type="button"
-                onClick={() =>
-                  patchStandings({
-                    ingameFontFamily: activeFontFamily === 'custom' ? 'default' : activeFontFamily,
-                    ingameCustomFontUrl: '',
-                    ingameCustomFontName: '',
-                  })
-                }
-                className="px-1.5 py-0.5 rounded bg-rose-500/15 hover:bg-rose-500/30 text-[9px] font-bold text-rose-300 cursor-pointer"
-                title="Buang fail font custom"
-              >
-                Buang Custom
-              </button>
-            )}
-          </div>
-          <div className="flex items-center gap-1.5">
-            <select
-              aria-label="Pilih jenis font Side Ranking"
-              value={activeFontFamily}
-              onChange={(e) => patchStandings({ ingameFontFamily: e.target.value })}
-              className="flex-1 min-w-0 bg-[#0A0A0C] border border-white/[0.10] rounded-lg px-2 py-1.5 text-[11px] font-semibold text-white focus:outline-none focus:border-[#D7FF00] cursor-pointer"
-            >
-              {customFontUrl && (
-                <option value="custom" className="bg-zinc-950 text-[#D7FF00]">
-                  ★ Custom: {customFontName}
-                </option>
-              )}
-              {MASTER1_FONT_PRESETS.map((f) => (
-                <option key={f.id} value={f.id} className="bg-zinc-950 text-white">
-                  {f.label}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              disabled={fontUploading}
-              onClick={() => fontUploadInputRef.current?.click()}
-              title="Muat naik fail font sendiri (.ttf, .otf, .woff, .woff2)"
-              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-[#D7FF00]/15 hover:bg-[#D7FF00]/25 border border-[#D7FF00]/35 text-[10px] font-bold text-[#D7FF00] transition cursor-pointer disabled:opacity-50 shrink-0"
-            >
-              <Upload className="w-3 h-3" />
-              <span>{fontUploading ? 'Memuat…' : 'Upload Font'}</span>
-            </button>
-            <input
-              ref={fontUploadInputRef}
-              type="file"
-              accept=".ttf,.otf,.woff,.woff2,font/ttf,font/otf,font/woff,font/woff2"
-              hidden
-              onChange={handleCustomFontSelected}
-            />
-          </div>
-          {fontUploadError && (
-            <p className="text-[10px] text-rose-300 font-medium">{fontUploadError}</p>
-          )}
-        </div>
-
-        {/* Text Alignment per Column: Kiri / Tengah / Kanan */}
-        <div className="pt-2 border-t border-white/[0.06] space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-medium text-zinc-200">
-              Susunan Teks (Kiri / Tengah / Kanan)
-            </span>
-            <button
-              type="button"
-              onClick={() =>
-                patchStandings({
-                  ingameRankTextAlign: 'center',
-                  ingameTeamTextAlign: 'left',
-                  ingameHeaderTeamAlign: '',
-                  ingameElmTextAlign: 'center',
-                  ingamePtsTextAlign: 'center',
-                })
-              }
-              className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[9px] font-bold text-zinc-200 cursor-pointer"
-              title="Reset susunan teks ke asal"
-            >
-              Reset
-            </button>
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            {MASTER1_COLUMN_SLOTS.map((slot) => {
-              const curAlign = st[slot.alignKey] || slot.defAlign;
-              return (
-                <div
-                  key={slot.alignKey}
-                  className="flex items-center justify-between gap-1 rounded-md bg-[#0A0A0C] border border-white/[0.08] px-1.5 py-1"
-                >
-                  <span className="text-[10px] font-bold text-zinc-300">{slot.label}</span>
-                  <div className="inline-flex items-center gap-0.5">
-                    {[
-                      { val: 'left', Icon: AlignLeft, title: 'Kiri' },
-                      { val: 'center', Icon: AlignCenter, title: 'Tengah' },
-                      { val: 'right', Icon: AlignRight, title: 'Kanan' },
-                    ].map(({ val, Icon: AlignIcon, title }) => {
-                      const active = curAlign === val;
-                      return (
-                        <button
-                          key={val}
-                          type="button"
-                          title={`${slot.label}: ${title}`}
-                          aria-label={`Susunan ${slot.label} ${title}`}
-                          aria-pressed={active}
-                          onClick={() => patchStandings({ [slot.alignKey]: val })}
-                          className={`p-1 rounded transition cursor-pointer ${
-                            active
-                              ? 'bg-[#D7FF00] text-zinc-950'
-                              : 'text-zinc-400 hover:text-white hover:bg-white/10'
-                          }`}
-                        >
-                          <AlignIcon className="w-3 h-3" />
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-          {(() => {
-            const defaultHdrAlign =
-              showLogo || showFlag ? 'center' : st.ingameTeamTextAlign || 'left';
-            const curHdrAlign = st.ingameHeaderTeamAlign || defaultHdrAlign;
-            return (
-              <div className="flex items-center justify-between gap-2 rounded-md bg-[#0A0A0C] border border-white/[0.08] px-2 py-1">
-                <span className="text-[10px] font-bold text-zinc-300">
-                  Header TEAM
-                  <span className="ml-1 font-normal text-[9px] text-zinc-500">
-                    (Kotak Flag+Logo+Nama)
-                  </span>
-                </span>
-                <div className="inline-flex items-center gap-0.5 shrink-0">
-                  {[
-                    { val: 'left', Icon: AlignLeft, title: 'Kiri' },
-                    { val: 'center', Icon: AlignCenter, title: 'Tengah' },
-                    { val: 'right', Icon: AlignRight, title: 'Kanan' },
-                  ].map(({ val, Icon: AlignIcon, title }) => {
-                    const active = curHdrAlign === val;
-                    return (
-                      <button
-                        key={val}
-                        type="button"
-                        title={`Header TEAM: ${title}`}
-                        aria-label={`Susunan Header TEAM ${title}`}
-                        aria-pressed={active}
-                        onClick={() => patchStandings({ ingameHeaderTeamAlign: val })}
-                        className={`p-1 rounded transition cursor-pointer ${
-                          active
-                            ? 'bg-[#D7FF00] text-zinc-950'
-                            : 'text-zinc-400 hover:text-white hover:bg-white/10'
-                        }`}
-                      >
-                        <AlignIcon className="w-3 h-3" />
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            );
-          })()}
-        </div>
-
-        {/* Font Size per Text Column + Header */}
-        <div className="pt-2 border-t border-white/[0.06] space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-medium text-zinc-200">
-              Saiz Font Teks (Rank / Team / ELM / PTS)
-            </span>
-            <button
-              type="button"
-              onClick={() =>
-                patchStandings({
-                  ingameRankFontPx: 0,
-                  ingameTeamFontPx: 0,
-                  ingameElmFontPx: 0,
-                  ingamePtsFontPx: 0,
-                  ingameHeaderFontPx: 0,
-                })
-              }
-              className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[9px] font-bold text-zinc-200 cursor-pointer"
-              title="Reset semua saiz font ke Auto"
-            >
-              Reset
-            </button>
-          </div>
-          <div className="grid grid-cols-2 gap-x-2.5 gap-y-1.5">
-            {MASTER1_COLUMN_SLOTS.map((slot) => {
-              const curFont =
-                Number(st[slot.fontKey]) >= 8
-                  ? Math.max(8, Math.min(28, Math.round(Number(st[slot.fontKey]))))
-                  : 0;
-              return (
-                <div key={slot.fontKey}>
-                  <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
-                    <span>Font {slot.label}</span>
-                    <span className="font-mono tabular-nums text-[#D7FF00]">
-                      {curFont >= 8 ? `${curFont}px` : 'Auto'}
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    aria-label={`Saiz font ${slot.label}`}
-                    min={7}
-                    max={28}
-                    step={1}
-                    value={curFont >= 8 ? curFont : 7}
-                    onChange={(e) => {
-                      const v = Number(e.target.value);
-                      patchStandings({ [slot.fontKey]: v <= 7 ? 0 : v }, false);
-                    }}
-                    className="w-full accent-[#D7FF00]"
-                  />
-                </div>
-              );
-            })}
-          </div>
-          <div>
-            <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
-              <span>Font Header (RANK • TEAM • ELM • PTS)</span>
-              <span className="font-mono tabular-nums text-[#D7FF00]">
-                {hdrFontVal >= 8 ? `${hdrFontVal}px` : 'Auto'}
-              </span>
-            </div>
-            <input
-              type="range"
-              aria-label="Saiz font Header Side Ranking"
-              min={7}
-              max={24}
-              step={1}
-              value={hdrFontVal >= 8 ? hdrFontVal : 7}
-              onChange={(e) => {
-                const v = Number(e.target.value);
-                patchStandings({ ingameHeaderFontPx: v <= 7 ? 0 : v }, false);
-              }}
-              className="w-full accent-[#D7FF00]"
-            />
-          </div>
-
-          {/* Global / Per-Team Custom Font Size via Single Compact Dropdown */}
-          {(() => {
-            const teamRows = [...(st.rows || [])]
-              .map((r, idx) => ({ r, slotNum: Number(r?.slot) || idx + 1 }))
-              .sort((a, b) => a.slotNum - b.slotNum);
-            if (teamRows.length === 0) return null;
-            const globalTeamFont =
-              Number(st.ingameTeamFontPx) >= 8
-                ? Math.max(8, Math.min(28, Math.round(Number(st.ingameTeamFontPx))))
-                : 0;
-            const matchedTarget = teamRows.find((it) => it.r.id === selectedTeamFontRowId) || null;
-            const isAllTeams = !matchedTarget;
-            const targetRow = matchedTarget?.r || null;
-            const curFontPx = isAllTeams
-              ? globalTeamFont
-              : Number(targetRow?.tagFontPx) >= 8
-              ? Math.max(8, Math.min(28, Math.round(Number(targetRow.tagFontPx))))
-              : 0;
-            const customCount = teamRows.filter((it) => Number(it.r?.tagFontPx) >= 8).length;
-            return (
-              <div className="pt-2 border-t border-white/[0.06] space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10px] font-medium text-zinc-200">
-                    Saiz Font Nama Team{' '}
-                    {customCount > 0 && (
-                      <span className="text-[#D7FF00] font-mono">({customCount} custom)</span>
-                    )}
-                  </span>
-                  {(customCount > 0 || globalTeamFont >= 8) && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updateConfig((cur) => {
-                          const base = cur || config;
-                          return {
-                            ...base,
-                            standings: {
-                              ...base.standings,
-                              ingameTeamFontPx: 0,
-                              rows: (base.standings?.rows || []).map(({ tagFontPx: _drop, ...rest }) => rest),
-                            },
-                          };
-                        })
-                      }
-                      className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[9px] font-bold text-zinc-200 cursor-pointer"
-                      title="Reset saiz font semua team kepada Auto"
-                    >
-                      Reset Semua
-                    </button>
-                  )}
-                </div>
-                <select
-                  aria-label="Pilih semua atau satu team untuk ubah saiz font"
-                  value={isAllTeams ? '__ALL__' : targetRow.id}
-                  onChange={(e) => setSelectedTeamFontRowId(e.target.value)}
-                  className="w-full bg-[#0A0A0C] border border-white/[0.10] rounded-lg px-2 py-1.5 text-[11px] font-semibold text-white focus:outline-none focus:border-[#D7FF00] cursor-pointer"
-                >
-                  <option value="__ALL__" className="bg-zinc-950 text-[#D7FF00]">
-                    ★ Semua Team (Seragam{globalTeamFont >= 8 ? ` • ${globalTeamFont}px` : ' • Auto'})
-                  </option>
-                  {teamRows.map(({ r, slotNum }) => {
-                    const tag = String(r?.teamTag || '').trim();
-                    const full = String(r?.teamName || '').trim();
-                    if (!tag && !full) return null;
-                    const labelName =
-                      tag && full && tag.toUpperCase() !== full.toUpperCase()
-                        ? `${tag.toUpperCase()} — ${full}`
-                        : full || tag.toUpperCase();
-                    const customPx = Number(r?.tagFontPx) >= 8 ? ` (${Math.round(Number(r.tagFontPx))}px)` : '';
-                    return (
-                      <option key={r.id} value={r.id} className="bg-zinc-950 text-white">
-                        #{String(slotNum).padStart(2, '0')} {labelName}
-                        {customPx}
-                      </option>
-                    );
-                  })}
-                </select>
-                <div>
-                  <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
-                    <span className="truncate">
-                      {isAllTeams
-                        ? 'Saiz Semua Nama Team'
-                        : `Saiz ${String(targetRow.teamTag || targetRow.teamName || `Slot ${matchedTarget.slotNum}`).toUpperCase()}`}
-                    </span>
-                    <span className="font-mono tabular-nums text-[#D7FF00] shrink-0">
-                      {curFontPx >= 8
-                        ? `${curFontPx}px`
-                        : isAllTeams
-                        ? 'Auto'
-                        : `Ikut Semua (${globalTeamFont >= 8 ? `${globalTeamFont}px` : 'Auto'})`}
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    aria-label={
-                      isAllTeams
-                        ? 'Saiz font semua nama team'
-                        : `Saiz font ${targetRow.teamName || `Slot ${matchedTarget.slotNum}`}`
-                    }
-                    min={7}
-                    max={28}
-                    step={1}
-                    value={curFontPx >= 8 ? curFontPx : 7}
-                    onChange={(e) => {
-                      const v = Number(e.target.value);
-                      const nextPx = v <= 7 ? 0 : v;
-                      if (isAllTeams) {
-                        updateConfig(
-                          (cur) => {
-                            const base = cur || config;
-                            return {
-                              ...base,
-                              standings: {
-                                ...base.standings,
-                                ingameTeamFontPx: nextPx,
-                                rows: (base.standings?.rows || []).map(
-                                  ({ tagFontPx: _drop, ...rest }) => rest
-                                ),
-                              },
-                            };
-                          },
-                          { immediateRemote: false }
-                        );
-                      } else {
-                        updateStandingsRow(
-                          targetRow.id,
-                          { tagFontPx: nextPx },
-                          { immediateRemote: false }
-                        );
-                      }
-                    }}
-                    className="w-full accent-[#D7FF00]"
-                  />
-                </div>
-              </div>
-            );
-          })()}
-        </div>
-
-        {/* Background Transparency Control (Master + Per-Column Row Opacity) */}
-        <div className="pt-2 border-t border-white/[0.06] space-y-2">
-          <div>
-            <div className="flex justify-between text-[11px] text-zinc-300 mb-1">
-              <span>Transparency Semua Kotak</span>
-              <span className="font-mono tabular-nums text-[#D7FF00]">
-                {Math.round(bgOpacity * 100)}%
-              </span>
-            </div>
-            <input
-              type="range"
-              aria-label="Transparency semua kotak Side Ranking"
-              min={0}
-              max={1}
-              step={0.05}
-              value={bgOpacity}
-              onChange={(e) =>
-                patchStandings(
-                  {
-                    ingameBgOpacity: Number(e.target.value),
-                    ingameRankBgOpacity: null,
-                    ingameTeamBgOpacity: null,
-                    ingameElmBgOpacity: null,
-                    ingamePtsBgOpacity: null,
-                    ingameHeaderBgOpacity: null,
-                    ingameLegendBgOpacity: null,
-                  },
-                  false
-                )
-              }
-              className="w-full accent-[#D7FF00]"
-            />
-          </div>
-          <div className="grid grid-cols-2 gap-x-2.5 gap-y-1.5">
-            {MASTER1_COLUMN_SLOTS.map((slot) => {
-              const colOp = resolveColOp(slot.opacityKey, defaultColOp[slot.opacityKey]);
-              return (
-                <div key={slot.opacityKey}>
-                  <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
-                    <span>Kotak {slot.label}</span>
-                    <span className="font-mono tabular-nums text-[#D7FF00]">
-                      {Math.round(colOp * 100)}%
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    aria-label={`Transparency kotak ${slot.label}`}
-                    min={0}
-                    max={1}
-                    step={0.05}
-                    value={colOp}
-                    onChange={(e) =>
-                      patchStandings({ [slot.opacityKey]: Number(e.target.value) }, false)
-                    }
-                    className="w-full accent-[#D7FF00]"
-                  />
-                </div>
-              );
-            })}
-          </div>
-          <div>
-            <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
-              <span>Kotak Header (RANK • TEAM • ELM • PTS)</span>
-              <span className="font-mono tabular-nums text-[#D7FF00]">
-                {Math.round(hdrOpVal * 100)}%
-              </span>
-            </div>
-            <input
-              type="range"
-              aria-label="Transparency kotak Header Side Ranking"
-              min={0}
-              max={1}
-              step={0.05}
-              value={hdrOpVal}
-              onChange={(e) =>
-                patchStandings({ ingameHeaderBgOpacity: Number(e.target.value) }, false)
-              }
-              className="w-full accent-[#D7FF00]"
-            />
-          </div>
-        </div>
-
-        {/* Horizontal White Divider: Thickness & Brightness */}
-        <div className="pt-2 border-t border-white/[0.06] space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-medium text-zinc-200">
-              Garis Putih Melintang (Ketebalan &amp; Kecerahan)
-            </span>
-            <button
-              type="button"
-              onClick={() =>
-                patchStandings({
-                  ingameDividerPx: 1,
-                  ingameDividerOpacity: 0.11,
-                })
-              }
-              className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[9px] font-bold text-zinc-200 cursor-pointer"
-              title="Reset garis putih ke asal (1px • 11%)"
-            >
-              Reset
-            </button>
-          </div>
-          <div className="grid grid-cols-2 gap-x-2.5">
-            <div>
-              <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
-                <span>Ketebalan</span>
-                <span className="font-mono tabular-nums text-[#D7FF00]">
-                  {dividerPxVal === 0 ? 'Tiada' : `${dividerPxVal}px`}
-                </span>
-              </div>
-              <input
-                type="range"
-                aria-label="Ketebalan garis putih Side Ranking"
-                min={0}
-                max={4}
-                step={0.5}
-                value={dividerPxVal}
-                onChange={(e) =>
-                  patchStandings({ ingameDividerPx: Number(e.target.value) }, false)
-                }
-                className="w-full accent-[#D7FF00]"
-              />
-            </div>
-            <div>
-              <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
-                <span>Kecerahan</span>
-                <span className="font-mono tabular-nums text-[#D7FF00]">
-                  {Math.round(dividerOpVal * 100)}%
-                </span>
-              </div>
-              <input
-                type="range"
-                aria-label="Kecerahan garis putih Side Ranking"
-                min={0}
-                max={1}
-                step={0.02}
-                value={dividerOpVal}
-                onChange={(e) =>
-                  patchStandings({ ingameDividerOpacity: Number(e.target.value) }, false)
-                }
-                className="w-full accent-[#D7FF00]"
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* Live Rank Editor: 8 ON/OFF Switches + Slideshow + Legend (PMGC Order) */}
-        <div className="pt-2 border-t border-white/[0.06] space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-medium text-zinc-200">
-              Live Rank Editor (Paparan & Kolum)
-            </span>
-            <span className="font-mono text-[9px] text-zinc-400">
-              {[
-                'RANK',
-                showFlag || showLogo || showTeam ? 'TEAM' : null,
-                showAlive ? 'ALIVE' : null,
-                showPts ? 'PTS' : null,
-                showMatchElm ? (showTotalElm ? 'M.ELM' : 'ELIMS') : null,
-                showTotalElm ? (showMatchElm ? 'T.ELM' : 'ELIMS') : null,
-              ]
-                .filter(Boolean)
-                .join(' · ')}
+            <span className="font-mono text-[9px] text-zinc-500 truncate max-w-[180px]">
+              {activeColsSummary}
             </span>
           </div>
-          <div className="space-y-1.5">
-            {(() => {
-              const allRowsCount = (st.rows || []).filter((r) => r && !r.hidden).length;
-              const flaggedCount = (st.rows || []).filter(
-                (r) => r && !r.hidden && (String(r.countryCode || '').trim() || String(r.countryFlag || '').trim())
-              ).length;
-              return [
-                { label: 'Logo Team', key: 'ingameShowLogo', value: showLogo },
-                {
-                  label: `Logo Negara (Flag + Kod) · ${flaggedCount}/${allRowsCount}`,
-                  key: 'ingameShowFlag',
-                  value: showFlag,
-                },
-                {
-                  label: 'Slideshow Logo & Negara',
-                  key: 'ingameLogoFlagSlideshow',
-                  value: logoFlagSlideshow,
-                  disabled: !(showLogo && showFlag),
-                },
-                { label: 'Team (Nama / Tag)', key: 'ingameShowTeam', value: showTeam },
-                { label: 'Alive (4 Mini Bar)', key: 'ingameShowAlive', value: showAlive },
-                { label: 'PTS (Mata)', key: 'ingameShowPts', value: showPts },
-                { label: 'ELM Total (Semua Match)', key: 'ingameShowTotalElm', value: showTotalElm },
-                { label: 'ELM Current (Match Semasa)', key: 'ingameShowMatchElm', value: showMatchElm },
-                {
-                  label: 'Legend Bawah (Alive / Dead)',
-                  key: 'ingameShowLegend',
-                  value: showLegend,
-                  disabled: !showAlive,
-                },
-              ];
-            })().map((item) => (
+          <div className="divide-y divide-white/[0.045]">
+            {[
+              { label: 'Logo Team', key: 'ingameShowLogo', value: showLogo },
+              {
+                label: `Logo Negara (Flag) · ${flaggedCount}/${allRowsCount}`,
+                key: 'ingameShowFlag',
+                value: showFlag,
+              },
+              {
+                label: 'Slideshow Logo & Negara',
+                key: 'ingameLogoFlagSlideshow',
+                value: logoFlagSlideshow,
+                disabled: !(showLogo && showFlag),
+              },
+              { label: 'Team (Nama / Tag)', key: 'ingameShowTeam', value: showTeam },
+              { label: 'Alive (4 Mini Bar)', key: 'ingameShowAlive', value: showAlive },
+              { label: 'PTS (Mata)', key: 'ingameShowPts', value: showPts },
+              { label: 'ELM Total (Semua Match)', key: 'ingameShowTotalElm', value: showTotalElm },
+              { label: 'ELM Current (Match Ini)', key: 'ingameShowMatchElm', value: showMatchElm },
+              {
+                label: 'Legend Bawah (Alive / Dead)',
+                key: 'ingameShowLegend',
+                value: showLegend,
+                disabled: !showAlive,
+              },
+            ].map((item) => (
               <div
                 key={item.key}
-                className={`flex items-center justify-between gap-2 ${
-                  item.disabled ? 'opacity-45' : ''
+                className={`flex items-center justify-between gap-2 py-1.5 ${
+                  item.disabled ? 'opacity-40' : ''
                 }`}
               >
-                <span className="text-[11px] text-zinc-300">{item.label}</span>
+                <span className="text-[11px] text-zinc-200">{item.label}</span>
                 <button
                   type="button"
                   role="switch"
                   aria-checked={item.value}
                   disabled={item.disabled}
                   onClick={() => patchStandings({ [item.key]: !item.value }, true)}
-                  className={`px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider border transition cursor-pointer disabled:cursor-not-allowed focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/60 ${
+                  className={`h-6 px-2.5 rounded-full text-[9px] font-bold uppercase tracking-wider transition cursor-pointer disabled:cursor-not-allowed shrink-0 ${
                     item.value
-                      ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300'
-                      : 'bg-zinc-800 border-white/10 text-zinc-400 hover:text-zinc-200'
+                      ? 'bg-emerald-500/20 text-emerald-300'
+                      : 'bg-white/[0.06] text-zinc-500 hover:text-zinc-200'
                   }`}
                 >
                   {item.value ? 'ON' : 'OFF'}
@@ -7033,84 +5999,184 @@ export default function OverlayMotionStudioView({
               />
             </div>
           )}
-          {showAlive && showLegend && (
-            <div className="pt-1 border-t border-white/[0.06] space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] font-medium text-zinc-300">Warna Kotak Legend</span>
-                <div className="flex items-center gap-1.5">
-                  <label
-                    className="flex items-center gap-1.5 rounded-md bg-[#0A0A0C] border border-white/[0.08] px-1.5 py-0.5 cursor-pointer hover:border-white/25 transition"
-                    title="Pilih warna kotak Legend Bawah"
-                  >
-                    <input
-                      type="color"
-                      aria-label="Warna kotak legend bawah"
-                      value={
-                        /^#[0-9a-f]{6}$/i.test(String(st.ingameLegendBgColor || ''))
-                          ? String(st.ingameLegendBgColor)
-                          : /^#[0-9a-f]{6}$/i.test(String(st.ingameHeaderTeamBgColor || ''))
-                          ? String(st.ingameHeaderTeamBgColor)
-                          : '#090B10'
-                      }
-                      onChange={(e) => patchStandings({ ingameLegendBgColor: e.target.value }, false)}
-                      className="w-6 h-4 rounded bg-transparent border-0 cursor-pointer"
-                    />
-                    <span className="font-mono text-[10px] uppercase text-zinc-400">
-                      {/^#[0-9a-f]{6}$/i.test(String(st.ingameLegendBgColor || ''))
-                        ? String(st.ingameLegendBgColor)
-                        : 'Auto'}
-                    </span>
-                  </label>
-                  {st.ingameLegendBgColor ? (
-                    <button
-                      type="button"
-                      onClick={() => patchStandings({ ingameLegendBgColor: '' }, true)}
-                      className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[9px] font-bold text-zinc-200 cursor-pointer"
-                      title="Reset warna kotak legend ikut header"
-                    >
-                      Auto
-                    </button>
-                  ) : null}
-                </div>
-              </div>
-              <div>
-                <div className="flex items-center justify-between text-[10px] text-zinc-400 mb-0.5">
-                  <span>Transparency Kotak Legend</span>
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-mono tabular-nums text-[#D7FF00]">
-                      {Math.round(legOpVal * 100)}%
-                    </span>
-                    {st.ingameLegendBgOpacity !== null &&
-                    st.ingameLegendBgOpacity !== undefined &&
-                    st.ingameLegendBgOpacity !== '' ? (
-                      <button
-                        type="button"
-                        onClick={() => patchStandings({ ingameLegendBgOpacity: null }, true)}
-                        className="px-1.5 py-0.2 rounded bg-white/10 hover:bg-white/20 text-[9px] font-bold text-zinc-200 cursor-pointer"
-                        title="Reset transparency kotak legend ikut header"
-                      >
-                        Auto
-                      </button>
-                    ) : null}
+        </section>
+
+        {/* 2. SAIZ, JARAK & GARIS (Semua Slider Dimensi) */}
+        <section className="pt-3 border-t border-white/[0.06] space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+              2 · Saiz, Jarak &amp; Garis
+            </span>
+            <button
+              type="button"
+              onClick={() =>
+                patchStandings({
+                  ingameRankW: 0,
+                  ingameTeamW: 0,
+                  ingameAliveW: 0,
+                  ingameAliveBarW: 0,
+                  ingameAliveBarH: 0,
+                  ingameRankTeamGap: null,
+                  ingameTeamAliveGap: null,
+                  ingameElmW: 0,
+                  ingamePtsW: 0,
+                  ingameRowH: 0,
+                  ingameHeaderH: 0,
+                  ingameLegendH: 0,
+                  ingameDividerPx: 1,
+                  ingameDividerOpacity: 0.11,
+                })
+              }
+              className="px-2 py-0.5 rounded-full hover:bg-white/[0.08] text-[10px] font-medium text-zinc-400 hover:text-white cursor-pointer"
+              title="Reset semua saiz, jarak & garis ke asal"
+            >
+              Reset
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 gap-x-2.5 gap-y-2">
+            {MASTER1_COLUMN_SLOTS.map((slot) => {
+              const curW =
+                Number(st[slot.widthKey]) > 0
+                  ? Math.max(slot.minW, Math.min(slot.maxW, Math.round(Number(st[slot.widthKey]))))
+                  : slot.defW;
+              return (
+                <div key={slot.widthKey}>
+                  <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
+                    <span>Lebar {slot.label}</span>
+                    <span className="font-mono tabular-nums text-[#D7FF00]">{curW}px</span>
                   </div>
+                  <input
+                    type="range"
+                    aria-label={`Lebar kotak ${slot.label}`}
+                    min={slot.minW}
+                    max={slot.maxW}
+                    step={2}
+                    value={curW}
+                    onChange={(e) => patchStandings({ [slot.widthKey]: Number(e.target.value) }, false)}
+                    className="w-full accent-[#D7FF00]"
+                  />
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="grid grid-cols-2 gap-x-2.5 gap-y-2">
+            <div>
+              <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
+                <span>Tinggi Baris</span>
+                <span className="font-mono tabular-nums text-[#D7FF00]">
+                  {rowHVal >= 22 ? `${rowHVal}px` : 'Auto'}
+                </span>
+              </div>
+              <input
+                type="range"
+                aria-label="Tinggi baris Side Ranking"
+                min={20}
+                max={54}
+                step={1}
+                value={rowHVal >= 22 ? rowHVal : 20}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  patchStandings({ ingameRowH: v <= 21 ? 0 : v }, false);
+                }}
+                className="w-full accent-[#D7FF00]"
+              />
+            </div>
+            <div>
+              <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
+                <span>Tinggi Header</span>
+                <span className="font-mono tabular-nums text-[#D7FF00]">
+                  {hdrHVal >= 16 ? `${hdrHVal}px` : 'Auto'}
+                </span>
+              </div>
+              <input
+                type="range"
+                aria-label="Tinggi header Side Ranking"
+                min={15}
+                max={56}
+                step={1}
+                value={hdrHVal >= 16 ? hdrHVal : 15}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  patchStandings({ ingameHeaderH: v <= 15 ? 0 : v }, false);
+                }}
+                className="w-full accent-[#D7FF00]"
+              />
+            </div>
+          </div>
+
+          {showAlive && (
+            <div className="space-y-2 pt-2 border-t border-white/[0.045]">
+              <div>
+                <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
+                  <span>Lebar Kotak ALIVE (4 Mini Bar)</span>
+                  <span className="font-mono tabular-nums" style={{ color: aliveBarHex }}>
+                    {Number(st.ingameAliveW) >= 34 ? `${Math.round(Number(st.ingameAliveW))}px` : '50px'}
+                  </span>
                 </div>
                 <input
                   type="range"
-                  aria-label="Transparency kotak legend bawah Side Ranking"
-                  min={0}
-                  max={1}
-                  step={0.05}
-                  value={legOpVal}
-                  onChange={(e) =>
-                    patchStandings({ ingameLegendBgOpacity: Number(e.target.value) }, false)
-                  }
-                  className="w-full accent-[#D7FF00]"
+                  aria-label="Lebar kotak ALIVE"
+                  min={34}
+                  max={120}
+                  step={2}
+                  value={Number(st.ingameAliveW) >= 34 ? Math.min(120, Math.round(Number(st.ingameAliveW))) : 50}
+                  onChange={(e) => patchStandings({ ingameAliveW: Number(e.target.value) }, false)}
+                  className="w-full"
+                  style={{ accentColor: aliveBarHex }}
                 />
               </div>
               <div className="grid grid-cols-2 gap-x-2.5">
                 <div>
                   <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
-                    <span>Tinggi Legend</span>
+                    <span>Lebar Bar</span>
+                    <span className="font-mono tabular-nums" style={{ color: aliveBarHex }}>
+                      {Number(st.ingameAliveBarW) >= 4 ? `${Math.round(Number(st.ingameAliveBarW))}px` : 'Auto'}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    aria-label="Lebar setiap mini bar ALIVE"
+                    min={3}
+                    max={16}
+                    step={1}
+                    value={Number(st.ingameAliveBarW) >= 4 ? Math.min(16, Math.round(Number(st.ingameAliveBarW))) : 3}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      patchStandings({ ingameAliveBarW: v <= 3 ? 0 : v }, false);
+                    }}
+                    className="w-full"
+                    style={{ accentColor: aliveBarHex }}
+                  />
+                </div>
+                <div>
+                  <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
+                    <span>Tinggi Bar</span>
+                    <span className="font-mono tabular-nums" style={{ color: aliveBarHex }}>
+                      {Number(st.ingameAliveBarH) >= 6 ? `${Math.round(Number(st.ingameAliveBarH))}px` : 'Auto'}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    aria-label="Tinggi setiap mini bar ALIVE"
+                    min={5}
+                    max={28}
+                    step={1}
+                    value={Number(st.ingameAliveBarH) >= 6 ? Math.min(28, Math.round(Number(st.ingameAliveBarH))) : 5}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      patchStandings({ ingameAliveBarH: v <= 5 ? 0 : v }, false);
+                    }}
+                    className="w-full"
+                    style={{ accentColor: aliveBarHex }}
+                  />
+                </div>
+              </div>
+              {showLegend && (
+                <div>
+                  <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
+                    <span>Tinggi Bar Legend</span>
                     <span className="font-mono tabular-nums text-[#D7FF00]">
                       {Number(st.ingameLegendH) >= 16 ? `${Math.round(Number(st.ingameLegendH))}px` : 'Auto'}
                     </span>
@@ -7129,9 +6195,702 @@ export default function OverlayMotionStudioView({
                     className="w-full accent-[#D7FF00]"
                   />
                 </div>
+              )}
+            </div>
+          )}
+
+          <div className="space-y-1.5 pt-2 border-t border-white/[0.045]">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-medium text-zinc-300">Jarak Ruang PMGC</span>
+              {hasCustomGap && (
+                <button
+                  type="button"
+                  onClick={() => patchStandings({ ingameRankTeamGap: null, ingameTeamAliveGap: null }, true)}
+                  className="px-2 py-0.5 rounded-full hover:bg-white/[0.08] text-[9px] font-medium text-zinc-400 hover:text-white cursor-pointer"
+                  title="Reset jarak ruang ke default PMGC (10px • 12px)"
+                >
+                  PMGC Default
+                </button>
+              )}
+            </div>
+            <div className="grid grid-cols-2 gap-x-2.5">
+              <div>
+                <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
+                  <span>RANK → Flag</span>
+                  <span className="font-mono tabular-nums text-[#D7FF00]">{leftGapVal}px</span>
+                </div>
+                <input
+                  type="range"
+                  aria-label="Jarak ruang antara RANK dan Flag atau Logo"
+                  min={0}
+                  max={36}
+                  step={1}
+                  value={leftGapVal}
+                  onChange={(e) => patchStandings({ ingameRankTeamGap: Number(e.target.value) }, false)}
+                  className="w-full accent-[#D7FF00]"
+                />
+              </div>
+              <div>
+                <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
+                  <span>Team → ALIVE</span>
+                  <span className="font-mono tabular-nums text-[#D7FF00]">{rightGapVal}px</span>
+                </div>
+                <input
+                  type="range"
+                  aria-label="Jarak ruang antara Tag Team dan ALIVE"
+                  min={0}
+                  max={36}
+                  step={1}
+                  value={rightGapVal}
+                  onChange={(e) => patchStandings({ ingameTeamAliveGap: Number(e.target.value) }, false)}
+                  className="w-full accent-[#D7FF00]"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-1.5 pt-2 border-t border-white/[0.045]">
+            <span className="text-[10px] font-medium text-zinc-300">Garis Pemisah Melintang</span>
+            <div className="grid grid-cols-2 gap-x-2.5">
+              <div>
+                <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
+                  <span>Ketebalan</span>
+                  <span className="font-mono tabular-nums text-[#D7FF00]">
+                    {dividerPxVal === 0 ? 'Tiada' : `${dividerPxVal}px`}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  aria-label="Ketebalan garis putih Side Ranking"
+                  min={0}
+                  max={4}
+                  step={0.5}
+                  value={dividerPxVal}
+                  onChange={(e) => patchStandings({ ingameDividerPx: Number(e.target.value) }, false)}
+                  className="w-full accent-[#D7FF00]"
+                />
+              </div>
+              <div>
+                <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
+                  <span>Kecerahan</span>
+                  <span className="font-mono tabular-nums text-[#D7FF00]">
+                    {Math.round(dividerOpVal * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  aria-label="Kecerahan garis putih Side Ranking"
+                  min={0}
+                  max={1}
+                  step={0.02}
+                  value={dividerOpVal}
+                  onChange={(e) => patchStandings({ ingameDividerOpacity: Number(e.target.value) }, false)}
+                  className="w-full accent-[#D7FF00]"
+                />
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* 3. WARNA & TRANSPARENCY */}
+        <section className="pt-3 border-t border-white/[0.06] space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+              3 · Warna &amp; Transparency
+            </span>
+            <span className="font-mono text-[10px] uppercase text-zinc-500">{accentHex}</span>
+          </div>
+
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] text-zinc-300">Tema Utama</span>
+            <div className="flex items-center gap-1.5 flex-wrap justify-end">
+              <input
+                type="color"
+                aria-label="Pilih warna utama Side Ranking"
+                value={accentHex}
+                onChange={(e) =>
+                  patchStandings(
+                    {
+                      ingameAccentColor: e.target.value,
+                      ingameRankBgColor: '',
+                      ingameElmBgColor: '',
+                      ingamePtsBgColor: '',
+                    },
+                    false
+                  )
+                }
+                className="w-6 h-5 cursor-pointer shrink-0"
+              />
+              {MASTER1_ACCENT_PRESETS.map((p) => {
+                const active = curHex === p.hex.toLowerCase();
+                return (
+                  <button
+                    key={p.hex}
+                    type="button"
+                    title={p.label}
+                    aria-label={`Warna ${p.label}`}
+                    onClick={() =>
+                      patchStandings(
+                        {
+                          ingameAccentColor: p.hex,
+                          ingameRankBgColor: '',
+                          ingameElmBgColor: '',
+                          ingamePtsBgColor: '',
+                        },
+                        true
+                      )
+                    }
+                    className={`w-4 h-4 rounded-full transition cursor-pointer ${
+                      active ? 'ring-2 ring-[#D7FF00] scale-110' : 'ring-1 ring-white/20 hover:ring-white/60'
+                    }`}
+                    style={{ backgroundColor: p.hex }}
+                  />
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Flat Swatch Rows: Kotak Baris, Header, Teks */}
+          <div className="space-y-2 pt-1">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-medium text-zinc-400">Kotak Baris</span>
+              <button
+                type="button"
+                onClick={() =>
+                  patchStandings({
+                    ingameRankBgColor: '',
+                    ingameTeamBgColor: '',
+                    ingameElmBgColor: '',
+                    ingamePtsBgColor: '',
+                  })
+                }
+                className="text-[9px] font-medium text-zinc-500 hover:text-white cursor-pointer"
+                title="Reset warna kotak ke tema utama"
+              >
+                Reset
+              </button>
+            </div>
+            <div className="grid grid-cols-4 gap-2">
+              {MASTER1_COLUMN_SLOTS.map((slot) => {
+                const rawVal = st[slot.bgKey];
+                const colorVal = /^#[0-9a-f]{6}$/i.test(String(rawVal || ''))
+                  ? String(rawVal)
+                  : defaultBoxColors[slot.bgKey];
+                return (
+                  <label key={slot.bgKey} className="flex flex-col items-center gap-1 cursor-pointer group">
+                    <input
+                      type="color"
+                      aria-label={`Warna kotak ${slot.label}`}
+                      value={colorVal}
+                      onChange={(e) => patchStandings({ [slot.bgKey]: e.target.value }, false)}
+                      className="w-full h-6 cursor-pointer"
+                    />
+                    <span className="text-[10px] text-zinc-400 group-hover:text-zinc-200">{slot.label}</span>
+                  </label>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-1">
+              <span className="text-[10px] font-medium text-zinc-400">Kotak Header</span>
+              <div className="flex items-center gap-2">
+                <label title="Warna Teks Header" className="inline-flex items-center gap-1 cursor-pointer">
+                  <input
+                    type="color"
+                    aria-label="Warna teks header Side Ranking"
+                    value={/^#[0-9a-f]{6}$/i.test(String(st.ingameHeaderTextColor || '')) ? st.ingameHeaderTextColor : '#FFFFFF'}
+                    onChange={(e) => patchStandings({ ingameHeaderTextColor: e.target.value }, false)}
+                    className="w-4 h-4 cursor-pointer"
+                  />
+                  <span className="text-[9px] text-zinc-400">Teks</span>
+                </label>
+                <button
+                  type="button"
+                  onClick={() =>
+                    patchStandings({
+                      ingameHeaderRankBgColor: '',
+                      ingameHeaderTeamBgColor: '',
+                      ingameHeaderElmBgColor: '',
+                      ingameHeaderPtsBgColor: '',
+                      ingameHeaderTextColor: '',
+                    })
+                  }
+                  className="text-[9px] font-medium text-zinc-500 hover:text-white cursor-pointer"
+                  title="Reset warna kotak & teks header ke hitam asal"
+                >
+                  Reset
+                </button>
+              </div>
+            </div>
+            <div className="grid grid-cols-4 gap-2">
+              {MASTER1_COLUMN_SLOTS.map((slot) => {
+                const rawVal = st[slot.hdrBgKey];
+                const colorVal = /^#[0-9a-f]{6}$/i.test(String(rawVal || ''))
+                  ? String(rawVal)
+                  : '#090B10';
+                return (
+                  <label key={slot.hdrBgKey} className="flex flex-col items-center gap-1 cursor-pointer group">
+                    <input
+                      type="color"
+                      aria-label={`Warna kotak header ${slot.label}`}
+                      value={colorVal}
+                      onChange={(e) => patchStandings({ [slot.hdrBgKey]: e.target.value }, false)}
+                      className="w-full h-6 cursor-pointer"
+                    />
+                    <span className="text-[10px] text-zinc-400 group-hover:text-zinc-200">{slot.label}</span>
+                  </label>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-1">
+              <span className="text-[10px] font-medium text-zinc-400">Warna Teks</span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    patchStandings({
+                      ingameRankTextColor: '#FFFFFF',
+                      ingameTeamTextColor: '#FFFFFF',
+                      ingameElmTextColor: '#FFFFFF',
+                      ingamePtsTextColor: '#FFFFFF',
+                    })
+                  }
+                  className="text-[9px] font-medium text-zinc-300 hover:text-white cursor-pointer"
+                  title="Set semua teks ke Putih"
+                >
+                  Putih
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    patchStandings({
+                      ingameRankTextColor: '#09090B',
+                      ingameElmTextColor: '#09090B',
+                      ingamePtsTextColor: '#09090B',
+                    })
+                  }
+                  className="text-[9px] font-medium text-amber-300/90 hover:text-amber-200 cursor-pointer"
+                  title="Set teks Rank, ELM & PTS ke Hitam (sesuai kotak cerah)"
+                >
+                  Hitam
+                </button>
+              </div>
+            </div>
+            <div className="grid grid-cols-4 gap-2">
+              {MASTER1_COLUMN_SLOTS.map((slot) => {
+                const colorVal = st[slot.textKey] || '#FFFFFF';
+                return (
+                  <label key={slot.textKey} className="flex flex-col items-center gap-1 cursor-pointer group">
+                    <input
+                      type="color"
+                      aria-label={`Warna teks ${slot.label}`}
+                      value={colorVal}
+                      onChange={(e) => patchStandings({ [slot.textKey]: e.target.value }, false)}
+                      className="w-full h-6 cursor-pointer"
+                    />
+                    <span className="text-[10px] text-zinc-400 group-hover:text-zinc-200">{slot.label}</span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+
+          {showAlive && (
+            <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/[0.045]">
+              <span className="text-[11px] text-zinc-300">Alive Bar</span>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="color"
+                  aria-label="Alive Color"
+                  value={/^#[0-9a-fA-F]{6}$/.test(aliveBarHex) ? aliveBarHex : '#38BDF8'}
+                  onChange={(e) => patchStandings({ ingameAliveBarColor: e.target.value }, false)}
+                  className="w-6 h-5 cursor-pointer"
+                />
+                {alivePresets.map((p) => {
+                  const active = aliveBarHex.toUpperCase() === p.hex;
+                  return (
+                    <button
+                      key={p.hex}
+                      type="button"
+                      aria-label={`Alive Color ${p.label}`}
+                      title={`${p.label} (${p.hex})`}
+                      onClick={() => patchStandings({ ingameAliveBarColor: p.hex }, true)}
+                      className={`w-4 h-4 rounded-full transition cursor-pointer ${
+                        active ? 'ring-2 ring-white scale-110' : 'ring-1 ring-white/20 hover:ring-white/60'
+                      }`}
+                      style={{ backgroundColor: p.hex }}
+                    />
+                  );
+                })}
+                {st.ingameAliveBarColor ? (
+                  <button
+                    type="button"
+                    onClick={() => patchStandings({ ingameAliveBarColor: '' }, true)}
+                    className="text-[9px] text-zinc-400 hover:text-white cursor-pointer ml-0.5"
+                    title="Reset Alive Color ke biru asal (#38BDF8)"
+                  >
+                    Auto
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          )}
+
+          {showAlive && showLegend && (
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] text-zinc-300">Kotak Legend</span>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="color"
+                  aria-label="Warna kotak legend bawah"
+                  value={
+                    /^#[0-9a-f]{6}$/i.test(String(st.ingameLegendBgColor || ''))
+                      ? String(st.ingameLegendBgColor)
+                      : /^#[0-9a-f]{6}$/i.test(String(st.ingameHeaderTeamBgColor || ''))
+                      ? String(st.ingameHeaderTeamBgColor)
+                      : '#090B10'
+                  }
+                  onChange={(e) => patchStandings({ ingameLegendBgColor: e.target.value }, false)}
+                  className="w-6 h-5 cursor-pointer"
+                />
+                <span className="font-mono text-[10px] uppercase text-zinc-500">
+                  {/^#[0-9a-f]{6}$/i.test(String(st.ingameLegendBgColor || ''))
+                    ? String(st.ingameLegendBgColor)
+                    : 'Auto'}
+                </span>
+                {st.ingameLegendBgColor ? (
+                  <button
+                    type="button"
+                    onClick={() => patchStandings({ ingameLegendBgColor: '' }, true)}
+                    className="text-[9px] text-zinc-400 hover:text-white cursor-pointer"
+                    title="Reset warna kotak legend ikut header"
+                  >
+                    Auto
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          )}
+
+          {/* Transparency Sliders */}
+          <div className="space-y-2 pt-2 border-t border-white/[0.045]">
+            <div>
+              <div className="flex justify-between text-[10px] text-zinc-300 mb-0.5">
+                <span>Transparency Semua Kotak</span>
+                <span className="font-mono tabular-nums text-[#D7FF00]">
+                  {Math.round(bgOpacity * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                aria-label="Transparency semua kotak Side Ranking"
+                min={0}
+                max={1}
+                step={0.05}
+                value={bgOpacity}
+                onChange={(e) =>
+                  patchStandings(
+                    {
+                      ingameBgOpacity: Number(e.target.value),
+                      ingameRankBgOpacity: null,
+                      ingameTeamBgOpacity: null,
+                      ingameElmBgOpacity: null,
+                      ingamePtsBgOpacity: null,
+                      ingameHeaderBgOpacity: null,
+                      ingameLegendBgOpacity: null,
+                    },
+                    false
+                  )
+                }
+                className="w-full accent-[#D7FF00]"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-x-2.5 gap-y-2">
+              {MASTER1_COLUMN_SLOTS.map((slot) => {
+                const colOp = resolveColOp(slot.opacityKey, defaultColOp[slot.opacityKey]);
+                return (
+                  <div key={slot.opacityKey}>
+                    <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
+                      <span>Kotak {slot.label}</span>
+                      <span className="font-mono tabular-nums text-[#D7FF00]">
+                        {Math.round(colOp * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label={`Transparency kotak ${slot.label}`}
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      value={colOp}
+                      onChange={(e) => patchStandings({ [slot.opacityKey]: Number(e.target.value) }, false)}
+                      className="w-full accent-[#D7FF00]"
+                    />
+                  </div>
+                );
+              })}
+            </div>
+            <div className="grid grid-cols-2 gap-x-2.5">
+              <div>
+                <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
+                  <span>Header</span>
+                  <span className="font-mono tabular-nums text-[#D7FF00]">
+                    {Math.round(hdrOpVal * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  aria-label="Transparency kotak Header Side Ranking"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={hdrOpVal}
+                  onChange={(e) => patchStandings({ ingameHeaderBgOpacity: Number(e.target.value) }, false)}
+                  className="w-full accent-[#D7FF00]"
+                />
+              </div>
+              {showAlive && showLegend && (
                 <div>
                   <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
-                    <span>Saiz Teks Legend</span>
+                    <span>Legend</span>
+                    <span className="font-mono tabular-nums text-[#D7FF00]">
+                      {Math.round(legOpVal * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    aria-label="Transparency kotak legend bawah Side Ranking"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={legOpVal}
+                    onChange={(e) => patchStandings({ ingameLegendBgOpacity: Number(e.target.value) }, false)}
+                    className="w-full accent-[#D7FF00]"
+                  />
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
+
+        {/* 4. TEKS & FONT */}
+        <section className="pt-3 border-t border-white/[0.06] space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+              4 · Teks &amp; Font
+            </span>
+            <button
+              type="button"
+              onClick={() =>
+                patchStandings({
+                  ingameRankTextAlign: 'center',
+                  ingameTeamTextAlign: 'left',
+                  ingameHeaderTeamAlign: '',
+                  ingameElmTextAlign: 'center',
+                  ingamePtsTextAlign: 'center',
+                  ingameRankFontPx: 0,
+                  ingameTeamFontPx: 0,
+                  ingameElmFontPx: 0,
+                  ingamePtsFontPx: 0,
+                  ingameHeaderFontPx: 0,
+                  ingameLegendFontPx: 0,
+                })
+              }
+              className="px-2 py-0.5 rounded-full hover:bg-white/[0.08] text-[10px] font-medium text-zinc-400 hover:text-white cursor-pointer"
+              title="Reset susunan & saiz font ke asal"
+            >
+              Reset
+            </button>
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-medium text-zinc-400">Jenis Font</span>
+              {customFontUrl && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    patchStandings({
+                      ingameFontFamily: activeFontFamily === 'custom' ? 'default' : activeFontFamily,
+                      ingameCustomFontUrl: '',
+                      ingameCustomFontName: '',
+                    })
+                  }
+                  className="text-[9px] font-semibold text-rose-400 hover:text-rose-300 cursor-pointer"
+                  title="Buang fail font custom"
+                >
+                  Buang Custom
+                </button>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5">
+              <select
+                aria-label="Pilih jenis font Side Ranking"
+                value={activeFontFamily}
+                onChange={(e) => patchStandings({ ingameFontFamily: e.target.value })}
+                className="flex-1 min-w-0 bg-[#101012] border border-white/[0.06] rounded-xl px-2.5 py-1.5 text-[11px] font-medium text-white focus:outline-none focus:border-[#D7FF00] cursor-pointer"
+              >
+                {customFontUrl && (
+                  <option value="custom" className="bg-zinc-950 text-[#D7FF00]">
+                    ★ Custom: {customFontName}
+                  </option>
+                )}
+                {MASTER1_FONT_PRESETS.map((f) => (
+                  <option key={f.id} value={f.id} className="bg-zinc-950 text-white">
+                    {f.label}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                disabled={fontUploading}
+                onClick={() => fontUploadInputRef.current?.click()}
+                title="Muat naik fail font sendiri (.ttf, .otf, .woff, .woff2)"
+                className="inline-flex items-center gap-1 h-8 px-2.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-[10px] font-semibold text-zinc-100 transition cursor-pointer disabled:opacity-50 shrink-0"
+              >
+                <Upload className="w-3 h-3" />
+                <span>{fontUploading ? '…' : 'Upload'}</span>
+              </button>
+              <input
+                ref={fontUploadInputRef}
+                type="file"
+                accept=".ttf,.otf,.woff,.woff2,font/ttf,font/otf,font/woff,font/woff2"
+                hidden
+                onChange={handleCustomFontSelected}
+              />
+            </div>
+            {fontUploadError && (
+              <p className="text-[10px] text-rose-300 font-medium">{fontUploadError}</p>
+            )}
+          </div>
+
+          <div className="space-y-1.5 pt-1">
+            <span className="text-[10px] font-medium text-zinc-400">Susunan Teks</span>
+            <div className="divide-y divide-white/[0.045]">
+              {MASTER1_COLUMN_SLOTS.map((slot) => {
+                const curAlign = st[slot.alignKey] || slot.defAlign;
+                return (
+                  <div key={slot.alignKey} className="flex items-center justify-between gap-2 py-1">
+                    <span className="text-[11px] text-zinc-300">{slot.label}</span>
+                    <div role="group" className="inline-flex items-center gap-0.5 p-0.5">
+                      {[
+                        { val: 'left', Icon: AlignLeft, title: 'Kiri' },
+                        { val: 'center', Icon: AlignCenter, title: 'Tengah' },
+                        { val: 'right', Icon: AlignRight, title: 'Kanan' },
+                      ].map(({ val, Icon: AlignIcon, title }) => {
+                        const active = curAlign === val;
+                        return (
+                          <button
+                            key={val}
+                            type="button"
+                            title={`${slot.label}: ${title}`}
+                            aria-label={`Susunan ${slot.label} ${title}`}
+                            aria-pressed={active}
+                            onClick={() => patchStandings({ [slot.alignKey]: val })}
+                            className={`p-1 rounded-md transition cursor-pointer ${
+                              active
+                                ? 'bg-[#D7FF00] text-zinc-950'
+                                : 'text-zinc-500 hover:text-white hover:bg-white/[0.06]'
+                            }`}
+                          >
+                            <AlignIcon className="w-3 h-3" />
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+              <div className="flex items-center justify-between gap-2 py-1">
+                <span className="text-[11px] text-zinc-300">Header TEAM</span>
+                <div role="group" className="inline-flex items-center gap-0.5 p-0.5 shrink-0">
+                  {[
+                    { val: 'left', Icon: AlignLeft, title: 'Kiri' },
+                    { val: 'center', Icon: AlignCenter, title: 'Tengah' },
+                    { val: 'right', Icon: AlignRight, title: 'Kanan' },
+                  ].map(({ val, Icon: AlignIcon, title }) => {
+                    const active = curHdrAlign === val;
+                    return (
+                      <button
+                        key={val}
+                        type="button"
+                        title={`Header TEAM: ${title}`}
+                        aria-label={`Susunan Header TEAM ${title}`}
+                        aria-pressed={active}
+                        onClick={() => patchStandings({ ingameHeaderTeamAlign: val })}
+                        className={`p-1 rounded-md transition cursor-pointer ${
+                          active
+                            ? 'bg-[#D7FF00] text-zinc-950'
+                            : 'text-zinc-500 hover:text-white hover:bg-white/[0.06]'
+                        }`}
+                      >
+                        <AlignIcon className="w-3 h-3" />
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-2 pt-2 border-t border-white/[0.045]">
+            <span className="text-[10px] font-medium text-zinc-400">Saiz Font</span>
+            <div className="grid grid-cols-2 gap-x-2.5 gap-y-2">
+              {MASTER1_COLUMN_SLOTS.map((slot) => {
+                const curFont =
+                  Number(st[slot.fontKey]) >= 8
+                    ? Math.max(8, Math.min(28, Math.round(Number(st[slot.fontKey]))))
+                    : 0;
+                return (
+                  <div key={slot.fontKey}>
+                    <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
+                      <span>{slot.label}</span>
+                      <span className="font-mono tabular-nums text-[#D7FF00]">
+                        {curFont >= 8 ? `${curFont}px` : 'Auto'}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label={`Saiz font ${slot.label}`}
+                      min={7}
+                      max={28}
+                      step={1}
+                      value={curFont >= 8 ? curFont : 7}
+                      onChange={(e) => {
+                        const v = Number(e.target.value);
+                        patchStandings({ [slot.fontKey]: v <= 7 ? 0 : v }, false);
+                      }}
+                      className="w-full accent-[#D7FF00]"
+                    />
+                  </div>
+                );
+              })}
+              <div>
+                <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
+                  <span>Header</span>
+                  <span className="font-mono tabular-nums text-[#D7FF00]">
+                    {hdrFontVal >= 8 ? `${hdrFontVal}px` : 'Auto'}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  aria-label="Saiz font Header Side Ranking"
+                  min={7}
+                  max={24}
+                  step={1}
+                  value={hdrFontVal >= 8 ? hdrFontVal : 7}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    patchStandings({ ingameHeaderFontPx: v <= 7 ? 0 : v }, false);
+                  }}
+                  className="w-full accent-[#D7FF00]"
+                />
+              </div>
+              {showAlive && showLegend && (
+                <div>
+                  <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
+                    <span>Legend</span>
                     <span className="font-mono tabular-nums text-[#D7FF00]">
                       {Number(st.ingameLegendFontPx) >= 8 ? `${Math.round(Number(st.ingameLegendFontPx))}px` : 'Auto'}
                     </span>
@@ -7150,10 +6909,124 @@ export default function OverlayMotionStudioView({
                     className="w-full accent-[#D7FF00]"
                   />
                 </div>
+              )}
+            </div>
+          </div>
+
+          {teamRows.length > 0 && (
+            <div className="space-y-1.5 pt-2 border-t border-white/[0.045]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-medium text-zinc-400">
+                  Override Font Nama Team{' '}
+                  {customCount > 0 && (
+                    <span className="text-[#D7FF00] font-mono">({customCount})</span>
+                  )}
+                </span>
+                {(customCount > 0 || globalTeamFont >= 8) && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateConfig((cur) => {
+                        const base = cur || config;
+                        return {
+                          ...base,
+                          standings: {
+                            ...base.standings,
+                            ingameTeamFontPx: 0,
+                            rows: (base.standings?.rows || []).map(({ tagFontPx: _drop, ...rest }) => rest),
+                          },
+                        };
+                      })
+                    }
+                    className="text-[9px] text-zinc-400 hover:text-white cursor-pointer"
+                    title="Reset saiz font semua team kepada Auto"
+                  >
+                    Reset Semua
+                  </button>
+                )}
+              </div>
+              <select
+                aria-label="Pilih semua atau satu team untuk ubah saiz font"
+                value={isAllTeams ? '__ALL__' : targetRow.id}
+                onChange={(e) => setSelectedTeamFontRowId(e.target.value)}
+                className="w-full bg-[#101012] border border-white/[0.06] rounded-xl px-2.5 py-1.5 text-[11px] font-medium text-white focus:outline-none focus:border-[#D7FF00] cursor-pointer"
+              >
+                <option value="__ALL__" className="bg-zinc-950 text-[#D7FF00]">
+                  ★ Semua Team ({globalTeamFont >= 8 ? `${globalTeamFont}px` : 'Auto'})
+                </option>
+                {teamRows.map(({ r, slotNum }) => {
+                  const tag = String(r?.teamTag || '').trim();
+                  const full = String(r?.teamName || '').trim();
+                  if (!tag && !full) return null;
+                  const labelName =
+                    tag && full && tag.toUpperCase() !== full.toUpperCase()
+                      ? `${tag.toUpperCase()} — ${full}`
+                      : full || tag.toUpperCase();
+                  const customPx = Number(r?.tagFontPx) >= 8 ? ` (${Math.round(Number(r.tagFontPx))}px)` : '';
+                  return (
+                    <option key={r.id} value={r.id} className="bg-zinc-950 text-white">
+                      #{String(slotNum).padStart(2, '0')} {labelName}
+                      {customPx}
+                    </option>
+                  );
+                })}
+              </select>
+              <div>
+                <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
+                  <span className="truncate">
+                    {isAllTeams
+                      ? 'Semua Nama Team'
+                      : String(targetRow.teamTag || targetRow.teamName || `Slot ${matchedTarget.slotNum}`).toUpperCase()}
+                  </span>
+                  <span className="font-mono tabular-nums text-[#D7FF00] shrink-0">
+                    {curFontPx >= 8 ? `${curFontPx}px` : 'Auto'}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  aria-label={
+                    isAllTeams
+                      ? 'Saiz font semua nama team'
+                      : `Saiz font ${targetRow.teamName || `Slot ${matchedTarget.slotNum}`}`
+                  }
+                  min={7}
+                  max={28}
+                  step={1}
+                  value={curFontPx >= 8 ? curFontPx : 7}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    const nextPx = v <= 7 ? 0 : v;
+                    if (isAllTeams) {
+                      updateConfig(
+                        (cur) => {
+                          const base = cur || config;
+                          return {
+                            ...base,
+                            standings: {
+                              ...base.standings,
+                              ingameTeamFontPx: nextPx,
+                              rows: (base.standings?.rows || []).map(
+                                ({ tagFontPx: _drop, ...rest }) => rest
+                              ),
+                            },
+                          };
+                        },
+                        { immediateRemote: false }
+                      );
+                    } else {
+                      updateStandingsRow(
+                        targetRow.id,
+                        { tagFontPx: nextPx },
+                        { immediateRemote: false }
+                      );
+                    }
+                  }}
+                  className="w-full accent-[#D7FF00]"
+                />
               </div>
             </div>
           )}
-        </div>
+        </section>
       </div>
     );
   };
@@ -7680,32 +7553,30 @@ export default function OverlayMotionStudioView({
 
     return (
       <div
-        className={`bg-[#0B0B0E] rounded-2xl ${
+        className={`bg-[#1c1c1f] rounded-[24px] ${
           compactDock ? 'p-3 space-y-2.5' : 'p-4 sm:p-5 space-y-3'
-        } border border-white/[0.08]`}
+        } border border-white/[0.055]`}
       >
-        {/* Header (Vercel-clean top bar + grouped Share/Actions menus + OBS quick controls) */}
-        <div className="flex items-center justify-between gap-2 flex-wrap pb-2.5 border-b border-white/[0.08]">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="text-sm sm:text-base font-bold tracking-tight text-white">
-                Isi Markah Match
-              </h2>
-              <span className="text-[11px] font-mono tabular-nums px-2 py-0.5 rounded-full bg-white/[0.04] border border-white/[0.08] text-zinc-400">
-                M{activeMatchIdx + 1}/{standingsMatches.length} · {activeMapName} · {allRows.length} Team
-              </span>
-            </div>
+        {/* Header (Ultramock flat single-card bar — zero nested boxes) */}
+        <div className="flex items-center justify-between gap-2 flex-wrap pb-2.5 border-b border-white/[0.06]">
+          <div className="flex items-baseline gap-2.5 min-w-0">
+            <h2 className="text-sm sm:text-[15px] font-bold tracking-tight text-white whitespace-nowrap">
+              Isi Markah Match
+            </h2>
+            <span className="text-[11px] font-mono tabular-nums text-zinc-500 whitespace-nowrap">
+              M{activeMatchIdx + 1}/{standingsMatches.length} · {activeMapName} · {allRows.length} Team
+            </span>
           </div>
 
-          <div className="flex items-center gap-1.5 flex-wrap">
+          <div className="flex items-center gap-1 flex-wrap">
             <button
               type="button"
               onClick={() => setStandingsSubView('standings')}
               aria-pressed={standingsSubView === 'standings'}
-              className={`h-8 px-2.5 rounded-lg text-xs font-semibold transition inline-flex items-center gap-1.5 cursor-pointer border ${
+              className={`h-7 px-2.5 rounded-full text-[11px] font-semibold transition inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
                 standingsSubView === 'standings'
-                  ? 'bg-white text-zinc-950 border-white font-bold shadow-xs'
-                  : 'bg-[#141418] hover:bg-[#1C1C22] text-zinc-200 border-white/[0.08]'
+                  ? 'bg-white text-zinc-950 font-bold'
+                  : 'hover:bg-white/[0.06] text-zinc-400 hover:text-zinc-100'
               }`}
             >
               <Grid3X3 className="w-3.5 h-3.5" />
@@ -7720,13 +7591,13 @@ export default function OverlayMotionStudioView({
                 }
                 aria-pressed={standingsSubView === 'mvp'}
                 title="Isi WWCD Team & Match MVP (IGN / Kills) bagi setiap match"
-                className={`h-8 px-2.5 rounded-lg text-xs font-semibold transition inline-flex items-center gap-1.5 cursor-pointer border ${
+                className={`h-7 px-2.5 rounded-full text-[11px] font-semibold transition inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
                   standingsSubView === 'mvp'
-                    ? 'bg-[#D7FF00] text-zinc-950 border-[#D7FF00] font-bold shadow-xs'
-                    : 'bg-[#141418] hover:bg-[#1C1C22] text-zinc-200 border-white/[0.08]'
+                    ? 'bg-[#D7FF00] text-zinc-950 font-bold'
+                    : 'hover:bg-white/[0.06] text-zinc-300 hover:text-white'
                 }`}
               >
-                <Crown className="w-3.5 h-3.5 text-[#D7FF00]" />
+                <Crown className={`w-3.5 h-3.5 ${standingsSubView === 'mvp' ? 'text-zinc-950' : 'text-[#D7FF00]'}`} />
                 <span>WWCD &amp; MVP</span>
               </button>
             )}
@@ -7750,20 +7621,20 @@ export default function OverlayMotionStudioView({
                       ? 'Kembali ke senarai isi markah Standings'
                       : 'Buka paparan Poster Overall Result & WWCD Match MVP'
                 }
-                className={`h-8 px-2.5 rounded-lg text-xs font-semibold transition inline-flex items-center gap-1.5 cursor-pointer border ${
+                className={`h-7 px-2.5 rounded-full text-[11px] font-semibold transition inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
                   !allowSceneSwitch && standingsSubView === 'poster'
-                    ? 'bg-[#D7FF00] text-zinc-950 border-[#D7FF00] font-bold'
-                    : 'bg-[#141418] hover:bg-[#1C1C22] text-zinc-200 border-white/[0.08]'
+                    ? 'bg-[#D7FF00] text-zinc-950 font-bold'
+                    : 'hover:bg-white/[0.06] text-zinc-300 hover:text-white'
                 }`}
               >
                 {!allowSceneSwitch && standingsSubView === 'poster' ? (
                   <ArrowLeft className="w-3.5 h-3.5" />
                 ) : (
-                  <ImageIcon className="w-3.5 h-3.5" />
+                  <ImageIcon className="w-3.5 h-3.5 text-zinc-400" />
                 )}
                 <span>
                   {allowSceneSwitch
-                    ? 'Poster Editor'
+                    ? 'Poster'
                     : standingsSubView === 'poster'
                       ? 'Isi Markah'
                       : 'Lihat Poster'}
@@ -7871,7 +7742,7 @@ export default function OverlayMotionStudioView({
                 setIsImportWaModalOpen(true);
               }}
               title="Paste list team dari WhatsApp / Discord"
-              className="h-8 px-2.5 bg-[#141418] hover:bg-[#1C1C22] border border-white/[0.10] text-zinc-200 rounded-lg text-xs font-medium transition inline-flex items-center gap-1.5 cursor-pointer"
+              className="h-7 px-2.5 hover:bg-white/[0.06] text-zinc-300 hover:text-white rounded-full text-[11px] font-medium transition inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
               <Copy className="w-3.5 h-3.5 text-emerald-400" />
               <span>Import WA</span>
@@ -7887,7 +7758,7 @@ export default function OverlayMotionStudioView({
                     setStandingsMoreMenuOpen(false);
                     setStandingsAccessMenuOpen((v) => !v);
                   }}
-                  className="h-8 px-2.5 rounded-lg bg-[#141418] hover:bg-[#1C1C22] border border-white/[0.10] text-xs font-semibold text-zinc-100 inline-flex items-center gap-1.5 transition cursor-pointer"
+                  className="h-7 px-2.5 rounded-full hover:bg-white/[0.06] text-[11px] font-medium text-zinc-300 hover:text-white inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
                 >
                   <span
                     className={`w-1.5 h-1.5 rounded-full ${
@@ -7895,8 +7766,8 @@ export default function OverlayMotionStudioView({
                     }`}
                   />
                   <Share2 className="w-3.5 h-3.5 text-zinc-400" />
-                  <span>Share &amp; Akses</span>
-                  <ChevronDown className="w-3 h-3 text-zinc-400" />
+                  <span>Share</span>
+                  <ChevronDown className="w-3 h-3 text-zinc-500" />
                 </button>
 
                 {standingsAccessMenuOpen && (
@@ -8067,7 +7938,7 @@ export default function OverlayMotionStudioView({
                   setStandingsAccessMenuOpen(false);
                   setStandingsMoreMenuOpen((v) => !v);
                 }}
-                className="w-8 h-8 rounded-lg bg-[#141418] hover:bg-[#1C1C22] border border-white/[0.10] text-zinc-300 hover:text-white inline-flex items-center justify-center transition cursor-pointer"
+                className="w-7 h-7 rounded-full hover:bg-white/[0.06] text-zinc-400 hover:text-white inline-flex items-center justify-center transition cursor-pointer"
                 title="Clear, Reset Sheets & alat pantas"
               >
                 <MoreHorizontal className="w-4 h-4" />
@@ -8210,55 +8081,57 @@ export default function OverlayMotionStudioView({
           </PanelErrorBoundary>
         ) : (
           <>
-        {/* Slim Match Strip (OBS Scene Strip style + inline Next Match pill) */}
-        <div className="p-1 bg-[#121216] border border-white/[0.07] rounded-xl flex items-center gap-1 overflow-x-auto scroll-smooth no-scrollbar [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          {standingsMatches.map((m, mIdx) => {
-            const isSelected = activeMatchIdx === mIdx;
-            const scoreVals = Object.values(m.scores || {});
-            const hasSaved = scoreVals.some(
-              (sc) =>
-                Number(sc?.kills) > 0 ||
-                Number(sc?.bonusPts) !== 0 ||
-                (sc?.rank !== '' && sc?.rank !== null && sc?.rank !== undefined) ||
-                Boolean(sc?.eliminated)
-            );
-            return (
-              <button
-                key={m.matchNo || mIdx + 1}
-                type="button"
-                onClick={() => selectStandingsMatch(mIdx)}
-                className={`py-1 px-2.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 shrink-0 cursor-pointer ${
-                  isSelected
-                    ? 'bg-white text-zinc-950 shadow-xs'
-                    : 'text-zinc-400 hover:text-white hover:bg-white/[0.05]'
-                }`}
-              >
-                <span className="text-[11px]">M{mIdx + 1}</span>
-                <span
-                  className={`text-[9px] font-mono uppercase font-semibold ${
-                    isSelected ? 'text-zinc-700' : 'text-zinc-500'
+        {/* Flat Match Strip (no outer box wrapper, wraps cleanly on narrow dock) */}
+        <div className="flex items-center justify-between gap-2 flex-wrap pb-2 border-b border-white/[0.06]">
+          <div className="flex items-center gap-1 flex-wrap min-w-0">
+            {standingsMatches.map((m, mIdx) => {
+              const isSelected = activeMatchIdx === mIdx;
+              const scoreVals = Object.values(m.scores || {});
+              const hasSaved = scoreVals.some(
+                (sc) =>
+                  Number(sc?.kills) > 0 ||
+                  Number(sc?.bonusPts) !== 0 ||
+                  (sc?.rank !== '' && sc?.rank !== null && sc?.rank !== undefined) ||
+                  Boolean(sc?.eliminated)
+              );
+              return (
+                <button
+                  key={m.matchNo || mIdx + 1}
+                  type="button"
+                  onClick={() => selectStandingsMatch(mIdx)}
+                  className={`py-1 px-2.5 rounded-full text-xs font-semibold transition inline-flex items-center gap-1.5 shrink-0 cursor-pointer whitespace-nowrap ${
+                    isSelected
+                      ? 'bg-white text-zinc-950 font-bold'
+                      : 'text-zinc-400 hover:text-white hover:bg-white/[0.05]'
                   }`}
                 >
-                  {m.map || 'Erangel'}
-                </span>
-                {hasSaved && (
+                  <span className="text-[11px]">M{mIdx + 1}</span>
                   <span
-                    className={`w-1.5 h-1.5 rounded-full ${
-                      isSelected ? 'bg-emerald-600' : 'bg-[#D7FF00]'
+                    className={`text-[9px] font-mono uppercase ${
+                      isSelected ? 'text-zinc-700' : 'text-zinc-500'
                     }`}
-                    title="Markah diisi"
-                  />
-                )}
-              </button>
-            );
-          })}
+                  >
+                    {m.map || 'Erangel'}
+                  </span>
+                  {hasSaved && (
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        isSelected ? 'bg-emerald-600' : 'bg-[#D7FF00]'
+                      }`}
+                      title="Markah diisi"
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </div>
 
-          <div className="flex items-center gap-1 ml-auto pl-1 shrink-0">
+          <div className="flex items-center gap-1 shrink-0">
             {standingsMatches.length > 1 && (
               <button
                 type="button"
                 onClick={removeLastStandingsMatch}
-                className="w-7 h-7 rounded-lg bg-[#1A1A20] hover:bg-rose-500/20 hover:text-rose-400 text-zinc-400 border border-white/[0.08] flex items-center justify-center transition cursor-pointer"
+                className="w-7 h-7 rounded-full hover:bg-rose-500/20 hover:text-rose-400 text-zinc-400 flex items-center justify-center transition cursor-pointer"
                 title="Kurangkan match terakhir"
                 aria-label="Kurangkan match terakhir"
               >
@@ -8269,7 +8142,7 @@ export default function OverlayMotionStudioView({
               type="button"
               onClick={addStandingsMatch}
               disabled={standingsMatches.length >= 12}
-              className="h-7 px-2 rounded-lg bg-[#1A1A20] hover:bg-[#23232B] text-zinc-200 border border-white/[0.10] font-semibold text-[11px] transition flex items-center gap-1 disabled:opacity-35 cursor-pointer"
+              className="h-7 px-2.5 rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 font-semibold text-[11px] transition inline-flex items-center gap-1 disabled:opacity-35 cursor-pointer whitespace-nowrap"
               title="Tambah match baru (maks 12)"
             >
               <Plus className="w-3 h-3 text-[#D7FF00]" />
@@ -8280,7 +8153,7 @@ export default function OverlayMotionStudioView({
                 type="button"
                 onClick={() => selectStandingsMatch(activeMatchIdx + 1)}
                 title={`Terus ke Match ${activeMatchIdx + 2} (Carry PTS • Kosong Kill & Place)`}
-                className="h-7 px-2 rounded-lg bg-[#D7FF00]/15 hover:bg-[#D7FF00]/25 border border-[#D7FF00]/35 text-[11px] font-bold text-[#D7FF00] transition cursor-pointer shrink-0"
+                className="h-7 px-2.5 rounded-full bg-[#D7FF00]/15 hover:bg-[#D7FF00]/25 text-[11px] font-bold text-[#D7FF00] transition cursor-pointer shrink-0 whitespace-nowrap"
               >
                 M{activeMatchIdx + 2} →
               </button>
@@ -8288,29 +8161,29 @@ export default function OverlayMotionStudioView({
           </div>
         </div>
 
-        {/* Unified Vercel Search + OBS Control Toolbar */}
-        <div className="bg-[#09090B] border border-white/[0.08] rounded-xl p-1.5 flex flex-wrap items-center gap-1.5">
-          <div className="relative flex-1 min-w-[160px]">
-            <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+        {/* Flat Search + Match Controls (no nested outer box wrapper) */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <div className="relative flex-1 min-w-[150px]">
+            <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="search"
               enterKeyHint="search"
               value={standingsSearch}
               onChange={(e) => setStandingsSearch(e.target.value)}
-              placeholder="Cari team, tag, IGN atau slot…"
+              placeholder="Cari team, tag, IGN…"
               aria-label="Cari pasukan atau IGN dalam Standings Live"
-              className="w-full h-8 bg-[#121216] border border-white/[0.06] focus:border-white/25 rounded-lg pl-8 pr-16 text-xs text-white placeholder:text-zinc-500 focus:outline-none transition [&::-webkit-search-cancel-button]:hidden"
+              className="w-full h-8 bg-[#101012] border border-white/[0.06] focus:border-white/25 rounded-full pl-8 pr-12 text-xs text-white placeholder:text-zinc-500 focus:outline-none transition [&::-webkit-search-cancel-button]:hidden"
             />
             {q && (
               <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-1">
-                <span className="text-[10px] font-mono text-[#D7FF00] bg-[#D7FF00]/10 px-1.5 py-0.5 rounded tabular-nums">
+                <span className="text-[10px] font-mono text-[#D7FF00] px-1 tabular-nums">
                   {filteredRows.length}
                 </span>
                 <button
                   type="button"
                   onClick={() => setStandingsSearch('')}
                   aria-label="Clear carian team"
-                  className="w-5 h-5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 flex items-center justify-center cursor-pointer"
+                  className="w-5 h-5 rounded-full bg-white/[0.08] hover:bg-white/[0.15] text-zinc-300 flex items-center justify-center cursor-pointer"
                 >
                   <X className="w-3 h-3" />
                 </button>
@@ -8322,7 +8195,7 @@ export default function OverlayMotionStudioView({
             value={activeMapName}
             aria-label={`Pilih Map Match ${activeMatchIdx + 1}`}
             onChange={(e) => updateStandingsMatchMap(e.target.value)}
-            className="h-8 bg-[#141418] border border-white/[0.08] rounded-lg px-2 text-xs font-semibold text-zinc-100 focus:outline-none focus:border-white/25 cursor-pointer"
+            className="h-8 bg-[#101012] border border-white/[0.06] rounded-full px-2.5 text-xs font-medium text-zinc-100 focus:outline-none focus:border-white/25 cursor-pointer"
           >
             {OVERLAY_MAP_OPTIONS.map((mp) => (
               <option key={mp} value={mp} className="bg-zinc-950 text-white">
@@ -8347,7 +8220,7 @@ export default function OverlayMotionStudioView({
                 { immediateRemote: false }
               );
             }}
-            className="w-24 sm:w-28 h-8 bg-[#141418] border border-white/[0.08] rounded-lg px-2.5 text-xs font-medium text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-white/25"
+            className="w-24 h-8 bg-[#101012] border border-white/[0.06] rounded-full px-2.5 text-xs font-medium text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-white/25"
           />
 
           <button
@@ -8355,10 +8228,10 @@ export default function OverlayMotionStudioView({
             onClick={() => setShowStandingsIgn((prev) => !prev)}
             aria-pressed={showStandingsIgn}
             title="Tunjuk atau sembunyi ruangan IGN player"
-            className={`h-8 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 transition cursor-pointer border ${
+            className={`h-8 px-2.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1 transition cursor-pointer whitespace-nowrap ${
               showStandingsIgn
-                ? 'bg-white/[0.10] text-white border-white/20'
-                : 'bg-[#141418] hover:bg-[#1C1C22] text-zinc-400 border-white/[0.08]'
+                ? 'bg-white/[0.10] text-white'
+                : 'hover:bg-white/[0.06] text-zinc-400 hover:text-white'
             }`}
           >
             <Users className="w-3.5 h-3.5" />
@@ -8368,24 +8241,24 @@ export default function OverlayMotionStudioView({
             )}
           </button>
 
-          <div className="h-8 flex items-center gap-1 bg-[#141418] border border-white/[0.08] px-2 rounded-lg shrink-0">
+          <div className="h-8 flex items-center gap-1 bg-[#101012] px-1.5 rounded-full shrink-0">
             <button
               type="button"
               onClick={() => lastSlotRow && removeStandingsTeam(lastSlotRow.id)}
               disabled={allRows.length <= 1}
-              className="w-5 h-5 rounded bg-[#1E1E24] hover:bg-rose-950 hover:text-rose-300 text-zinc-300 flex items-center justify-center disabled:opacity-30 transition cursor-pointer"
+              className="w-5 h-5 rounded-full hover:bg-rose-500/20 hover:text-rose-300 text-zinc-400 flex items-center justify-center disabled:opacity-30 transition cursor-pointer"
               title="Buang slot terakhir"
             >
               <Minus className="w-3 h-3" />
             </button>
-            <span className="font-mono font-bold text-[11px] text-zinc-200 px-1 tabular-nums">
+            <span className="font-mono font-semibold text-[11px] text-zinc-200 px-1 tabular-nums whitespace-nowrap">
               {allRows.length} Slot
             </span>
             <button
               type="button"
               onClick={addStandingsTeam}
               disabled={allRows.length >= 25}
-              className="w-5 h-5 rounded bg-[#D7FF00] hover:bg-[#c2e600] text-black flex items-center justify-center disabled:opacity-30 transition cursor-pointer"
+              className="w-5 h-5 rounded-full bg-[#D7FF00] hover:bg-[#c2e600] text-black flex items-center justify-center disabled:opacity-30 transition cursor-pointer"
               title="Tambah slot (maks 25)"
             >
               <Plus className="w-3 h-3" />
@@ -8393,13 +8266,13 @@ export default function OverlayMotionStudioView({
           </div>
 
           {allowSceneSwitch && (standingsMatchScene || inGameStandingsScene) && (
-            <div className="h-8 inline-flex items-center rounded-lg bg-[#141418] border border-white/[0.08] p-0.5 shrink-0">
+            <div className="h-8 inline-flex items-center rounded-full bg-[#101012] p-0.5 shrink-0">
               {standingsMatchScene && (
                 <button
                   type="button"
                   onClick={() => selectScene(standingsMatchScene.id)}
                   title="Tukar Stage OBS ke Standings Match"
-                  className={`px-2 h-7 rounded-md text-[11px] font-semibold transition cursor-pointer inline-flex items-center gap-1 ${
+                  className={`px-2.5 h-7 rounded-full text-[11px] font-medium transition cursor-pointer inline-flex items-center gap-1 whitespace-nowrap ${
                     config.activeSceneId === standingsMatchScene.id
                       ? 'bg-emerald-500/20 text-emerald-300'
                       : 'text-zinc-400 hover:text-white'
@@ -8416,7 +8289,7 @@ export default function OverlayMotionStudioView({
                   type="button"
                   onClick={() => selectScene(inGameStandingsScene.id)}
                   title="Tukar Stage OBS ke In Game Standings"
-                  className={`px-2 h-7 rounded-md text-[11px] font-semibold transition cursor-pointer inline-flex items-center gap-1 ${
+                  className={`px-2.5 h-7 rounded-full text-[11px] font-medium transition cursor-pointer inline-flex items-center gap-1 whitespace-nowrap ${
                     config.activeSceneId === inGameStandingsScene.id
                       ? 'bg-emerald-500/20 text-emerald-300'
                       : 'text-zinc-400 hover:text-white'
@@ -8725,21 +8598,21 @@ export default function OverlayMotionStudioView({
                   }
                   handleZoomShortcutKeyDown(e, updateSheetsZoom, 1);
                 }}
-                className="border border-white/[0.16] bg-[#050507] overflow-hidden"
+                className="border border-white/[0.06] rounded-[16px] bg-[#101012] overflow-hidden"
               >
-                <div className="px-2.5 py-1.5 bg-[#13131A] border-b border-white/[0.12] flex items-center justify-between gap-2 text-[10px] font-mono text-zinc-400 flex-wrap">
+                <div className="px-3 py-2 border-b border-white/[0.06] flex items-center justify-between gap-2 text-[10px] font-mono text-zinc-400 flex-wrap">
                   <span className="truncate">
-                    Sheets • Drag/Shift+Klik Copy-Paste (Ctrl+C/X/V/Del) • Arrow/Enter/Tab
+                    Drag/Shift+Klik · Ctrl+C/X/V/Del
                     {isMultiRange && normRange
-                      ? ` • ${normRange.rMax - normRange.rMin + 1}×${normRange.cMax - normRange.cMin + 1} sel`
+                      ? ` · ${normRange.rMax - normRange.rMin + 1}×${normRange.cMax - normRange.cMin + 1} sel`
                       : ''}
-                    {sheetClipboardFlash ? ` • ${sheetClipboardFlash}` : ''}
+                    {sheetClipboardFlash ? ` · ${sheetClipboardFlash}` : ''}
                   </span>
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex items-center gap-1.5 flex-wrap">
                     <div
                       role="group"
                       aria-label="Zoom jadual Sheets"
-                      className="inline-flex items-center rounded-md bg-[#1B1B24] border border-white/[0.10]"
+                      className="inline-flex items-center rounded-full bg-white/[0.04]"
                     >
                       <button
                         type="button"
@@ -8747,7 +8620,7 @@ export default function OverlayMotionStudioView({
                         onClick={() => updateSheetsZoom((prev) => Math.round((prev - 0.1) * 10) / 10)}
                         title="Zoom out Sheets (Ctrl + -)"
                         aria-label="Zoom out Sheets"
-                        className="px-1.5 py-0.5 text-[11px] font-black text-zinc-200 hover:text-white disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+                        className="px-1.5 py-0.5 text-[11px] font-bold text-zinc-300 hover:text-white disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
                       >
                         -
                       </button>
@@ -8755,7 +8628,7 @@ export default function OverlayMotionStudioView({
                         type="button"
                         onClick={() => updateSheetsZoom(1)}
                         title="Set semula zoom ke 100% (Ctrl + 0)"
-                        className="px-1.5 py-0.5 text-[10px] font-mono font-bold text-[#D7FF00] tabular-nums cursor-pointer"
+                        className="px-1 text-[10px] font-mono font-semibold text-[#D7FF00] tabular-nums cursor-pointer"
                       >
                         {Math.round(sheetsZoom * 100)}%
                       </button>
@@ -8765,7 +8638,7 @@ export default function OverlayMotionStudioView({
                         onClick={() => updateSheetsZoom((prev) => Math.round((prev + 0.1) * 10) / 10)}
                         title="Zoom in Sheets (Ctrl + +)"
                         aria-label="Zoom in Sheets"
-                        className="px-1.5 py-0.5 text-[11px] font-black text-zinc-200 hover:text-white disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+                        className="px-1.5 py-0.5 text-[11px] font-bold text-zinc-300 hover:text-white disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
                       >
                         +
                       </button>
@@ -8773,53 +8646,48 @@ export default function OverlayMotionStudioView({
                     <div
                       role="group"
                       aria-label="Mod paparan Sheets"
-                      className="inline-flex items-center rounded-md bg-[#1B1B24] border border-white/[0.10] p-0.5"
+                      className="inline-flex items-center rounded-full bg-white/[0.04] p-0.5"
                     >
                       <button
                         type="button"
                         onClick={() => setSheetsViewScope('match')}
                         aria-pressed={!isAllMatchesView}
-                        className={`px-2 py-0.5 rounded text-[10px] font-bold transition cursor-pointer ${
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-semibold transition cursor-pointer whitespace-nowrap ${
                           !isAllMatchesView
-                            ? 'bg-[#D7FF00] text-zinc-950'
-                            : 'text-zinc-300 hover:text-white'
+                            ? 'bg-[#D7FF00] text-zinc-950 font-bold'
+                            : 'text-zinc-400 hover:text-white'
                         }`}
                       >
-                        Match {activeMatchIdx + 1}
+                        M{activeMatchIdx + 1}
                       </button>
                       <button
                         type="button"
                         onClick={() => setSheetsViewScope('all')}
                         aria-pressed={isAllMatchesView}
                         title="Papar jadual lengkap semua match (Slot, Nama, Rank, Kill, Merit, Total Kill, Total Placement & Total Pts)"
-                        className={`px-2 py-0.5 rounded text-[10px] font-bold transition cursor-pointer ${
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-semibold transition cursor-pointer whitespace-nowrap ${
                           isAllMatchesView
-                            ? 'bg-[#D7FF00] text-zinc-950'
-                            : 'text-zinc-300 hover:text-white'
+                            ? 'bg-[#D7FF00] text-zinc-950 font-bold'
+                            : 'text-zinc-400 hover:text-white'
                         }`}
                       >
-                        All Match ({standingsMatches.length})
+                        All ({standingsMatches.length})
                       </button>
                     </div>
-                    <span className="hidden sm:inline text-[#D7FF00]">
-                      {isAllMatchesView
-                        ? `MASTER • ${standingsMatches.length} MATCH`
-                        : `MATCH ${activeMatchIdx + 1} • ${activeMapName.toUpperCase()}`}
-                    </span>
                     {canEditTeamLogo && (
                       <button
                         type="button"
                         onClick={toggleAutoCutLogoBg}
                         aria-pressed={autoCutLogoBg}
                         title="Buang latar belakang solid (putih/hitam/warna) secara automatik apabila seret atau muat naik logo dari File Manager, Discord atau WhatsApp"
-                        className={`px-2 py-0.5 rounded-md border text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer transition ${
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-medium inline-flex items-center gap-1 cursor-pointer transition whitespace-nowrap ${
                           autoCutLogoBg
-                            ? 'bg-[#D7FF00]/15 hover:bg-[#D7FF00]/25 border-[#D7FF00]/45 text-[#D7FF00]'
-                            : 'bg-zinc-800/80 hover:bg-zinc-700/80 border-white/15 text-zinc-400'
+                            ? 'bg-[#D7FF00]/15 text-[#D7FF00]'
+                            : 'hover:bg-white/[0.06] text-zinc-400'
                         }`}
                       >
                         <Sparkles className="w-2.5 h-2.5" />
-                        <span>Auto BG: {autoCutLogoBg ? 'ON' : 'OFF'}</span>
+                        <span>Auto BG {autoCutLogoBg ? 'ON' : 'OFF'}</span>
                       </button>
                     )}
                     {showStatusControl && (
@@ -8827,28 +8695,28 @@ export default function OverlayMotionStudioView({
                         type="button"
                         onClick={resetStandingsAliveStatus}
                         title="Reset semua status IN/OUT kembali ke Alive (IN) tanpa membuang nama team atau markah"
-                        className="px-2 py-0.5 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer transition"
+                        className="px-2 py-0.5 rounded-full hover:bg-emerald-500/15 text-emerald-400 text-[10px] font-medium inline-flex items-center gap-1 cursor-pointer transition whitespace-nowrap"
                       >
                         <RotateCcw className="w-2.5 h-2.5" />
-                        <span>Reset Alive</span>
+                        <span>Alive</span>
                       </button>
                     )}
                     <button
                       type="button"
                       onClick={resetFullStandingsSheets}
                       title="Reset semua data Sheets (Tag, Logo, Nama Team, IGN, Rank, Kill, Merit, Status, WWCD, Pts & Aksi)"
-                      className="px-2 py-0.5 rounded-md bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-300 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                      className="px-2 py-0.5 rounded-full hover:bg-rose-500/15 text-rose-400 text-[10px] font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
                     >
                       <RotateCcw className="w-2.5 h-2.5" />
                       <span>Reset</span>
                     </button>
                   </div>
                 </div>
-                {/* PC Top Pan Slide Bars (Kiri-Kanan & Atas-Bawah) — hanya untuk Sheets PC */}
-                <div className="hidden md:flex items-center gap-4 px-2.5 py-1.5 bg-[#0E0E14] border-b border-white/[0.10] text-[10px] font-mono text-zinc-400">
+                {/* PC Top Pan Slide Bars (thin scrollbar-style sliders, never collide with labels) */}
+                <div className="hidden md:flex items-center gap-4 px-3 py-1.5 border-b border-white/[0.06] text-[10px] font-mono text-zinc-500">
                   <div className="flex-1 flex items-center gap-1.5 min-w-0">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 shrink-0">
-                      Kiri/Kanan
+                    <span className="text-[9px] font-semibold uppercase tracking-wider text-zinc-500 shrink-0 whitespace-nowrap">
+                      X
                     </span>
                     <button
                       type="button"
@@ -8856,7 +8724,7 @@ export default function OverlayMotionStudioView({
                       onClick={() => handleSheetsPanChange('x', sheetsPan.x - 140)}
                       aria-label="Gerak Sheets ke kiri"
                       title="Gerak ke kiri"
-                      className="w-6 h-6 rounded bg-[#1B1B24] hover:bg-[#272733] text-zinc-200 flex items-center justify-center disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed shrink-0"
+                      className="w-5 h-5 rounded-full hover:bg-white/[0.08] text-zinc-400 hover:text-white flex items-center justify-center disabled:opacity-30 cursor-pointer disabled:cursor-not-allowed shrink-0"
                     >
                       <ChevronLeft className="w-3.5 h-3.5" />
                     </button>
@@ -8868,7 +8736,7 @@ export default function OverlayMotionStudioView({
                       disabled={sheetsPan.maxX <= 0}
                       aria-label="Slide bar gerak kiri dan kanan Sheets"
                       onChange={(e) => handleSheetsPanChange('x', Number(e.target.value))}
-                      className="flex-1 h-1.5 rounded-lg accent-[#D7FF00] bg-zinc-800 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                      className="um-pan-slider flex-1 min-w-0 disabled:opacity-35 disabled:cursor-not-allowed"
                     />
                     <button
                       type="button"
@@ -8876,15 +8744,15 @@ export default function OverlayMotionStudioView({
                       onClick={() => handleSheetsPanChange('x', sheetsPan.x + 140)}
                       aria-label="Gerak Sheets ke kanan"
                       title="Gerak ke kanan"
-                      className="w-6 h-6 rounded bg-[#1B1B24] hover:bg-[#272733] text-zinc-200 flex items-center justify-center disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed shrink-0"
+                      className="w-5 h-5 rounded-full hover:bg-white/[0.08] text-zinc-400 hover:text-white flex items-center justify-center disabled:opacity-30 cursor-pointer disabled:cursor-not-allowed shrink-0"
                     >
                       <ChevronRight className="w-3.5 h-3.5" />
                     </button>
                   </div>
 
                   <div className="flex-1 flex items-center gap-1.5 min-w-0">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 shrink-0">
-                      Atas/Bawah
+                    <span className="text-[9px] font-semibold uppercase tracking-wider text-zinc-500 shrink-0 whitespace-nowrap">
+                      Y
                     </span>
                     <button
                       type="button"
@@ -8892,7 +8760,7 @@ export default function OverlayMotionStudioView({
                       onClick={() => handleSheetsPanChange('y', sheetsPan.y - 110)}
                       aria-label="Gerak Sheets ke atas"
                       title="Gerak ke atas"
-                      className="w-6 h-6 rounded bg-[#1B1B24] hover:bg-[#272733] text-zinc-200 flex items-center justify-center disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed shrink-0"
+                      className="w-5 h-5 rounded-full hover:bg-white/[0.08] text-zinc-400 hover:text-white flex items-center justify-center disabled:opacity-30 cursor-pointer disabled:cursor-not-allowed shrink-0"
                     >
                       <ArrowUp className="w-3 h-3" />
                     </button>
@@ -8904,7 +8772,7 @@ export default function OverlayMotionStudioView({
                       disabled={sheetsPan.maxY <= 0}
                       aria-label="Slide bar gerak atas dan bawah Sheets"
                       onChange={(e) => handleSheetsPanChange('y', Number(e.target.value))}
-                      className="flex-1 h-1.5 rounded-lg accent-cyan-400 bg-zinc-800 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                      className="um-pan-slider flex-1 min-w-0 disabled:opacity-35 disabled:cursor-not-allowed"
                     />
                     <button
                       type="button"
@@ -8912,7 +8780,7 @@ export default function OverlayMotionStudioView({
                       onClick={() => handleSheetsPanChange('y', sheetsPan.y + 110)}
                       aria-label="Gerak Sheets ke bawah"
                       title="Gerak ke bawah"
-                      className="w-6 h-6 rounded bg-[#1B1B24] hover:bg-[#272733] text-zinc-200 flex items-center justify-center disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed shrink-0"
+                      className="w-5 h-5 rounded-full hover:bg-white/[0.08] text-zinc-400 hover:text-white flex items-center justify-center disabled:opacity-30 cursor-pointer disabled:cursor-not-allowed shrink-0"
                     >
                       <ArrowDown className="w-3 h-3" />
                     </button>
@@ -12090,21 +11958,21 @@ export default function OverlayMotionStudioView({
               isDerhakaMaster ? 'md:grid-cols-[1fr_1.35fr]' : 'md:grid-cols-[1fr_1.35fr_0.95fr]'
             } gap-2.5`}
           >
-            {/* DOCK 1: SCENES */}
-            <div className="bg-[#0B0B0E] border border-white/[0.10] rounded-xl flex flex-col min-h-[210px] max-h-[250px] overflow-hidden">
-              <div className="bg-[#121216] border-b border-white/[0.08] px-3 py-1.5 flex items-center justify-between shrink-0">
+            {/* DOCK 1: SCENES (Ultramock flat list inside single 24px card) */}
+            <div className="bg-[#1c1c1f] border border-white/[0.055] rounded-[24px] flex flex-col min-h-[210px] max-h-[250px] overflow-hidden">
+              <div className="border-b border-white/[0.06] px-4 py-2 flex items-center justify-between shrink-0">
                 <div className="flex items-center gap-1.5">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-200">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-300">
                     Scenes
                   </span>
-                  <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-white/[0.06] text-zinc-400">
+                  <span className="text-[10px] font-mono text-zinc-500">
                     {(config.scenes || []).length}
                   </span>
                 </div>
                 <button
                   type="button"
                   onClick={() => setAddingScene((v) => !v)}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white/[0.06] hover:bg-white/[0.12] text-[11px] font-semibold text-zinc-200 transition cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full hover:bg-white/[0.07] text-[11px] font-medium text-zinc-300 hover:text-white transition cursor-pointer"
                   title="Tambah Scene Baru"
                 >
                   <Plus className="w-3 h-3" />
@@ -12154,7 +12022,7 @@ export default function OverlayMotionStudioView({
                 </form>
               )}
 
-              <div className="p-1.5 min-h-0 overflow-y-auto space-y-1 flex-1">
+              <div className="p-2 min-h-0 overflow-y-auto space-y-0.5 flex-1">
                 {(config.scenes || []).map((scene) => {
                   const isCurrent = config.activeSceneId === scene.id;
                   const isCopied = copiedSceneId === scene.id;
@@ -12162,10 +12030,10 @@ export default function OverlayMotionStudioView({
                     <div
                       key={scene.id}
                       onClick={() => selectScene(scene.id)}
-                      className={`group flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs transition cursor-pointer ${
+                      className={`group flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-xl text-xs transition cursor-pointer ${
                         isCurrent
-                          ? 'bg-[#D7FF00]/12 border-[#D7FF00]/50 text-white font-semibold'
-                          : 'bg-[#101014] border-transparent hover:border-white/[0.10] text-zinc-300'
+                          ? 'bg-[#D7FF00]/12 text-white font-semibold'
+                          : 'hover:bg-white/[0.04] text-zinc-400 hover:text-zinc-200'
                       }`}
                     >
                       <div className="flex items-center gap-2 min-w-0">
@@ -12231,14 +12099,14 @@ export default function OverlayMotionStudioView({
               </div>
             </div>
 
-            {/* DOCK 2: SOURCES (Per-Scene Canva-style Layer Stack) */}
-            <div className="bg-[#0B0B0E] border border-white/[0.10] rounded-xl flex flex-col min-h-[210px] max-h-[250px] overflow-visible relative">
-              <div className="bg-[#121216] border-b border-white/[0.08] px-3 py-1.5 rounded-t-xl flex items-center justify-between gap-2 shrink-0">
+            {/* DOCK 2: SOURCES (Ultramock flat layer stack inside single 24px card) */}
+            <div className="bg-[#1c1c1f] border border-white/[0.055] rounded-[24px] flex flex-col min-h-[210px] max-h-[250px] overflow-visible relative">
+              <div className="border-b border-white/[0.06] px-4 py-2 flex items-center justify-between gap-2 shrink-0">
                 <div className="flex items-center gap-1.5 min-w-0">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-200 truncate">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-300 truncate">
                     Sources · {activeSceneObj?.name || 'Scene'}
                   </span>
-                  <span className="text-[10px] font-mono px-1.5 rounded bg-white/[0.06] text-zinc-400 shrink-0">
+                  <span className="text-[10px] font-mono text-zinc-500 shrink-0">
                     {activeSources.length}
                   </span>
                 </div>
@@ -12249,7 +12117,7 @@ export default function OverlayMotionStudioView({
                     aria-expanded={addSourceMenuOpen}
                     aria-haspopup="menu"
                     onClick={() => setAddSourceMenuOpen((v) => !v)}
-                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded bg-[#D7FF00] hover:bg-[#e5ff47] text-[11px] font-bold text-zinc-950 transition cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#D7FF00] hover:bg-[#e5ff47] text-[11px] font-bold text-zinc-950 transition cursor-pointer"
                   >
                     <Plus className="w-3 h-3" />
                     Source
@@ -12462,7 +12330,7 @@ export default function OverlayMotionStudioView({
                 </div>
               </div>
 
-              <div className="p-1.5 min-h-0 overflow-y-auto space-y-1 flex-1 rounded-b-xl">
+              <div className="p-2 min-h-0 overflow-y-auto space-y-0.5 flex-1 rounded-b-[24px]">
                 {activeSources.length === 0 ? (
                   <div className="h-full min-h-[140px] flex flex-col items-center justify-center text-center px-4 gap-2 text-zinc-500">
                     <p className="text-xs leading-relaxed">
@@ -12540,14 +12408,14 @@ export default function OverlayMotionStudioView({
                             setDragOverSource(null);
                           }}
                           onClick={() => focusSourceById(src.id, null)}
-                          className={`group flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-lg border text-xs transition cursor-pointer ${
+                          className={`group flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-xl text-xs transition cursor-pointer ${
                             draggingSourceId === src.id ? 'opacity-40' : ''
                           } ${isOverTop ? 'border-t-2 border-t-[#D7FF00]' : ''} ${
                             isOverBottom ? 'border-b-2 border-b-[#D7FF00]' : ''
                           } ${
                             isSelected
-                              ? 'bg-[#D7FF00]/12 border-[#D7FF00]/50 text-white font-semibold'
-                              : 'bg-[#101014] border-transparent hover:border-white/[0.10] text-zinc-300'
+                              ? 'bg-[#D7FF00]/12 text-white font-semibold'
+                              : 'hover:bg-white/[0.04] text-zinc-300'
                           }`}
                         >
                           <div className="flex items-center gap-1.5 min-w-0">
