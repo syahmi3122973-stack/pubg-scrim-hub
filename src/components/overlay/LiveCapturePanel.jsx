@@ -1779,7 +1779,15 @@ export default function LiveCapturePanel({
           const neededLowerFrames = lowerDrop >= 4 ? 3 : isSubSecond ? 4 : 3;
           const voteWeight = readConf >= 82 ? 1.25 : readConf >= 65 ? 1 : 0.75;
           const allowKillVote = readConf >= 55 || nextKills === 0;
-          const missingBandGuard = (card.rowBandCount || 0) > 0 && (card.rowBandCount || 0) < knownRowCount;
+          const isCompleteElimCard =
+            Boolean(card.isEliminated && card.hasElimsBadge && card.allRowsHaveElimWord) &&
+            !card.hasFailedKillRow &&
+            readConf >= 75 &&
+            (card.rowBandCount || 0) >= 2;
+          const missingBandGuard =
+            !isCompleteElimCard &&
+            (card.rowBandCount || 0) > 0 &&
+            (card.rowBandCount || 0) < knownRowCount;
           const currentLobbyKillsOther = Object.entries(nextStability).reduce(
             (sum, [sKey, st]) => (Number(sKey) === slotNum ? sum : sum + (Number(st?.kills) || 0)),
             0
