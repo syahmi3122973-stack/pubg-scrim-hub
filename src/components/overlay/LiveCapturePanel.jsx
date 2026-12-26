@@ -5043,19 +5043,19 @@ export default function LiveCapturePanel({
         </>
       )}
 
-      {/* Execution Control Bar */}
-      <div className="bg-[#0F0F13] border border-white/[0.08] rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3">
+      {/* Execution Control Bar (Ultramock flat card: 1 groove row + quiet ghost actions + 1 primary CTA) */}
+      <div className="bg-[#1c1c1f] border border-white/[0.055] rounded-[24px] p-3.5 space-y-2.5">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex p-0.5 rounded-lg bg-black border border-white/10">
+          <div role="group" className="inline-flex p-0.5 rounded-full bg-[#101012]">
             <button
               type="button"
               onClick={() => setSyncMode('preview')}
-              className={`px-3 py-1.5 rounded-md text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer ${
-                syncMode === 'preview' ? 'bg-sky-500 text-zinc-950' : 'text-zinc-400 hover:text-white'
+              className={`px-3 py-1 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
+                syncMode === 'preview' ? 'bg-sky-500 text-zinc-950 font-bold' : 'text-zinc-400 hover:text-white'
               }`}
             >
               <Eye className="w-3.5 h-3.5" />
-              <span>Preview Sahaja</span>
+              <span>Preview</span>
             </button>
             <button
               type="button"
@@ -5063,26 +5063,26 @@ export default function LiveCapturePanel({
                 setSyncMode('live');
                 pushTrackedToStandings(true);
               }}
-              className={`px-3 py-1.5 rounded-md text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer ${
-                syncMode === 'live' ? 'bg-emerald-400 text-zinc-950' : 'text-zinc-400 hover:text-white'
+              className={`px-3 py-1 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
+                syncMode === 'live' ? 'bg-emerald-400 text-zinc-950 font-bold' : 'text-zinc-400 hover:text-white'
               }`}
             >
               <Zap className="w-3.5 h-3.5" />
-              <span>Auto-Sync Live ke OBS</span>
+              <span>Live Sync</span>
             </button>
           </div>
           {isRondoRecallMode && (
             <span
-              className="px-2.5 py-1 rounded-md bg-cyan-500/15 border border-cyan-400/40 text-[11px] font-bold text-cyan-200 inline-flex items-center gap-1.5"
+              className="px-2.5 py-1 rounded-full bg-cyan-500/12 text-[10px] font-semibold text-cyan-300 inline-flex items-center gap-1 whitespace-nowrap"
               title="Map Rondo dikesan automatik — pemain yang mati boleh direcall maksimum 1× (kematian ke-2 kekal)"
             >
-              <span>Map Rondo · Recall Aktif (Maks 1×/Pemain)</span>
+              <span>Rondo · Recall 1×</span>
             </span>
           )}
           {isRunning && syncMode === 'preview' && (
-            <div className="w-full px-3 py-2 rounded-lg bg-amber-500/15 border border-amber-400/50 flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-bold text-amber-200">
-                MOD PREVIEW SAHAJA — Side Ranking, Sheets & OBS tidak sedang dikemas kini!
+            <div className="w-full px-3 py-2 rounded-xl bg-amber-500/12 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold text-amber-300">
+                Mod Preview — Side Ranking, Sheets &amp; OBS tidak sedang dikemas kini.
               </span>
               <button
                 type="button"
@@ -5090,20 +5090,20 @@ export default function LiveCapturePanel({
                   setSyncMode('live');
                   pushTrackedToStandings(true);
                 }}
-                className="px-2.5 py-1 rounded-md bg-emerald-400 hover:bg-emerald-300 text-zinc-950 text-xs font-black cursor-pointer"
+                className="px-2.5 py-1 rounded-full bg-emerald-400 hover:bg-emerald-300 text-zinc-950 text-[11px] font-bold cursor-pointer"
               >
-                Hidupkan Auto-Sync Live Sekarang
+                Aktifkan Live Sync
               </button>
             </div>
           )}
 
-          {/* Match & Map Selector — inline right beside Sync Mode & Kadar Imbas under the capture screen */}
+          {/* Match & Map Selector */}
           {Array.isArray(matches) && matches.length > 0 && onSelectMatch && (
             <div className="flex flex-wrap items-center gap-1.5">
               <div
                 role="group"
                 aria-label="Pilih Match Aktif"
-                className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-black border border-white/10"
+                className="inline-flex items-center gap-0.5 p-0.5 rounded-full bg-[#101012]"
               >
                 {matches.map((m, idx) => {
                   const isActive = idx === activeMatchIdx;
@@ -5115,16 +5115,16 @@ export default function LiveCapturePanel({
                       key={m?.id || idx}
                       type="button"
                       onClick={() => onSelectMatch(idx)}
-                      className={`px-2 py-1 rounded-md text-[11px] font-bold transition cursor-pointer inline-flex items-center gap-1 ${
-                        isActive ? 'bg-[#D7FF00] text-zinc-950' : 'text-zinc-400 hover:text-white'
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-semibold transition cursor-pointer inline-flex items-center gap-1 whitespace-nowrap ${
+                        isActive ? 'bg-[#D7FF00] text-zinc-950 font-bold' : 'text-zinc-400 hover:text-white'
                       }`}
                       title={`Tukar ke Match ${idx + 1}${m?.map ? ` (${m.map})` : ''}`}
                     >
                       <span>M{idx + 1}</span>
                       {savedCount > 0 && (
                         <span
-                          className={`px-1 rounded text-[9px] font-mono ${
-                            isActive ? 'bg-black/25 text-zinc-950' : 'bg-white/10 text-zinc-300'
+                          className={`text-[9px] font-mono tabular-nums ${
+                            isActive ? 'text-zinc-950/75' : 'text-zinc-500'
                           }`}
                         >
                           {savedCount}
@@ -5140,7 +5140,7 @@ export default function LiveCapturePanel({
                   aria-label={`Pilih Map Match ${activeMatchIdx + 1}`}
                   value={String(matches[activeMatchIdx]?.map || 'Erangel')}
                   onChange={(e) => onChangeMatchMap(e.target.value)}
-                  className="bg-[#141418] border border-white/15 hover:border-white/30 rounded-lg px-2 py-1 text-xs font-bold text-white cursor-pointer focus:outline-none focus:border-[#D7FF00]"
+                  className="h-7 bg-[#101012] border border-white/[0.06] rounded-full px-2.5 text-[11px] font-medium text-white cursor-pointer focus:outline-none focus:border-[#D7FF00]"
                   title="Tukar Map Match aktif (pilih Rondo untuk auto-aktifkan Rondo Recall Mode)"
                 >
                   {(Array.isArray(mapOptions) && mapOptions.length > 0
@@ -5157,31 +5157,31 @@ export default function LiveCapturePanel({
           )}
 
           {engineSource === 'legacy_ocr' && (
-            <div className="flex flex-wrap items-center gap-1.5 text-xs text-zinc-400 pl-1">
-              <span>Kadar Imbas:</span>
+            <div className="flex items-center gap-1.5 text-[11px] text-zinc-400 ml-auto">
+              <span className="whitespace-nowrap">Imbas</span>
               <select
                 value={intervalMs}
                 onChange={(e) => setIntervalMs(Number(e.target.value) || 1500)}
-                className="bg-[#141418] border border-white/10 rounded-lg px-2 py-1 text-xs text-white"
+                className="h-7 bg-[#101012] border border-white/[0.06] rounded-full px-2.5 text-[11px] font-medium text-white focus:outline-none focus:border-[#D7FF00] cursor-pointer"
               >
-                <option value={650}>0.65s (Ultra Pantas)</option>
+                <option value={650}>0.65s (Ultra)</option>
                 <option value={1000}>1.0s (Laju)</option>
                 <option value={1500}>1.5s (Disyorkan)</option>
                 <option value={2500}>2.5s (Jimat CPU)</option>
               </select>
               {endgameTurbo && (
                 <span
-                  className="px-2 py-0.5 rounded-full bg-amber-400/20 border border-amber-400/50 text-[10px] font-black text-amber-200 animate-pulse"
+                  className="px-2 py-0.5 rounded-full bg-amber-400/20 text-[10px] font-bold text-amber-300 animate-pulse whitespace-nowrap"
                   title="<= 4 pasukan hidup: imbasan automatik 0.5s & halaman pasukan mati dilangkau"
                 >
-                  ⚡ TURBO ENDGAME 0.5s
+                  ⚡ 0.5s
                 </span>
               )}
             </div>
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-white/[0.05]">
       {/* Local MP4 Replay Controls Bar */}
       {replayState.active && (
         <div className="w-full rounded-xl bg-[#101218]/95 border border-cyan-400/25 px-3.5 py-2.5 flex flex-wrap items-center gap-2.5">
@@ -5333,11 +5333,11 @@ export default function LiveCapturePanel({
           <button
             type="button"
             onClick={() => replayFileInputRef.current?.click()}
-            className="h-9 px-3 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/40 text-xs font-extrabold text-cyan-200 inline-flex items-center gap-1.5 transition cursor-pointer"
+            className="h-8 px-2.5 rounded-full hover:bg-white/[0.06] text-[11px] font-medium text-zinc-300 hover:text-white inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
             title="Muat rakaman .mp4 GameLoop terus ke Live Capture (Mod ADB Pasif + Sandbox)"
           >
-            <Video className="w-3.5 h-3.5" />
-            <span>Video Replay (.mp4)</span>
+            <Video className="w-3.5 h-3.5 text-cyan-400" />
+            <span>Replay</span>
           </button>
           <input
             ref={finalResultInputRef}
@@ -5357,18 +5357,18 @@ export default function LiveCapturePanel({
                 }
                 runPostMatchFullResultSweep(false);
               }}
-              className="h-9 px-3 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 text-xs font-extrabold text-emerald-200 inline-flex items-center gap-1.5 transition cursor-pointer"
+              className="h-8 px-2.5 rounded-full hover:bg-white/[0.06] text-[11px] font-medium text-zinc-300 hover:text-white inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
               title="Scroll & imbas page Result Akhir PUBG (#1 WWCD → #22) secara automatik melalui ADB"
             >
               {isSweepingResult ? (
-                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-400" />
               ) : (
-                <Camera className="w-3.5 h-3.5" />
+                <Camera className="w-3.5 h-3.5 text-emerald-400" />
               )}
               <span>
                 {isSweepingResult
-                  ? `${finalizingResultMsg || 'Mengimbas Result…'} (Batal)`
-                  : 'Imbas Result 1–22 (ADB)'}
+                  ? `${finalizingResultMsg || 'Mengimbas…'} (Batal)`
+                  : 'Result ADB'}
               </span>
             </button>
           )}
@@ -5377,22 +5377,22 @@ export default function LiveCapturePanel({
               type="button"
               disabled={isBootstrappingIgns}
               onClick={handleBootstrapIgnsLocalAi}
-              className="h-9 px-3 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 disabled:opacity-50 border border-emerald-400/40 text-xs font-extrabold text-emerald-200 inline-flex items-center gap-1.5 transition cursor-pointer"
+              className="h-8 px-2.5 rounded-full hover:bg-white/[0.06] disabled:opacity-45 text-[11px] font-medium text-zinc-300 hover:text-white inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
               title="Phase 1: Baca semua IGN (CJK/Katakana/Simbol) + Sobel 64×16 ZNCC guna RapidOCR lokal (:4178) tanpa ganggu kiraan kill Tesseract"
             >
               {isBootstrappingIgns ? (
-                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-400" />
               ) : (
-                <Zap className="w-3.5 h-3.5" />
+                <Zap className="w-3.5 h-3.5 text-emerald-400" />
               )}
               <span>
                 {isBootstrappingIgns
                   ? 'Membaca IGN…'
                   : bootstrapPhase === 'PHASE_1_BOOTSTRAP'
-                  ? `Phase 1 IGN (${bootstrapProgress.done}/${bootstrapProgress.total})`
+                  ? `IGN (${bootstrapProgress.done}/${bootstrapProgress.total})`
                   : bootstrapPhase === 'PHASE_2_LIVE'
-                  ? 'Phase 2 Live ✓'
-                  : 'Bootstrap IGN (AI Lokal)'}
+                  ? 'Phase 2 ✓'
+                  : 'IGN AI'}
               </span>
             </button>
           )}
@@ -5406,29 +5406,29 @@ export default function LiveCapturePanel({
             }}
             onDragLeave={() => setResultDropActive(false)}
             onDrop={handleDropFinalResultScreenshots}
-            className={`h-9 px-3 rounded-lg disabled:opacity-50 border text-xs font-extrabold inline-flex items-center gap-1.5 transition cursor-pointer ${
+            className={`h-8 px-2.5 rounded-full disabled:opacity-45 text-[11px] font-medium inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
               resultDropActive
-                ? 'border-dashed border-[#D7FF00] bg-[#D7FF00]/20 text-[#D7FF00] ring-2 ring-[#D7FF00]/40'
-                : 'bg-amber-400/15 hover:bg-amber-400/25 border-amber-400/40 text-amber-200'
+                ? 'bg-[#D7FF00]/20 text-[#D7FF00] ring-1 ring-dashed ring-[#D7FF00]'
+                : 'hover:bg-white/[0.06] text-zinc-300 hover:text-white'
             }`}
             title="Klik atau seret & lepas 5–7 screenshot Result akhir (PC / Discord / WhatsApp / Website)"
           >
-            {finalizingResultMsg && !isSweepingResult ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+            {finalizingResultMsg && !isSweepingResult ? <RefreshCw className="w-3.5 h-3.5 animate-spin text-amber-400" /> : <Upload className="w-3.5 h-3.5 text-amber-400" />}
             <span>
               {resultDropActive
-                ? 'Lepas SS di sini!'
+                ? 'Lepas SS!'
                 : finalizingResultMsg && !isSweepingResult
                 ? finalizingResultMsg
-                : 'Upload / Drop Result Akhir'}
+                : 'Upload Akhir'}
             </span>
           </button>
           <button
             type="button"
             onClick={handleResetTracker}
-            className="h-9 px-3 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 text-xs font-bold text-zinc-300 inline-flex items-center gap-1.5 transition cursor-pointer"
+            className="h-8 px-2.5 rounded-full hover:bg-white/[0.06] text-[11px] font-medium text-zinc-400 hover:text-white inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            <span>Reset Tracker</span>
+            <span>Reset</span>
           </button>
           {engineSource === 'legacy_ocr' && (
             <button
@@ -5454,57 +5454,55 @@ export default function LiveCapturePanel({
                 setIsRunning((v) => !v);
                 appendLog('info', !isRunning ? `Live Capture DIMULAKAN (${syncMode === 'live' ? 'AUTO-SYNC OBS' : 'PREVIEW'})` : 'Live Capture DIJEDA.');
               }}
-              className={`h-9 px-4 rounded-lg text-xs font-black inline-flex items-center gap-1.5 transition cursor-pointer ${
+              className={`h-8 px-4 rounded-full text-[11px] font-bold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap ml-auto ${
                 isRunning
                   ? 'bg-rose-500 hover:bg-rose-400 text-white'
                   : health.canRun
                   ? 'bg-[#D7FF00] hover:bg-[#e5ff47] text-zinc-950'
-                  : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-rose-500/40'
+                  : 'bg-[#101012] hover:bg-white/[0.08] text-rose-400'
               }`}
             >
               {isRunning ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-              <span>{isRunning ? 'Henti / Jeda Capture' : 'Mula Live Capture'}</span>
+              <span>{isRunning ? 'Henti Capture' : 'Mula Live Capture'}</span>
             </button>
           )}
         </div>
       </div>
 
-      {/* Live MVP Match + Overall Multi-Match Leaderboard Strip */}
+      {/* Live MVP Match + Overall Multi-Match Leaderboard Strip (Ultramock flat card) */}
       {(liveMatchMvp || overallMvpList.length > 0) && (
-        <div className="bg-[#0F0F13] border border-amber-400/25 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="bg-[#1c1c1f] border border-white/[0.055] rounded-[24px] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-amber-400/15 border border-amber-400/40 text-amber-300 flex items-center justify-center shrink-0">
-              <Crown className="w-4 h-4" />
-            </div>
+            <Crown className="w-4 h-4 text-amber-400 shrink-0" />
             <div className="min-w-0">
-              <div className="text-[10px] font-mono uppercase tracking-wider text-amber-300/90">
-                Live MVP Match {activeMatchIdx + 1} (Auto-Sync)
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-amber-400">
+                Live MVP · M{activeMatchIdx + 1}
               </div>
-              <div className="text-xs font-black text-white truncate">
+              <div className="text-xs font-bold text-white truncate">
                 {liveMatchMvp
-                  ? `${liveMatchMvp.ign} • ${liveMatchMvp.kills} Kills${liveMatchMvp.teamName ? ` (${liveMatchMvp.teamName})` : ''}`
-                  : 'Menunggu bacaan kill individu player...'}
+                  ? `${liveMatchMvp.ign} · ${liveMatchMvp.kills} Kills${liveMatchMvp.teamName ? ` (${liveMatchMvp.teamName})` : ''}`
+                  : 'Menunggu bacaan kill individu player…'}
               </div>
             </div>
           </div>
 
           {overallMvpList.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="inline-flex items-center gap-1 text-[10px] font-mono uppercase text-zinc-400 mr-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1 text-[10px] font-mono uppercase text-zinc-500">
                 <Award className="w-3.5 h-3.5 text-[#D7FF00]" />
-                Overall ({matches.length || 5}M):
+                {matches.length || 5}M
               </span>
               {overallMvpList.slice(0, 4).map((pl, idx) => (
                 <span
                   key={pl.key}
-                  className={`px-2 py-1 rounded-lg border text-[11px] font-mono inline-flex items-center gap-1.5 ${
+                  className={`px-2.5 py-0.5 rounded-full text-[11px] font-mono inline-flex items-center gap-1.5 whitespace-nowrap ${
                     idx === 0
-                      ? 'bg-amber-400/15 border-amber-400/45 text-amber-200 font-black'
-                      : 'bg-white/[0.04] border-white/[0.08] text-zinc-200'
+                      ? 'bg-amber-400/15 text-amber-300 font-bold'
+                      : 'bg-white/[0.04] text-zinc-300'
                   }`}
                 >
                   <span>#{idx + 1} {pl.ign}</span>
-                  <span className="text-[#D7FF00] font-black">{pl.totalKills}K</span>
+                  <span className="text-[#D7FF00] font-bold tabular-nums">{pl.totalKills}K</span>
                 </span>
               ))}
             </div>
