@@ -1745,8 +1745,12 @@ export default function LiveCapturePanel({
           // If admin manually corrected Sheets kills down and live screen also confirms lower kills, resync down cleanly
           let nextKills = sheetRow && sheetKills < prevSt.kills && card.totalKills <= sheetKills ? sheetKills : prevSt.kills;
           let killChanged = false;
-          const isSubSecond = intervalMsRef.current < 950 || endgameTurboRef.current;
-          // Always require >= 2 settled frames (3 at sub-1s Turbo), plus +1 extra frame for big >=+4 jumps so OCR spikes never slip live
+          const adbNowVote = adbConfigRef.current;
+          const adbCycling = Boolean(
+            captureModeRef.current === 'single' && adbNowVote?.enabled && adbNowVote?.bridgeOnline && adbNowVote?.serial
+          );
+          const isSubSecond = !adbCycling && (intervalMsRef.current < 950 || endgameTurboRef.current);
+          // Always require >= 2 settled frames (3 at stationary sub-1s Turbo), plus +1 extra frame for big >=+4 jumps when not ADB-cycling
           const baseNeededKillFrames =
             isRunningRef.current && syncModeRef.current === 'live'
               ? isSubSecond ? 3 : 2
@@ -1768,7 +1772,7 @@ export default function LiveCapturePanel({
           const neededKillFrames =
             fastCleanPlusOne
               ? 1
-              : jumpDelta >= 4
+              : jumpDelta >= 4 && !adbCycling
                 ? Math.max(3, baseNeededKillFrames + 1)
                 : baseNeededKillFrames;
           const lowerDrop = nextKills - card.totalKills;
