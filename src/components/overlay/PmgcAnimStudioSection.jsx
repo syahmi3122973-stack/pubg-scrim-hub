@@ -339,6 +339,7 @@ export default function PmgcAnimStudioSection({
         {/* 16:9 Preview Canvas */}
         <div
           ref={previewHostRef}
+          data-um-dark="1"
           className="relative w-full aspect-video bg-[radial-gradient(circle_at_center,#1b1f27_0%,#08090c_100%)] overflow-hidden"
         >
           <div

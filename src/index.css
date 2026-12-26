@@ -1875,24 +1875,27 @@ dialog.scrim-captcha-dialog::backdrop {
 
 /* =========================================================================
    Ultramock Exact Light Mode Theme (.um-station.um-light)
+   Comprehensive high-contrast surface, border, and typography remapping
+   covering ALL Overlay Station tabs while preserving [data-um-dark="1"]
+   broadcast stages/tables and solid colored buttons.
    ========================================================================= */
 .um-station.um-light {
   --g-page: radial-gradient(circle at 50% 0%, #f5f5f7 0%, #e9e9ec 60%, #e1e1e5 100%);
   --g-frame: #f7f7f9;
-  --g-frame-border: rgba(0, 0, 0, 0.075);
+  --g-frame-border: rgba(0, 0, 0, 0.08);
   --g-card: #ffffff;
-  --g-card-border: rgba(0, 0, 0, 0.07);
-  --g-row-lift: #f3f3f6;
-  --g-groove: #ebebee;
+  --g-card-border: rgba(0, 0, 0, 0.08);
+  --g-row-lift: #f2f2f5;
+  --g-groove: #eaeaee;
   --g-well: #ececef;
   --g-chip-top: #ffffff;
   --g-chip-bot: #f0f0f3;
-  --g-divider: rgba(0, 0, 0, 0.08);
+  --g-divider: rgba(0, 0, 0, 0.085);
   --g-ink-strong: #18181b;
-  --g-ink: rgba(24, 24, 27, 0.72);
-  --g-ink-dim: rgba(24, 24, 27, 0.48);
-  --g-tick: rgba(0, 0, 0, 0.11);
-  --g-tick-active: rgba(0, 0, 0, 0.28);
+  --g-ink: rgba(24, 24, 27, 0.78);
+  --g-ink-dim: rgba(24, 24, 27, 0.52);
+  --g-tick: rgba(0, 0, 0, 0.12);
+  --g-tick-active: rgba(0, 0, 0, 0.3);
   --g-accent: #18181b;
   color: var(--g-ink-strong);
 }
@@ -1901,7 +1904,7 @@ dialog.scrim-captcha-dialog::backdrop {
 .um-station.um-light nav.um-rail,
 .um-station.um-light .um-content-island {
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
     0 12px 30px -18px rgba(0, 0, 0, 0.16);
 }
 
@@ -1927,65 +1930,213 @@ dialog.scrim-captcha-dialog::backdrop {
   background: linear-gradient(160deg, #ffffff, #eaeaee);
 }
 
-/* Soft surface remapping for nested dark utility classes in Light Mode */
-.um-station.um-light .bg-\[\#1c1c1f\],
-.um-station.um-light .bg-\[\#0B0B0E\],
-.um-station.um-light .bg-\[\#0F0F13\],
-.um-station.um-light .bg-\[\#111116\],
-.um-station.um-light .bg-\[\#11131B\],
-.um-station.um-light .bg-\[\#0D0E14\],
-.um-station.um-light .bg-\[\#0B0C11\],
-.um-station.um-light .bg-\[\#07080C\],
-.um-station.um-light .bg-\[\#0A0A0D\] {
+/* 1) ALL dark card/panel hex backgrounds (#05–#0F, #10–#26) -> crisp light surfaces */
+.um-station.um-light [class*="bg-[#07"]:not([data-um-dark] *):not([data-um-dark]),
+.um-station.um-light [class*="bg-[#0A"]:not([data-um-dark] *):not([data-um-dark]),
+.um-station.um-light [class*="bg-[#0B"]:not([data-um-dark] *):not([data-um-dark]),
+.um-station.um-light [class*="bg-[#0C"]:not([data-um-dark] *):not([data-um-dark]),
+.um-station.um-light [class*="bg-[#0D"]:not([data-um-dark] *):not([data-um-dark]),
+.um-station.um-light [class*="bg-[#0F"]:not([data-um-dark] *):not([data-um-dark]),
+.um-station.um-light [class*="bg-[#11"]:not([data-um-dark] *):not([data-um-dark]),
+.um-station.um-light [class*="bg-[#1c1c1f]"]:not([data-um-dark] *):not([data-um-dark]) {
   background-color: #ffffff;
 }
 
-.um-station.um-light .bg-\[\#101012\],
-.um-station.um-light .bg-\[\#121216\],
-.um-station.um-light .bg-\[\#121217\],
-.um-station.um-light .bg-\[\#141418\],
-.um-station.um-light .bg-\[\#16161B\],
-.um-station.um-light .bg-\[\#19191E\],
-.um-station.um-light .bg-\[\#0E0E12\],
-.um-station.um-light .bg-\[\#0A0A0E\],
-.um-station.um-light .bg-\[\#090A0E\],
-.um-station.um-light .bg-\[\#050506\],
-.um-station.um-light .bg-\[\#050608\] {
-  background-color: #f1f1f4;
+.um-station.um-light [class*="bg-[#05"]:not([data-um-dark] *):not([data-um-dark]):not(.bg-\[\#050506\]):not(.bg-\[\#050608\]),
+.um-station.um-light [class*="bg-[#08"]:not([data-um-dark] *):not([data-um-dark]),
+.um-station.um-light [class*="bg-[#09"]:not([data-um-dark] *):not([data-um-dark]),
+.um-station.um-light [class*="bg-[#0E"]:not([data-um-dark] *):not([data-um-dark]),
+.um-station.um-light [class*="bg-[#10"]:not([data-um-dark] *):not([data-um-dark]),
+.um-station.um-light [class*="bg-[#12"]:not([data-um-dark] *):not([data-um-dark]),
+.um-station.um-light [class*="bg-[#13"]:not([data-um-dark] *):not([data-um-dark]),
+.um-station.um-light [class*="bg-[#14"]:not([data-um-dark] *):not([data-um-dark]),
+.um-station.um-light [class*="bg-[#15"]:not([data-um-dark] *):not([data-um-dark]),
+.um-station.um-light [class*="bg-[#16"]:not([data-um-dark] *):not([data-um-dark]),
+.um-station.um-light [class*="bg-[#17"]:not([data-um-dark] *):not([data-um-dark]),
+.um-station.um-light [class*="bg-[#18"]:not([data-um-dark] *):not([data-um-dark]),
+.um-station.um-light [class*="bg-[#19"]:not([data-um-dark] *):not([data-um-dark]),
+.um-station.um-light [class*="bg-[#1A"]:not([data-um-dark] *):not([data-um-dark]),
+.um-station.um-light [class*="bg-[#1B"]:not([data-um-dark] *):not([data-um-dark]),
+.um-station.um-light [class*="bg-[#1C1"]:not([data-um-dark] *):not([data-um-dark]),
+.um-station.um-light [class*="bg-[#1D"]:not([data-um-dark] *):not([data-um-dark]),
+.um-station.um-light [class*="bg-[#1E"]:not([data-um-dark] *):not([data-um-dark]),
+.um-station.um-light [class*="bg-[#1F"]:not([data-um-dark] *):not([data-um-dark]),
+.um-station.um-light [class*="bg-[#20"]:not([data-um-dark] *):not([data-um-dark]),
+.um-station.um-light [class*="bg-[#22"]:not([data-um-dark] *):not([data-um-dark]),
+.um-station.um-light [class*="bg-[#23"]:not([data-um-dark] *):not([data-um-dark]),
+.um-station.um-light [class*="bg-[#25"]:not([data-um-dark] *):not([data-um-dark]),
+.um-station.um-light [class*="bg-[#26"]:not([data-um-dark] *):not([data-um-dark]),
+.um-station.um-light [class*="bg-[#2E"]:not([data-um-dark] *):not([data-um-dark]),
+.um-station.um-light .bg-\[\#050506\]:not([data-um-dark] *):not([data-um-dark]),
+.um-station.um-light .bg-\[\#050608\]:not([data-um-dark] *):not([data-um-dark]) {
+  background-color: #f0f0f3;
 }
 
-.um-station.um-light .text-white,
-.um-station.um-light .text-zinc-100 {
+/* 2) Tailwind dark surface utilities (zinc-700..950, translucent black overlays) */
+.um-station.um-light .bg-zinc-950:not([data-um-dark] *):not([data-um-dark]),
+.um-station.um-light .bg-zinc-900:not([data-um-dark] *):not([data-um-dark]),
+.um-station.um-light .bg-zinc-900\/90:not([data-um-dark] *):not([data-um-dark]),
+.um-station.um-light .bg-zinc-900\/60:not([data-um-dark] *):not([data-um-dark]),
+.um-station.um-light .bg-zinc-900\/40:not([data-um-dark] *):not([data-um-dark]),
+.um-station.um-light .bg-zinc-800:not([data-um-dark] *):not([data-um-dark]),
+.um-station.um-light .bg-zinc-800\/80:not([data-um-dark] *):not([data-um-dark]),
+.um-station.um-light .bg-zinc-800\/40:not([data-um-dark] *):not([data-um-dark]),
+.um-station.um-light .bg-zinc-700:not([data-um-dark] *):not([data-um-dark]),
+.um-station.um-light .bg-zinc-700\/80:not([data-um-dark] *):not([data-um-dark]),
+.um-station.um-light .bg-black\/20:not([data-um-dark] *):not([data-um-dark]),
+.um-station.um-light .bg-black\/25:not([data-um-dark] *):not([data-um-dark]),
+.um-station.um-light .bg-black\/40:not([data-um-dark] *):not([data-um-dark]),
+.um-station.um-light .bg-black\/50:not([data-um-dark] *):not([data-um-dark]) {
+  background-color: #ececf0;
+}
+
+/* Soft translucent white chips/hovers -> crisp translucent black */
+.um-station.um-light [class*="bg-white/\[0\."]:not([data-um-dark] *):not([data-um-dark]),
+.um-station.um-light .hover\:bg-white\/\[0\.04\]:hover:not([data-um-dark] *),
+.um-station.um-light .hover\:bg-white\/\[0\.05\]:hover:not([data-um-dark] *),
+.um-station.um-light .hover\:bg-white\/\[0\.06\]:hover:not([data-um-dark] *),
+.um-station.um-light .hover\:bg-white\/\[0\.07\]:hover:not([data-um-dark] *),
+.um-station.um-light .hover\:bg-white\/\[0\.08\]:hover:not([data-um-dark] *),
+.um-station.um-light .hover\:bg-white\/\[0\.10\]:hover:not([data-um-dark] *),
+.um-station.um-light .hover\:bg-white\/\[0\.12\]:hover:not([data-um-dark] *),
+.um-station.um-light .hover\:bg-white\/\[0\.14\]:hover:not([data-um-dark] *) {
+  background-color: rgba(0, 0, 0, 0.055);
+}
+
+/* 3) High-contrast Light Mode text remapping (exclude [data-um-dark] & solid colored buttons) */
+.um-station.um-light .text-white:not([data-um-dark] *):not(.bg-black):not(.bg-rose-500):not(.bg-emerald-500):not(.bg-sky-500):not(.bg-cyan-500):not(.bg-blue-500):not(.bg-amber-500),
+.um-station.um-light .text-white\/80:not([data-um-dark] *),
+.um-station.um-light .text-zinc-100:not([data-um-dark] *),
+.um-station.um-light .text-zinc-200:not([data-um-dark] *) {
   color: #18181b;
 }
 
-.um-station.um-light .text-zinc-200,
-.um-station.um-light .text-zinc-300 {
+.um-station.um-light .text-zinc-300:not([data-um-dark] *) {
   color: #3f3f46;
 }
 
-.um-station.um-light .text-zinc-400,
-.um-station.um-light .text-zinc-500 {
+.um-station.um-light .text-zinc-400:not([data-um-dark] *),
+.um-station.um-light .text-zinc-400\/90:not([data-um-dark] *) {
+  color: #52525b;
+}
+
+.um-station.um-light .text-zinc-500:not([data-um-dark] *),
+.um-station.um-light .text-white\/40:not([data-um-dark] *) {
   color: #71717a;
 }
 
-.um-station.um-light [class*="border-white/"] {
-  border-color: rgba(0, 0, 0, 0.08);
+/* Semantic pastel dark-mode text -> rich high-contrast 700-weight shades on white */
+.um-station.um-light .text-emerald-100:not([data-um-dark] *),
+.um-station.um-light .text-emerald-200:not([data-um-dark] *),
+.um-station.um-light .text-emerald-300:not([data-um-dark] *),
+.um-station.um-light .text-emerald-400:not([data-um-dark] *),
+.um-station.um-light .text-emerald-400\/90:not([data-um-dark] *) {
+  color: #047857;
 }
 
-.um-station.um-light [class*="divide-white/"] > :not([hidden]) ~ :not([hidden]) {
-  border-color: rgba(0, 0, 0, 0.07);
+.um-station.um-light .text-sky-200:not([data-um-dark] *),
+.um-station.um-light .text-sky-300:not([data-um-dark] *),
+.um-station.um-light .text-sky-400:not([data-um-dark] *) {
+  color: #0369a1;
+}
+
+.um-station.um-light .text-cyan-200:not([data-um-dark] *),
+.um-station.um-light .text-cyan-300:not([data-um-dark] *),
+.um-station.um-light .text-cyan-400:not([data-um-dark] *) {
+  color: #0e7490;
+}
+
+.um-station.um-light .text-amber-200:not([data-um-dark] *),
+.um-station.um-light .text-amber-300:not([data-um-dark] *),
+.um-station.um-light .text-amber-300\/90:not([data-um-dark] *),
+.um-station.um-light .text-amber-300\/80:not([data-um-dark] *),
+.um-station.um-light .text-amber-400:not([data-um-dark] *),
+.um-station.um-light .text-\[\#FACC15\]:not([data-um-dark] *) {
+  color: #b45309;
+}
+
+.um-station.um-light .text-orange-400:not([data-um-dark] *) {
+  color: #c2410c;
+}
+
+.um-station.um-light .text-rose-100:not([data-um-dark] *),
+.um-station.um-light .text-rose-200:not([data-um-dark] *),
+.um-station.um-light .text-rose-300:not([data-um-dark] *),
+.um-station.um-light .text-rose-300\/80:not([data-um-dark] *),
+.um-station.um-light .text-rose-300\/70:not([data-um-dark] *),
+.um-station.um-light .text-rose-400:not([data-um-dark] *) {
+  color: #be123c;
+}
+
+.um-station.um-light .text-purple-200:not([data-um-dark] *),
+.um-station.um-light .text-purple-400:not([data-um-dark] *) {
+  color: #7e22ce;
+}
+
+.um-station.um-light .text-violet-400:not([data-um-dark] *) {
+  color: #6d28d9;
+}
+
+.um-station.um-light .text-\[\#D7FF00\]:not([data-um-dark] *),
+.um-station.um-light .text-\[\#CCFF00\]:not([data-um-dark] *) {
+  color: #466000;
+}
+
+/* Keep crisp dark ink on bright lime/amber/cyan/white CTA pills */
+.um-station.um-light .bg-\[\#D7FF00\],
+.um-station.um-light .bg-\[\#CCFF00\],
+.um-station.um-light .bg-cyan-400,
+.um-station.um-light .bg-amber-400,
+.um-station.um-light .bg-emerald-400 {
+  color: #09090b;
+}
+
+.um-station.um-light .hover\:text-white:hover:not([data-um-dark] *) {
+  color: #09090b;
+}
+
+/* Preserve white text on solid dark buttons (e.g. bg-black Preview/Live capture controls) */
+.um-station.um-light .bg-black.text-white,
+.um-station.um-light .bg-black .text-white,
+.um-station.um-light .bg-black .text-zinc-200,
+.um-station.um-light .bg-black .text-zinc-300,
+.um-station.um-light .bg-black .text-zinc-400,
+.um-station.um-light .bg-rose-500.text-white,
+.um-station.um-light .bg-sky-600.text-white,
+.um-station.um-light .bg-emerald-600.text-white {
+  color: #ffffff;
+}
+
+/* Ensure crisp dark borders & placeholders & native inputs/selects */
+.um-station.um-light [class*="border-white/"]:not([data-um-dark] *):not([data-um-dark]),
+.um-station.um-light [class*="border-zinc-7"]:not([data-um-dark] *),
+.um-station.um-light [class*="border-zinc-8"]:not([data-um-dark] *) {
+  border-color: rgba(0, 0, 0, 0.09);
+}
+
+.um-station.um-light [class*="divide-white/"] > :not([hidden]) ~ :not([hidden]):not([data-um-dark] *) {
+  border-color: rgba(0, 0, 0, 0.075);
+}
+
+.um-station.um-light input::placeholder,
+.um-station.um-light textarea::placeholder {
+  color: #71717a;
+}
+
+.um-station.um-light select option {
+  background-color: #ffffff;
+  color: #18181b;
 }
 
 .um-station.um-light .um-islider {
-  border-color: rgba(0, 0, 0, 0.08);
-  background: rgba(0, 0, 0, 0.025);
+  border-color: rgba(0, 0, 0, 0.09);
+  background: rgba(0, 0, 0, 0.028);
   box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.03);
 }
 
 .um-station.um-light .um-islider:hover {
-  border-color: rgba(0, 0, 0, 0.16);
-  background: rgba(0, 0, 0, 0.04);
+  border-color: rgba(0, 0, 0, 0.18);
+  background: rgba(0, 0, 0, 0.045);
 }
 
 .um-station.um-light .um-islider-fill {
@@ -1994,21 +2145,17 @@ dialog.scrim-captcha-dialog::backdrop {
 
 .um-station.um-light .um-islider-blade {
   background: #18181b;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
 }
 
 .um-station.um-light .um-islider:hover .um-islider-blade,
 .um-station.um-light .um-islider:active .um-islider-blade {
-  background: #5a7800;
-  box-shadow: 0 0 0 3px rgba(163, 210, 0, 0.28);
-}
-
-.um-station.um-light .text-\[\#D7FF00\] {
-  color: #4f6b00;
+  background: #466000;
+  box-shadow: 0 0 0 3px rgba(163, 210, 0, 0.3);
 }
 
 .um-station.um-light *::-webkit-scrollbar-thumb {
-  background: rgba(0, 0, 0, 0.18);
+  background: rgba(0, 0, 0, 0.2);
 }
 
 /* Compact thin scrollbar-style pan slider (used in Sheets Kiri/Kanan & Atas/Bawah) */

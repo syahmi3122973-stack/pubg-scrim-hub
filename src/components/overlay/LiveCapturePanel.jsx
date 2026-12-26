@@ -4531,7 +4531,7 @@ export default function LiveCapturePanel({
             }`}
           />
           {!meta.streamActive && (
-            <div className="text-center px-4 py-8 space-y-2">
+            <div data-um-dark="1" className="text-center px-4 py-8 space-y-2">
               <Video className="w-7 h-7 text-zinc-600 mx-auto" />
               <p className="text-xs font-semibold text-zinc-400">
                 Tiada tangkapan aktif — tekan <strong className="text-zinc-200">Pilih Tingkap</strong> di atas dan pilih tingkap GameLoop / BlueStacks.

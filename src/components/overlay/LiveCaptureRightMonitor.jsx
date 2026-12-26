@@ -268,7 +268,7 @@ export default function LiveCaptureRightMonitor({
         </div>
 
         {showMiniStage && (
-          <div className="relative w-full aspect-video bg-black overflow-hidden">
+          <div data-um-dark="1" className="relative w-full aspect-video bg-black overflow-hidden">
             <OverlayStage
               config={config}
               backdrop={backdrop}

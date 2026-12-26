@@ -41,6 +41,7 @@ import {
   Minimize2,
   Minus,
   Monitor,
+  Moon,
   MoreHorizontal,
   Palette,
   Pause,
@@ -60,6 +61,7 @@ import {
   Sliders,
   Smartphone,
   Sparkles,
+  Sun,
   Tag,
   Trash2,
   Trophy,
@@ -10847,7 +10849,7 @@ export default function OverlayMotionStudioView({
                     'Standings & GAP PTS',
                     <span className="text-[10px] font-mono text-zinc-400">{totalCount} Team</span>
                   )}
-                  {renderStandingsBoardBlock(false)}
+                  <div data-um-dark="1">{renderStandingsBoardBlock(false)}</div>
                 </div>
               )}
 
@@ -11249,14 +11251,6 @@ export default function OverlayMotionStudioView({
           >
             <ArrowLeft className="w-3.5 h-3.5" />
           </button>
-          <button
-            type="button"
-            onClick={toggleUmTheme}
-            title={umTheme === 'light' ? 'Tukar ke Dark Mode' : 'Tukar ke Light Mode (Ultramock)'}
-            aria-label={umTheme === 'light' ? 'Tukar ke Dark Mode' : 'Tukar ke Light Mode'}
-            aria-pressed={umTheme === 'light'}
-            className="um-moon-btn mx-0.5"
-          />
           <img
             src="/logo.png"
             alt="SCRIMHUB"
@@ -11403,6 +11397,20 @@ export default function OverlayMotionStudioView({
             <Undo2 className="w-3.5 h-3.5" />
             {undoCount > 0 && (
               <span className="font-mono text-[10px] text-zinc-400 tabular-nums">{undoCount}</span>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={toggleUmTheme}
+            title={umTheme === 'light' ? 'Tukar ke Dark Mode' : 'Tukar ke Light Mode'}
+            aria-label={umTheme === 'light' ? 'Tukar ke Dark Mode' : 'Tukar ke Light Mode'}
+            aria-pressed={umTheme === 'light'}
+            className="w-7 h-7 rounded-full hover:bg-white/[0.07] text-zinc-400 hover:text-white inline-flex items-center justify-center transition cursor-pointer shrink-0"
+          >
+            {umTheme === 'light' ? (
+              <Moon className="w-3.5 h-3.5 stroke-[1.9]" />
+            ) : (
+              <Sun className="w-3.5 h-3.5 stroke-[1.9]" />
             )}
           </button>
           {onRefreshApp && (
@@ -11754,7 +11762,7 @@ export default function OverlayMotionStudioView({
             </div>
 
             {/* 16:9 Program Canvas */}
-            <div className="relative w-full">
+            <div data-um-dark="1" className="relative w-full">
               <OverlayStage
                 config={config}
                 backdrop={backdrop}

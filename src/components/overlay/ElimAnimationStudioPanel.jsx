@@ -400,7 +400,7 @@ export default function ElimAnimationStudioPanel({
                 </div>
               </div>
 
-              <div className="rounded-xl overflow-hidden border border-white/[0.08] bg-black">
+              <div data-um-dark="1" className="rounded-xl overflow-hidden border border-white/[0.08] bg-black">
                 <OverlayStage
                   config={stageConfig}
                   backdrop={backdrop === 'alpha' ? 'alpha' : 'erangel'}
