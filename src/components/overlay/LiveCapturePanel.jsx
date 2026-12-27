@@ -49,6 +49,7 @@ import {
 } from './liveSpectatorCapture';
 import { computeOverallPlayerMvpList, computeStandingsSorted, getActiveSheetRows } from './overlayEngine';
 import RustOnnxEnginePanel from './RustOnnxEnginePanel';
+import { BETA_ENGINE_KEY, BETA_ENGINE_META } from './engineTestingBeta';
 import {
   createBootstrapGate,
   evaluateBootstrapGate,
@@ -385,7 +386,7 @@ export default function LiveCapturePanel({
   const [engineSource, setEngineSource] = useState(() => {
     try {
       const saved = window.localStorage.getItem(ENGINE_SOURCE_STORAGE_KEY);
-      if (saved === 'legacy_ocr' || saved === 'rust_onnx') return saved;
+      if (saved === 'legacy_ocr' || saved === 'rust_onnx' || saved === BETA_ENGINE_KEY) return saved;
     } catch {
       // ignore storage read error
     }
@@ -797,7 +798,7 @@ export default function LiveCapturePanel({
   }, [engineSource]);
 
   useEffect(() => {
-    if (engineSource !== 'legacy_ocr') return undefined;
+    if (engineSource === 'rust_onnx') return undefined;
     if (captureMode !== 'single' || !adbConfig.enabled) return undefined;
     const t = window.setTimeout(() => {
       refreshAdbStatus(true);
@@ -815,7 +816,7 @@ export default function LiveCapturePanel({
   }, [engineSource, captureMode, adbConfig.enabled, adbConfig.bridgeOnline, adbConfig.serial, refreshAdbStatus]);
 
   useEffect(() => {
-    if (engineSource !== 'legacy_ocr') return;
+    if (engineSource === 'rust_onnx') return;
     onSensorSummaryChange?.({
       isRunning,
       overall: health.overall,
@@ -826,7 +827,7 @@ export default function LiveCapturePanel({
 
   // Mid-game failure detector: if health drops from ok -> blocked while running, alert admin cleanly
   useEffect(() => {
-    if (engineSource !== 'legacy_ocr') return;
+    if (engineSource === 'rust_onnx') return;
     const prev = prevHealthRef.current;
     prevHealthRef.current = health.overall;
     if (isRunning && health.overall === 'blocked' && prev !== 'blocked') {
@@ -3111,7 +3112,7 @@ export default function LiveCapturePanel({
 
   const effectiveTimerMs = endgameTurbo ? 500 : Math.max(600, intervalMs);
   useEffect(() => {
-    if (engineSource !== 'legacy_ocr' || !isRunning) return undefined;
+    if (engineSource === 'rust_onnx' || !isRunning) return undefined;
     // Fair Replay Clock: gate ticks by video meta.mediaTime so 0.5x / 1x / 2x yield identical results
     const vid = videoRefs.current.A;
     if (replayActiveRef.current && vid && typeof vid.requestVideoFrameCallback === 'function') {
@@ -4896,6 +4897,8 @@ export default function LiveCapturePanel({
           <p className="text-[11px] text-zinc-400 mt-0.5">
             {engineSource === 'legacy_ocr' ? (
               <>Tesseract OCR · Auto-Fit 3×3 &amp; IGN Langsung</>
+            ) : engineSource === BETA_ENGINE_KEY ? (
+              <span className="text-sky-300">{BETA_ENGINE_META.subtitle}</span>
             ) : (
               <>Rust ONNX (Beta) · Persistent ADB Shell</>
             )}
@@ -4915,6 +4918,15 @@ export default function LiveCapturePanel({
             </button>
             <button
               type="button"
+              onClick={() => setEngineSource(BETA_ENGINE_KEY)}
+              className={`px-3 py-1 rounded-full text-[11px] font-semibold transition cursor-pointer ${
+                engineSource === BETA_ENGINE_KEY ? 'bg-sky-400 text-zinc-950 font-bold' : 'text-zinc-400 hover:text-white'
+              }`}
+            >
+              {BETA_ENGINE_META.label}
+            </button>
+            <button
+              type="button"
               onClick={() => {
                 setIsRunning(false);
                 setEngineSource('rust_onnx');
@@ -4926,7 +4938,7 @@ export default function LiveCapturePanel({
               Rust ONNX
             </button>
           </div>
-          {engineSource === 'legacy_ocr' && (
+          {engineSource !== 'rust_onnx' && (
             <>
               <div role="group" className="inline-flex p-0.5 rounded-full bg-[#101012]">
                 <button
