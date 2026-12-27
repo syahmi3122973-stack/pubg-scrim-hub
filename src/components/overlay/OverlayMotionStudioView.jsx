@@ -15254,10 +15254,11 @@ export default function OverlayMotionStudioView({
             <label
               className="flex items-center justify-center gap-2 p-3 rounded-xl border border-dashed border-white/[0.18] bg-[#0A0A0C] hover:border-[#D7FF00]/60 text-xs text-zinc-400 cursor-pointer transition"
               onDragOver={(e) => e.preventDefault()}
-              onDrop={(e) => {
+              onDrop={async (e) => {
                 e.preventDefault();
-                const f = e.dataTransfer.files?.[0];
-                if (f) handleAddSponsor(f);
+                const { files, error } = await extractImagesFromDropEvent(e.dataTransfer);
+                if (files[0]) handleAddSponsor(files[0]);
+                else if (error) setUploadError(error);
               }}
             >
               <Upload className="w-4 h-4 text-[#D7FF00]" />
@@ -15285,11 +15286,12 @@ export default function OverlayMotionStudioView({
                     setDragOverId(sp.id);
                   }}
                   onDragLeave={() => setDragOverId(null)}
-                  onDrop={(e) => {
+                  onDrop={async (e) => {
                     e.preventDefault();
                     setDragOverId(null);
-                    const f = e.dataTransfer.files?.[0];
-                    if (f) handleFileForSponsor(sp.id, f);
+                    const { files, error } = await extractImagesFromDropEvent(e.dataTransfer);
+                    if (files[0]) handleFileForSponsor(sp.id, files[0]);
+                    else if (error) setUploadError(error);
                   }}
                   className={`rounded-xl bg-[#0A0A0C] border p-3 space-y-2.5 transition ${
                     isDrag
