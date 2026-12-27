@@ -1,6 +1,42 @@
 {
   "rewrites": [
     {
+      "source": "/sitemap.xml",
+      "destination": "/api/sitemap?part=index"
+    },
+    {
+      "source": "/sitemap-pages.xml",
+      "destination": "/api/sitemap?part=pages"
+    },
+    {
+      "source": "/sitemap-teams.xml",
+      "destination": "/api/sitemap?part=teams"
+    },
+    {
+      "source": "/sitemap-scrims.xml",
+      "destination": "/api/sitemap?part=scrims"
+    },
+    {
+      "source": "/poster/:file",
+      "destination": "/api/poster?file=:file"
+    },
+    {
+      "source": "/team/:slug",
+      "destination": "/api/seo-page?type=team&slug=:slug"
+    },
+    {
+      "source": "/scrim/:id",
+      "destination": "/api/seo-page?type=scrim&id=:id"
+    },
+    {
+      "source": "/teams",
+      "destination": "/api/seo-page?type=teams"
+    },
+    {
+      "source": "/history",
+      "destination": "/api/seo-page?type=history"
+    },
+    {
       "source": "/((?!assets/|api/|.*\\..*).*)",
       "destination": "/index.html"
     }

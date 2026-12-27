@@ -707,6 +707,8 @@ export default function App() {
       if (path === '/self-test') return 'self-test';
       if (path === '/dataset-labeler') return 'dataset-labeler';
       if (path === '/engine') return 'engine';
+      if (path === '/teams' || path.startsWith('/team/')) return 'teams';
+      if (path === '/history' || path.startsWith('/scrim/')) return 'history';
       const hash = window.location.hash.replace('#', '').toLowerCase();
       if (['playground', 'home', 'standings', 'leaderboard', 'history', 'teams', 'database', 'hosts', 'showcase', 'about', 'privacy', 'terms', 'admin', 'scrim-data', 'register', 'status', 'portal-tournament', 'overlay', 'deck', 'vision-manager', 'self-test', 'overlay-studio', 'overlay-standings', 'overlay-caster', 'calibrator', 'adb-calibrator', 'dataset-labeler', 'engine'].includes(hash)) {
         if (hash === 'standings' || hash === 'leaderboard') return 'history';
@@ -5330,6 +5332,22 @@ export default function App() {
 
   const [teamSearchQuery, setTeamSearchQuery] = useState('');
   const [selectedTeamProfile, setSelectedTeamProfile] = useState('');
+  const pendingTeamSlugRef = useRef((() => {
+    try {
+      const m = window.location.pathname.match(/^\/team\/([^/]+)\/?$/i);
+      return m ? decodeURIComponent(m[1]).toLowerCase() : '';
+    } catch {
+      return '';
+    }
+  })());
+  const pendingScrimIdRef = useRef((() => {
+    try {
+      const m = window.location.pathname.match(/^\/scrim\/([^/]+)\/?$/i);
+      return m ? decodeURIComponent(m[1]) : '';
+    } catch {
+      return '';
+    }
+  })());
   const [expandedTeamScrimIdxs, setExpandedTeamScrimIdxs] = useState({});
 
   useEffect(() => {
@@ -6843,6 +6861,18 @@ export default function App() {
     setIsCardMorphSettled(true);
     setNavDirection('forward');
     setSelectedTeamProfile(teamName);
+    try {
+      if (typeof window !== 'undefined' && window.history?.pushState) {
+        const key = getCanonicalTeamKey(teamName) || teamName;
+        const slug = String(key).normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);
+        if (slug) {
+          const target = `/team/${encodeURIComponent(slug)}`;
+          if (window.location.pathname !== target) {
+            window.history.pushState({ tab: 'teams', teamSlug: slug }, '', target);
+          }
+        }
+      }
+    } catch {}
 
     if (rect && !reducedMotion) {
       setTeamMorphState({
@@ -6882,6 +6912,11 @@ export default function App() {
       setSelectedTeamProfile('');
       window.scrollTo({ top: saved?.scrollY ?? 0, left: 0, behavior: 'instant' });
     }
+    try {
+      if (typeof window !== 'undefined' && window.history?.pushState && window.location.pathname.startsWith('/team/')) {
+        window.history.pushState({ tab: 'teams' }, '', '/teams');
+      }
+    } catch {}
   }, [clearMorphTimers]);
 
   const navigateToTab = useCallback((tab, options = {}) => {
@@ -6936,9 +6971,13 @@ export default function App() {
           window.history.pushState({ tab: 'dataset-labeler' }, '', '/dataset-labeler');
         } else if (normalizedNext === 'engine' && currentPath !== '/engine') {
           window.history.pushState({ tab: 'engine' }, '', '/engine');
+        } else if (normalizedNext === 'teams' && currentPath !== '/teams' && !currentPath.startsWith('/team/')) {
+          window.history.pushState({ tab: 'teams' }, '', '/teams');
+        } else if (normalizedNext === 'history' && currentPath !== '/history' && !currentPath.startsWith('/scrim/')) {
+          window.history.pushState({ tab: 'history' }, '', '/history');
         } else if (
-          !['register', 'status', 'portal-tournament', 'overlay', 'deck', 'vision-manager', 'self-test', 'overlay-studio', 'overlay-standings', 'overlay-caster', 'calibrator', 'adb-calibrator', 'dataset-labeler', 'engine'].includes(normalizedNext) &&
-          ['/register', '/status', '/portal-tournament', '/overlay', '/deck', '/vision-manager', '/self-test', '/overlay-studio', '/overlay-standings', '/overlay-caster', '/calibrator', '/adb-calibrator', '/dataset-labeler', '/engine'].includes(currentPath)
+          !['register', 'status', 'portal-tournament', 'overlay', 'deck', 'vision-manager', 'self-test', 'overlay-studio', 'overlay-standings', 'overlay-caster', 'calibrator', 'adb-calibrator', 'dataset-labeler', 'engine', 'teams', 'history'].includes(normalizedNext) &&
+          (['/register', '/status', '/portal-tournament', '/overlay', '/deck', '/vision-manager', '/self-test', '/overlay-studio', '/overlay-standings', '/overlay-caster', '/calibrator', '/adb-calibrator', '/dataset-labeler', '/engine', '/teams', '/history'].includes(currentPath) || currentPath.startsWith('/team/') || currentPath.startsWith('/scrim/'))
         ) {
           window.history.pushState({ tab: normalizedNext }, '', '/');
         }
@@ -7312,6 +7351,34 @@ export default function App() {
     document.title = titleMap[activeTab] || 'SCRIMHUB (SCRIM HUB) — by ry.khor';
   }, [activeTab, selectedTeamProfile]);
 
+  // Deep-link hydration for /team/:slug and /scrim/:id once Supabase data finishes loading
+  useEffect(() => {
+    const slug = pendingTeamSlugRef.current;
+    if (!slug || !validTeamList.length) return;
+    const toSlug = (raw) => {
+      const key = getCanonicalTeamKey(raw) || String(raw || '');
+      return key.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);
+    };
+    const match =
+      validTeamList.find((t) => toSlug(t.name) === slug) ||
+      validTeamList.find((t) => toSlug(t.name).replace(/-/g, '') === slug.replace(/-/g, ''));
+    if (match) {
+      pendingTeamSlugRef.current = '';
+      setActiveTab('teams');
+      setSelectedTeamProfile(match.name);
+    }
+  }, [validTeamList]);
+
+  useEffect(() => {
+    const sid = pendingScrimIdRef.current;
+    if (!sid || !scrims.length) return;
+    if (scrims.some((s) => s.id === sid)) {
+      pendingScrimIdRef.current = '';
+      setActiveTab('history');
+      setSelectedScrimId(sid);
+    }
+  }, [scrims]);
+
   useEffect(() => {
     const handlePopState = () => {
       const path = window.location.pathname.replace(/\/+$/, '').toLowerCase();
@@ -7346,13 +7413,33 @@ export default function App() {
         setActiveTab('dataset-labeler');
       } else if (path === '/engine') {
         setActiveTab('engine');
-      } else if (['register', 'status', 'portal-tournament', 'overlay', 'deck', 'vision-manager', 'self-test', 'overlay-studio', 'overlay-standings', 'overlay-caster', 'calibrator', 'adb-calibrator', 'dataset-labeler', 'engine'].includes(activeTabRef.current)) {
+      } else if (path === '/teams') {
+        setSelectedTeamProfile('');
+        setActiveTab('teams');
+      } else if (path.startsWith('/team/')) {
+        const slug = decodeURIComponent(path.slice(6));
+        const toSlug = (raw) => {
+          const key = getCanonicalTeamKey(raw) || String(raw || '');
+          return key.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);
+        };
+        const hit = validTeamList.find((t) => toSlug(t.name) === slug);
+        setActiveTab('teams');
+        if (hit) setSelectedTeamProfile(hit.name);
+        else pendingTeamSlugRef.current = slug;
+      } else if (path === '/history') {
+        setActiveTab('history');
+      } else if (path.startsWith('/scrim/')) {
+        const rawId = decodeURIComponent(window.location.pathname.replace(/\/+$/, '').slice(7));
+        setActiveTab('history');
+        setSelectedScrimId(rawId);
+      } else if (['register', 'status', 'portal-tournament', 'overlay', 'deck', 'vision-manager', 'self-test', 'overlay-studio', 'overlay-standings', 'overlay-caster', 'calibrator', 'adb-calibrator', 'dataset-labeler', 'engine', 'teams', 'history'].includes(activeTabRef.current)) {
+        setSelectedTeamProfile('');
         setActiveTab('playground');
       }
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, []);
+  }, [validTeamList]);
 
   // --- MOBILE BACK BUTTON, MODAL SAFETY & PAGE HISTORY NAVIGATION ---
   const activeOverlayCount =
@@ -10824,22 +10911,42 @@ export default function App() {
                     </span>
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPerformanceTeam(activeTeamData);
-                      setSelectedPerformanceHost('ALL');
-                      setPerformanceModalCategory(
-                        teamStatsCategory !== 'ALL' ? teamStatsCategory : (teamStatsEventType !== 'ALL' ? teamStatsEventType : 'ALL')
-                      );
-                      setIsPerformanceModalOpen(true);
-                    }}
-                    className="h-8 px-3 rounded-lg border border-white/[0.1] hover:border-[#D7FF00]/50 bg-[#09090B]/85 hover:bg-[#D7FF00]/[0.06] text-xs font-medium text-zinc-200 hover:text-[#D7FF00] inline-flex items-center gap-1.5 transition cursor-pointer active:scale-[0.98]"
-                    title="Jana IG Story 9:16"
-                  >
-                    <Share2 className="w-3.5 h-3.5 text-[#D7FF00]" />
-                    <span>Story 9:16</span>
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const key = getCanonicalTeamKey(activeTeamData.name) || activeTeamData.name;
+                        const slug = String(key).normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);
+                        const shareUrl = `https://scrim.rykhor.my/team/${encodeURIComponent(slug)}`;
+                        navigator.clipboard?.writeText(shareUrl).then(() => {
+                          showToast(`Link profil ${activeTeamData.name} disalin!`);
+                        }).catch(() => {
+                          showToast(shareUrl);
+                        });
+                      }}
+                      className="h-8 px-3 rounded-lg border border-white/[0.1] hover:border-white/[0.25] bg-[#09090B]/85 hover:bg-white/[0.06] text-xs font-medium text-zinc-200 hover:text-white inline-flex items-center gap-1.5 transition cursor-pointer active:scale-[0.98]"
+                      title="Salin link profil pasukan untuk WhatsApp / Discord"
+                    >
+                      <Copy className="w-3.5 h-3.5 text-zinc-400" />
+                      <span className="hidden sm:inline">Salin Link</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPerformanceTeam(activeTeamData);
+                        setSelectedPerformanceHost('ALL');
+                        setPerformanceModalCategory(
+                          teamStatsCategory !== 'ALL' ? teamStatsCategory : (teamStatsEventType !== 'ALL' ? teamStatsEventType : 'ALL')
+                        );
+                        setIsPerformanceModalOpen(true);
+                      }}
+                      className="h-8 px-3 rounded-lg border border-white/[0.1] hover:border-[#D7FF00]/50 bg-[#09090B]/85 hover:bg-[#D7FF00]/[0.06] text-xs font-medium text-zinc-200 hover:text-[#D7FF00] inline-flex items-center gap-1.5 transition cursor-pointer active:scale-[0.98]"
+                      title="Jana IG Story 9:16"
+                    >
+                      <Share2 className="w-3.5 h-3.5 text-[#D7FF00]" />
+                      <span>Story 9:16</span>
+                    </button>
+                  </div>
                 </div>
 
                 {/* 2. TEAM IDENTITY HERO + SCOPE PANEL (Vercel Hairline Container) */}
