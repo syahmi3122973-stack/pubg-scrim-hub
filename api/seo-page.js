@@ -27,8 +27,14 @@ async function getAppShellHtml() {
   return html;
 }
 
-function injectHeadAndRoot(shell, { title, description, canonical, ogImage, robots, jsonLd, rootHtml }) {
+function injectHeadAndRoot(shell, { title, description, canonical, ogImage, robots, viewport, jsonLd, rootHtml }) {
   let out = shell;
+  if (viewport) {
+    out = out.replace(
+      /<meta\s+name="viewport"\s+content="[^"]*"\s*\/?>/i,
+      `<meta name="viewport" content="${escapeHtml(viewport)}" />`
+    );
+  }
   out = out.replace(/<title>[\s\S]*?<\/title>/i, `<title>${escapeHtml(title)}</title>`);
   out = out.replace(
     /<meta\s+name="description"\s+content="[^"]*"\s*\/?>/i,
@@ -312,6 +318,7 @@ function renderStationLanding() {
     canonical,
     ogImage: `${SITE_ORIGIN}/og-cover-v2.png`,
     robots: 'index, follow, max-image-preview:large',
+    viewport: 'width=1200',
     jsonLd: {
       '@context': 'https://schema.org',
       '@type': 'SoftwareApplication',

@@ -130,6 +130,15 @@ export default function OverlayStationLanding({ onOpenStudio, onBackToHub }) {
   const isLight = theme === 'light';
 
   useEffect(() => {
+    const meta = document.querySelector('meta[name="viewport"]');
+    const prev = meta?.getAttribute('content') || 'width=device-width, initial-scale=1.0, viewport-fit=cover';
+    if (meta) meta.setAttribute('content', 'width=1200');
+    return () => {
+      if (meta) meta.setAttribute('content', prev);
+    };
+  }, []);
+
+  useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 36);
     window.addEventListener('scroll', onScroll, { passive: true });
     onScroll();
