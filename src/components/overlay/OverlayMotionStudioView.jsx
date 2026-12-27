@@ -4230,6 +4230,15 @@ export default function OverlayMotionStudioView({
             rowPatch.killsSet =
               rowPatch.kills !== '' && rowPatch.kills !== null && rowPatch.kills !== undefined;
           }
+          if ('eliminated' in rowPatch) {
+            if (rowPatch.eliminated) {
+              rowPatch.aliveCount = 0;
+              rowPatch.aliveMask = [false, false, false, false];
+            } else if (!('aliveCount' in rowPatch) && Number(row.aliveCount) === 0) {
+              rowPatch.aliveCount = 4;
+              rowPatch.aliveMask = [true, true, true, true];
+            }
+          }
           const updated = { ...row, ...rowPatch };
           if (
             ('teamName' in rowPatch || 'teamTag' in rowPatch || 'logoUrl' in rowPatch || 'players' in rowPatch) &&
@@ -4261,13 +4270,15 @@ export default function OverlayMotionStudioView({
                   eliminated: Boolean(updatedRow.eliminated),
                   ...(updatedRow.eliminated
                     ? { aliveCount: 0, aliveMask: [false, false, false, false] }
-                    : Number.isFinite(Number(updatedRow.aliveCount))
+                    : Number.isFinite(Number(updatedRow.aliveCount)) && !('eliminated' in rowPatch && Number(updatedRow.aliveCount) === 0)
                     ? {
                         aliveCount: Math.max(0, Math.min(4, Math.round(Number(updatedRow.aliveCount)))),
                         aliveMask: [0, 1, 2, 3].map(
                           (k) => k < Math.max(0, Math.min(4, Math.round(Number(updatedRow.aliveCount))))
                         ),
                       }
+                    : 'eliminated' in rowPatch
+                    ? { aliveCount: 4, aliveMask: [true, true, true, true] }
                     : {}),
                 },
               };
@@ -4967,6 +4978,8 @@ export default function OverlayMotionStudioView({
           kills: 0,
           bonusPts: 0,
           eliminated: false,
+          aliveCount: 4,
+          aliveMask: [true, true, true, true],
           hidden: false,
           locked: false,
           disqualified: false,
@@ -4982,13 +4995,23 @@ export default function OverlayMotionStudioView({
         const base = cur || config;
         const st = base.standings || {};
         const { matches, activeIdx } = getStandingsMatchState(st);
-        const nextRows = (st.rows || []).map((r) => ({ ...r, eliminated: false }));
+        const nextRows = (st.rows || []).map((r) => ({
+          ...r,
+          eliminated: false,
+          aliveCount: 4,
+          aliveMask: [true, true, true, true],
+        }));
         const nextMatches = matches.map((m, idx) => {
           if (idx !== activeIdx) return m;
           const nextScores = { ...(m.scores || {}) };
           for (const [rid, sc] of Object.entries(nextScores)) {
             if (sc && typeof sc === 'object') {
-              nextScores[rid] = { ...sc, eliminated: false };
+              nextScores[rid] = {
+                ...sc,
+                eliminated: false,
+                aliveCount: 4,
+                aliveMask: [true, true, true, true],
+              };
             }
           }
           return { ...m, scores: nextScores };
