@@ -972,10 +972,10 @@ export function Top4EndgameHudView({
         ...style,
       }}
     >
-      {/* 4 separate sleek PMGC-style horizontal team cards with helmet icons */}
+      {/* 4 separate sleek PMGC-style horizontal team cards, always centered for 4/3/2/1 teams */}
       <div
         data-top4-body
-        className="relative grid grid-cols-4 gap-3.5"
+        className="relative flex flex-nowrap items-stretch justify-center gap-3.5"
       >
         {teams.map((team) => {
           const overallRank = rankBySlot?.get(team.slotNumber) ?? '-';
@@ -987,7 +987,7 @@ export function Top4EndgameHudView({
           return (
             <div
               key={team.slotNumber}
-              className="relative overflow-hidden shadow-2xl"
+              className="relative w-[304px] shrink-0 overflow-hidden shadow-2xl"
               style={{
                 opacity: eliminated ? 0.48 : 1,
                 border: isProbLeader ? `1px solid ${hexToRgba(w.lastManColor || '#FFFFFF', 0.65)}` : lineCss,
