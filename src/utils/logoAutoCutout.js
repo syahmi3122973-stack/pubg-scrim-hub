@@ -24,7 +24,13 @@ function colorDist(r1, g1, b1, r2, g2, b2) {
   return Math.sqrt(dr * dr * 0.299 + dg * dg * 0.587 + db * db * 0.114) * 1.732;
 }
 
-function runRegionBorderCut(data, width, height, rx, ry, rw, rh, { tolerance = 42, feather = 26, minUniformRatio = 0.52, maxRemovedRatio = 0.94 } = {}) {
+function pixelSat(r, g, b) {
+  const maxC = r > g ? (r > b ? r : b) : g > b ? g : b;
+  const minC = r < g ? (r < b ? r : b) : g < b ? g : b;
+  return maxC - minC;
+}
+
+function runRegionBorderCut(data, width, height, rx, ry, rw, rh, { tolerance = 42, feather = 26, minUniformRatio = 0.42, maxRemovedRatio = 0.94 } = {}) {
   const regionPx = rw * rh;
   if (rw < 12 || rh < 12) return { cutApplied: false, reason: 'TOO_SMALL', bgColor: null, removedRatio: 0 };
 
@@ -92,11 +98,34 @@ function runRegionBorderCut(data, width, height, rx, ry, rw, rh, { tolerance = 4
   let qHead = 0;
   let qTail = 0;
 
+  const bgSat = pixelSat(bgR, bgG, bgB);
+  const isNeutralBg = bgSat <= 28;
+  const gradTol = Math.max(tolerance * 2.3, 95);
+  const stepTol = 14;
+  const maxSatForNeutral = 34;
+
+  const isBgPixel = (off) => {
+    if (data[off + 3] < 20) return true;
+    return colorDist(data[off], data[off + 1], data[off + 2], bgR, bgG, bgB) <= tolerance;
+  };
+
+  const isGradBgPixel = (off, curOff) => {
+    if (data[off + 3] < 20) return true;
+    const r = data[off];
+    const g = data[off + 1];
+    const b = data[off + 2];
+    if (colorDist(r, g, b, bgR, bgG, bgB) <= tolerance) return true;
+    // Allow walking smoothly through lighting/vignette/JPG gradients without crossing crisp logo outlines
+    if (isNeutralBg && pixelSat(r, g, b) > maxSatForNeutral) return false;
+    if (colorDist(r, g, b, data[curOff], data[curOff + 1], data[curOff + 2]) > stepTol) return false;
+    return colorDist(r, g, b, bgR, bgG, bgB) <= gradTol;
+  };
+
   const trySeed = (lx, ly) => {
     const lIdx = ly * rw + lx;
     if (visited[lIdx]) return;
     const off = ((ry + ly) * width + (rx + lx)) * 4;
-    if (data[off + 3] < 20 || colorDist(data[off], data[off + 1], data[off + 2], bgR, bgG, bgB) <= tolerance) {
+    if (isBgPixel(off)) {
       visited[lIdx] = 1;
       removed[lIdx] = 1;
       queue[qTail] = lIdx;
@@ -118,6 +147,7 @@ function runRegionBorderCut(data, width, height, rx, ry, rw, rh, { tolerance = 4
     qHead += 1;
     const lx = cur % rw;
     const ly = (cur - lx) / rw;
+    const curOff = ((ry + ly) * width + (rx + lx)) * 4;
     const neighbors = [
       lx > 0 ? cur - 1 : -1,
       lx < rw - 1 ? cur + 1 : -1,
@@ -130,10 +160,7 @@ function runRegionBorderCut(data, width, height, rx, ry, rw, rh, { tolerance = 4
       const nlx = ni % rw;
       const nly = (ni - nlx) / rw;
       const noff = ((ry + nly) * width + (rx + nlx)) * 4;
-      if (
-        data[noff + 3] < 20 ||
-        colorDist(data[noff], data[noff + 1], data[noff + 2], bgR, bgG, bgB) <= tolerance
-      ) {
+      if (isGradBgPixel(noff, curOff)) {
         visited[ni] = 1;
         removed[ni] = 1;
         queue[qTail] = ni;
@@ -200,7 +227,7 @@ export function cutSolidBackgroundInPlace(data, width, height, { tolerance = 42,
   const pass1 = runRegionBorderCut(data, width, height, 0, 0, width, height, {
     tolerance,
     feather,
-    minUniformRatio: 0.52,
+    minUniformRatio: 0.42,
     maxRemovedRatio: 0.94,
   });
 
