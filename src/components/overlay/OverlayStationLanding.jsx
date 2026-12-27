@@ -200,27 +200,25 @@ export default function OverlayStationLanding({ onOpenStudio, onBackToHub }) {
     ? 'bg-[#d7ff00]/25 border-[#84a600]/30 text-[#3c4d00]'
     : 'bg-[#d7ff00]/[0.12] border-[#d7ff00]/25 text-[#d7ff00]';
 
-  const themeClass = `um-station ${isLight ? 'um-light' : ''}`;
-
   return (
     <div
-      className={`${themeClass} min-h-screen overflow-x-clip transition-colors duration-300 ${pageBg}`}
+      className={`min-h-screen overflow-x-clip transition-colors duration-300 ${pageBg}`}
       style={{ fontFamily: "'Geist', 'Inter', system-ui, sans-serif" }}
     >
       {/* 1. Floating Expanding Glass Capsule Navbar */}
-      <header className="fixed top-0 inset-x-0 z-50 px-3 sm:px-4 pt-3 sm:pt-5 pointer-events-none">
+      <header className="fixed top-0 inset-x-0 z-50 px-3 sm:px-4 pt-2.5 sm:pt-5 pointer-events-none">
         <div
-          className={`pointer-events-auto mx-auto flex items-center justify-between gap-2 sm:gap-3 h-[56px] sm:h-[68px] px-3 sm:px-5 rounded-[20px] sm:rounded-[24px] border backdrop-blur-md transition-[max-width,background-color,border-color] duration-[320ms] ease-[cubic-bezier(0.77,0,0.175,1)] ${navGlass} ${
+          className={`pointer-events-auto mx-auto flex items-center justify-between gap-2 sm:gap-3 h-[48px] sm:h-[64px] px-3 sm:px-5 rounded-[18px] sm:rounded-[24px] border backdrop-blur-md transition-[max-width,background-color,border-color] duration-[320ms] ease-[cubic-bezier(0.77,0,0.175,1)] ${navGlass} ${
             scrolled ? 'max-w-[1100px]' : 'max-w-[780px]'
           }`}
         >
           <a
             href="#top"
-            className="flex items-center gap-2.5 shrink-0 focus:outline-none"
+            className="flex items-center gap-2 shrink-0 focus:outline-none"
             aria-label="ScrimHub Overlay Station"
           >
             <span
-              className={`w-6 h-6 rounded-full border flex items-center justify-center relative overflow-hidden ${
+              className={`w-5 h-5 sm:w-6 sm:h-6 rounded-full border flex items-center justify-center relative overflow-hidden ${
                 isLight ? 'border-black/20 bg-[#09090b]' : 'border-white/20 bg-[#fafafa]'
               }`}
             >
@@ -235,8 +233,8 @@ export default function OverlayStationLanding({ onOpenStudio, onBackToHub }) {
                 }`}
               />
             </span>
-            <span className="text-[13px] font-semibold tracking-[-0.01em] whitespace-nowrap">
-              Overlay Station
+            <span className="text-[12px] sm:text-[13px] font-semibold tracking-[-0.01em] whitespace-nowrap">
+              <span className="hidden sm:inline">Overlay </span>Station
             </span>
           </a>
 
@@ -248,18 +246,18 @@ export default function OverlayStationLanding({ onOpenStudio, onBackToHub }) {
             <a href="#faq" className={navLinkClass}>FAQ</a>
           </nav>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setTheme(isLight ? 'dark' : 'light')}
               aria-label={isLight ? 'Tukar ke Mod Gelap' : 'Tukar ke Mod Cerah'}
-              className={`w-9 h-9 rounded-[14px] flex items-center justify-center cursor-pointer transition ${
+              className={`w-8 h-8 sm:w-9 sm:h-9 rounded-[11px] sm:rounded-[14px] flex items-center justify-center cursor-pointer transition ${
                 isLight
                   ? 'um-lnd-sec-light text-[#09090b]'
                   : 'um-lnd-sec-dark text-[#fafafa]'
               }`}
             >
-              {isLight ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
+              {isLight ? <Moon className="w-3.5 h-3.5 sm:w-4 sm:h-4" /> : <Sun className="w-3.5 h-3.5 sm:w-4 sm:h-4" />}
             </button>
             <button
               type="button"
@@ -273,7 +271,7 @@ export default function OverlayStationLanding({ onOpenStudio, onBackToHub }) {
             <button
               type="button"
               onClick={onOpenStudio}
-              className={`inline-flex items-center h-9 px-3.5 rounded-[14px] text-[13px] font-semibold cursor-pointer transition ${
+              className={`inline-flex items-center h-8 sm:h-9 px-3 sm:px-3.5 rounded-[11px] sm:rounded-[14px] text-[11.5px] sm:text-[13px] font-semibold cursor-pointer transition whitespace-nowrap ${
                 isLight ? 'um-lnd-cta um-lnd-cta-light' : 'um-lnd-cta um-lnd-cta-dark'
               }`}
             >
@@ -285,51 +283,51 @@ export default function OverlayStationLanding({ onOpenStudio, onBackToHub }) {
 
       <main id="top">
         {/* 2. Hero Section + Live Interactive Mini Studio */}
-        <section className="max-w-[1180px] mx-auto px-4 sm:px-8 lg:px-10 pt-24 sm:pt-36 md:pt-44 pb-8 text-center">
+        <section className="max-w-[1180px] mx-auto px-3.5 sm:px-8 lg:px-10 pt-20 sm:pt-36 md:pt-44 pb-6 sm:pb-8 text-center">
           <h1
-            className="mx-auto max-w-[920px] font-medium tracking-[-0.035em] leading-[0.95]"
-            style={{ fontSize: 'clamp(2.05rem, 5.8vw, 4.5rem)' }}
+            className="mx-auto max-w-[920px] font-medium tracking-[-0.035em] leading-[0.98]"
+            style={{ fontSize: 'clamp(1.75rem, 5.5vw, 4.5rem)' }}
           >
             Enjin siaran &amp; overlay live untuk PUBG Mobile
           </h1>
-          <p className={`mx-auto max-w-[600px] mt-4 sm:mt-6 text-[14px] sm:text-[17px] leading-[1.55] ${mutedText}`}>
+          <p className={`mx-auto max-w-[580px] mt-3 sm:mt-6 text-[13px] sm:text-[17px] leading-[1.5] ${mutedText}`}>
             Imbas skrin GameLoop secara masa nyata dengan AI ONNX v3, kemas kini Side Ranking,
             Top 4 HUD dan kill feed terus ke OBS — tanpa tekan manual setiap pusingan.
           </p>
 
-          <div className="mt-6 sm:mt-9 flex flex-wrap items-center justify-center gap-3 sm:gap-4">
+          <div className="mt-5 sm:mt-9 flex items-center justify-center gap-2.5 sm:gap-4">
             <button
               type="button"
               onClick={onOpenStudio}
-              className={`h-10 sm:h-12 px-5 sm:px-7 rounded-[14px] sm:rounded-[16px] text-[13px] sm:text-[14px] font-semibold cursor-pointer inline-flex items-center gap-2 transition active:scale-[0.98] ${
+              className={`h-9 sm:h-12 px-4 sm:px-7 rounded-[12px] sm:rounded-[16px] text-[12px] sm:text-[14px] font-semibold cursor-pointer inline-flex items-center gap-1.5 sm:gap-2 whitespace-nowrap transition active:scale-[0.98] ${
                 isLight ? 'um-lnd-cta um-lnd-cta-light' : 'um-lnd-cta um-lnd-cta-dark'
               }`}
             >
-              <span>Buka Overlay Studio</span>
-              <ArrowUpRight className="w-4 h-4" />
+              <span>Buka Studio</span>
+              <ArrowUpRight className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             </button>
             <a
               href={DOWNLOAD_URL}
               target="_blank"
               rel="noreferrer"
-              className={`h-10 sm:h-12 px-4 sm:px-5 rounded-[14px] sm:rounded-[16px] text-[13px] sm:text-[14px] font-medium inline-flex items-center gap-2 transition ${
+              className={`h-9 sm:h-12 px-3.5 sm:px-5 rounded-[12px] sm:rounded-[16px] text-[12px] sm:text-[14px] font-medium inline-flex items-center gap-1.5 sm:gap-2 whitespace-nowrap transition ${
                 isLight ? 'um-lnd-sec-light text-[#09090b]' : 'um-lnd-sec-dark text-[#fafafa]'
               }`}
             >
-              <Download className="w-4 h-4" />
+              <Download className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
               <span>Desktop v1.1.23</span>
             </a>
           </div>
 
           {/* Interactive Miniature Studio Preview */}
           <div
-            className={`mt-10 sm:mt-14 text-left rounded-[18px] sm:rounded-[24px] border overflow-hidden ${hairlineBorder} ${
-              isLight ? 'bg-[#f4f4f5] shadow-[0_32px_80px_-24px_rgba(0,0,0,0.16)]' : 'bg-[#101012] shadow-[0_40px_100px_-30px_rgba(0,0,0,0.85)]'
+            className={`mt-7 sm:mt-14 text-left rounded-[16px] sm:rounded-[24px] border overflow-hidden ${hairlineBorder} ${
+              isLight ? 'bg-[#f4f4f5] shadow-[0_24px_60px_-20px_rgba(0,0,0,0.16)]' : 'bg-[#101012] shadow-[0_40px_100px_-30px_rgba(0,0,0,0.85)]'
             }`}
           >
             {/* Editor Mini Toolbar */}
             <div
-              className={`flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b ${hairlineBorder} ${
+              className={`flex items-center justify-between gap-2 px-3 sm:px-4 py-2 sm:py-3 border-b ${hairlineBorder} ${
                 isLight ? 'bg-white/90' : 'bg-[#141416]'
               }`}
             >
@@ -389,10 +387,11 @@ export default function OverlayStationLanding({ onOpenStudio, onBackToHub }) {
 
             {/* Viewport + Inspector Rail (side-by-side at md/768px so Chrome phone Desktop mode matches Ultramock) */}
             <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_250px] lg:grid-cols-[minmax(0,1fr)_280px]">
-              {/* Simulated Broadcast 16:9 Stage */}
+              {/* Simulated Broadcast 16:9 Stage (isolated dark surface — immune to Light Mode) */}
               <div
-                className="relative min-h-[300px] sm:min-h-[380px] md:min-h-[420px] p-4 sm:p-6 md:p-7 flex flex-col justify-between overflow-hidden"
+                className="relative min-h-[260px] sm:min-h-[380px] md:min-h-[420px] p-3.5 sm:p-6 md:p-7 flex flex-col justify-between overflow-hidden text-white"
                 style={{
+                  color: '#fafafa',
                   background:
                     mapMode === 'Rondo'
                       ? 'radial-gradient(circle at 20% 20%, #2a3322 0%, #0f120d 55%, #070807 100%)'
@@ -427,7 +426,7 @@ export default function OverlayStationLanding({ onOpenStudio, onBackToHub }) {
                 </div>
 
                 {/* Live Side Ranking Mock */}
-                <div className="self-end w-[228px] sm:w-[252px] rounded-[14px] overflow-hidden border border-white/10 shadow-2xl"
+                <div className="self-end w-[205px] sm:w-[248px] rounded-[12px] sm:rounded-[14px] overflow-hidden border border-white/10 shadow-2xl mt-2"
                   style={{ opacity: opacity / 100 }}
                 >
                   <div className="bg-gradient-to-r from-[#facc15] to-[#eab308] text-[#09090b] px-3 py-1.5 flex items-center justify-between text-[10px] font-bold tracking-[0.06em]">
@@ -518,7 +517,7 @@ export default function OverlayStationLanding({ onOpenStudio, onBackToHub }) {
                   </div>
                 </div>
 
-                <div className={`border-t pt-4 space-y-2.5 ${hairlineBorder}`}>
+                <div className={`um-station ${isLight ? 'um-light' : ''} border-t pt-4 space-y-2.5 ${hairlineBorder}`}>
                   <p className={`font-mono text-[10px] uppercase tracking-[0.12em] ${subtleText}`}>
                     Side Ranking
                   </p>
