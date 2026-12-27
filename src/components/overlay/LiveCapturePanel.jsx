@@ -49,7 +49,7 @@ import {
 } from './liveSpectatorCapture';
 import { computeOverallPlayerMvpList, computeStandingsSorted, getActiveSheetRows } from './overlayEngine';
 import RustOnnxEnginePanel from './RustOnnxEnginePanel';
-import { BETA_ENGINE_KEY, BETA_ENGINE_META } from './engineTestingBeta';
+import { BETA_ENGINE_KEY, BETA_ENGINE_META, applyBetaCardPostProcess } from './engineTestingBeta';
 import {
   createBootstrapGate,
   evaluateBootstrapGate,
@@ -586,6 +586,8 @@ export default function LiveCapturePanel({
     }
     killDripRef.current.clear();
     cardTemporalBufRef.current.clear();
+    betaEmaRef.current.clear();
+    latestBetaOnnxRef.current = { ts: 0, map: {} };
     adbMicroAtRef.current = 0;
   }, []);
   const postMatchConsensusRef = useRef({ key: '', count: 0, committedMatchIdx: null });
@@ -614,6 +616,12 @@ export default function LiveCapturePanel({
   const killDripRef = useRef(new Map()); // slot -> { targetKills, shownKills, meta, matchIdx }
   const killDripTimerRef = useRef(null);
   // Temporal 3-frame median ring buffer per slot (suppresses 1-frame flash/smoke/compression glitches)
+  const betaEmaRef = useRef(new Map()); // slot -> [p0, p1, p2, p3] EMA alive probs (Beta only)
+  const latestBetaOnnxRef = useRef({ ts: 0, map: {} });
+  const engineSourceRef = useRef(engineSource);
+  useEffect(() => {
+    engineSourceRef.current = engineSource;
+  }, [engineSource]);
   const cardTemporalBufRef = useRef(new Map()); // slot -> { rows: [[],[],[],[]], bg: [], p98: [], dim: [] }
   // Anti-loop guard for instant post-swipe ADB micro-correction (max 1 retry per 2.5s)
   const adbMicroAtRef = useRef(0);
@@ -725,6 +733,8 @@ export default function LiveCapturePanel({
     }
     killDripRef.current.clear();
     cardTemporalBufRef.current.clear();
+    betaEmaRef.current.clear();
+    latestBetaOnnxRef.current = { ts: 0, map: {} };
     adbMicroAtRef.current = 0;
       adbZoneRef.current = 'top';
       adbScrollMemRef.current.pageSlots = { top: [], mid: [], bot: [] };
@@ -1619,6 +1629,32 @@ export default function LiveCapturePanel({
       let nextElimTotal = elimCountRef.current;
       const batchUpdates = [];
       let didUpdate = false;
+
+      // Engine Testing Beta (Phase 4): isolated hybrid router (ONNX + Tesseract + 16x16 Elims ML + EMA)
+      if (engineSourceRef.current === BETA_ENGINE_KEY && validResults.length > 0) {
+        const wCanvasBeta = workCanvasRefs.current.A;
+        const ctxBeta = wCanvasBeta?.getContext?.('2d', { willReadFrequently: true });
+        const onnxFresh = Date.now() - latestBetaOnnxRef.current.ts <= 3500 ? latestBetaOnnxRef.current.map : {};
+        for (const { scan: betaScan } of validResults) {
+          for (const c of betaScan?.cards || []) {
+            if (!c.isOccupied || !c.slot) continue;
+            const meta = applyBetaCardPostProcess(c, ctxBeta, onnxFresh, betaEmaRef.current);
+            if (meta && meta.notes.length > 0) {
+              recordForensic({
+                category: 'KILL_COMMIT',
+                action: 'BETA_HYBRID_ROUTED',
+                reasonCode: meta.elimsVetoed ? 'BETA_ELIMS_VETO' : 'BETA_HYBRID_FUSED',
+                priority: 'normal',
+                slot: Number(c.slot),
+                source: 'A',
+                message: `Beta Hybrid Slot #${c.slot}: ${meta.notes.join(', ')}`,
+                details: meta,
+                captureSnapshot: false,
+              });
+            }
+          }
+        }
+      }
 
       for (const { slotKey, scan } of validResults) {
         const occInFrame = scan.cards.filter((c) => c.isOccupied).length;
@@ -2741,7 +2777,12 @@ export default function LiveCapturePanel({
                   headers: { 'Content-Type': 'application/octet-stream' },
                   body: bin,
                 });
-                if (kr.ok) onnxMap = (await kr.json()) || {};
+                if (kr.ok) {
+                  onnxMap = (await kr.json()) || {};
+                  if (engineSourceRef.current === BETA_ENGINE_KEY) {
+                    latestBetaOnnxRef.current = { ts: Date.now(), map: onnxMap };
+                  }
+                }
               }
             } catch {
               onnxMap = {};
@@ -3101,6 +3142,8 @@ export default function LiveCapturePanel({
     }
     killDripRef.current.clear();
     cardTemporalBufRef.current.clear();
+    betaEmaRef.current.clear();
+    latestBetaOnnxRef.current = { ts: 0, map: {} };
     adbMicroAtRef.current = 0;
       adbZoneRef.current = 'top';
       endgameTurboRef.current = false;
@@ -3901,6 +3944,8 @@ export default function LiveCapturePanel({
     }
     killDripRef.current.clear();
     cardTemporalBufRef.current.clear();
+    betaEmaRef.current.clear();
+    latestBetaOnnxRef.current = { ts: 0, map: {} };
     adbMicroAtRef.current = 0;
     slotCacheRefs.current.A.clear();
     slotCacheRefs.current.B.clear();
@@ -5436,7 +5481,7 @@ export default function LiveCapturePanel({
             </div>
           )}
 
-          {engineSource === 'legacy_ocr' && (
+          {engineSource !== 'rust_onnx' && (
             <div className="flex items-center gap-1.5 text-[11px] text-zinc-400 ml-auto">
               <span className="whitespace-nowrap">Imbas</span>
               <select
@@ -5627,7 +5672,7 @@ export default function LiveCapturePanel({
             onChange={handleUploadFinalResultScreenshots}
             className="hidden"
           />
-          {engineSource === 'legacy_ocr' && (
+          {engineSource !== 'rust_onnx' && (
             <button
               type="button"
               onClick={() => {
@@ -5652,7 +5697,7 @@ export default function LiveCapturePanel({
               </span>
             </button>
           )}
-          {engineSource === 'legacy_ocr' && (
+          {engineSource !== 'rust_onnx' && (
             <button
               type="button"
               disabled={isBootstrappingIgns}
@@ -5710,7 +5755,7 @@ export default function LiveCapturePanel({
             <RotateCcw className="w-3.5 h-3.5" />
             <span>Reset</span>
           </button>
-          {engineSource === 'legacy_ocr' && (
+          {engineSource !== 'rust_onnx' && (
             <button
               type="button"
               onClick={() => {
