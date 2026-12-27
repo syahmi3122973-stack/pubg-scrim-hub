@@ -208,10 +208,10 @@ export default function OverlayStationLanding({ onOpenStudio, onBackToHub }) {
       style={{ fontFamily: "'Geist', 'Inter', system-ui, sans-serif" }}
     >
       {/* 1. Floating Expanding Glass Capsule Navbar */}
-      <header className="fixed top-0 inset-x-0 z-50 px-4 pt-4 sm:pt-5 pointer-events-none">
+      <header className="fixed top-0 inset-x-0 z-50 px-3 sm:px-4 pt-3 sm:pt-5 pointer-events-none">
         <div
-          className={`pointer-events-auto mx-auto flex items-center justify-between gap-3 h-[68px] px-4 sm:px-5 rounded-[24px] border backdrop-blur-md transition-[max-width,background-color,border-color] duration-[320ms] ease-[cubic-bezier(0.77,0,0.175,1)] ${navGlass} ${
-            scrolled ? 'max-w-[1100px]' : 'max-w-[760px]'
+          className={`pointer-events-auto mx-auto flex items-center justify-between gap-2 sm:gap-3 h-[56px] sm:h-[68px] px-3 sm:px-5 rounded-[20px] sm:rounded-[24px] border backdrop-blur-md transition-[max-width,background-color,border-color] duration-[320ms] ease-[cubic-bezier(0.77,0,0.175,1)] ${navGlass} ${
+            scrolled ? 'max-w-[1100px]' : 'max-w-[780px]'
           }`}
         >
           <a
@@ -240,7 +240,7 @@ export default function OverlayStationLanding({ onOpenStudio, onBackToHub }) {
             </span>
           </a>
 
-          <nav className="hidden md:flex items-center gap-5" aria-label="Navigasi utama">
+          <nav className="hidden sm:flex items-center gap-3.5 md:gap-5" aria-label="Navigasi utama">
             <a href="#workflow" className={navLinkClass}>Workflow</a>
             <a href="#ciri" className={navLinkClass}>Ciri</a>
             <a href="#showcase" className={navLinkClass}>Modul</a>
@@ -285,23 +285,23 @@ export default function OverlayStationLanding({ onOpenStudio, onBackToHub }) {
 
       <main id="top">
         {/* 2. Hero Section + Live Interactive Mini Studio */}
-        <section className="max-w-[1180px] mx-auto px-5 sm:px-8 lg:px-10 pt-36 sm:pt-44 pb-8 text-center">
+        <section className="max-w-[1180px] mx-auto px-4 sm:px-8 lg:px-10 pt-24 sm:pt-36 md:pt-44 pb-8 text-center">
           <h1
-            className="mx-auto max-w-[960px] font-medium tracking-[-0.035em] leading-[0.94]"
-            style={{ fontSize: 'clamp(2.6rem, 6.2vw, 4.5rem)' }}
+            className="mx-auto max-w-[920px] font-medium tracking-[-0.035em] leading-[0.95]"
+            style={{ fontSize: 'clamp(2.05rem, 5.8vw, 4.5rem)' }}
           >
             Enjin siaran &amp; overlay live untuk PUBG Mobile
           </h1>
-          <p className={`mx-auto max-w-[640px] mt-6 text-[16px] sm:text-[18px] leading-[1.55] ${mutedText}`}>
+          <p className={`mx-auto max-w-[600px] mt-4 sm:mt-6 text-[14px] sm:text-[17px] leading-[1.55] ${mutedText}`}>
             Imbas skrin GameLoop secara masa nyata dengan AI ONNX v3, kemas kini Side Ranking,
             Top 4 HUD dan kill feed terus ke OBS — tanpa tekan manual setiap pusingan.
           </p>
 
-          <div className="mt-9 flex flex-wrap items-center justify-center gap-4">
+          <div className="mt-6 sm:mt-9 flex flex-wrap items-center justify-center gap-3 sm:gap-4">
             <button
               type="button"
               onClick={onOpenStudio}
-              className={`h-12 px-7 rounded-[16px] text-[14px] font-semibold cursor-pointer inline-flex items-center gap-2 transition active:scale-[0.98] ${
+              className={`h-10 sm:h-12 px-5 sm:px-7 rounded-[14px] sm:rounded-[16px] text-[13px] sm:text-[14px] font-semibold cursor-pointer inline-flex items-center gap-2 transition active:scale-[0.98] ${
                 isLight ? 'um-lnd-cta um-lnd-cta-light' : 'um-lnd-cta um-lnd-cta-dark'
               }`}
             >
@@ -312,7 +312,7 @@ export default function OverlayStationLanding({ onOpenStudio, onBackToHub }) {
               href={DOWNLOAD_URL}
               target="_blank"
               rel="noreferrer"
-              className={`h-12 px-5 rounded-[16px] text-[14px] font-medium inline-flex items-center gap-2 transition ${
+              className={`h-10 sm:h-12 px-4 sm:px-5 rounded-[14px] sm:rounded-[16px] text-[13px] sm:text-[14px] font-medium inline-flex items-center gap-2 transition ${
                 isLight ? 'um-lnd-sec-light text-[#09090b]' : 'um-lnd-sec-dark text-[#fafafa]'
               }`}
             >
@@ -323,7 +323,7 @@ export default function OverlayStationLanding({ onOpenStudio, onBackToHub }) {
 
           {/* Interactive Miniature Studio Preview */}
           <div
-            className={`mt-14 text-left rounded-[24px] border overflow-hidden ${hairlineBorder} ${
+            className={`mt-10 sm:mt-14 text-left rounded-[18px] sm:rounded-[24px] border overflow-hidden ${hairlineBorder} ${
               isLight ? 'bg-[#f4f4f5] shadow-[0_32px_80px_-24px_rgba(0,0,0,0.16)]' : 'bg-[#101012] shadow-[0_40px_100px_-30px_rgba(0,0,0,0.85)]'
             }`}
           >
@@ -387,11 +387,11 @@ export default function OverlayStationLanding({ onOpenStudio, onBackToHub }) {
               </div>
             </div>
 
-            {/* Viewport + Inspector Rail */}
-            <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_280px]">
+            {/* Viewport + Inspector Rail (side-by-side at md/768px so Chrome phone Desktop mode matches Ultramock) */}
+            <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_250px] lg:grid-cols-[minmax(0,1fr)_280px]">
               {/* Simulated Broadcast 16:9 Stage */}
               <div
-                className="relative min-h-[380px] sm:min-h-[440px] p-5 sm:p-7 flex flex-col justify-between overflow-hidden"
+                className="relative min-h-[300px] sm:min-h-[380px] md:min-h-[420px] p-4 sm:p-6 md:p-7 flex flex-col justify-between overflow-hidden"
                 style={{
                   background:
                     mapMode === 'Rondo'
@@ -488,7 +488,7 @@ export default function OverlayStationLanding({ onOpenStudio, onBackToHub }) {
 
               {/* Right Inspector Rail (real UmSlider controls) */}
               <div
-                className={`p-4 border-t lg:border-t-0 lg:border-l flex flex-col gap-4 ${hairlineBorder} ${
+                className={`p-4 border-t md:border-t-0 md:border-l flex flex-col gap-4 ${hairlineBorder} ${
                   isLight ? 'bg-white' : 'bg-[#111113]'
                 }`}
               >
@@ -584,64 +584,64 @@ export default function OverlayStationLanding({ onOpenStudio, onBackToHub }) {
         </section>
 
         {/* 4. 3-Step Workflow (Hairline gap-px grid) */}
-        <section id="workflow" className="max-w-[1180px] mx-auto px-5 sm:px-8 lg:px-10 mt-28 sm:mt-44">
-          <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,440px)] lg:items-end gap-6 lg:gap-16 mb-10">
+        <section id="workflow" className="max-w-[1180px] mx-auto px-4 sm:px-8 lg:px-10 mt-20 sm:mt-32 md:mt-40">
+          <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_minmax(0,380px)] lg:grid-cols-[minmax(0,1fr)_minmax(0,440px)] md:items-end gap-4 md:gap-12 lg:gap-16 mb-7 sm:mb-10">
             <h2
               className="font-medium tracking-[-0.04em] leading-[0.95]"
-              style={{ fontSize: 'clamp(2rem, 4.6vw, 3.75rem)' }}
+              style={{ fontSize: 'clamp(1.7rem, 4.5vw, 3.75rem)' }}
             >
               Dari skrin game ke siaran OBS
             </h2>
-            <p className={`text-[15px] sm:text-[16px] leading-[1.6] ${mutedText}`}>
+            <p className={`text-[14px] sm:text-[15px] leading-[1.6] ${mutedText}`}>
               Aliran kerja ringkas dari GameLoop terus ke paparan broadcast. Tanpa taip mata,
               tanpa tukar tab semasa perlawanan berlangsung.
             </p>
           </div>
 
-          <div className={`rounded-[24px] border overflow-hidden grid grid-cols-1 sm:grid-cols-3 gap-px ${hairlineBorder} ${gridGapBg}`}>
+          <div className={`rounded-[18px] sm:rounded-[24px] border overflow-hidden grid grid-cols-1 sm:grid-cols-3 gap-px ${hairlineBorder} ${gridGapBg}`}>
             {WORKFLOW_STEPS.map(({ idx, title, desc, Icon }) => (
-              <div key={idx} className={`p-7 sm:p-8 transition-colors ${cellBg}`}>
-                <div className="flex items-center justify-between mb-8">
-                  <span className={`w-11 h-11 rounded-[16px] border flex items-center justify-center ${chipStyle}`}>
-                    <Icon className="w-5 h-5" />
+              <div key={idx} className={`p-5 sm:p-6 md:p-8 transition-colors ${cellBg}`}>
+                <div className="flex items-center justify-between mb-5 sm:mb-8">
+                  <span className={`w-10 h-10 sm:w-11 sm:h-11 rounded-[14px] sm:rounded-[16px] border flex items-center justify-center ${chipStyle}`}>
+                    <Icon className="w-4 h-4 sm:w-5 sm:h-5" />
                   </span>
                   <span className={`font-mono text-[11px] ${subtleText}`}>[{idx}]</span>
                 </div>
-                <h3 className="text-[22px] font-medium tracking-[-0.02em] leading-[1.15]">{title}</h3>
-                <p className={`mt-3 text-[14px] leading-[1.6] ${mutedText}`}>{desc}</p>
+                <h3 className="text-[18px] sm:text-[20px] md:text-[22px] font-medium tracking-[-0.02em] leading-[1.15]">{title}</h3>
+                <p className={`mt-2.5 sm:mt-3 text-[13px] sm:text-[14px] leading-[1.55] ${mutedText}`}>{desc}</p>
               </div>
             ))}
           </div>
         </section>
 
         {/* 5. Alternating Bento Feature Stack */}
-        <section id="ciri" className="max-w-[1180px] mx-auto px-5 sm:px-8 lg:px-10 mt-28 sm:mt-44">
-          <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,440px)] lg:items-end gap-6 lg:gap-16 mb-10">
+        <section id="ciri" className="max-w-[1180px] mx-auto px-4 sm:px-8 lg:px-10 mt-20 sm:mt-32 md:mt-40">
+          <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_minmax(0,380px)] lg:grid-cols-[minmax(0,1fr)_minmax(0,440px)] md:items-end gap-4 md:gap-12 lg:gap-16 mb-7 sm:mb-10">
             <h2
               className="font-medium tracking-[-0.04em] leading-[0.95]"
-              style={{ fontSize: 'clamp(2rem, 4.6vw, 3.75rem)' }}
+              style={{ fontSize: 'clamp(1.7rem, 4.5vw, 3.75rem)' }}
             >
               Semua kawalan broadcast dalam satu studio
             </h2>
-            <p className={`text-[15px] sm:text-[16px] leading-[1.6] ${mutedText}`}>
+            <p className={`text-[14px] sm:text-[15px] leading-[1.6] ${mutedText}`}>
               Setiap modul direka khusus untuk kelajuan dan ketepatan siaran scrim PUBG Mobile —
               dari pembacaan AI sehingga reka bentuk poster.
             </p>
           </div>
 
-          <div className="space-y-5">
+          <div className="space-y-4 sm:space-y-5">
             {/* Row 1: Text L / Visual R */}
-            <div className={`rounded-[24px] border overflow-hidden grid grid-cols-1 lg:grid-cols-[360px_minmax(0,1fr)] ${hairlineBorder} ${isLight ? 'bg-[#fafafa]' : 'bg-[#0e0e10]'}`}>
-              <div className="p-8 sm:p-10 flex flex-col justify-center">
-                <h3 className="text-[22px] font-medium tracking-[-0.02em]">
+            <div className={`rounded-[18px] sm:rounded-[24px] border overflow-hidden grid grid-cols-1 md:grid-cols-[300px_minmax(0,1fr)] lg:grid-cols-[360px_minmax(0,1fr)] ${hairlineBorder} ${isLight ? 'bg-[#fafafa]' : 'bg-[#0e0e10]'}`}>
+              <div className="p-6 sm:p-8 lg:p-10 flex flex-col justify-center">
+                <h3 className="text-[19px] sm:text-[22px] font-medium tracking-[-0.02em]">
                   AI Vision Hibrid (ONNX v3 + Tesseract)
                 </h3>
-                <p className={`mt-3 text-[14px] leading-[1.6] ${mutedText}`}>
+                <p className={`mt-2.5 sm:mt-3 text-[13px] sm:text-[14px] leading-[1.6] ${mutedText}`}>
                   ONNX v3 membaca digit kill dalam 0.059 ms, menolak perangkap huruf &lsquo;E&rsquo;
                   sepenuhnya, dan menggunakan Tesseract sebagai penimbang tara apabila keyakinan rendah.
                 </p>
               </div>
-              <div className={`p-6 sm:p-10 border-t lg:border-t-0 lg:border-l flex items-center justify-center ${hairlineBorder} ${isLight ? 'bg-white' : 'bg-[#121215]'}`}>
+              <div className={`p-5 sm:p-7 lg:p-10 border-t md:border-t-0 md:border-l flex items-center justify-center ${hairlineBorder} ${isLight ? 'bg-white' : 'bg-[#121215]'}`}>
                 <div className={`w-full max-w-[440px] rounded-[18px] border p-5 space-y-3 ${hairlineBorder} ${isLight ? 'bg-[#fafafa]' : 'bg-[#0a0a0a]'}`}>
                   <div className="flex items-center justify-between text-[11px] font-mono">
                     <span className={subtleText}>MODEL AKTIF</span>
@@ -668,8 +668,8 @@ export default function OverlayStationLanding({ onOpenStudio, onBackToHub }) {
             </div>
 
             {/* Row 2: Visual L / Text R */}
-            <div className={`rounded-[24px] border overflow-hidden grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_360px] ${hairlineBorder} ${isLight ? 'bg-[#fafafa]' : 'bg-[#0e0e10]'}`}>
-              <div className={`order-2 lg:order-1 p-6 sm:p-10 border-t lg:border-t-0 lg:border-r flex items-center justify-center ${hairlineBorder} ${isLight ? 'bg-white' : 'bg-[#121215]'}`}>
+            <div className={`rounded-[18px] sm:rounded-[24px] border overflow-hidden grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_300px] lg:grid-cols-[minmax(0,1fr)_360px] ${hairlineBorder} ${isLight ? 'bg-[#fafafa]' : 'bg-[#0e0e10]'}`}>
+              <div className={`order-2 md:order-1 p-5 sm:p-7 lg:p-10 border-t md:border-t-0 md:border-r flex items-center justify-center ${hairlineBorder} ${isLight ? 'bg-white' : 'bg-[#121215]'}`}>
                 <div className={`w-full max-w-[440px] rounded-[18px] border p-5 space-y-3 ${hairlineBorder} ${isLight ? 'bg-[#fafafa]' : 'bg-[#0a0a0a]'}`}>
                   <div className="flex items-center justify-between text-[12px] font-medium">
                     <span>Kawalan Lajur Sheets</span>
@@ -694,11 +694,11 @@ export default function OverlayStationLanding({ onOpenStudio, onBackToHub }) {
                   </p>
                 </div>
               </div>
-              <div className="order-1 lg:order-2 p-8 sm:p-10 flex flex-col justify-center">
-                <h3 className="text-[22px] font-medium tracking-[-0.02em]">
+              <div className="order-1 md:order-2 p-6 sm:p-8 lg:p-10 flex flex-col justify-center">
+                <h3 className="text-[19px] sm:text-[22px] font-medium tracking-[-0.02em]">
                   Side Ranking PMGC &amp; Top 4 HUD
                 </h3>
-                <p className={`mt-3 text-[14px] leading-[1.6] ${mutedText}`}>
+                <p className={`mt-2.5 sm:mt-3 text-[13px] sm:text-[14px] leading-[1.6] ${mutedText}`}>
                   Paparan 4 mini bar alive segerak terus dengan Remaining atas dan Top 4 HUD.
                   Sembunyi atau papar setiap lajur dengan satu klik ikon mata.
                 </p>
@@ -743,36 +743,36 @@ export default function OverlayStationLanding({ onOpenStudio, onBackToHub }) {
         </section>
 
         {/* 6. Showcase Mosaic */}
-        <section id="showcase" className="max-w-[1180px] mx-auto px-5 sm:px-8 lg:px-10 mt-28 sm:mt-44">
-          <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,440px)] lg:items-end gap-6 lg:gap-16 mb-10">
+        <section id="showcase" className="max-w-[1180px] mx-auto px-4 sm:px-8 lg:px-10 mt-20 sm:mt-32 md:mt-40">
+          <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_minmax(0,380px)] lg:grid-cols-[minmax(0,1fr)_minmax(0,440px)] md:items-end gap-4 md:gap-12 lg:gap-16 mb-7 sm:mb-10">
             <h2
               className="font-medium tracking-[-0.04em] leading-[0.95]"
-              style={{ fontSize: 'clamp(2rem, 4.6vw, 3.75rem)' }}
+              style={{ fontSize: 'clamp(1.7rem, 4.5vw, 3.75rem)' }}
             >
               Modul siap guna untuk setiap babak
             </h2>
-            <p className={`text-[15px] sm:text-[16px] leading-[1.6] ${mutedText}`}>
+            <p className={`text-[14px] sm:text-[15px] leading-[1.6] ${mutedText}`}>
               Setiap lapisan disegerakkan secara automatik dari Sheets ke skrin siaran OBS anda.
             </p>
           </div>
 
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4">
             {[
-              { name: 'Side Ranking PMGC', tag: 'LIVE', bg: 'from-[#1f2937] to-[#09090b]', span: 'lg:col-span-2' },
+              { name: 'Side Ranking PMGC', tag: 'LIVE', bg: 'from-[#1f2937] to-[#09090b]', span: '' },
               { name: 'Top 4 Alive HUD', tag: 'SYNC', bg: 'from-[#292524] to-[#09090b]', span: '' },
               { name: 'Kill Pop Banner', tag: 'MOTION', bg: 'from-[#2d2410] to-[#09090b]', span: '' },
               { name: 'Result Akhir', tag: 'OCR', bg: 'from-[#172554] to-[#09090b]', span: '' },
-              { name: 'Poster Gempur', tag: 'EXPORT', bg: 'from-[#1a2e05] to-[#09090b]', span: 'lg:col-span-2' },
+              { name: 'Poster Gempur', tag: 'EXPORT', bg: 'from-[#1a2e05] to-[#09090b]', span: '' },
               { name: 'Mini Stage Preview', tag: 'MONITOR', bg: 'from-[#18181b] to-[#09090b]', span: '' },
             ].map((item) => (
               <div
                 key={item.name}
-                className={`${item.span} h-44 sm:h-52 rounded-[20px] border border-white/[0.08] bg-gradient-to-br ${item.bg} p-6 flex flex-col justify-between text-white`}
+                className={`${item.span} h-36 sm:h-48 md:h-52 rounded-[16px] sm:rounded-[20px] border border-white/[0.08] bg-gradient-to-br ${item.bg} p-4 sm:p-6 flex flex-col justify-between text-white`}
               >
-                <span className="self-start font-mono text-[10px] uppercase tracking-[0.12em] px-2.5 py-1 rounded-full bg-white/10 text-zinc-200">
+                <span className="self-start font-mono text-[9px] sm:text-[10px] uppercase tracking-[0.12em] px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-full bg-white/10 text-zinc-200">
                   {item.tag}
                 </span>
-                <p className="text-[19px] sm:text-[21px] font-medium tracking-[-0.02em] leading-tight">
+                <p className="text-[15px] sm:text-[19px] md:text-[21px] font-medium tracking-[-0.02em] leading-tight">
                   {item.name}
                 </p>
               </div>
@@ -781,67 +781,67 @@ export default function OverlayStationLanding({ onOpenStudio, onBackToHub }) {
         </section>
 
         {/* 7. Borderless Editorial Pull-Quote */}
-        <section className="max-w-[1100px] mx-auto px-5 sm:px-8 mt-28 sm:mt-44">
+        <section className="max-w-[1100px] mx-auto px-4 sm:px-8 mt-20 sm:mt-32 md:mt-40">
           <p className={`font-mono text-[11px] uppercase tracking-[0.18em] mb-5 ${isLight ? 'text-[#4d6100]' : 'text-[#d7ff00]'}`}>
             SCRIMHUB BROADCAST
           </p>
           <blockquote
             className="max-w-[760px] font-medium tracking-[-0.025em] leading-[1.28]"
-            style={{ fontSize: 'clamp(1.5rem, 3vw, 2rem)' }}
+            style={{ fontSize: 'clamp(1.3rem, 3vw, 2rem)' }}
           >
             &ldquo;Apa yang dulu perlukan operator tambahan untuk taip kill setiap minit,
             kini berjalan terus dari skrin game ke OBS — dari drop pertama sampai WWCD.&rdquo;
           </blockquote>
-          <p className="mt-6 text-[14px]">
+          <p className="mt-5 sm:mt-6 text-[13px] sm:text-[14px]">
             <span className="font-semibold">ry.khor</span>{' '}
             <span className={mutedText}>· Pengasas SCRIMHUB</span>
           </p>
         </section>
 
         {/* 8. Built for Operators (3-col hairline grid) */}
-        <section className="max-w-[1180px] mx-auto px-5 sm:px-8 lg:px-10 mt-28 sm:mt-44">
-          <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,440px)] lg:items-end gap-6 lg:gap-16 mb-10">
+        <section className="max-w-[1180px] mx-auto px-4 sm:px-8 lg:px-10 mt-20 sm:mt-32 md:mt-40">
+          <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_minmax(0,380px)] lg:grid-cols-[minmax(0,1fr)_minmax(0,440px)] md:items-end gap-4 md:gap-12 lg:gap-16 mb-7 sm:mb-10">
             <h2
               className="font-medium tracking-[-0.04em] leading-[0.95]"
-              style={{ fontSize: 'clamp(2rem, 4.6vw, 3.75rem)' }}
+              style={{ fontSize: 'clamp(1.7rem, 4.5vw, 3.75rem)' }}
             >
               Dibina untuk setiap jenis penganjur
             </h2>
-            <p className={`text-[15px] sm:text-[16px] leading-[1.6] ${mutedText}`}>
+            <p className={`text-[14px] sm:text-[15px] leading-[1.6] ${mutedText}`}>
               Sama ada scrim komuniti malam ini atau liga berkala berbilang pusingan.
             </p>
           </div>
-          <div className={`rounded-[24px] border overflow-hidden grid grid-cols-1 sm:grid-cols-3 gap-px ${hairlineBorder} ${gridGapBg}`}>
+          <div className={`rounded-[18px] sm:rounded-[24px] border overflow-hidden grid grid-cols-1 sm:grid-cols-3 gap-px ${hairlineBorder} ${gridGapBg}`}>
             {OPERATOR_CARDS.map(({ idx, title, desc, Icon }) => (
-              <div key={idx} className={`p-7 sm:p-8 transition-colors ${cellBg}`}>
-                <div className="flex items-center justify-between mb-8">
-                  <span className={`w-11 h-11 rounded-[16px] border flex items-center justify-center ${chipStyle}`}>
-                    <Icon className="w-5 h-5" />
+              <div key={idx} className={`p-5 sm:p-6 md:p-8 transition-colors ${cellBg}`}>
+                <div className="flex items-center justify-between mb-5 sm:mb-8">
+                  <span className={`w-10 h-10 sm:w-11 sm:h-11 rounded-[14px] sm:rounded-[16px] border flex items-center justify-center ${chipStyle}`}>
+                    <Icon className="w-4 h-4 sm:w-5 sm:h-5" />
                   </span>
                   <span className={`font-mono text-[11px] ${subtleText}`}>[{idx}]</span>
                 </div>
-                <h3 className="text-[22px] font-medium tracking-[-0.02em] leading-[1.15]">{title}</h3>
-                <p className={`mt-3 text-[14px] leading-[1.6] ${mutedText}`}>{desc}</p>
+                <h3 className="text-[18px] sm:text-[20px] md:text-[22px] font-medium tracking-[-0.02em] leading-[1.15]">{title}</h3>
+                <p className={`mt-2.5 sm:mt-3 text-[13px] sm:text-[14px] leading-[1.55] ${mutedText}`}>{desc}</p>
               </div>
             ))}
           </div>
         </section>
 
         {/* 9. Web vs Desktop Edition (Prismatic Foil Frame) */}
-        <section id="edisi" className="max-w-[1180px] mx-auto px-5 sm:px-8 lg:px-10 mt-28 sm:mt-44">
-          <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,440px)] lg:items-end gap-6 lg:gap-16 mb-10">
+        <section id="edisi" className="max-w-[1180px] mx-auto px-4 sm:px-8 lg:px-10 mt-20 sm:mt-32 md:mt-40">
+          <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_minmax(0,380px)] lg:grid-cols-[minmax(0,1fr)_minmax(0,440px)] md:items-end gap-4 md:gap-12 lg:gap-16 mb-7 sm:mb-10">
             <h2
               className="font-medium tracking-[-0.04em] leading-[0.95]"
-              style={{ fontSize: 'clamp(2rem, 4.6vw, 3.75rem)' }}
+              style={{ fontSize: 'clamp(1.7rem, 4.5vw, 3.75rem)' }}
             >
               Mula di Web. Kuasa penuh di Desktop
             </h2>
-            <p className={`text-[15px] sm:text-[16px] leading-[1.6] ${mutedText}`}>
+            <p className={`text-[14px] sm:text-[15px] leading-[1.6] ${mutedText}`}>
               Kedua-dua edisi berkongsi data ScrimHub yang sama tanpa caj tambahan.
             </p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-5">
             {/* Web Edition */}
             <div className={`rounded-[24px] border p-8 flex flex-col ${hairlineBorder} ${isLight ? 'bg-[#fafafa]' : 'bg-[#0e0e10]'}`}>
               <p className={`text-[13px] font-medium ${mutedText}`}>Web Studio</p>
@@ -920,10 +920,10 @@ export default function OverlayStationLanding({ onOpenStudio, onBackToHub }) {
         </section>
 
         {/* 10. FAQ Accordion (left-aligned max-w 720px) */}
-        <section id="faq" className="max-w-[1180px] mx-auto px-5 sm:px-8 lg:px-10 mt-28 sm:mt-44">
+        <section id="faq" className="max-w-[1180px] mx-auto px-4 sm:px-8 lg:px-10 mt-20 sm:mt-32 md:mt-40">
           <h2
-            className="font-medium tracking-[-0.04em] leading-[0.95] mb-10"
-            style={{ fontSize: 'clamp(2rem, 4.4vw, 3.5rem)' }}
+            className="font-medium tracking-[-0.04em] leading-[0.95] mb-7 sm:mb-10"
+            style={{ fontSize: 'clamp(1.7rem, 4.4vw, 3.5rem)' }}
           >
             Soalan lazim
           </h2>
@@ -941,7 +941,7 @@ export default function OverlayStationLanding({ onOpenStudio, onBackToHub }) {
         </section>
 
         {/* 11. Final Conversion CTA */}
-        <section className="max-w-[900px] mx-auto px-5 sm:px-8 mt-28 sm:mt-44 mb-24 text-center">
+        <section className="max-w-[900px] mx-auto px-4 sm:px-8 mt-20 sm:mt-32 md:mt-40 mb-16 sm:mb-24 text-center">
           <div
             className={`w-16 h-16 mx-auto mb-8 rounded-full flex items-center justify-center border ${
               isLight ? 'border-black/10 bg-gradient-to-br from-white via-[#f4f4f5] to-[#e4e4e7]' : 'border-white/15 bg-gradient-to-br from-[#27272a] via-[#18181b] to-[#09090b]'
