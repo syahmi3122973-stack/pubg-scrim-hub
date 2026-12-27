@@ -5,9 +5,9 @@ import {
   Check,
   ChevronDown,
   Cpu,
-  Download,
   Eye,
   Layers,
+  Mail,
   Monitor,
   Moon,
   Radio,
@@ -112,7 +112,8 @@ const FAQS = [
   },
 ];
 
-const DOWNLOAD_URL = 'https://github.com/syahmi3122973-stack/pubg-scrim-hub-releases/releases/latest';
+const BETA_EMAIL = 'rykhordid@gmail.com';
+const BETA_MAILTO = `mailto:${BETA_EMAIL}?subject=${encodeURIComponent('Request for Beta Testing — ScrimHub Overlay Station')}`;
 
 export default function OverlayStationLanding({ onOpenStudio, onBackToHub }) {
   const [theme, setTheme] = useState('dark');
@@ -316,15 +317,13 @@ export default function OverlayStationLanding({ onOpenStudio, onBackToHub }) {
               <ArrowUpRight className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             </button>
             <a
-              href={DOWNLOAD_URL}
-              target="_blank"
-              rel="noreferrer"
+              href="#edisi"
               className={`h-9 sm:h-12 px-3.5 sm:px-5 rounded-[12px] sm:rounded-[16px] text-[12px] sm:text-[14px] font-medium inline-flex items-center gap-1.5 sm:gap-2 whitespace-nowrap transition ${
                 isLight ? 'um-lnd-sec-light text-[#09090b]' : 'um-lnd-sec-dark text-[#fafafa]'
               }`}
             >
-              <Download className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-              <span>Desktop v1.1.23</span>
+              <Mail className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+              <span>Request Beta</span>
             </a>
           </div>
 
@@ -1179,16 +1178,23 @@ export default function OverlayStationLanding({ onOpenStudio, onBackToHub }) {
                   Windows <span className={`text-[15px] font-normal ${mutedText}`}>.exe tempatan</span>
                 </p>
                 <a
-                  href={DOWNLOAD_URL}
-                  target="_blank"
-                  rel="noreferrer"
+                  href={BETA_MAILTO}
                   className={`mt-6 h-11 rounded-[14px] text-[14px] font-semibold inline-flex items-center justify-center gap-2 transition ${
                     isLight ? 'um-lnd-cta um-lnd-cta-light' : 'um-lnd-cta um-lnd-cta-dark'
                   }`}
                 >
-                  <Download className="w-4 h-4" />
-                  <span>Muat turun Installer</span>
+                  <Mail className="w-4 h-4" />
+                  <span>Request For Beta Testing</span>
                 </a>
+                <p className={`mt-2.5 text-center text-[12px] ${mutedText}`}>
+                  Send request to email{' '}
+                  <a
+                    href={BETA_MAILTO}
+                    className={`underline underline-offset-2 font-medium ${isLight ? 'text-[#09090b]' : 'text-[#fafafa]'}`}
+                  >
+                    {BETA_EMAIL}
+                  </a>
+                </p>
                 <ul className="mt-7 space-y-3 text-[14px]">
                   {[
                     'Semua ciri Web Studio',
