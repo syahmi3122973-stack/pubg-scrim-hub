@@ -1737,15 +1737,16 @@ export default function LiveCapturePanel({
             continue;
           }
           const sheetRow = rowBySlot.get(slotNum);
+          const isReplaySandbox = Boolean(replayActiveRef.current && replaySandboxRef.current);
           const prevSt = {
             ...(nextStability[slotNum] || {
-              kills: Number(sheetRow?.kills) || 0,
+              kills: isReplaySandbox ? 0 : Number(sheetRow?.kills) || 0,
               pendingKills: null,
               pendingKillsCount: 0,
               pendingLowerKills: null,
               pendingLowerKillsCount: 0,
-              eliminated: Boolean(sheetRow?.eliminated),
-              elimRank: Number(sheetRow?.rank) || null,
+              eliminated: isReplaySandbox ? false : Boolean(sheetRow?.eliminated),
+              elimRank: isReplaySandbox ? null : Number(sheetRow?.rank) || null,
               pendingElimFrames: 0,
               source: slotKey,
             }),
@@ -1780,7 +1781,10 @@ export default function LiveCapturePanel({
           const knownRowCount = Math.max(prevSt.knownRowCount || 0, sheetPlayerCount, card.rowBandCount || 0);
           prevSt.knownRowCount = knownRowCount;
           // If admin manually corrected Sheets kills down and live screen also confirms lower kills, resync down cleanly
-          let nextKills = sheetRow && sheetKills < prevSt.kills && card.totalKills <= sheetKills ? sheetKills : prevSt.kills;
+          let nextKills =
+            !isReplaySandbox && sheetRow && sheetKills < prevSt.kills && card.totalKills <= sheetKills
+              ? sheetKills
+              : prevSt.kills;
           let killChanged = false;
           const adbNowVote = adbConfigRef.current;
           const adbCycling = Boolean(
@@ -1813,7 +1817,8 @@ export default function LiveCapturePanel({
                 ? Math.max(3, baseNeededKillFrames + 1)
                 : baseNeededKillFrames;
           const lowerDrop = nextKills - card.totalKills;
-          const neededLowerFrames = lowerDrop >= 4 ? 3 : isSubSecond ? 4 : 3;
+          const strongLowerConsensus = lowerDrop >= 1 && lowerDrop <= 3 && !card.isEliminated;
+          const neededLowerFrames = lowerDrop >= 4 ? 3 : strongLowerConsensus ? 4 : isSubSecond ? 4 : 3;
           const voteWeight = readConf >= 82 ? 1.25 : readConf >= 65 ? 1 : 0.75;
           const allowKillVote = readConf >= 55 || nextKills === 0;
           const isCompleteElimCard =
@@ -1938,7 +1943,7 @@ export default function LiveCapturePanel({
                 !missingBandGuard &&
                 Boolean(card.allRowsHaveElimWord) &&
                 readConf >= 75 &&
-                (lowerDrop >= 4 || card.isEliminated) &&
+                (lowerDrop >= 4 || card.isEliminated || (strongLowerConsensus && readConf >= 76 && candidateWeight >= 4)) &&
                 (card.totalKills >= 1 || nextKills <= 2 || lowerDrop >= 4);
               if (lowerAllowed) {
                 if (candidateWeight >= neededLowerFrames) {
@@ -3803,6 +3808,18 @@ export default function LiveCapturePanel({
     replayActiveRef.current = true;
     replaySandboxRef.current = true;
     replayStatsRef.current = { frames: 0, anomalies: 0, kills: 0, nonKillDeaths: 0, saved: false, lastDir: '' };
+    // Start Replay Sandbox from a clean slate so old Sheets M1-M5 scores/OUT states never leak in
+    stabilityRef.current = {};
+    trackedSlotsRef.current = {};
+    elimCountRef.current = 0;
+    cardTemporalBufRef.current.clear();
+    betaEmaRef.current.clear();
+    latestBetaOnnxRef.current = { ts: 0, map: {} };
+    remConsensusRef.current = { candidate: null, count: 0, committed: null };
+    remPlayersConsensusRef.current = { candidate: null, count: 0, committed: null };
+    initialPlayersRef.current = null;
+    resetSpectatorKillCache();
+    setTrackedSlots({});
 
     vid.srcObject = null;
     vid.src = url;
@@ -3899,8 +3916,23 @@ export default function LiveCapturePanel({
   const handleReplaySeek = (deltaOrAbs, isAbs = false) => {
     const vid = videoRefs.current.A;
     if (!vid || !replayActiveRef.current) return;
-    const next = isAbs ? Number(deltaOrAbs) : (vid.currentTime || 0) + Number(deltaOrAbs);
-    vid.currentTime = Math.max(0, Math.min(vid.duration || next, next));
+    const prevT = vid.currentTime || 0;
+    const next = Math.max(0, Math.min(vid.duration || (isAbs ? Number(deltaOrAbs) : prevT + Number(deltaOrAbs)), isAbs ? Number(deltaOrAbs) : prevT + Number(deltaOrAbs)));
+    vid.currentTime = next;
+    // Reset temporal tracking when scrubbing backwards or jumping >= 15s so late-game state never leaks into earlier frames
+    if (next < prevT - 1 || Math.abs(next - prevT) >= 15) {
+      stabilityRef.current = {};
+      trackedSlotsRef.current = {};
+      elimCountRef.current = 0;
+      cardTemporalBufRef.current.clear();
+      betaEmaRef.current.clear();
+      latestBetaOnnxRef.current = { ts: 0, map: {} };
+      remConsensusRef.current = { candidate: null, count: 0, committed: null };
+      remPlayersConsensusRef.current = { candidate: null, count: 0, committed: null };
+      initialPlayersRef.current = null;
+      resetSpectatorKillCache();
+      setTrackedSlots({});
+    }
   };
 
   const handleReplaySpeed = (spd) => {
