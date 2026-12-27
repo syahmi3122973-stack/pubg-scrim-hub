@@ -61,6 +61,12 @@ export default async function handler(req, res) {
     <changefreq>daily</changefreq>
     <priority>0.9</priority>
   </url>
+  <url>
+    <loc>${SITE_ORIGIN}/station</loc>
+    <lastmod>${today}</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.9</priority>
+  </url>
 </urlset>`;
     } else if (part === 'teams') {
       // Option 1A: Quality-first index — teams with >= 2 match appearances (~853 active teams)

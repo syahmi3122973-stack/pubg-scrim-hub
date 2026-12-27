@@ -70,6 +70,7 @@ const OcrCaptchaModal = React.lazy(() => import('./components/OcrCaptchaModal'))
 const TeamLogoCropper = React.lazy(() => import('./components/TeamLogoCropper'));
 const PortalTournamentView = React.lazy(() => import('./components/PortalTournamentView'));
 const OverlayMotionStudioView = React.lazy(() => import('./components/overlay/OverlayMotionStudioView'));
+const OverlayStationLanding = React.lazy(() => import('./components/overlay/OverlayStationLanding'));
 const RoiCalibratorPage = React.lazy(() => import('./broadcast/components/RoiCalibratorPage'));
 const AdbScrollCalibratorPanel = React.lazy(() => import('./broadcast/components/AdbScrollCalibratorPanel'));
 const DatasetLabelerTab = React.lazy(() => import('./broadcast/components/DatasetLabelerTab'));
@@ -707,6 +708,7 @@ export default function App() {
       if (path === '/self-test') return 'self-test';
       if (path === '/dataset-labeler') return 'dataset-labeler';
       if (path === '/engine') return 'engine';
+      if (path === '/station' || path === '/overlay-station') return 'station';
       if (path === '/teams' || path.startsWith('/team/')) return 'teams';
       if (path === '/history' || path.startsWith('/scrim/')) return 'history';
       const hash = window.location.hash.replace('#', '').toLowerCase();
@@ -6971,13 +6973,15 @@ export default function App() {
           window.history.pushState({ tab: 'dataset-labeler' }, '', '/dataset-labeler');
         } else if (normalizedNext === 'engine' && currentPath !== '/engine') {
           window.history.pushState({ tab: 'engine' }, '', '/engine');
+        } else if (normalizedNext === 'station' && currentPath !== '/station') {
+          window.history.pushState({ tab: 'station' }, '', '/station');
         } else if (normalizedNext === 'teams' && currentPath !== '/teams' && !currentPath.startsWith('/team/')) {
           window.history.pushState({ tab: 'teams' }, '', '/teams');
         } else if (normalizedNext === 'history' && currentPath !== '/history' && !currentPath.startsWith('/scrim/')) {
           window.history.pushState({ tab: 'history' }, '', '/history');
         } else if (
-          !['register', 'status', 'portal-tournament', 'overlay', 'deck', 'vision-manager', 'self-test', 'overlay-studio', 'overlay-standings', 'overlay-caster', 'calibrator', 'adb-calibrator', 'dataset-labeler', 'engine', 'teams', 'history'].includes(normalizedNext) &&
-          (['/register', '/status', '/portal-tournament', '/overlay', '/deck', '/vision-manager', '/self-test', '/overlay-studio', '/overlay-standings', '/overlay-caster', '/calibrator', '/adb-calibrator', '/dataset-labeler', '/engine', '/teams', '/history'].includes(currentPath) || currentPath.startsWith('/team/') || currentPath.startsWith('/scrim/'))
+          !['register', 'status', 'portal-tournament', 'overlay', 'deck', 'vision-manager', 'self-test', 'overlay-studio', 'overlay-standings', 'overlay-caster', 'calibrator', 'adb-calibrator', 'dataset-labeler', 'engine', 'station', 'teams', 'history'].includes(normalizedNext) &&
+          (['/register', '/status', '/portal-tournament', '/overlay', '/deck', '/vision-manager', '/self-test', '/overlay-studio', '/overlay-standings', '/overlay-caster', '/calibrator', '/adb-calibrator', '/dataset-labeler', '/engine', '/station', '/overlay-station', '/teams', '/history'].includes(currentPath) || currentPath.startsWith('/team/') || currentPath.startsWith('/scrim/'))
         ) {
           window.history.pushState({ tab: normalizedNext }, '', '/');
         }
@@ -7337,6 +7341,7 @@ export default function App() {
       status: 'Portal Tournament — Semak Status | SCRIMHUB',
       'portal-tournament': 'Portal Tournament — SCRIMHUB',
       'overlay-studio': 'Overlay Motion Studio — SCRIMHUB',
+      station: 'Overlay Station — Enjin Siaran & AI Live Capture PUBG Mobile | SCRIMHUB',
       'overlay-standings': 'Standings Live Admin — SCRIMHUB',
       'overlay-caster': 'Caster Live Monitor — SCRIMHUB',
       calibrator: 'Visual ROI Calibrator — SCRIMHUB',
@@ -7413,6 +7418,8 @@ export default function App() {
         setActiveTab('dataset-labeler');
       } else if (path === '/engine') {
         setActiveTab('engine');
+      } else if (path === '/station' || path === '/overlay-station') {
+        setActiveTab('station');
       } else if (path === '/teams') {
         setSelectedTeamProfile('');
         setActiveTab('teams');
@@ -7432,7 +7439,7 @@ export default function App() {
         const rawId = decodeURIComponent(window.location.pathname.replace(/\/+$/, '').slice(7));
         setActiveTab('history');
         setSelectedScrimId(rawId);
-      } else if (['register', 'status', 'portal-tournament', 'overlay', 'deck', 'vision-manager', 'self-test', 'overlay-studio', 'overlay-standings', 'overlay-caster', 'calibrator', 'adb-calibrator', 'dataset-labeler', 'engine', 'teams', 'history'].includes(activeTabRef.current)) {
+      } else if (['register', 'status', 'portal-tournament', 'overlay', 'deck', 'vision-manager', 'self-test', 'overlay-studio', 'overlay-standings', 'overlay-caster', 'calibrator', 'adb-calibrator', 'dataset-labeler', 'engine', 'station', 'teams', 'history'].includes(activeTabRef.current)) {
         setSelectedTeamProfile('');
         setActiveTab('playground');
       }
@@ -8594,6 +8601,23 @@ export default function App() {
           mode={activeTab === 'overlay-caster' ? 'caster' : 'standings'}
           ownerEmail={currentUser?.email || null}
           ownerUserId={currentUser?.id || null}
+        />
+      </React.Suspense>
+    );
+  }
+
+  if (activeTab === 'station') {
+    return (
+      <React.Suspense
+        fallback={
+          <div className="min-h-screen bg-[#0a0a0a] text-zinc-400 flex items-center justify-center font-mono text-xs">
+            Memuatkan Overlay Station…
+          </div>
+        }
+      >
+        <OverlayStationLanding
+          onOpenStudio={() => navigateToTab('overlay-studio')}
+          onBackToHub={() => navigateToTab('playground')}
         />
       </React.Suspense>
     );

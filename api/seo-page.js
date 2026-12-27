@@ -301,6 +301,31 @@ function renderScrimsDirectory(scrimsList) {
   };
 }
 
+function renderStationLanding() {
+  const canonical = `${SITE_ORIGIN}/station`;
+  const title = 'Overlay Station — Enjin Siaran & AI Live Capture PUBG Mobile | SCRIMHUB';
+  const description =
+    'ScrimHub Overlay Station: studio siaran OBS, AI ONNX v3 (99.76% val), pengesan Elims ML 16×16, ADB auto-scroll 3×3, Side Ranking PMGC & Top 4 HUD untuk PUBG Mobile.';
+  return {
+    title,
+    description,
+    canonical,
+    ogImage: `${SITE_ORIGIN}/og-cover-v2.png`,
+    robots: 'index, follow, max-image-preview:large',
+    jsonLd: {
+      '@context': 'https://schema.org',
+      '@type': 'SoftwareApplication',
+      name: 'ScrimHub Overlay Station',
+      applicationCategory: 'MultimediaApplication',
+      operatingSystem: 'Web, Windows',
+      url: canonical,
+      description,
+      offers: { '@type': 'Offer', price: '0', priceCurrency: 'MYR' },
+    },
+    rootHtml: `<main style="${WRAP_STYLE}"><h1>ScrimHub Overlay Station — Enjin Siaran &amp; AI Live Capture PUBG Mobile</h1><p>${escapeHtml(description)}</p><p><a style="${LINK_STYLE}" href="/overlay-studio">Buka Overlay Studio</a> · <a style="${LINK_STYLE}" href="/">Kembali ke SCRIMHUB</a></p></main>`,
+  };
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     res.setHeader('Allow', 'GET, HEAD');
@@ -352,6 +377,8 @@ export default async function handler(req, res) {
           rootHtml: `<main style="${WRAP_STYLE}"><h1>Rekod scrim tidak dijumpai</h1><p><a style="${LINK_STYLE}" href="/history">Lihat semua rekod scrim</a></p></main>`,
         };
       }
+    } else if (type === 'station') {
+      payload = renderStationLanding();
     } else if (type === 'teams') {
       payload = renderTeamsDirectory(dataset.teamsList);
     } else if (type === 'history') {

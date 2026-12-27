@@ -29,6 +29,14 @@
       "destination": "/api/seo-page?type=scrim&id=:id"
     },
     {
+      "source": "/station",
+      "destination": "/api/seo-page?type=station"
+    },
+    {
+      "source": "/overlay-station",
+      "destination": "/api/seo-page?type=station"
+    },
+    {
       "source": "/teams",
       "destination": "/api/seo-page?type=teams"
     },

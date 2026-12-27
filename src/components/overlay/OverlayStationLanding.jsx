@@ -1,0 +1,1049 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Activity,
+  ArrowUpRight,
+  Check,
+  ChevronDown,
+  Cpu,
+  Download,
+  Eye,
+  Layers,
+  Monitor,
+  Moon,
+  Radio,
+  RotateCcw,
+  ShieldCheck,
+  SlidersHorizontal,
+  Sparkles,
+  Sun,
+  Zap,
+} from 'lucide-react';
+import UmSlider from './UmSlider';
+
+const INITIAL_TEAMS = [
+  { rank: 1, tag: 'MBDK', alive: 4, pts: 55, kills: 34, elim: false },
+  { rank: 2, tag: 'VSPA', alive: 4, pts: 54, kills: 38, elim: false },
+  { rank: 3, tag: 'AIVE', alive: 3, pts: 51, kills: 50, elim: false },
+  { rank: 4, tag: '10K', alive: 4, pts: 46, kills: 32, elim: false },
+  { rank: 5, tag: 'Z1S', alive: 2, pts: 32, kills: 22, elim: false },
+  { rank: 6, tag: 'ARTX', alive: 0, pts: 27, kills: 13, elim: true },
+  { rank: 7, tag: 'VSA', alive: 3, pts: 25, kills: 25, elim: false },
+  { rank: 8, tag: '4MT', alive: 0, pts: 24, kills: 15, elim: true },
+];
+
+const ECOSYSTEM_LOGOS = [
+  'OBS STUDIO',
+  'GAMELOOP',
+  'ONNX v3',
+  'ADB BRIDGE',
+  'RAPIDOCR',
+  'WEBSOCKET :3030',
+  'TAURI RUST',
+  'SUPABASE',
+  'CLOUDFLARE',
+];
+
+const WORKFLOW_STEPS = [
+  {
+    idx: '01',
+    title: 'Sambung & Imbas',
+    desc: 'Tangkap skrin GameLoop secara terus dan biar ADB auto-scroll 3×3 menyapu setiap kad tanpa terpotong.',
+    Icon: Monitor,
+  },
+  {
+    idx: '02',
+    title: 'Proses AI Hibrid',
+    desc: 'ONNX v3 (99.76% val) bergabung dengan Tesseract, pengesan Elims ML 16×16 dan penapis EMA untuk kiraan stabil.',
+    Icon: Cpu,
+  },
+  {
+    idx: '03',
+    title: 'Pancarkan ke OBS',
+    desc: 'Side Ranking, Top 4 HUD, Kill Pop dan Result Akhir dikemas kini masa nyata terus ke satu URL Browser Source.',
+    Icon: Radio,
+  },
+];
+
+const OPERATOR_CARDS = [
+  {
+    idx: '01',
+    title: 'Host Scrim Harian',
+    desc: 'Urus Match 1 hingga Match 5 untuk Tier 1–3, Open Community dan SSS tanpa perlu kira kill manual setiap pusingan.',
+    Icon: Layers,
+  },
+  {
+    idx: '02',
+    title: 'Caster & Producer OBS',
+    desc: 'Kawal Side Ranking, Top 4 HUD dan animasi elimination dari satu paparan bersih dengan preview mini stage.',
+    Icon: SlidersHorizontal,
+  },
+  {
+    idx: '03',
+    title: 'Komuniti & Pasukan',
+    desc: 'Keputusan terus disimpan ke Team Matrix dan halaman profil pasukan SEO di scrim.rykhor.my/team/:slug.',
+    Icon: Activity,
+  },
+];
+
+const FAQS = [
+  {
+    q: 'Perlu pasang perisian tambahan untuk guna Overlay Station?',
+    a: 'Tidak wajib. Versi Web Studio (/overlay-studio) terus berjalan di browser bersama OBS Browser Source. Untuk AI ONNX v3 tempatan, RapidOCR (:4178), ADB auto-scroll dan live forensik, gunakan aplikasi desktop ScrimHub Overlay Station (.exe).',
+  },
+  {
+    q: 'Apa beza Tesseract OCR dengan Engine Testing Beta (ONNX v3)?',
+    a: 'Production kekal guna Tesseract OCR yang stabil. Engine Testing Beta menggabungkan ONNX v3 (0.059 ms/digit, 100% tolak trap huruf E) dengan Tesseract sebagai penimbang tara, ditambah pengesan cop bulat Elims 16×16 dan EMA.',
+  },
+  {
+    q: 'Adakah ia menyokong Map Rondo yang ada ciri Recall?',
+    a: 'Ya. Hidupkan suis Rondo Recall di bar bawah Live Capture — kematian pertama kekal boleh dihidupkan semula sehingga kematian kedua disahkan.',
+  },
+  {
+    q: 'Bagaimana kalau saya mahu kemas kini versi terbaru?',
+    a: 'Ciri Fast Web-OTA memuat turun kemas kini antara muka secara automatik dalam ~35 saat tanpa perlu pasang semula fail .exe setiap kali.',
+  },
+  {
+    q: 'Boleh tarik logo team terus dari Discord atau WhatsApp?',
+    a: 'Boleh. Drag-and-drop dari File Manager, Discord atau WhatsApp terus ke ruangan logo Sheets dengan pelarasan saiz seragam.',
+  },
+  {
+    q: 'Adakah Overlay Station masih berhubung dengan data ScrimHub?',
+    a: 'Ya, sepenuhnya. Ia sebahagian daripada scrim.rykhor.my — setiap match yang disahkan boleh terus dihantar ke Standings, Rekod Scrim, Team Matrix, dan poster.',
+  },
+];
+
+const DOWNLOAD_URL = 'https://github.com/syahmi3122973-stack/pubg-scrim-hub-releases/releases/latest';
+
+export default function OverlayStationLanding({ onOpenStudio, onBackToHub }) {
+  const [theme, setTheme] = useState('dark');
+  const [scrolled, setScrolled] = useState(false);
+
+  // Live miniature editor interactive state
+  const [mapMode, setMapMode] = useState('Erangel');
+  const [engineMode, setEngineMode] = useState('beta');
+  const [opacity, setOpacity] = useState(92);
+  const [headerAlign, setHeaderAlign] = useState(50);
+  const [rowGap, setRowGap] = useState(4);
+  const [teams, setTeams] = useState(INITIAL_TEAMS);
+  const [lastPop, setLastPop] = useState('');
+
+  const isLight = theme === 'light';
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 36);
+    window.addEventListener('scroll', onScroll, { passive: true });
+    onScroll();
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  const aliveTeams = useMemo(() => teams.filter((t) => !t.elim).length, [teams]);
+  const alivePlayers = useMemo(
+    () => teams.reduce((sum, t) => sum + (t.elim ? 0 : t.alive), 0),
+    [teams]
+  );
+
+  const handleSimulateKill = () => {
+    setTeams((prev) => {
+      const aliveIdx = prev.findIndex((t) => !t.elim && t.tag === 'VSPA');
+      const targetIdx = aliveIdx >= 0 ? aliveIdx : prev.findIndex((t) => !t.elim);
+      if (targetIdx < 0) return prev;
+      const next = prev.map((t, i) =>
+        i === targetIdx ? { ...t, kills: t.kills + 1, pts: t.pts + 1 } : t
+      );
+      next.sort((a, b) => b.pts - a.pts || b.kills - a.kills);
+      setLastPop(`${prev[targetIdx].tag} +1 ELIM`);
+      return next.map((t, i) => ({ ...t, rank: i + 1 }));
+    });
+  };
+
+  const handleToggleElim = () => {
+    setTeams((prev) => {
+      const idx = prev.findIndex((t) => t.tag === 'Z1S');
+      if (idx < 0) return prev;
+      const willElim = !prev[idx].elim;
+      setLastPop(willElim ? 'Z1S ELIMINATED' : 'Z1S RECALLED');
+      return prev.map((t, i) =>
+        i === idx ? { ...t, elim: willElim, alive: willElim ? 0 : 2 } : t
+      );
+    });
+  };
+
+  const handleResetDemo = () => {
+    setTeams(INITIAL_TEAMS);
+    setOpacity(92);
+    setHeaderAlign(50);
+    setRowGap(4);
+    setMapMode('Erangel');
+    setEngineMode('beta');
+    setLastPop('');
+  };
+
+  // Surface token helpers matching Ultramock exact palette
+  const pageBg = isLight ? 'bg-white text-[#09090b]' : 'bg-[#0a0a0a] text-[#fafafa]';
+  const mutedText = isLight ? 'text-[#52525b]' : 'text-[#a1a1aa]';
+  const subtleText = isLight ? 'text-[#71717a]' : 'text-[#71717a]';
+  const hairlineBorder = isLight ? 'border-black/[0.08]' : 'border-white/[0.08]';
+  const gridGapBg = isLight ? 'bg-black/[0.07]' : 'bg-white/[0.08]';
+  const cellBg = isLight
+    ? 'bg-white hover:bg-[#fbfbfb]'
+    : 'bg-[#0a0a0a] hover:bg-[#111111]';
+  const footerBg = isLight ? 'bg-[#fafafa]' : 'bg-[#111113]';
+  const navGlass = isLight
+    ? 'bg-white/75 border-black/[0.08]'
+    : 'bg-[#0a0a0a]/75 border-white/[0.10]';
+
+  const navLinkClass = `text-[12px] font-medium uppercase tracking-[0.06em] transition-colors ${
+    isLight ? 'text-[#52525b] hover:text-[#09090b]' : 'text-[#a1a1aa] hover:text-[#fafafa]'
+  }`;
+
+  const chipStyle = isLight
+    ? 'bg-[#d7ff00]/25 border-[#84a600]/30 text-[#3c4d00]'
+    : 'bg-[#d7ff00]/[0.12] border-[#d7ff00]/25 text-[#d7ff00]';
+
+  const themeClass = `um-station ${isLight ? 'um-light' : ''}`;
+
+  return (
+    <div
+      className={`${themeClass} min-h-screen overflow-x-clip transition-colors duration-300 ${pageBg}`}
+      style={{ fontFamily: "'Geist', 'Inter', system-ui, sans-serif" }}
+    >
+      {/* 1. Floating Expanding Glass Capsule Navbar */}
+      <header className="fixed top-0 inset-x-0 z-50 px-4 pt-4 sm:pt-5 pointer-events-none">
+        <div
+          className={`pointer-events-auto mx-auto flex items-center justify-between gap-3 h-[68px] px-4 sm:px-5 rounded-[24px] border backdrop-blur-md transition-[max-width,background-color,border-color] duration-[320ms] ease-[cubic-bezier(0.77,0,0.175,1)] ${navGlass} ${
+            scrolled ? 'max-w-[1100px]' : 'max-w-[760px]'
+          }`}
+        >
+          <a
+            href="#top"
+            className="flex items-center gap-2.5 shrink-0 focus:outline-none"
+            aria-label="ScrimHub Overlay Station"
+          >
+            <span
+              className={`w-6 h-6 rounded-full border flex items-center justify-center relative overflow-hidden ${
+                isLight ? 'border-black/20 bg-[#09090b]' : 'border-white/20 bg-[#fafafa]'
+              }`}
+            >
+              <span
+                className={`absolute right-0 top-0 w-1/2 h-1/2 ${
+                  isLight ? 'bg-[#d7ff00]' : 'bg-[#0a0a0a]'
+                }`}
+              />
+              <span
+                className={`absolute left-0 bottom-0 w-1/2 h-1/2 ${
+                  isLight ? 'bg-white' : 'bg-[#d7ff00]'
+                }`}
+              />
+            </span>
+            <span className="text-[13px] font-semibold tracking-[-0.01em] whitespace-nowrap">
+              Overlay Station
+            </span>
+          </a>
+
+          <nav className="hidden md:flex items-center gap-5" aria-label="Navigasi utama">
+            <a href="#workflow" className={navLinkClass}>Workflow</a>
+            <a href="#ciri" className={navLinkClass}>Ciri</a>
+            <a href="#showcase" className={navLinkClass}>Modul</a>
+            <a href="#edisi" className={navLinkClass}>Edisi</a>
+            <a href="#faq" className={navLinkClass}>FAQ</a>
+          </nav>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setTheme(isLight ? 'dark' : 'light')}
+              aria-label={isLight ? 'Tukar ke Mod Gelap' : 'Tukar ke Mod Cerah'}
+              className={`w-9 h-9 rounded-[14px] flex items-center justify-center cursor-pointer transition ${
+                isLight
+                  ? 'um-lnd-sec-light text-[#09090b]'
+                  : 'um-lnd-sec-dark text-[#fafafa]'
+              }`}
+            >
+              {isLight ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
+            </button>
+            <button
+              type="button"
+              onClick={onBackToHub}
+              className={`hidden sm:inline-flex items-center h-9 px-3.5 rounded-[14px] text-[13px] font-medium cursor-pointer transition ${
+                isLight ? 'um-lnd-sec-light text-[#09090b]' : 'um-lnd-sec-dark text-[#fafafa]'
+              }`}
+            >
+              ScrimHub
+            </button>
+            <button
+              type="button"
+              onClick={onOpenStudio}
+              className={`inline-flex items-center h-9 px-3.5 rounded-[14px] text-[13px] font-semibold cursor-pointer transition ${
+                isLight ? 'um-lnd-cta um-lnd-cta-light' : 'um-lnd-cta um-lnd-cta-dark'
+              }`}
+            >
+              Buka Studio
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main id="top">
+        {/* 2. Hero Section + Live Interactive Mini Studio */}
+        <section className="max-w-[1180px] mx-auto px-5 sm:px-8 lg:px-10 pt-36 sm:pt-44 pb-8 text-center">
+          <h1
+            className="mx-auto max-w-[960px] font-medium tracking-[-0.035em] leading-[0.94]"
+            style={{ fontSize: 'clamp(2.6rem, 6.2vw, 4.5rem)' }}
+          >
+            Enjin siaran &amp; overlay live untuk PUBG Mobile
+          </h1>
+          <p className={`mx-auto max-w-[640px] mt-6 text-[16px] sm:text-[18px] leading-[1.55] ${mutedText}`}>
+            Imbas skrin GameLoop secara masa nyata dengan AI ONNX v3, kemas kini Side Ranking,
+            Top 4 HUD dan kill feed terus ke OBS — tanpa tekan manual setiap pusingan.
+          </p>
+
+          <div className="mt-9 flex flex-wrap items-center justify-center gap-4">
+            <button
+              type="button"
+              onClick={onOpenStudio}
+              className={`h-12 px-7 rounded-[16px] text-[14px] font-semibold cursor-pointer inline-flex items-center gap-2 transition active:scale-[0.98] ${
+                isLight ? 'um-lnd-cta um-lnd-cta-light' : 'um-lnd-cta um-lnd-cta-dark'
+              }`}
+            >
+              <span>Buka Overlay Studio</span>
+              <ArrowUpRight className="w-4 h-4" />
+            </button>
+            <a
+              href={DOWNLOAD_URL}
+              target="_blank"
+              rel="noreferrer"
+              className={`h-12 px-5 rounded-[16px] text-[14px] font-medium inline-flex items-center gap-2 transition ${
+                isLight ? 'um-lnd-sec-light text-[#09090b]' : 'um-lnd-sec-dark text-[#fafafa]'
+              }`}
+            >
+              <Download className="w-4 h-4" />
+              <span>Desktop v1.1.23</span>
+            </a>
+          </div>
+
+          {/* Interactive Miniature Studio Preview */}
+          <div
+            className={`mt-14 text-left rounded-[24px] border overflow-hidden ${hairlineBorder} ${
+              isLight ? 'bg-[#f4f4f5] shadow-[0_32px_80px_-24px_rgba(0,0,0,0.16)]' : 'bg-[#101012] shadow-[0_40px_100px_-30px_rgba(0,0,0,0.85)]'
+            }`}
+          >
+            {/* Editor Mini Toolbar */}
+            <div
+              className={`flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b ${hairlineBorder} ${
+                isLight ? 'bg-white/90' : 'bg-[#141416]'
+              }`}
+            >
+              <div className="flex items-center gap-2">
+                <span className="w-2.5 h-2.5 rounded-full bg-[#d7ff00]" />
+                <span className="font-mono text-[11px] uppercase tracking-[0.1em] opacity-80">
+                  Live Preview · {mapMode}
+                </span>
+                <div className="hidden sm:flex items-center gap-1 ml-2">
+                  {['Erangel', 'Rondo', 'Miramar'].map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setMapMode(m)}
+                      className={`h-7 px-2.5 rounded-full text-[11px] font-medium cursor-pointer transition ${
+                        mapMode === m
+                          ? isLight
+                            ? 'bg-[#09090b] text-white'
+                            : 'bg-[#d7ff00] text-[#09090b]'
+                          : isLight
+                          ? 'text-[#52525b] hover:bg-black/5'
+                          : 'text-[#a1a1aa] hover:bg-white/5'
+                      }`}
+                    >
+                      {m}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEngineMode(engineMode === 'beta' ? 'tess' : 'beta')}
+                  className={`h-7 px-2.5 rounded-full font-mono text-[10px] uppercase tracking-[0.08em] cursor-pointer border transition ${
+                    engineMode === 'beta'
+                      ? chipStyle
+                      : isLight
+                      ? 'border-black/10 text-[#52525b]'
+                      : 'border-white/10 text-[#a1a1aa]'
+                  }`}
+                >
+                  {engineMode === 'beta' ? 'Beta ONNX v3' : 'Tesseract OCR'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleResetDemo}
+                  aria-label="Reset preview"
+                  className={`w-7 h-7 rounded-full flex items-center justify-center cursor-pointer transition ${
+                    isLight ? 'hover:bg-black/5 text-[#52525b]' : 'hover:bg-white/10 text-[#a1a1aa]'
+                  }`}
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Viewport + Inspector Rail */}
+            <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_280px]">
+              {/* Simulated Broadcast 16:9 Stage */}
+              <div
+                className="relative min-h-[380px] sm:min-h-[440px] p-5 sm:p-7 flex flex-col justify-between overflow-hidden"
+                style={{
+                  background:
+                    mapMode === 'Rondo'
+                      ? 'radial-gradient(circle at 20% 20%, #2a3322 0%, #0f120d 55%, #070807 100%)'
+                      : mapMode === 'Miramar'
+                      ? 'radial-gradient(circle at 25% 15%, #3d2d1d 0%, #16110c 55%, #080706 100%)'
+                      : 'radial-gradient(circle at 22% 18%, #1f2b36 0%, #0f1318 55%, #07080a 100%)',
+                }}
+              >
+                {/* Top HUD bar */}
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-2 rounded-[10px] border border-white/10 bg-black/55 backdrop-blur-md px-3 py-1.5 text-white">
+                    <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-zinc-400">
+                      Remaining
+                    </span>
+                    <span className="font-mono tabular-nums text-[15px] font-bold">
+                      {alivePlayers}
+                    </span>
+                    <span className="w-px h-3.5 bg-white/15" />
+                    <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-zinc-400">
+                      Team
+                    </span>
+                    <span className="font-mono tabular-nums text-[15px] font-bold text-[#d7ff00]">
+                      {aliveTeams}
+                    </span>
+                  </div>
+
+                  {lastPop && (
+                    <div className="rounded-[10px] border border-[#d7ff00]/35 bg-[#d7ff00]/15 backdrop-blur-md px-3 py-1.5 font-mono text-[11px] font-semibold tracking-[0.06em] text-[#d7ff00]">
+                      {lastPop}
+                    </div>
+                  )}
+                </div>
+
+                {/* Live Side Ranking Mock */}
+                <div className="self-end w-[228px] sm:w-[252px] rounded-[14px] overflow-hidden border border-white/10 shadow-2xl"
+                  style={{ opacity: opacity / 100 }}
+                >
+                  <div className="bg-gradient-to-r from-[#facc15] to-[#eab308] text-[#09090b] px-3 py-1.5 flex items-center justify-between text-[10px] font-bold tracking-[0.06em]">
+                    <span>#</span>
+                    <span
+                      className="flex-1 px-2"
+                      style={{
+                        textAlign: headerAlign < 35 ? 'left' : headerAlign > 65 ? 'right' : 'center',
+                      }}
+                    >
+                      TEAM
+                    </span>
+                    <span className="w-12 text-center">ALIVE</span>
+                    <span className="w-8 text-right">PTS</span>
+                  </div>
+                  <div
+                    className="bg-[#0b0b0e]/90 p-1.5 flex flex-col"
+                    style={{ gap: `${rowGap}px` }}
+                  >
+                    {teams.map((t) => (
+                      <div
+                        key={t.tag}
+                        className={`flex items-center justify-between px-2 py-1 rounded-[6px] text-[11px] font-mono tabular-nums transition-opacity ${
+                          t.elim ? 'opacity-40 bg-white/[0.02] text-zinc-400' : 'bg-white/[0.05] text-white'
+                        }`}
+                      >
+                        <span className="w-4 text-zinc-400">{t.rank}</span>
+                        <span className="flex-1 px-2 font-sans font-semibold tracking-[0.02em] truncate">
+                          {t.tag}
+                        </span>
+                        <span className="w-12 flex items-center justify-center gap-[3px]">
+                          {[0, 1, 2, 3].map((b) => (
+                            <span
+                              key={b}
+                              className={`w-[5px] h-[11px] rounded-[1.5px] transition-colors ${
+                                !t.elim && b < t.alive ? 'bg-[#facc15]' : 'bg-white/15'
+                              }`}
+                            />
+                          ))}
+                        </span>
+                        <span className="w-8 text-right font-bold">{t.pts}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Bottom Timeline Strip */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-4">
+                  <div className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-black/50 backdrop-blur-md px-3 py-1 font-mono text-[10px] text-zinc-300">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                    <span>OBS WS :3030 · {engineMode === 'beta' ? 'ONNX v3 + Elims ML' : 'Tesseract'}</span>
+                  </div>
+                  <span className="font-mono text-[10px] text-zinc-400">
+                    Cuba slider kanan →
+                  </span>
+                </div>
+              </div>
+
+              {/* Right Inspector Rail (real UmSlider controls) */}
+              <div
+                className={`p-4 border-t lg:border-t-0 lg:border-l flex flex-col gap-4 ${hairlineBorder} ${
+                  isLight ? 'bg-white' : 'bg-[#111113]'
+                }`}
+              >
+                <div>
+                  <p className={`font-mono text-[10px] uppercase tracking-[0.12em] mb-2.5 ${subtleText}`}>
+                    Uji Simulasi Live
+                  </p>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={handleSimulateKill}
+                      className={`h-9 rounded-[12px] text-[12px] font-medium cursor-pointer transition ${
+                        isLight ? 'um-lnd-sec-light text-[#09090b]' : 'um-lnd-sec-dark text-[#fafafa]'
+                      }`}
+                    >
+                      +1 Elim VSPA
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleToggleElim}
+                      className={`h-9 rounded-[12px] text-[12px] font-medium cursor-pointer transition ${
+                        isLight ? 'um-lnd-sec-light text-[#09090b]' : 'um-lnd-sec-dark text-[#fafafa]'
+                      }`}
+                    >
+                      {teams.find((t) => t.tag === 'Z1S')?.elim ? 'Recall Z1S' : 'Elim Z1S'}
+                    </button>
+                  </div>
+                </div>
+
+                <div className={`border-t pt-4 space-y-2.5 ${hairlineBorder}`}>
+                  <p className={`font-mono text-[10px] uppercase tracking-[0.12em] ${subtleText}`}>
+                    Side Ranking
+                  </p>
+                  <UmSlider
+                    label="Opacity"
+                    valueText={`${opacity}%`}
+                    min={40}
+                    max={100}
+                    value={opacity}
+                    accentColor={isLight ? '#84a600' : '#d7ff00'}
+                    onChange={(e) => setOpacity(Number(e.target.value))}
+                  />
+                  <UmSlider
+                    label="Team Align"
+                    valueText={headerAlign < 35 ? 'Kiri' : headerAlign > 65 ? 'Kanan' : 'Tengah'}
+                    min={0}
+                    max={100}
+                    value={headerAlign}
+                    accentColor={isLight ? '#84a600' : '#d7ff00'}
+                    onChange={(e) => setHeaderAlign(Number(e.target.value))}
+                  />
+                  <UmSlider
+                    label="Row Gap"
+                    valueText={`${rowGap}px`}
+                    min={0}
+                    max={12}
+                    value={rowGap}
+                    accentColor={isLight ? '#84a600' : '#d7ff00'}
+                    onChange={(e) => setRowGap(Number(e.target.value))}
+                  />
+                </div>
+
+                <div className={`border-t pt-4 mt-auto flex items-center justify-between text-[11px] ${hairlineBorder} ${mutedText}`}>
+                  <span>Elims ML 16×16</span>
+                  <span className="font-mono text-emerald-500">96.6% TN</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* 3. Ecosystem Marquee Strip */}
+        <section className="max-w-[1100px] mx-auto px-5 sm:px-8 pt-16 pb-4 text-center">
+          <p className={`font-mono text-[11px] uppercase tracking-[0.16em] mb-6 ${subtleText}`}>
+            Dikuasakan Oleh Ekosistem Siaran &amp; AI
+          </p>
+          <div className="relative overflow-hidden">
+            <div className={`pointer-events-none absolute inset-y-0 left-0 w-16 z-10 bg-gradient-to-r ${isLight ? 'from-white' : 'from-[#0a0a0a]'} to-transparent`} />
+            <div className={`pointer-events-none absolute inset-y-0 right-0 w-16 z-10 bg-gradient-to-l ${isLight ? 'from-white' : 'from-[#0a0a0a]'} to-transparent`} />
+            <div className="um-lnd-marquee flex items-center gap-12 whitespace-nowrap w-max">
+              {[...ECOSYSTEM_LOGOS, ...ECOSYSTEM_LOGOS].map((name, i) => (
+                <span
+                  key={`${name}_${i}`}
+                  className={`font-mono text-[13px] font-semibold tracking-[0.14em] ${
+                    isLight ? 'text-[#71717a]/80' : 'text-[#a1a1aa]/70'
+                  }`}
+                >
+                  {name}
+                </span>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* 4. 3-Step Workflow (Hairline gap-px grid) */}
+        <section id="workflow" className="max-w-[1180px] mx-auto px-5 sm:px-8 lg:px-10 mt-28 sm:mt-44">
+          <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,440px)] lg:items-end gap-6 lg:gap-16 mb-10">
+            <h2
+              className="font-medium tracking-[-0.04em] leading-[0.95]"
+              style={{ fontSize: 'clamp(2rem, 4.6vw, 3.75rem)' }}
+            >
+              Dari skrin game ke siaran OBS
+            </h2>
+            <p className={`text-[15px] sm:text-[16px] leading-[1.6] ${mutedText}`}>
+              Aliran kerja ringkas dari GameLoop terus ke paparan broadcast. Tanpa taip mata,
+              tanpa tukar tab semasa perlawanan berlangsung.
+            </p>
+          </div>
+
+          <div className={`rounded-[24px] border overflow-hidden grid grid-cols-1 sm:grid-cols-3 gap-px ${hairlineBorder} ${gridGapBg}`}>
+            {WORKFLOW_STEPS.map(({ idx, title, desc, Icon }) => (
+              <div key={idx} className={`p-7 sm:p-8 transition-colors ${cellBg}`}>
+                <div className="flex items-center justify-between mb-8">
+                  <span className={`w-11 h-11 rounded-[16px] border flex items-center justify-center ${chipStyle}`}>
+                    <Icon className="w-5 h-5" />
+                  </span>
+                  <span className={`font-mono text-[11px] ${subtleText}`}>[{idx}]</span>
+                </div>
+                <h3 className="text-[22px] font-medium tracking-[-0.02em] leading-[1.15]">{title}</h3>
+                <p className={`mt-3 text-[14px] leading-[1.6] ${mutedText}`}>{desc}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* 5. Alternating Bento Feature Stack */}
+        <section id="ciri" className="max-w-[1180px] mx-auto px-5 sm:px-8 lg:px-10 mt-28 sm:mt-44">
+          <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,440px)] lg:items-end gap-6 lg:gap-16 mb-10">
+            <h2
+              className="font-medium tracking-[-0.04em] leading-[0.95]"
+              style={{ fontSize: 'clamp(2rem, 4.6vw, 3.75rem)' }}
+            >
+              Semua kawalan broadcast dalam satu studio
+            </h2>
+            <p className={`text-[15px] sm:text-[16px] leading-[1.6] ${mutedText}`}>
+              Setiap modul direka khusus untuk kelajuan dan ketepatan siaran scrim PUBG Mobile —
+              dari pembacaan AI sehingga reka bentuk poster.
+            </p>
+          </div>
+
+          <div className="space-y-5">
+            {/* Row 1: Text L / Visual R */}
+            <div className={`rounded-[24px] border overflow-hidden grid grid-cols-1 lg:grid-cols-[360px_minmax(0,1fr)] ${hairlineBorder} ${isLight ? 'bg-[#fafafa]' : 'bg-[#0e0e10]'}`}>
+              <div className="p-8 sm:p-10 flex flex-col justify-center">
+                <h3 className="text-[22px] font-medium tracking-[-0.02em]">
+                  AI Vision Hibrid (ONNX v3 + Tesseract)
+                </h3>
+                <p className={`mt-3 text-[14px] leading-[1.6] ${mutedText}`}>
+                  ONNX v3 membaca digit kill dalam 0.059 ms, menolak perangkap huruf &lsquo;E&rsquo;
+                  sepenuhnya, dan menggunakan Tesseract sebagai penimbang tara apabila keyakinan rendah.
+                </p>
+              </div>
+              <div className={`p-6 sm:p-10 border-t lg:border-t-0 lg:border-l flex items-center justify-center ${hairlineBorder} ${isLight ? 'bg-white' : 'bg-[#121215]'}`}>
+                <div className={`w-full max-w-[440px] rounded-[18px] border p-5 space-y-3 ${hairlineBorder} ${isLight ? 'bg-[#fafafa]' : 'bg-[#0a0a0a]'}`}>
+                  <div className="flex items-center justify-between text-[11px] font-mono">
+                    <span className={subtleText}>MODEL AKTIF</span>
+                    <span className="text-emerald-500">pubg_digits_v3.onnx</span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2.5">
+                    {[
+                      { k: 'VAL ACC', v: '99.76%' },
+                      { k: 'TRAP E', v: '40/40' },
+                      { k: 'LATENSI', v: '0.059ms' },
+                    ].map((st) => (
+                      <div key={st.k} className={`rounded-[12px] border p-3 ${hairlineBorder}`}>
+                        <p className={`font-mono text-[9px] uppercase tracking-[0.1em] ${subtleText}`}>{st.k}</p>
+                        <p className="mt-1 font-mono tabular-nums text-[16px] font-semibold">{st.v}</p>
+                      </div>
+                    ))}
+                  </div>
+                  <div className={`rounded-[12px] border px-3 py-2 flex items-center justify-between text-[12px] ${hairlineBorder}`}>
+                    <span className={mutedText}>Elims Circular Stamp ML (16×16)</span>
+                    <span className={`font-mono text-[11px] ${isLight ? 'text-[#4d6100]' : 'text-[#d7ff00]'}`}>TP 92.5% · TN 96.6%</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Row 2: Visual L / Text R */}
+            <div className={`rounded-[24px] border overflow-hidden grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_360px] ${hairlineBorder} ${isLight ? 'bg-[#fafafa]' : 'bg-[#0e0e10]'}`}>
+              <div className={`order-2 lg:order-1 p-6 sm:p-10 border-t lg:border-t-0 lg:border-r flex items-center justify-center ${hairlineBorder} ${isLight ? 'bg-white' : 'bg-[#121215]'}`}>
+                <div className={`w-full max-w-[440px] rounded-[18px] border p-5 space-y-3 ${hairlineBorder} ${isLight ? 'bg-[#fafafa]' : 'bg-[#0a0a0a]'}`}>
+                  <div className="flex items-center justify-between text-[12px] font-medium">
+                    <span>Kawalan Lajur Sheets</span>
+                    <Eye className={`w-4 h-4 ${subtleText}`} />
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {['Flag Negara', 'Logo Team', 'Nama IGN', 'Bar Alive', 'Legenda'].map((pill) => (
+                      <span
+                        key={pill}
+                        className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-full border text-[11px] font-medium ${hairlineBorder} ${
+                          isLight ? 'bg-white text-[#09090b]' : 'bg-[#151518] text-[#fafafa]'
+                        }`}
+                      >
+                        <Check className="w-3 h-3 text-emerald-500" />
+                        {pill}
+                      </span>
+                    ))}
+                  </div>
+                  <p className={`text-[12px] ${mutedText}`}>
+                    Susunan teks header <strong className="font-mono">TEAM</strong> &amp; nama pasukan boleh dilaras
+                    (Kiri / Tengah / Kanan) serta pelaras ketelusan legenda.
+                  </p>
+                </div>
+              </div>
+              <div className="order-1 lg:order-2 p-8 sm:p-10 flex flex-col justify-center">
+                <h3 className="text-[22px] font-medium tracking-[-0.02em]">
+                  Side Ranking PMGC &amp; Top 4 HUD
+                </h3>
+                <p className={`mt-3 text-[14px] leading-[1.6] ${mutedText}`}>
+                  Paparan 4 mini bar alive segerak terus dengan Remaining atas dan Top 4 HUD.
+                  Sembunyi atau papar setiap lajur dengan satu klik ikon mata.
+                </p>
+              </div>
+            </div>
+
+            {/* Row 3: 2-column Bento Pair */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+              <div className={`rounded-[24px] border p-8 sm:p-9 ${hairlineBorder} ${isLight ? 'bg-[#fafafa]' : 'bg-[#0e0e10]'}`}>
+                <span className={`w-10 h-10 rounded-[14px] border flex items-center justify-center mb-5 ${chipStyle}`}>
+                  <Zap className="w-4 h-4" />
+                </span>
+                <h3 className="text-[22px] font-medium tracking-[-0.02em]">ADB Auto-Scroll Pintar</h3>
+                <p className={`mt-2.5 text-[14px] leading-[1.6] ${mutedText}`}>
+                  Ingat kedudukan setiap halaman 3×3 (P1 slot 3–11, P2 slot 12–20, P3) dan melangkau
+                  halaman pasukan yang sudah terkeluar supaya pusingan imbas jauh lebih pantas.
+                </p>
+                <div className="mt-6 grid grid-cols-3 gap-2 font-mono text-[10px]">
+                  <div className={`rounded-[10px] border p-2.5 ${hairlineBorder}`}>P1 · #03–#11<br /><span className="text-emerald-500">IMBAS</span></div>
+                  <div className={`rounded-[10px] border p-2.5 ${hairlineBorder}`}>P2 · #12–#20<br /><span className="text-emerald-500">IMBAS</span></div>
+                  <div className={`rounded-[10px] border p-2.5 opacity-50 ${hairlineBorder}`}>P3 · OUT<br /><span>LANGKAU</span></div>
+                </div>
+              </div>
+
+              <div className={`rounded-[24px] border p-8 sm:p-9 ${hairlineBorder} ${isLight ? 'bg-[#fafafa]' : 'bg-[#0e0e10]'}`}>
+                <span className={`w-10 h-10 rounded-[14px] border flex items-center justify-center mb-5 ${chipStyle}`}>
+                  <ShieldCheck className="w-4 h-4" />
+                </span>
+                <h3 className="text-[22px] font-medium tracking-[-0.02em]">Recall Rondo &amp; Live Forensik</h3>
+                <p className={`mt-2.5 text-[14px] leading-[1.6] ${mutedText}`}>
+                  Kawal peraturan Recall di map Rondo dan eksport pakej forensik ZIP lengkap
+                  dengan snapshot kad untuk diagnosis ralat terus dari setiap match.
+                </p>
+                <div className="mt-6 flex flex-wrap gap-2 font-mono text-[10px]">
+                  <span className={`rounded-full border px-3 py-1 ${hairlineBorder}`}>Rondo Recall 1×</span>
+                  <span className={`rounded-full border px-3 py-1 ${hairlineBorder}`}>Fast Web-OTA</span>
+                  <span className={`rounded-full border px-3 py-1 ${hairlineBorder}`}>Forensik ZIP</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* 6. Showcase Mosaic */}
+        <section id="showcase" className="max-w-[1180px] mx-auto px-5 sm:px-8 lg:px-10 mt-28 sm:mt-44">
+          <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,440px)] lg:items-end gap-6 lg:gap-16 mb-10">
+            <h2
+              className="font-medium tracking-[-0.04em] leading-[0.95]"
+              style={{ fontSize: 'clamp(2rem, 4.6vw, 3.75rem)' }}
+            >
+              Modul siap guna untuk setiap babak
+            </h2>
+            <p className={`text-[15px] sm:text-[16px] leading-[1.6] ${mutedText}`}>
+              Setiap lapisan disegerakkan secara automatik dari Sheets ke skrin siaran OBS anda.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            {[
+              { name: 'Side Ranking PMGC', tag: 'LIVE', bg: 'from-[#1f2937] to-[#09090b]', span: 'lg:col-span-2' },
+              { name: 'Top 4 Alive HUD', tag: 'SYNC', bg: 'from-[#292524] to-[#09090b]', span: '' },
+              { name: 'Kill Pop Banner', tag: 'MOTION', bg: 'from-[#2d2410] to-[#09090b]', span: '' },
+              { name: 'Result Akhir', tag: 'OCR', bg: 'from-[#172554] to-[#09090b]', span: '' },
+              { name: 'Poster Gempur', tag: 'EXPORT', bg: 'from-[#1a2e05] to-[#09090b]', span: 'lg:col-span-2' },
+              { name: 'Mini Stage Preview', tag: 'MONITOR', bg: 'from-[#18181b] to-[#09090b]', span: '' },
+            ].map((item) => (
+              <div
+                key={item.name}
+                className={`${item.span} h-44 sm:h-52 rounded-[20px] border border-white/[0.08] bg-gradient-to-br ${item.bg} p-6 flex flex-col justify-between text-white`}
+              >
+                <span className="self-start font-mono text-[10px] uppercase tracking-[0.12em] px-2.5 py-1 rounded-full bg-white/10 text-zinc-200">
+                  {item.tag}
+                </span>
+                <p className="text-[19px] sm:text-[21px] font-medium tracking-[-0.02em] leading-tight">
+                  {item.name}
+                </p>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* 7. Borderless Editorial Pull-Quote */}
+        <section className="max-w-[1100px] mx-auto px-5 sm:px-8 mt-28 sm:mt-44">
+          <p className={`font-mono text-[11px] uppercase tracking-[0.18em] mb-5 ${isLight ? 'text-[#4d6100]' : 'text-[#d7ff00]'}`}>
+            SCRIMHUB BROADCAST
+          </p>
+          <blockquote
+            className="max-w-[760px] font-medium tracking-[-0.025em] leading-[1.28]"
+            style={{ fontSize: 'clamp(1.5rem, 3vw, 2rem)' }}
+          >
+            &ldquo;Apa yang dulu perlukan operator tambahan untuk taip kill setiap minit,
+            kini berjalan terus dari skrin game ke OBS — dari drop pertama sampai WWCD.&rdquo;
+          </blockquote>
+          <p className="mt-6 text-[14px]">
+            <span className="font-semibold">ry.khor</span>{' '}
+            <span className={mutedText}>· Pengasas SCRIMHUB</span>
+          </p>
+        </section>
+
+        {/* 8. Built for Operators (3-col hairline grid) */}
+        <section className="max-w-[1180px] mx-auto px-5 sm:px-8 lg:px-10 mt-28 sm:mt-44">
+          <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,440px)] lg:items-end gap-6 lg:gap-16 mb-10">
+            <h2
+              className="font-medium tracking-[-0.04em] leading-[0.95]"
+              style={{ fontSize: 'clamp(2rem, 4.6vw, 3.75rem)' }}
+            >
+              Dibina untuk setiap jenis penganjur
+            </h2>
+            <p className={`text-[15px] sm:text-[16px] leading-[1.6] ${mutedText}`}>
+              Sama ada scrim komuniti malam ini atau liga berkala berbilang pusingan.
+            </p>
+          </div>
+          <div className={`rounded-[24px] border overflow-hidden grid grid-cols-1 sm:grid-cols-3 gap-px ${hairlineBorder} ${gridGapBg}`}>
+            {OPERATOR_CARDS.map(({ idx, title, desc, Icon }) => (
+              <div key={idx} className={`p-7 sm:p-8 transition-colors ${cellBg}`}>
+                <div className="flex items-center justify-between mb-8">
+                  <span className={`w-11 h-11 rounded-[16px] border flex items-center justify-center ${chipStyle}`}>
+                    <Icon className="w-5 h-5" />
+                  </span>
+                  <span className={`font-mono text-[11px] ${subtleText}`}>[{idx}]</span>
+                </div>
+                <h3 className="text-[22px] font-medium tracking-[-0.02em] leading-[1.15]">{title}</h3>
+                <p className={`mt-3 text-[14px] leading-[1.6] ${mutedText}`}>{desc}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* 9. Web vs Desktop Edition (Prismatic Foil Frame) */}
+        <section id="edisi" className="max-w-[1180px] mx-auto px-5 sm:px-8 lg:px-10 mt-28 sm:mt-44">
+          <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,440px)] lg:items-end gap-6 lg:gap-16 mb-10">
+            <h2
+              className="font-medium tracking-[-0.04em] leading-[0.95]"
+              style={{ fontSize: 'clamp(2rem, 4.6vw, 3.75rem)' }}
+            >
+              Mula di Web. Kuasa penuh di Desktop
+            </h2>
+            <p className={`text-[15px] sm:text-[16px] leading-[1.6] ${mutedText}`}>
+              Kedua-dua edisi berkongsi data ScrimHub yang sama tanpa caj tambahan.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            {/* Web Edition */}
+            <div className={`rounded-[24px] border p-8 flex flex-col ${hairlineBorder} ${isLight ? 'bg-[#fafafa]' : 'bg-[#0e0e10]'}`}>
+              <p className={`text-[13px] font-medium ${mutedText}`}>Web Studio</p>
+              <p className="mt-2 text-[36px] font-medium tracking-[-0.03em]">
+                Percuma <span className={`text-[15px] font-normal ${mutedText}`}>di browser</span>
+              </p>
+              <button
+                type="button"
+                onClick={onOpenStudio}
+                className={`mt-6 h-11 rounded-[14px] text-[14px] font-medium cursor-pointer transition ${
+                  isLight ? 'um-lnd-sec-light text-[#09090b]' : 'um-lnd-sec-dark text-[#fafafa]'
+                }`}
+              >
+                Buka Overlay Studio
+              </button>
+              <ul className="mt-7 space-y-3 text-[14px]">
+                {[
+                  'Editor overlay penuh (/overlay-studio)',
+                  'Sheets Match 1–5 & drag-drop logo',
+                  'Poster Editor & eksport PNG',
+                  'OBS Browser Source cloud sync',
+                ].map((f) => (
+                  <li key={f} className={`flex items-center gap-2.5 ${mutedText}`}>
+                    <span className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 ${hairlineBorder}`}>
+                      <Check className="w-3 h-3" />
+                    </span>
+                    <span>{f}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            {/* Desktop Edition (Iridescent foil frame) */}
+            <div className="um-lnd-foil p-[6px] rounded-[28px]">
+              <div className={`rounded-[22px] p-8 h-full flex flex-col ${isLight ? 'bg-white' : 'bg-[#0d0d0f]'}`}>
+                <div className="flex items-center justify-between">
+                  <p className="text-[13px] font-medium">Desktop Station</p>
+                  <span className={`font-mono text-[10px] uppercase tracking-[0.1em] px-2.5 py-0.5 rounded-full border ${chipStyle}`}>
+                    v1.1.23
+                  </span>
+                </div>
+                <p className="mt-2 text-[36px] font-medium tracking-[-0.03em]">
+                  Windows <span className={`text-[15px] font-normal ${mutedText}`}>.exe tempatan</span>
+                </p>
+                <a
+                  href={DOWNLOAD_URL}
+                  target="_blank"
+                  rel="noreferrer"
+                  className={`mt-6 h-11 rounded-[14px] text-[14px] font-semibold inline-flex items-center justify-center gap-2 transition ${
+                    isLight ? 'um-lnd-cta um-lnd-cta-light' : 'um-lnd-cta um-lnd-cta-dark'
+                  }`}
+                >
+                  <Download className="w-4 h-4" />
+                  <span>Muat turun Installer</span>
+                </a>
+                <ul className="mt-7 space-y-3 text-[14px]">
+                  {[
+                    'Semua ciri Web Studio',
+                    'AI ONNX v3 tempatan (99.76% val)',
+                    'RapidOCR sidecar (:4178) untuk IGN CJK',
+                    'ADB auto-scroll 3×3 pintar',
+                    'WebSocket tempatan :3030 ultra-laju',
+                    'Fast Web-OTA & log forensik ZIP',
+                  ].map((f) => (
+                    <li key={f} className="flex items-center gap-2.5">
+                      <span className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 ${chipStyle}`}>
+                        <Check className="w-3 h-3" />
+                      </span>
+                      <span>{f}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* 10. FAQ Accordion (left-aligned max-w 720px) */}
+        <section id="faq" className="max-w-[1180px] mx-auto px-5 sm:px-8 lg:px-10 mt-28 sm:mt-44">
+          <h2
+            className="font-medium tracking-[-0.04em] leading-[0.95] mb-10"
+            style={{ fontSize: 'clamp(2rem, 4.4vw, 3.5rem)' }}
+          >
+            Soalan lazim
+          </h2>
+          <div className={`max-w-[720px] border-t ${hairlineBorder}`}>
+            {FAQS.map((item) => (
+              <details key={item.q} className={`group border-b ${hairlineBorder}`}>
+                <summary className="list-none flex items-center justify-between gap-4 py-5 cursor-pointer text-[17px] font-medium tracking-[-0.01em] select-none">
+                  <span>{item.q}</span>
+                  <ChevronDown className={`w-4 h-4 shrink-0 transition-transform duration-200 group-open:rotate-180 ${subtleText}`} />
+                </summary>
+                <p className={`pb-5 text-[14px] leading-[1.65] ${mutedText}`}>{item.a}</p>
+              </details>
+            ))}
+          </div>
+        </section>
+
+        {/* 11. Final Conversion CTA */}
+        <section className="max-w-[900px] mx-auto px-5 sm:px-8 mt-28 sm:mt-44 mb-24 text-center">
+          <div
+            className={`w-16 h-16 mx-auto mb-8 rounded-full flex items-center justify-center border ${
+              isLight ? 'border-black/10 bg-gradient-to-br from-white via-[#f4f4f5] to-[#e4e4e7]' : 'border-white/15 bg-gradient-to-br from-[#27272a] via-[#18181b] to-[#09090b]'
+            }`}
+            aria-hidden="true"
+          >
+            <Sparkles className={`w-7 h-7 ${isLight ? 'text-[#5b7300]' : 'text-[#d7ff00]'}`} />
+          </div>
+          <h2
+            className="font-medium tracking-[-0.04em] leading-[0.95]"
+            style={{ fontSize: 'clamp(2.2rem, 5vw, 3.75rem)' }}
+          >
+            Bawa kualiti siaran scrim anda ke tahap baharu
+          </h2>
+          <p className={`mt-5 max-w-[520px] mx-auto text-[16px] leading-[1.55] ${mutedText}`}>
+            Lancarkan Overlay Studio terus dari browser atau pasang versi Desktop untuk enjin AI penuh.
+          </p>
+          <div className="mt-8 flex items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={onOpenStudio}
+              className={`h-12 px-7 rounded-[16px] text-[14px] font-semibold cursor-pointer inline-flex items-center gap-2 transition active:scale-[0.98] ${
+                isLight ? 'um-lnd-cta um-lnd-cta-light' : 'um-lnd-cta um-lnd-cta-dark'
+              }`}
+            >
+              <span>Buka Overlay Studio</span>
+              <ArrowUpRight className="w-4 h-4" />
+            </button>
+          </div>
+        </section>
+      </main>
+
+      {/* 12. Lifted Footer + Watermark */}
+      <footer className={`border-t pt-16 overflow-hidden ${hairlineBorder} ${footerBg}`}>
+        <div className="max-w-[1180px] mx-auto px-5 sm:px-8 lg:px-10 grid grid-cols-2 sm:grid-cols-4 gap-10 pb-14">
+          <div className="col-span-2 sm:col-span-1 space-y-4">
+            <p className="text-[14px] font-semibold tracking-[-0.01em]">
+              SCRIMHUB · Overlay Station
+            </p>
+            <p className={`text-[13px] leading-[1.55] ${mutedText}`}>
+              Studio siaran langsung &amp; AI OCR untuk komuniti esports PUBG Mobile Malaysia.
+            </p>
+            <div className={`inline-flex items-center p-1 rounded-full border ${hairlineBorder}`}>
+              <button
+                type="button"
+                onClick={() => setTheme('light')}
+                aria-label="Mod Cerah"
+                className={`w-7 h-7 rounded-full flex items-center justify-center cursor-pointer transition ${
+                  isLight ? 'bg-black/10 text-[#09090b]' : 'text-[#71717a] hover:text-white'
+                }`}
+              >
+                <Sun className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setTheme('dark')}
+                aria-label="Mod Gelap"
+                className={`w-7 h-7 rounded-full flex items-center justify-center cursor-pointer transition ${
+                  !isLight ? 'bg-white/15 text-white' : 'text-[#71717a] hover:text-black'
+                }`}
+              >
+                <Moon className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-2.5 text-[13px]">
+            <p className={`font-mono text-[11px] uppercase tracking-[0.14em] mb-3 ${subtleText}`}>Produk</p>
+            <button type="button" onClick={onOpenStudio} className={`block cursor-pointer ${mutedText} hover:opacity-100`}>Buka Studio</button>
+            <a href="#workflow" className={`block ${mutedText}`}>Workflow</a>
+            <a href="#ciri" className={`block ${mutedText}`}>Ciri AI v3</a>
+            <a href="#edisi" className={`block ${mutedText}`}>Edisi Desktop</a>
+          </div>
+
+          <div className="space-y-2.5 text-[13px]">
+            <p className={`font-mono text-[11px] uppercase tracking-[0.14em] mb-3 ${subtleText}`}>Modul</p>
+            <a href="/overlay-studio" className={`block ${mutedText}`}>Overlay Studio</a>
+            <a href="/overlay-standings" className={`block ${mutedText}`}>Live Standings</a>
+            <a href="/overlay-caster" className={`block ${mutedText}`}>Caster Monitor</a>
+            <a href="/overlay" className={`block ${mutedText}`}>OBS Browser Source</a>
+          </div>
+
+          <div className="space-y-2.5 text-[13px]">
+            <p className={`font-mono text-[11px] uppercase tracking-[0.14em] mb-3 ${subtleText}`}>ScrimHub</p>
+            <a href="/" className={`block ${mutedText}`}>Utama</a>
+            <a href="/teams" className={`block ${mutedText}`}>Team Matrix</a>
+            <a href="/history" className={`block ${mutedText}`}>Rekod Scrim</a>
+            <a href="#faq" className={`block ${mutedText}`}>FAQ</a>
+          </div>
+        </div>
+
+        <div className="max-w-[1280px] mx-auto px-4 select-none pointer-events-none" aria-hidden="true">
+          <p
+            className={`font-mono font-bold uppercase text-center leading-[0.82] tracking-[0.06em] -mb-3 sm:-mb-5 whitespace-nowrap ${
+              isLight ? 'text-black/[0.06]' : 'text-white/[0.05]'
+            }`}
+            style={{ fontSize: 'clamp(3rem, 11.5vw, 9.5rem)' }}
+          >
+            STATION
+          </p>
+        </div>
+      </footer>
+    </div>
+  );
+}
