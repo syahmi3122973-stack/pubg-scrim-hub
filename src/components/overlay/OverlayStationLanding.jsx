@@ -764,27 +764,311 @@ export default function OverlayStationLanding({ onOpenStudio, onBackToHub }) {
             </p>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4">
-            {[
-              { name: 'Side Ranking PMGC', tag: 'LIVE', bg: 'from-[#1f2937] to-[#09090b]', span: '' },
-              { name: 'Top 4 Alive HUD', tag: 'SYNC', bg: 'from-[#292524] to-[#09090b]', span: '' },
-              { name: 'Kill Pop Banner', tag: 'MOTION', bg: 'from-[#2d2410] to-[#09090b]', span: '' },
-              { name: 'Result Akhir', tag: 'OCR', bg: 'from-[#172554] to-[#09090b]', span: '' },
-              { name: 'Poster Gempur', tag: 'EXPORT', bg: 'from-[#1a2e05] to-[#09090b]', span: '' },
-              { name: 'Mini Stage Preview', tag: 'MONITOR', bg: 'from-[#18181b] to-[#09090b]', span: '' },
-            ].map((item) => (
-              <div
-                key={item.name}
-                className={`${item.span} h-36 sm:h-48 md:h-52 rounded-[16px] sm:rounded-[20px] border border-white/[0.08] bg-gradient-to-br ${item.bg} p-4 sm:p-6 flex flex-col justify-between text-white`}
-              >
-                <span className="self-start font-mono text-[9px] sm:text-[10px] uppercase tracking-[0.12em] px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-full bg-white/10 text-zinc-200">
-                  {item.tag}
-                </span>
-                <p className="text-[15px] sm:text-[19px] md:text-[21px] font-medium tracking-[-0.02em] leading-tight">
-                  {item.name}
-                </p>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
+            {/* 1. Side Ranking PMGC */}
+            <div className="relative h-56 sm:h-60 rounded-[20px] border border-white/[0.09] bg-gradient-to-br from-[#1b2230] via-[#0e1118] to-[#09090b] overflow-hidden flex flex-col text-white">
+              <div className="flex-1 flex items-center justify-center p-4 pb-1">
+                <div className="w-[186px] rounded-[10px] overflow-hidden border border-white/10 shadow-2xl">
+                  <div className="bg-gradient-to-r from-[#facc15] to-[#eab308] text-[#09090b] px-2.5 py-1 flex items-center justify-between text-[8px] font-bold tracking-[0.06em]">
+                    <span>#</span>
+                    <span className="flex-1 text-center">TEAM</span>
+                    <span className="w-9 text-center">ALIVE</span>
+                    <span className="w-6 text-right">PTS</span>
+                  </div>
+                  <div className="bg-[#0b0b0e]/95 p-1 flex flex-col gap-[3px] font-mono tabular-nums text-[8.5px]">
+                    {[
+                      { r: 1, n: 'MBDK', a: 4, p: 55 },
+                      { r: 2, n: 'VSPA', a: 4, p: 54 },
+                      { r: 3, n: 'AIVE', a: 3, p: 51 },
+                      { r: 4, n: '10K', a: 4, p: 46 },
+                      { r: 5, n: 'ARTX', a: 0, p: 27, out: true },
+                    ].map((row) => (
+                      <div
+                        key={row.n}
+                        className={`flex items-center justify-between px-1.5 py-[3px] rounded-[4px] ${
+                          row.out ? 'opacity-35 bg-white/[0.02]' : 'bg-white/[0.06]'
+                        }`}
+                      >
+                        <span className="w-3 text-zinc-400">{row.r}</span>
+                        <span className="flex-1 px-1 font-sans font-semibold text-white">{row.n}</span>
+                        <span className="w-9 flex justify-center gap-[2px]">
+                          {[0, 1, 2, 3].map((b) => (
+                            <span
+                              key={b}
+                              className={`w-[3.5px] h-[7px] rounded-[1px] ${
+                                !row.out && b < row.a ? 'bg-[#facc15]' : 'bg-white/15'
+                              }`}
+                            />
+                          ))}
+                        </span>
+                        <span className="w-6 text-right font-bold">{row.p}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
               </div>
-            ))}
+              <div className="px-5 pb-4 pt-2 flex items-end justify-between gap-2 bg-gradient-to-t from-black/75 via-black/30 to-transparent">
+                <div>
+                  <span className="inline-block font-mono text-[9px] uppercase tracking-[0.12em] px-2 py-0.5 rounded-full bg-[#facc15]/15 text-[#facc15] border border-[#facc15]/25 mb-1.5">
+                    LIVE
+                  </span>
+                  <p className="text-[16px] sm:text-[17px] font-medium tracking-[-0.02em] leading-tight">
+                    Side Ranking PMGC
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* 2. Top 4 Alive HUD */}
+            <div className="relative h-56 sm:h-60 rounded-[20px] border border-white/[0.09] bg-gradient-to-br from-[#272320] via-[#12100f] to-[#09090b] overflow-hidden flex flex-col text-white">
+              <div className="flex-1 flex flex-col items-center justify-center gap-2.5 p-4 pb-1">
+                <div className="w-full max-w-[235px] rounded-[8px] border border-white/10 bg-black/65 px-2.5 py-1 flex items-center justify-between font-mono text-[8.5px]">
+                  <span className="text-zinc-400">TOP 4 HUD</span>
+                  <span className="text-emerald-400 flex items-center gap-1">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                    SYNCED · 15 ALIVE
+                  </span>
+                </div>
+                <div className="w-full max-w-[235px] grid grid-cols-2 gap-2">
+                  {[
+                    { r: '#1', n: 'MBDK', a: 4, p: '55 PTS' },
+                    { r: '#2', n: 'VSPA', a: 4, p: '54 PTS' },
+                    { r: '#3', n: 'AIVE', a: 3, p: '51 PTS' },
+                    { r: '#4', n: '10K', a: 4, p: '46 PTS' },
+                  ].map((t) => (
+                    <div
+                      key={t.n}
+                      className="rounded-[8px] border border-white/10 bg-[#141416]/95 px-2.5 py-2 shadow-lg"
+                    >
+                      <div className="flex items-center justify-between text-[9px] font-bold">
+                        <span className="text-[#facc15] font-mono">{t.r}</span>
+                        <span className="text-white">{t.n}</span>
+                        <span className="text-zinc-400 font-mono text-[7.5px]">{t.p}</span>
+                      </div>
+                      <div className="mt-1.5 flex gap-1">
+                        {[0, 1, 2, 3].map((b) => (
+                          <span
+                            key={b}
+                            className={`h-[4px] flex-1 rounded-full ${
+                              b < t.a ? 'bg-[#d7ff00]' : 'bg-white/15'
+                            }`}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div className="px-5 pb-4 pt-2 flex items-end justify-between gap-2 bg-gradient-to-t from-black/75 via-black/30 to-transparent">
+                <div>
+                  <span className="inline-block font-mono text-[9px] uppercase tracking-[0.12em] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-400/25 mb-1.5">
+                    SYNC
+                  </span>
+                  <p className="text-[16px] sm:text-[17px] font-medium tracking-[-0.02em] leading-tight">
+                    Top 4 Alive HUD
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* 3. Kill Pop Banner */}
+            <div className="relative h-56 sm:h-60 rounded-[20px] border border-white/[0.09] bg-gradient-to-br from-[#2f2010] via-[#151009] to-[#09090b] overflow-hidden flex flex-col text-white">
+              <div className="flex-1 flex flex-col items-center justify-center gap-2.5 p-4 pb-1">
+                <div className="w-full max-w-[228px] rounded-[9px] border border-red-400/40 bg-gradient-to-r from-[#7f1d1d] via-[#b91c1c] to-[#991b1b] px-3 py-2 shadow-[0_10px_28px_-8px_rgba(220,38,38,0.55)] -skew-x-6">
+                  <div className="skew-x-6 flex items-center justify-between">
+                    <div>
+                      <p className="font-mono text-[7.5px] uppercase tracking-[0.14em] text-red-200/80">
+                        TEAM ELIMINATED
+                      </p>
+                      <p className="text-[12px] font-extrabold tracking-[0.04em] text-white">
+                        AIM PAJAU · #13
+                      </p>
+                    </div>
+                    <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-black/35 text-[#facc15]">
+                      4K
+                    </span>
+                  </div>
+                </div>
+                <div className="w-full max-w-[205px] rounded-[9px] border border-[#facc15]/40 bg-gradient-to-r from-[#facc15] via-[#eab308] to-[#ca8a04] px-3 py-1.5 shadow-[0_8px_22px_-6px_rgba(250,204,21,0.45)] -skew-x-6">
+                  <div className="skew-x-6 flex items-center justify-between text-[#09090b]">
+                    <span className="text-[10px] font-extrabold tracking-[0.03em]">
+                      10K COMPE
+                    </span>
+                    <span className="font-mono text-[9.5px] font-black">
+                      +1 ELIM · 12K
+                    </span>
+                  </div>
+                </div>
+              </div>
+              <div className="px-5 pb-4 pt-2 flex items-end justify-between gap-2 bg-gradient-to-t from-black/75 via-black/30 to-transparent">
+                <div>
+                  <span className="inline-block font-mono text-[9px] uppercase tracking-[0.12em] px-2 py-0.5 rounded-full bg-amber-400/15 text-amber-300 border border-amber-400/25 mb-1.5">
+                    MOTION
+                  </span>
+                  <p className="text-[16px] sm:text-[17px] font-medium tracking-[-0.02em] leading-tight">
+                    Kill Pop Banner
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* 4. Result Akhir OCR */}
+            <div className="relative h-56 sm:h-60 rounded-[20px] border border-white/[0.09] bg-gradient-to-br from-[#172554] via-[#0d1326] to-[#09090b] overflow-hidden flex flex-col text-white">
+              <div className="flex-1 flex items-center justify-center p-4 pb-1">
+                <div className="w-full max-w-[238px] grid grid-cols-[1.1fr_1fr] gap-2">
+                  <div className="rounded-[8px] border border-[#facc15]/40 bg-gradient-to-b from-[#2b2410] to-[#0b0b0c] p-2">
+                    <div className="flex items-center justify-between text-[8px] font-bold text-[#facc15] mb-1">
+                      <span>#1 WWCD</span>
+                      <span>12K</span>
+                    </div>
+                    <div className="space-y-[3px] font-mono text-[7.5px] text-zinc-200">
+                      <div className="flex justify-between"><span>FanzyXR</span><span>4</span></div>
+                      <div className="flex justify-between"><span>Light10K</span><span>5</span></div>
+                      <div className="flex justify-between"><span>Cidd10K</span><span>2</span></div>
+                      <div className="flex justify-between"><span>Wannn10K</span><span>1</span></div>
+                    </div>
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    {[
+                      { r: 2, n: 'DS II', k: '8K' },
+                      { r: 3, n: 'AIVE', k: '6K' },
+                      { r: 4, n: 'VSPA', k: '10K' },
+                    ].map((c) => (
+                      <div
+                        key={c.r}
+                        className="flex-1 rounded-[6px] border border-amber-300/30 bg-gradient-to-r from-[#a16207]/60 to-[#422006]/70 px-2 flex items-center justify-between font-mono text-[8px]"
+                      >
+                        <span className="font-bold text-[#fde047]">#{c.r}</span>
+                        <span className="text-white font-sans font-semibold">{c.n}</span>
+                        <span className="text-zinc-200">{c.k}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+              <div className="px-5 pb-4 pt-2 flex items-end justify-between gap-2 bg-gradient-to-t from-black/75 via-black/30 to-transparent">
+                <div>
+                  <span className="inline-block font-mono text-[9px] uppercase tracking-[0.12em] px-2 py-0.5 rounded-full bg-sky-400/15 text-sky-300 border border-sky-400/25 mb-1.5">
+                    OCR
+                  </span>
+                  <p className="text-[16px] sm:text-[17px] font-medium tracking-[-0.02em] leading-tight">
+                    Result Akhir
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* 5. Poster Gempur */}
+            <div className="relative h-56 sm:h-60 rounded-[20px] border border-white/[0.09] bg-gradient-to-br from-[#1f2e08] via-[#101707] to-[#09090b] overflow-hidden flex flex-col text-white">
+              <div className="flex-1 flex items-center justify-center p-3.5 pb-0.5">
+                <div className="w-[118px] h-[142px] rounded-[9px] border border-[#d7ff00]/30 bg-gradient-to-b from-[#171b0d] to-[#090a07] p-2 shadow-2xl flex flex-col">
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="font-mono text-[6px] uppercase tracking-[0.12em] text-[#d7ff00]">
+                      OVERALL
+                    </span>
+                    <span className="font-mono text-[5.5px] text-zinc-400">4:5 PNG</span>
+                  </div>
+                  <p className="text-[8.5px] font-extrabold tracking-[0.02em] text-white leading-none mb-2">
+                    STANDINGS
+                  </p>
+                  <div className="space-y-[3px] flex-1 font-mono text-[6.5px]">
+                    {[
+                      { r: 1, n: 'MBDK', p: 55, top: true },
+                      { r: 2, n: 'VSPA', p: 54 },
+                      { r: 3, n: 'AIVE', p: 51 },
+                      { r: 4, n: '10K', p: 46 },
+                      { r: 5, n: 'Z1S', p: 32 },
+                    ].map((row) => (
+                      <div
+                        key={row.n}
+                        className={`flex items-center justify-between px-1.5 py-[2.5px] rounded-[3px] ${
+                          row.top
+                            ? 'bg-[#d7ff00] text-[#09090b] font-bold'
+                            : 'bg-white/[0.07] text-zinc-200'
+                        }`}
+                      >
+                        <span>#{row.r} {row.n}</span>
+                        <span>{row.p}</span>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="pt-1 border-t border-white/10 text-[5px] font-mono text-zinc-500 text-center tracking-[0.12em]">
+                    SCRIM.RYKHOR.MY
+                  </div>
+                </div>
+              </div>
+              <div className="px-5 pb-4 pt-2 flex items-end justify-between gap-2 bg-gradient-to-t from-black/75 via-black/30 to-transparent">
+                <div>
+                  <span className="inline-block font-mono text-[9px] uppercase tracking-[0.12em] px-2 py-0.5 rounded-full bg-[#d7ff00]/15 text-[#d7ff00] border border-[#d7ff00]/25 mb-1.5">
+                    EXPORT
+                  </span>
+                  <p className="text-[16px] sm:text-[17px] font-medium tracking-[-0.02em] leading-tight">
+                    Poster Gempur
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* 6. Mini Stage Preview + 3x3 Live Capture */}
+            <div className="relative h-56 sm:h-60 rounded-[20px] border border-white/[0.09] bg-gradient-to-br from-[#1f1f24] via-[#101013] to-[#09090b] overflow-hidden flex flex-col text-white">
+              <div className="flex-1 flex items-center justify-center p-4 pb-1">
+                <div className="w-full max-w-[238px] rounded-[10px] border border-white/10 bg-[#0b0b0e] p-2 grid grid-cols-[1.35fr_1fr] gap-2 shadow-2xl">
+                  <div>
+                    <div className="flex items-center justify-between font-mono text-[6px] text-zinc-400 mb-1">
+                      <span>3×3 SCAN</span>
+                      <span className="text-emerald-400">ONNX v3</span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1">
+                      {[
+                        { s: '#03', out: true },
+                        { s: '#04', out: true },
+                        { s: '#05', out: false },
+                        { s: '#06', out: true },
+                        { s: '#07', out: false },
+                        { s: '#08', out: true },
+                        { s: '#09', out: false },
+                        { s: '#10', out: true },
+                        { s: '#11', out: false },
+                      ].map((box) => (
+                        <div
+                          key={box.s}
+                          className={`h-6 rounded-[3px] border px-0.5 flex flex-col justify-between font-mono text-[5.5px] ${
+                            box.out
+                              ? 'border-red-400/50 bg-red-500/10 text-red-300'
+                              : 'border-emerald-400/55 bg-emerald-500/10 text-emerald-300'
+                          }`}
+                        >
+                          <span>{box.s}</span>
+                          <span className="opacity-70">{box.out ? 'OUT' : 'A4'}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    <div className="rounded-[4px] border border-white/10 bg-[#14171c] p-1 flex items-center justify-between font-mono text-[5.5px]">
+                      <span className="text-zinc-300">STAGE</span>
+                      <span className="px-1 rounded bg-[#d7ff00]/20 text-[#d7ff00]">ON</span>
+                    </div>
+                    <div className="flex-1 rounded-[4px] border border-white/10 bg-black/50 p-1 flex flex-col justify-center gap-[3px] font-mono text-[6px]">
+                      <div className="flex justify-between text-emerald-300"><span>#05 Z1S</span><span>8K</span></div>
+                      <div className="flex justify-between text-zinc-200"><span>#07 MBDK</span><span>4K</span></div>
+                      <div className="flex justify-between text-zinc-200"><span>#09 10K</span><span>9K</span></div>
+                      <div className="flex justify-between text-red-300/70"><span>#03 EZ</span><span>OUT</span></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div className="px-5 pb-4 pt-2 flex items-end justify-between gap-2 bg-gradient-to-t from-black/75 via-black/30 to-transparent">
+                <div>
+                  <span className="inline-block font-mono text-[9px] uppercase tracking-[0.12em] px-2 py-0.5 rounded-full bg-white/10 text-zinc-200 border border-white/15 mb-1.5">
+                    MONITOR
+                  </span>
+                  <p className="text-[16px] sm:text-[17px] font-medium tracking-[-0.02em] leading-tight">
+                    Mini Stage Preview
+                  </p>
+                </div>
+              </div>
+            </div>
           </div>
         </section>
 
