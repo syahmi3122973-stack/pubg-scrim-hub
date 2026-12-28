@@ -709,6 +709,7 @@ export default function OverlayStage({
 
     setDragState({ target: item.key, mode, corner, snapped: null });
     let lastSnapKey = '';
+    let lastPatch = null;
 
     const onMove = (ev) => {
       if (item.sourceType && onUpdateSource) {
@@ -757,7 +758,8 @@ export default function OverlayStage({
           const roundY = snapped?.top || snapped?.bottom ? 100 : 10;
           const nextX = clamp(Math.round((origSrcX + dxPct) * roundX) / roundX, boundMin, boundMax);
           const nextY = clamp(Math.round((origSrcY + dyPct) * roundY) / roundY, boundMin, boundMax);
-          onUpdateSource(item.sourceId, { xPct: nextX, yPct: nextY }, { immediateRemote: false });
+          lastPatch = { xPct: nextX, yPct: nextY };
+          onUpdateSource(item.sourceId, lastPatch, { immediateRemote: false });
         } else {
           const curDist = Math.max(10, Math.hypot(ev.clientX - centerPxX, ev.clientY - centerPxY));
           const nextScale = clamp(
@@ -765,7 +767,8 @@ export default function OverlayStage({
             item.minS,
             item.maxS
           );
-          onUpdateSource(item.sourceId, { scale: nextScale }, { immediateRemote: false });
+          lastPatch = { scale: nextScale };
+          onUpdateSource(item.sourceId, lastPatch, { immediateRemote: false });
         }
         return;
       }
@@ -810,6 +813,9 @@ export default function OverlayStage({
     };
 
     const onUp = () => {
+      if (item.sourceType && onUpdateSource && lastPatch) {
+        onUpdateSource(item.sourceId, lastPatch, { immediateRemote: true, flushNow: true });
+      }
       setDragState(null);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);

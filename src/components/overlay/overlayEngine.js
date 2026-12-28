@@ -212,7 +212,7 @@ export function getInGameStandingsRect(config, src = {}) {
   const opacity = clamp(src?.opacity ?? 1, 0.05, 1);
   if (config?.standings?.ingameHudVariant === 'master1') {
     const st = config?.standings || {};
-    const count = Math.min(22, Math.max(1, (st.rows || []).length || 19));
+    const count = Math.min(22, Math.max(1, computeStandingsSorted(st).length || 1));
     const layout = getMaster1HudLayout(st, count);
     const boxCx = cx + (layout.tblLeft + layout.tblW / 2 - STAGE_WIDTH / 2) * scale;
     const boxCy = cy + (layout.hdrTop + layout.totalH / 2 - STAGE_HEIGHT / 2) * scale;
@@ -2350,7 +2350,7 @@ function getMaster1HudLayout(st, rowCount) {
       ? clamp(Math.round(rawLegendH), 16, 44)
       : Math.max(18, Math.min(24, Math.round(rowH * 0.58)))
     : 0;
-  const hdrTop = Math.min(244, Math.max(12, STAGE_HEIGHT - 10 - hdrH - count * rowH - legendH));
+  const hdrTop = Math.min(244, Math.max(12, STAGE_HEIGHT - hdrH - count * rowH - legendH));
   const rowsTop = hdrTop + hdrH;
   const rowsBot = rowsTop + count * rowH;
   const totalH = hdrH + count * rowH + legendH;

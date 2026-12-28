@@ -106,11 +106,14 @@ import { COUNTRY_FLAG_PRESETS, getCountryFlagDataUrl } from './countryFlags';
 import {
   ELEMENT_BOXES,
   OVERLAY_FONT_PRESETS,
+  STAGE_HEIGHT,
+  STAGE_WIDTH,
   buildElimBannerGuideDataUrl,
   buildSideRankingGuideDataUrl,
   computeStandingsSorted,
   fileToOptimizedDataUrl,
   getActiveSheetRows,
+  getInGameStandingsRect,
   getMaster1HudStyle,
 } from './overlayEngine';
 import {
@@ -13772,10 +13775,10 @@ export default function OverlayMotionStudioView({
                       <UmSlider
                         label="Posisi X"
                         ariaLabel="Posisi X In-Game Standings"
-                        valueText={`${Math.round((selectedSourceObj.xPct ?? 50) * 10) / 10}%`}
+                        valueText={`${Math.round((selectedSourceObj.xPct ?? 50) * 100) / 100}%`}
                         min={-60}
                         max={160}
-                        step={0.5}
+                        step={0.1}
                         value={selectedSourceObj.xPct ?? 50}
                         onChange={(e) =>
                           handleUpdateSource(
@@ -13788,10 +13791,10 @@ export default function OverlayMotionStudioView({
                       <UmSlider
                         label="Posisi Y"
                         ariaLabel="Posisi Y In-Game Standings"
-                        valueText={`${Math.round((selectedSourceObj.yPct ?? 50) * 10) / 10}%`}
+                        valueText={`${Math.round((selectedSourceObj.yPct ?? 50) * 100) / 100}%`}
                         min={-60}
                         max={160}
-                        step={0.5}
+                        step={0.1}
                         value={selectedSourceObj.yPct ?? 50}
                         onChange={(e) =>
                           handleUpdateSource(
@@ -13802,24 +13805,46 @@ export default function OverlayMotionStudioView({
                         }
                       />
                     </div>
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
                       <span className="text-[10px] text-zinc-400">
-                        Seret terus kotak di Stage untuk pindah atau tarik bucu untuk saiz
+                        Seret di Stage atau tekan butang Rapat untuk 0px gap
                       </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleUpdateSource(selectedSourceObj.id, {
-                            xPct: 50,
-                            yPct: 50,
-                            scale: 1,
-                            opacity: 1,
-                          })
-                        }
-                        className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[10px] font-bold text-zinc-200 cursor-pointer shrink-0"
-                      >
-                        Reset Posisi
-                      </button>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const rect = getInGameStandingsRect(config, { ...selectedSourceObj, xPct: 50, yPct: 50 });
+                            const dxPct = ((STAGE_WIDTH - (rect.cx + rect.halfW)) / STAGE_WIDTH) * 100;
+                            const dyPct = ((STAGE_HEIGHT - (rect.cy + rect.halfH)) / STAGE_HEIGHT) * 100;
+                            handleUpdateSource(
+                              selectedSourceObj.id,
+                              {
+                                xPct: Math.round((50 + dxPct) * 100) / 100,
+                                yPct: Math.round((50 + dyPct) * 100) / 100,
+                              },
+                              { immediateRemote: true, flushNow: true }
+                            );
+                          }}
+                          title="Rapatkan tepi kanan & bawah Side Ranking tepat ke 0px (selaras 1080p/1440p)"
+                          className="px-2 py-0.5 rounded bg-[#D7FF00] hover:bg-[#c5ea00] text-[10px] font-bold text-zinc-950 cursor-pointer shrink-0"
+                        >
+                          Rapat Kanan-Bawah
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleUpdateSource(selectedSourceObj.id, {
+                              xPct: 50,
+                              yPct: 50,
+                              scale: 1,
+                              opacity: 1,
+                            })
+                          }
+                          className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[10px] font-bold text-zinc-200 cursor-pointer shrink-0"
+                        >
+                          Reset Posisi
+                        </button>
+                      </div>
                     </div>
                   </div>
                 )}
