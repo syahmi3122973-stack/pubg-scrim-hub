@@ -10,6 +10,7 @@ import {
 import { computeTop4SurvivalProbs } from '../../broadcast/components/overlayBroadcastMath';
 import {
   DEFAULT_OVERLAY_WIDGETS,
+  OVERLAY_WIDGET_KEYS,
   OVERLAY_WIDGET_META,
   SAMPLE_TOP4_TEAMS,
   WIDGET_SAMPLE_EVENTS,
@@ -17,6 +18,7 @@ import {
   flushOverlayWidgetsSync,
   mergeOverlayWidgets,
 } from '../../broadcast/components/overlayWidgetsConfig';
+import { GradientStudio, getGradTargetOptions } from './PmgcWidgetsEditorPanel';
 
 const COLOR_PRESETS = [
   { label: 'Crimson', primary: '#CF1C27', bg2: '#7F1D1D' },
@@ -143,6 +145,7 @@ export default function PmgcAnimStudioSection({
   );
   const [isPlaying, setIsPlaying] = useState(false);
   const [autoLoop, setAutoLoop] = useState(true);
+  const [applyAllDone, setApplyAllDone] = useState(false);
 
   const previewHostRef = useRef(null);
   const [stageScale, setStageScale] = useState(0.45);
@@ -208,6 +211,31 @@ export default function PmgcAnimStudioSection({
 
   const syncAllFromSideRanking = () => {
     onChangeOverlayWidgets?.(buildThemeFromSideRanking(config?.standings, widgets), true);
+  };
+
+  const applyStyleToAllWidgets = () => {
+    const nextMap = { ...widgets };
+    const shared = {
+      surfaceStyle: style.surfaceStyle || 'faceted',
+      gradType: style.gradType || 'linear',
+      gradAngle: style.gradAngle ?? 115,
+      gradStops: Array.isArray(style.gradStops) ? style.gradStops : [],
+      accentColor: style.accentColor,
+      bgColor: style.bgColor,
+      bgColor2: style.bgColor2,
+      badgeBgColor: style.badgeBgColor || '',
+      wingBgColor: style.wingBgColor || '',
+      barBgColor: style.barBgColor || '',
+      borderColor: style.borderColor,
+      borderOpacity: style.borderOpacity,
+    };
+    for (const key of OVERLAY_WIDGET_KEYS) {
+      if (key === widgetKey) continue;
+      nextMap[key] = { ...nextMap[key], ...shared };
+    }
+    onChangeOverlayWidgets?.(mergeOverlayWidgets(nextMap), true);
+    setApplyAllDone(true);
+    window.setTimeout(() => setApplyAllDone(false), 1800);
   };
 
   const sampleEvent = useMemo(() => {
@@ -731,11 +759,11 @@ export default function PmgcAnimStudioSection({
                   ))}
                 </div>
                 <div className="grid grid-cols-2 gap-2">
-                  <ColorSwatch label="Warna Utama" value={style.accentColor} onChange={(v) => patch({ accentColor: v, badgeBgColor: '' }, false)} />
+                  <ColorSwatch label="Warna Utama / Flare" value={style.accentColor} onChange={(v) => patch({ accentColor: v, badgeBgColor: '', ...(isUnstoppable ? { crownColor: v } : {}) }, false)} />
                   <ColorSwatch label="Gradient Akhir" value={style.bgColor2} onChange={(v) => patch({ bgColor2: v }, false)} />
-                  <ColorSwatch label="Kotak Data" value={style.bgColor} onChange={(v) => patch({ bgColor: v }, false)} />
-                  <ColorSwatch label="Sayap Kanan" value={style.wingBgColor || style.accentColor} onChange={(v) => patch({ wingBgColor: v }, false)} />
-                  <ColorSwatch label="Bar Bawah" value={style.barBgColor} onChange={(v) => patch({ barBgColor: v }, false)} />
+                  <ColorSwatch label="Latar Kad Gelap" value={style.bgColor} onChange={(v) => patch({ bgColor: v }, false)} />
+                  <ColorSwatch label={isUnstoppable ? 'Panel Logo' : 'Sayap Kanan'} value={style.wingBgColor || style.accentColor} onChange={(v) => patch({ wingBgColor: v }, false)} />
+                  <ColorSwatch label="Bar Bawah / Wipe" value={style.barBgColor} onChange={(v) => patch({ barBgColor: v }, false)} />
                   <ColorSwatch label="Garis Border" value={style.borderColor} onChange={(v) => patch({ borderColor: v }, false)} />
                   <ColorSwatch label="Teks Utama" value={style.textColor} onChange={(v) => patch({ textColor: v }, false)} />
                   <ColorSwatch label="Teks Label" value={style.badgeTextColor || '#FFFFFF'} onChange={(v) => patch({ badgeTextColor: v }, false)} />
@@ -746,6 +774,14 @@ export default function PmgcAnimStudioSection({
                     </>
                   )}
                 </div>
+                <GradientStudio
+                  style={style}
+                  patchWidget={patch}
+                  targetOptions={getGradTargetOptions(widgetKey)}
+                  defaultTarget={def?.gradTarget || (isTop4 ? 'left' : isUnstoppable ? 'wing' : 'body')}
+                  onApplyAll={applyStyleToAllWidgets}
+                  applyAllDone={applyAllDone}
+                />
                 <div className="grid grid-cols-2 gap-3 pt-1">
                   <SliderItem
                     label="Transparency Bg"

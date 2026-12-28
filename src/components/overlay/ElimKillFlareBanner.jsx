@@ -115,6 +115,10 @@ export default function ElimKillFlareBanner({
     hasCustomGrad && (gTarget === 'wing' || gTarget === 'all' || gTarget === 'right')
       ? buildTop4GradientCss(ws, { fallbackColor1: rightBgHex, fallbackColor2: shadeHex(rightBgHex, 0.72), opacityOverride: bgAlpha })
       : surfaceBackground(rightBgHex, shadeHex(rightBgHex, 0.72), bgAlpha, surfStyle);
+  const tierBannerSurface =
+    hasCustomGrad && (gTarget === 'body' || gTarget === 'all' || gTarget === 'left')
+      ? buildTop4GradientCss(ws, { fallbackColor1: leftBg1, fallbackColor2: accentCol, opacityOverride: bgAlpha })
+      : `linear-gradient(90deg, ${hexToRgba(leftBg1, bgAlpha)} 0%, ${hexToRgba(leftBg2, bgAlpha)} 78%, ${hexToRgba(accentCol, bgAlpha)} 100%)`;
   const borderCol = hexToRgba(ws.borderColor || '#FFFFFF', Number.isFinite(Number(ws.borderOpacity)) ? Number(ws.borderOpacity) : 0.14);
   const borderW = Number.isFinite(Number(ws.borderWidth)) ? Math.max(0, Number(ws.borderWidth)) : 0;
   const borderCss = borderW > 0 ? `${borderW}px solid ${borderCol}` : 'none';
@@ -420,10 +424,9 @@ export default function ElimKillFlareBanner({
             height: 22,
             marginTop: -11,
             visibility: showFlare ? 'visible' : 'hidden',
-            background:
-              'linear-gradient(90deg, rgba(230,25,25,0) 0%, rgba(230,25,25,0.85) 28%, rgba(255,255,255,0.98) 50%, rgba(230,25,25,0.85) 72%, rgba(230,25,25,0) 100%)',
+            background: `linear-gradient(90deg, ${hexToRgba(accentCol, 0)} 0%, ${hexToRgba(accentCol, 0.85)} 28%, rgba(255,255,255,0.98) 50%, ${hexToRgba(accentCol, 0.85)} 72%, ${hexToRgba(accentCol, 0)} 100%)`,
             filter: 'blur(3px)',
-            boxShadow: '0 0 26px rgba(230,25,25,0.8)',
+            boxShadow: `0 0 26px ${hexToRgba(accentCol, 0.8)}`,
             willChange: 'transform, opacity',
           }}
         />
@@ -441,8 +444,8 @@ export default function ElimKillFlareBanner({
             fontWeight: 900,
             fontStyle: 'italic',
             lineHeight: 1,
-            color: '#FFFFFF',
-            textShadow: '0 0 24px rgba(230,25,25,0.95), 0 0 56px rgba(230,25,25,0.55)',
+            color: textCol,
+            textShadow: `0 0 24px ${hexToRgba(accentCol, 0.95)}, 0 0 56px ${hexToRgba(accentCol, 0.55)}`,
             willChange: 'transform, opacity',
           }}
         >
@@ -496,9 +499,9 @@ export default function ElimKillFlareBanner({
               right: '6%',
               top: LEFT_TOP + 12,
               height: LEFT_H - 24,
-              background: 'linear-gradient(90deg, #0D0505 0%, #5E0A0A 82%, #8F1111 100%)',
-              borderTop: '2px solid #E61919',
-              borderBottom: '2px solid rgba(255,107,0,0.65)',
+              background: tierBannerSurface,
+              borderTop: `2px solid ${accentCol}`,
+              borderBottom: `2px solid ${hexToRgba(bottomAccentHex, 0.65)}`,
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
@@ -556,7 +559,7 @@ export default function ElimKillFlareBanner({
               willChange: 'opacity',
             }}
           >
-            {/* Thin #E61919 top accent line */}
+            {/* Thin top accent line */}
             <div
               data-kf="left-top-line"
               style={{
@@ -565,7 +568,7 @@ export default function ElimKillFlareBanner({
                 right: 0,
                 top: 0,
                 height: 3,
-                backgroundColor: '#E61919',
+                backgroundColor: accentCol,
                 willChange: 'transform',
               }}
             />
@@ -693,7 +696,7 @@ export default function ElimKillFlareBanner({
                   fontWeight: 900,
                   fontStyle: 'italic',
                   lineHeight: 0.92,
-                  color: '#E61919',
+                  color: accentCol,
                   fontVariantNumeric: 'tabular-nums',
                 }}
               >
@@ -706,7 +709,7 @@ export default function ElimKillFlareBanner({
                     fontWeight: 900,
                     fontStyle: 'italic',
                     letterSpacing: '0.04em',
-                    color: '#E61919',
+                    color: accentCol,
                     lineHeight: 0.95,
                   }}
                 >
@@ -721,7 +724,7 @@ export default function ElimKillFlareBanner({
                     fontWeight: 800,
                     fontStyle: 'italic',
                     letterSpacing: '0.1em',
-                    color: '#0D0505',
+                    color: leftBg1,
                     marginTop: 5,
                     whiteSpace: 'nowrap',
                   }}

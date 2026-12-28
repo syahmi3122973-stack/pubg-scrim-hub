@@ -80,7 +80,7 @@ const TOP4_GRADIENT_PRESETS = [
 
 const GRAD_ANGLE_CHIPS = [0, 90, 115, 135, 180, 270];
 
-function getGradTargetOptions(widgetKey) {
+export function getGradTargetOptions(widgetKey) {
   if (widgetKey === 'top4Endgame') {
     return [
       { id: 'left', label: 'Kiri' },
@@ -118,7 +118,7 @@ function getGradTargetOptions(widgetKey) {
   ];
 }
 
-function GradientStudio({
+export function GradientStudio({
   style,
   patchWidget,
   targetOptions,

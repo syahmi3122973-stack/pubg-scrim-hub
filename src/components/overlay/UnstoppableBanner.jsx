@@ -102,6 +102,10 @@ export default function UnstoppableBanner({
     hasCustomGrad && (gTarget === 'bar' || gTarget === 'all')
       ? buildTop4GradientCss(ws, { fallbackColor1: bottomAccentHex, fallbackColor2: shadeHex(bottomAccentHex, 0.7), opacityOverride: 1 })
       : bottomAccentHex;
+  const tierBannerSurface =
+    hasCustomGrad && (gTarget === 'body' || gTarget === 'all' || gTarget === 'right')
+      ? buildTop4GradientCss(ws, { fallbackColor1: rightBg1, fallbackColor2: accentCol, opacityOverride: bgAlpha })
+      : `linear-gradient(90deg, ${hexToRgba(rightBg1, bgAlpha)} 0%, ${hexToRgba(rightBg2, bgAlpha)} 78%, ${hexToRgba(accentCol, bgAlpha)} 100%)`;
   const borderCol = hexToRgba(ws.borderColor || '#FFFFFF', Number.isFinite(Number(ws.borderOpacity)) ? Number(ws.borderOpacity) : 0.14);
   const borderW = Number.isFinite(Number(ws.borderWidth)) ? Math.max(0, Number(ws.borderWidth)) : 0;
   const borderCss = borderW > 0 ? `${borderW}px solid ${borderCol}` : 'none';
@@ -429,8 +433,7 @@ export default function UnstoppableBanner({
           height: 22,
           marginTop: -11,
           visibility: showFlare ? 'visible' : 'hidden',
-          background:
-            'linear-gradient(90deg, rgba(230,25,25,0) 0%, rgba(230,25,25,0.85) 28%, rgba(255,255,255,0.98) 50%, rgba(230,25,25,0.85) 72%, rgba(230,25,25,0) 100%)',
+          background: `linear-gradient(90deg, ${hexToRgba(accentCol, 0)} 0%, ${hexToRgba(accentCol, 0.85)} 28%, rgba(255,255,255,0.98) 50%, ${hexToRgba(accentCol, 0.85)} 72%, ${hexToRgba(accentCol, 0)} 100%)`,
           filter: 'blur(3px)',
           boxShadow: `0 0 26px ${hexToRgba(accentCol, 0.82)}`,
           willChange: 'transform, opacity',
@@ -460,8 +463,8 @@ export default function UnstoppableBanner({
               fontWeight: 900,
               fontStyle: 'italic',
               lineHeight: 1,
-              color: '#FFFFFF',
-              textShadow: '0 0 24px rgba(230,25,25,0.95), 0 0 56px rgba(230,25,25,0.55)',
+              color: textCol,
+              textShadow: `0 0 24px ${hexToRgba(accentCol, 0.95)}, 0 0 56px ${hexToRgba(accentCol, 0.55)}`,
               willChange: 'transform, opacity, filter',
             }}
           >
@@ -518,7 +521,7 @@ export default function UnstoppableBanner({
             bottom: 8,
             width: 82,
             height: 14,
-            backgroundColor: '#FF6B00',
+            background: barSurface,
             clipPath: 'polygon(0% 0%, 100% 0%, 82% 100%, 0% 100%)',
             willChange: 'transform, opacity',
           }}
@@ -533,9 +536,9 @@ export default function UnstoppableBanner({
             right: '5%',
             top: RIGHT_TOP + 12,
             height: RIGHT_H - 24,
-            background: 'linear-gradient(90deg, #0D0505 0%, #4A0808 82%, #7D1010 100%)',
-            borderTop: '2px solid #E61919',
-            borderBottom: '2px solid rgba(255,107,0,0.55)',
+            background: tierBannerSurface,
+            borderTop: `2px solid ${accentCol}`,
+            borderBottom: `2px solid ${hexToRgba(bottomAccentHex, 0.55)}`,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -581,7 +584,7 @@ export default function UnstoppableBanner({
               top: 0,
               bottom: 0,
               width: 12,
-              backgroundColor: '#E61919',
+              backgroundColor: accentCol,
             }}
           />
         </div>
