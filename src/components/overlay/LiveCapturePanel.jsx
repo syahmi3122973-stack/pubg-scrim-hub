@@ -4378,8 +4378,9 @@ export default function LiveCapturePanel({
         return false;
       }
       const adb = adbConfigRef.current;
-      if (!adb.enabled || !adb.bridgeOnline || !adb.serial) {
-        const msg = 'ADB Auto-Scroll belum aktif/bersambung — sambung ADB 5555 atau guna Upload Result Akhir.';
+      const allowTripleResultAdb = captureModeRef.current === 'triple';
+      if ((!allowTripleResultAdb && !adb.enabled) || !adb.bridgeOnline || !adb.serial) {
+        const msg = 'ADB belum bersambung — pilih peranti Infinix (Sumber A) dan sambung ADB dahulu.';
         setSensorAlertBanner(msg);
         appendLog('warn', msg);
         return false;
@@ -5317,15 +5318,101 @@ export default function LiveCapturePanel({
         )}
       </div>
 
-      {/* ADB Auto-Scroll Controls (hidden in Triple A+B+C mode since all #03–#22 fit simultaneously!) */}
+      {/* Triple (A+B+C): Zero ADB during live 3x3 capture, keep compact ADB selector for Sumber A Post-Match Result (hitam kuning) */}
       {!replayState.active && captureMode === 'triple' && (
-        <div className="bg-emerald-500/10 border border-emerald-500/25 rounded-2xl px-4 py-2.5 flex items-center justify-between gap-2">
-          <span className="text-xs font-semibold text-emerald-300">
-            Mod 3 Skrin Aktif (A + B + C) — liputan penuh #03–#22 serentak tanpa ADB Auto-Scroll.
-          </span>
-          <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-[10px] font-bold text-emerald-200 uppercase shrink-0">
-            Zero ADB
-          </span>
+        <div className="bg-[#1c1c1f] border border-emerald-500/25 rounded-2xl px-4 py-3 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 flex-wrap min-w-0">
+              <span className="text-xs font-bold text-white tracking-tight">
+                ADB Result Akhir (Sumber A · Hitam Kuning)
+              </span>
+              <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-[10px] font-bold text-emerald-300 uppercase shrink-0">
+                Live 3×3: Zero ADB
+              </span>
+              <span
+                className={`inline-flex items-center gap-1.5 text-[10px] font-medium ${
+                  adbConfig.bridgeOnline && adbConfig.serial ? 'text-emerald-400' : 'text-rose-400'
+                }`}
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    adbConfig.bridgeOnline && adbConfig.serial ? 'bg-emerald-400' : 'bg-rose-400'
+                  }`}
+                />
+                {adbConfig.bridgeOnline && adbConfig.serial
+                  ? adbConfig.serial
+                  : adbConfig.bridgeOnline
+                  ? 'Tiada peranti ADB'
+                  : 'Bridge offline'}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => refreshAdbStatus(true)}
+              className="h-7 px-2.5 rounded-full hover:bg-white/[0.06] text-[11px] font-medium text-zinc-300 hover:text-white transition cursor-pointer"
+            >
+              Semak / Connect
+            </button>
+          </div>
+          <div className="flex flex-wrap items-end gap-2">
+            <div className="space-y-1 flex-1 min-w-[220px]">
+              <label className="block text-[10px] font-mono text-zinc-400">
+                Peranti ADB (Sumber A — cth: Infinix WiFi/USB)
+              </label>
+              <select
+                value={adbConfig.serial}
+                onChange={(e) => setAdbConfig((p) => ({ ...p, serial: e.target.value, lastError: '' }))}
+                className="w-full bg-[#141418] border border-white/10 rounded-lg px-2 py-1.5 text-xs text-white"
+              >
+                {adbConfig.devices.length === 0 ? (
+                  <option value="">-- Tiada peranti --</option>
+                ) : (
+                  adbConfig.devices.map((d) => {
+                    const tag =
+                      d.serial === '127.0.0.1:5555'
+                        ? 'GameLoop/BS'
+                        : d.serial === '127.0.0.1:5556'
+                        ? 'MSI/BS2'
+                        : d.serial.includes(':')
+                        ? 'WiFi'
+                        : 'USB';
+                    const label = d.model ? `${d.model} · ${tag} (${d.serial})` : `${d.serial} · ${tag}`;
+                    return (
+                      <option key={d.serial} value={d.serial}>
+                        {label} [{d.state}]
+                      </option>
+                    );
+                  })
+                )}
+              </select>
+            </div>
+            <button
+              type="button"
+              disabled={!adbConfig.bridgeOnline || !adbConfig.serial}
+              onClick={async () => {
+                const res = await sendAdbScrollSwipe({
+                  serial: adbConfig.serial,
+                  direction: 'down',
+                  durationMs: 760,
+                  xPct: 72,
+                  lowPct: 68,
+                  highPct: 48,
+                });
+                appendLog(
+                  res.ok ? 'info' : 'error',
+                  res.ok
+                    ? `Test ADB Scroll Result (${adbConfig.serial} · X 72% · Y 68%→48%) berjaya!`
+                    : `Gagal scroll Result: ${res.error}`
+                );
+              }}
+              className="h-8 px-3 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 disabled:opacity-40 border border-emerald-500/40 text-xs font-bold text-emerald-200 cursor-pointer shrink-0"
+            >
+              Test Scroll Result
+            </button>
+          </div>
+          <p className="text-[10px] text-zinc-400 leading-snug">
+            Semasa live 3×3 (A+B+C), tiada auto-scroll dijalankan. Bila match tamat &amp; Sumber A berada di skrin Result Hitam Kuning, tekan <strong className="text-emerald-300">Result ADB</strong> untuk imbas 1–22 automatik pada peranti yang dipilih.
+          </p>
         </div>
       )}
       {!replayState.active && captureMode !== 'triple' && (
