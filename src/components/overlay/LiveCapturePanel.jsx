@@ -1723,6 +1723,9 @@ export default function LiveCapturePanel({
         }
       }
 
+      // In Triple (A+B+C), Sumber C acts as Page 3 tail reader (#20-#22 without ADB):
+      // skip overlapping slots already claimed by A/B in this cycle so there's zero double-write conflict.
+      const claimedSlotsInCycle = new Set();
       for (const { slotKey, scan } of validResults) {
         const occInFrame = scan.cards.filter((c) => c.isOccupied).length;
         const resolvedInFrame = scan.cards.filter((c) => c.isOccupied && c.slot).length;
@@ -1772,6 +1775,10 @@ export default function LiveCapturePanel({
             });
             continue;
           }
+          if (captureModeRef.current === 'triple' && slotKey === 'C' && claimedSlotsInCycle.has(Number(card.slot))) {
+            continue;
+          }
+          claimedSlotsInCycle.add(Number(card.slot));
           if ((card.badgeDensity ?? 0) >= 0.45) {
             recordForensic({
               category: 'STATUS_OUT',
@@ -5701,7 +5708,7 @@ export default function LiveCapturePanel({
               : 'Contoh: BlueStacks memaparkan Slot #14 – #22'
           )}
         {captureMode === 'triple' &&
-          renderSourceCard('C', 'Sumber C — Skrin Bawah', 'Contoh: Slot #21 – #22 (tanpa ADB)')}
+          renderSourceCard('C', 'Sumber C — Page 3 (Bawah)', 'Fokus automatik baki Slot #20–#22 (tanpa ADB)')}
       </div>
         </>
       )}

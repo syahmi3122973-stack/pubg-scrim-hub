@@ -2758,19 +2758,30 @@ export function evaluateCaptureSensorHealth({
   if (bStatus && bStatus.level === 'error') issues.push(bStatus);
   if (cStatus && cStatus.level === 'error') issues.push(cStatus);
 
-  // Check overlapping slots across active sources (A/B and A/C/B/C in Triple mode)
+  // Check overlapping slots across active sources (in Triple A+B+C, Page 3 overlap on C is unavoidable in 3x3 layout)
   const slotsA = new Set((sourceA?.detectedSlots || []).filter(Boolean));
   const slotsB = new Set((sourceB?.detectedSlots || []).filter(Boolean));
   const slotsC = new Set((sourceC?.detectedSlots || []).filter(Boolean));
   const overlapAB = hasB ? [...slotsA].filter((s) => slotsB.has(s)) : [];
   const overlapAC = isTriple ? [...slotsA].filter((s) => slotsC.has(s)) : [];
   const overlapBC = isTriple ? [...slotsB].filter((s) => slotsC.has(s)) : [];
-  const overlap = [...new Set([...overlapAB, ...overlapAC, ...overlapBC])];
+  const newFromC = isTriple ? [...slotsC].filter((s) => !slotsA.has(s) && !slotsB.has(s)) : [];
+  const overlap = isTriple
+    ? newFromC.length === 0 && slotsC.size > 0
+      ? [...new Set([...overlapAC, ...overlapBC])]
+      : overlapAB.length >= 3
+      ? overlapAB
+      : []
+    : [...new Set([...overlapAB, ...overlapAC, ...overlapBC])];
   if (overlap.length > 0 && hasB) {
     issues.push({
       level: 'warn',
       code: 'SLOT_OVERLAP',
-      message: `Slot #${overlap.join(', #')} bertindih antara skrin (${isTriple ? 'A / B / C' : 'A & B'}). Laraskan halaman supaya liputan penuh #03–#22 tanpa bertindih.`,
+      message: isTriple
+        ? newFromC.length === 0
+          ? 'Sumber C tiada slot baharu — skrol Sumber C ke Page 3 (Slot #20–#22).'
+          : `Slot #${overlap.join(', #')} bertindih antara Sumber A & B. Skrol sedikit supaya baki #03–#22 lengkap.`
+        : `Slot #${overlap.join(', #')} bertindih antara skrin (A & B). Laraskan halaman supaya liputan penuh #03–#22 tanpa bertindih.`,
     });
   }
 
