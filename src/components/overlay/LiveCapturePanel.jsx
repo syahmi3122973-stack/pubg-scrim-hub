@@ -614,6 +614,7 @@ export default function LiveCapturePanel({
   const runPostMatchFullResultSweepRef = useRef(null);
   const prevHealthRef = useRef('ready');
   const scanningLockRef = useRef(false);
+  const trainSnapAtRef = useRef(0);
 
   const cropsRef = useRef(crops);
   const rowsRef = useRef(rows);
@@ -2876,6 +2877,39 @@ export default function LiveCapturePanel({
         }
       }
 
+      // Periodic 3-screen training snapshot recorder (1 clean frame per active source A/B/C every 15s)
+      if (isRunningRef.current && validResults.length > 0 && Date.now() - trainSnapAtRef.current >= 15000) {
+        trainSnapAtRef.current = Date.now();
+        for (const vr of validResults) {
+          const vc = workCanvasRefs.current[vr.slotKey];
+          if (!vc || !vc.width || !vc.height) continue;
+          const dSlots = (vr.scan?.cards || [])
+            .filter((c) => c?.isOccupied && c.slot)
+            .map((c) => Number(c.slot));
+          recordForensic({
+            category: 'TRAIN_SAMPLE',
+            action: 'TRAIN_FRAME',
+            reasonCode: 'TRAIN_FRAME',
+            priority: 'low',
+            source: vr.slotKey,
+            canvas: vc,
+            captureSnapshot: true,
+            cooldownMs: 0,
+            message: `Snapshot training Sumber ${vr.slotKey} (${vc.width}x${vc.height} · ${dSlots.length} kad)`,
+            details: {
+              source: vr.slotKey,
+              width: vc.width,
+              height: vc.height,
+              detectedSlots: dSlots,
+              remainingTeams: vr.scan?.remainingTeams ?? null,
+              remainingPlayers: vr.scan?.remainingPlayers ?? null,
+              captureMode: captureModeRef.current,
+              engineSource: engineSourceRef.current,
+            },
+          });
+        }
+      }
+
       // Feed structured per-player_uid observations + live batched binary 2-pass ONNX into Unified Rust Brain
       if (isRunningRef.current && validResults.length > 0) {
         const primaryScan = validResults[0].scan;
@@ -2914,6 +2948,50 @@ export default function LiveCapturePanel({
             } catch {
               onnxMap = {};
             }
+            // Log TESS_ONNX_DISAGREE across ALL active screens (A/B/C) with each screen's own canvas & ONNX slice
+            for (const vr of validResults) {
+              const vc = workCanvasRefs.current[vr.slotKey];
+              const srcOnnx = onnxBySource[vr.slotKey] || {};
+              const vCards = (vr.scan?.cards || []).filter((c) => c.isOccupied && c.slot && !c.skippedOverlap);
+              for (const c of vCards) {
+                (c.players || []).forEach((p, idx) => {
+                  const oPred = srcOnnx[`${Number(c.slot)}:${idx}`];
+                  const tessK = Number.isFinite(Number(p.kills)) ? Number(p.kills) : null;
+                  const rawOnnxK = oPred && Number.isFinite(Number(oPred.kills)) ? Number(oPred.kills) : null;
+                  const onnxC = oPred && Number.isFinite(Number(oPred.conf)) ? Number(oPred.conf) : null;
+                  const onnxK = rawOnnxK !== null && onnxC !== null && onnxC >= 0.7 ? rawOnnxK : null;
+                  if (tessK !== null && onnxK !== null && tessK !== onnxK) {
+                    recordForensic({
+                      category: 'KILL_REJECTED',
+                      action: 'CROSS_CHECK_DISAGREE',
+                      reasonCode: 'TESS_ONNX_DISAGREE',
+                      priority: 'high',
+                      slot: Number(c.slot),
+                      teamName: p.ign || '',
+                      before: tessK,
+                      after: onnxK,
+                      source: vr.slotKey,
+                      canvas: vc,
+                      cardRect: c.rect || (Number.isFinite(c.x) ? { x: c.x, y: c.y, w: c.w, h: c.h } : null),
+                      simNowMs,
+                      message: `[${vr.slotKey}] Tesseract (${tessK}K) vs ONNX (${onnxK}K, ${Math.round((onnxC || 0) * 100)}%) tak sepadan di Slot #${c.slot} baris ${idx + 1}`,
+                      details: {
+                        source: vr.slotKey,
+                        rowIndex: idx,
+                        playerUid: p.playerUid || `S${String(c.slot).padStart(2, '0')}_P${idx}`,
+                        ign: p.ign || '',
+                        tessKills: tessK,
+                        onnxKills: onnxK,
+                        onnxConf: onnxC,
+                        rowMaxLuma: Array.isArray(c.rowMaxLumas) ? c.rowMaxLumas[idx] ?? null : null,
+                        rawKillLine: Array.isArray(c.rawKillLines) ? c.rawKillLines[idx] ?? null : null,
+                      },
+                      captureSnapshot: true,
+                    });
+                  }
+                });
+              }
+            }
             const obsCards = baseCards.map((c) => ({
               slot: Number(c.slot),
               isDimmed: Boolean(c.isDimmed),
@@ -2924,36 +3002,7 @@ export default function LiveCapturePanel({
                 const tessK = Number.isFinite(Number(p.kills)) ? Number(p.kills) : null;
                 const rawOnnxK = oPred && Number.isFinite(Number(oPred.kills)) ? Number(oPred.kills) : null;
                 const onnxC = oPred && Number.isFinite(Number(oPred.conf)) ? Number(oPred.conf) : null;
-                // Ignore low-confidence ONNX guesses (< 70%) so ambiguous/dim crops abstain instead of causing false disagrees
                 const onnxK = rawOnnxK !== null && onnxC !== null && onnxC >= 0.7 ? rawOnnxK : null;
-                if (tessK !== null && onnxK !== null && tessK !== onnxK) {
-                  recordForensic({
-                    category: 'KILL_REJECTED',
-                    action: 'CROSS_CHECK_DISAGREE',
-                    reasonCode: 'TESS_ONNX_DISAGREE',
-                    priority: 'high',
-                    slot: Number(c.slot),
-                    teamName: p.ign || '',
-                    before: tessK,
-                    after: onnxK,
-                    source: 'A',
-                    canvas: wCanvas,
-                    cardRect: c.rect || (Number.isFinite(c.x) ? { x: c.x, y: c.y, w: c.w, h: c.h } : null),
-                    simNowMs,
-                    message: `Tesseract (${tessK}K) vs ONNX (${onnxK}K, ${Math.round((onnxC || 0) * 100)}%) tak sepadan di Slot #${c.slot} baris ${idx + 1}`,
-                    details: {
-                      rowIndex: idx,
-                      playerUid: p.playerUid || `S${String(c.slot).padStart(2, '0')}_P${idx}`,
-                      ign: p.ign || '',
-                      tessKills: tessK,
-                      onnxKills: onnxK,
-                      onnxConf: onnxC,
-                      rowMaxLuma: Array.isArray(c.rowMaxLumas) ? c.rowMaxLumas[idx] ?? null : null,
-                      rawKillLine: Array.isArray(c.rawKillLines) ? c.rawKillLines[idx] ?? null : null,
-                    },
-                    captureSnapshot: true,
-                  });
-                }
                 return {
                   playerUid: p.playerUid || `S${String(c.slot).padStart(2, '0')}_P${idx}`,
                   tessKills: tessK,

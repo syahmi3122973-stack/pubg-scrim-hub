@@ -2,8 +2,8 @@
 // Zero external dependencies. Keeps high-priority REJECTED / ANOMALY / DISAGREE snapshots protected from eviction.
 
 const MAX_EVENTS = 3000;
-const MAX_FULL_FRAMES = 120;
-const MAX_CARD_CROPS = 200;
+const MAX_FULL_FRAMES = 180;
+const MAX_CARD_CROPS = 300;
 const DEFAULT_COOLDOWN_MS = 800;
 
 let activeGlobalForensicRecorder = null;
@@ -269,6 +269,7 @@ export class LiveForensicRecorder {
     details = null,
     sweepSeq = null,
     simNowMs = null,
+    source = '',
     canvas = null,
     cardRect = null,
     captureSnapshot = false,
@@ -291,23 +292,26 @@ export class LiveForensicRecorder {
     let cropFile = '';
     let cropDataUrl = null;
 
+    const srcNorm = String(source || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
+    const srcTag = srcNorm ? `src${srcNorm}` : '';
     if (captureSnapshot && canvas && canvas.width > 0 && canvas.height > 0) {
-      const cdKey = `${slot ?? 'global'}:${rc || action}`;
+      const cdKey = `${srcTag || 'all'}:${slot ?? 'global'}:${rc || action}`;
       const lastCd = this.cooldowns.get(cdKey) || 0;
       const allowShot = cooldownMs <= 0 || nowMs - lastCd >= cooldownMs;
       if (allowShot) {
         this.cooldowns.set(cdKey, nowMs);
         const slotTag = slot != null ? `s${String(slot).padStart(2, '0')}` : 'all';
         const reasonTag = sanitizeToken(rc || action, 'evt').slice(0, 28);
+        const filePrefix = srcTag ? `${seqStr}_${srcTag}_${slotTag}_${reasonTag}` : `${seqStr}_${slotTag}_${reasonTag}`;
 
-        // Reuse identical full frame if another card on the exact same scan sweep (<250ms) just saved it
-        const frameGroupKey = `${sweepSeq ?? ''}:${Math.floor(nowMs / 250)}`;
+        // Reuse identical full frame ONLY for the exact same screen/source within the same scan sweep (<250ms)
+        const frameGroupKey = `${srcTag || 'all'}:${sweepSeq ?? ''}:${Math.floor(nowMs / 250)}`;
         if (this.lastFrameKey === frameGroupKey && this.lastFrameFile && this.frames.has(this.lastFrameFile)) {
           frameFile = this.lastFrameFile;
         } else {
-          const fullUrl = captureFullFrameJpeg(canvas, 0.68);
+          const fullUrl = captureFullFrameJpeg(canvas, 0.72);
           if (fullUrl) {
-            frameFile = `${seqStr}_${slotTag}_${reasonTag}.jpg`;
+            frameFile = `${filePrefix}.jpg`;
             this._evictIfNeeded(this.frames, MAX_FULL_FRAMES);
             this.frames.set(frameFile, { dataUrl: fullUrl, priority, seq: this.seq });
             frameDataUrl = fullUrl;
@@ -318,9 +322,9 @@ export class LiveForensicRecorder {
         }
 
         if (cardRect) {
-          const cropUrl = captureCardCropJpeg(canvas, cardRect, this.scratchCanvas, 0.82);
+          const cropUrl = captureCardCropJpeg(canvas, cardRect, this.scratchCanvas, 0.84);
           if (cropUrl) {
-            cropFile = `${seqStr}_${slotTag}_${reasonTag}_crop.jpg`;
+            cropFile = `${filePrefix}_crop.jpg`;
             this._evictIfNeeded(this.crops, MAX_CARD_CROPS);
             this.crops.set(cropFile, { dataUrl: cropUrl, priority, seq: this.seq });
             cropDataUrl = cropUrl;
@@ -336,6 +340,7 @@ export class LiveForensicRecorder {
       sweepSeq: Number.isFinite(Number(sweepSeq)) ? Number(sweepSeq) : null,
       matchNo: this.matchNo,
       matchId: this.matchId,
+      source: srcNorm || null,
       category: cat,
       action: String(action || ''),
       reasonCode: rc,
