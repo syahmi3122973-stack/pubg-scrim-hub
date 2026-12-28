@@ -2650,8 +2650,8 @@ export default function OverlayMotionStudioView({
           out = { ...out };
           delete out.posterCustomBgUrl;
         }
-        // Keep Cloudflare Worker WS messages under its 256 KiB ceiling so live IN/OUT updates never drop silently
-        if (Array.isArray(out.rows) && JSON.stringify(out).length > 240000) {
+        // Strip heavy inline data: logos above 80 KiB (receiver preserves prevLogo) so live aliveCount/OUT patches never stall or drop on WS/Supabase
+        if (Array.isArray(out.rows) && JSON.stringify(out).length > 80000) {
           out = {
             ...out,
             rows: out.rows.map((r) => {

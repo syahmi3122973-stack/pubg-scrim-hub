@@ -1973,7 +1973,12 @@ export function computeStandingsSorted(standings) {
         if (eliminated) {
           aliveCount = 0;
           aliveMask = [false, false, false, false];
-        } else if (Number.isFinite(Number(activeScore?.aliveCount))) {
+        } else if (
+          activeScore?.aliveCount !== null &&
+          activeScore?.aliveCount !== undefined &&
+          activeScore?.aliveCount !== '' &&
+          Number.isFinite(Number(activeScore.aliveCount))
+        ) {
           aliveCount = Math.max(0, Math.min(4, Math.round(Number(activeScore.aliveCount))));
           aliveMask = [0, 1, 2, 3].map((k) => k < aliveCount);
         } else if (Array.isArray(activeScore?.aliveMask) && activeScore.aliveMask.length > 0) {

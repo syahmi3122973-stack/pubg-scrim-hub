@@ -49,9 +49,14 @@ function resolveWidgetFont(fontName) {
   return resolveFontFamilyByName(key);
 }
 
-function normalizeAliveMask(mask, aliveCount = 0) {
+function normalizeAliveMask(mask, aliveCount = null) {
   let count = 0;
-  if (Number.isFinite(Number(aliveCount)) && (Number(aliveCount) > 0 || !mask)) {
+  if (
+    aliveCount !== null &&
+    aliveCount !== undefined &&
+    aliveCount !== '' &&
+    Number.isFinite(Number(aliveCount))
+  ) {
     count = Math.max(0, Math.min(4, Math.round(Number(aliveCount))));
   } else if (Array.isArray(mask) && mask.length >= 1) {
     count = Math.max(0, Math.min(4, mask.slice(0, 4).filter(Boolean).length));
@@ -1026,8 +1031,8 @@ export function Top4EndgameHudView({
       >
         {teams.map((team) => {
           const overallRank = rankBySlot?.get(team.slotNumber) ?? '-';
-          const aliveArr = normalizeAliveMask(team.aliveMask, team.aliveCount ?? 0);
           const eliminated = Boolean(team.isEliminated || (team.aliveCount ?? 0) === 0);
+          const aliveArr = normalizeAliveMask(team.aliveMask, eliminated ? 0 : (team.aliveCount ?? 0));
           const winProb = top4Probs.get(team.slotNumber) ?? 0;
           const isProbLeader = !eliminated && winProb > 0 && winProb === top4LeaderPct;
 
@@ -1338,7 +1343,7 @@ export const LiveSidebarView = React.forwardRef(function LiveSidebarView(
           {sortedLeaderboard.map((team, idx) => {
             const rank = idx + 1;
             const eliminated = Boolean(team.isEliminated || (team.aliveCount ?? 0) === 0);
-            const aliveArr = normalizeAliveMask(team.aliveMask, team.aliveCount ?? 0);
+            const aliveArr = normalizeAliveMask(team.aliveMask, eliminated ? 0 : (team.aliveCount ?? 0));
             const showThroneCrown =
               crownCfg.enabled &&
               ((pinnedWidgetKey === 'throneCrown' && idx === 0) ||
