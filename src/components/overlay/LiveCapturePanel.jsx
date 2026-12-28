@@ -2183,7 +2183,12 @@ export default function LiveCapturePanel({
           const wasAbsentDns = Boolean(prevSt.absentDns);
           const isRanklessGhostOut = Boolean(prevSt.eliminated && !prevSt.elimRank);
           const gainedKillWhileOut = Boolean(
-            prevSt.eliminated && killChanged && nextKills > (Number(prevSt.kills) || 0) && !card.isEliminated && !card.hasElimsBadge
+            prevSt.eliminated &&
+              killChanged &&
+              nextKills > (Number(prevSt.kills) || 0) &&
+              !card.isEliminated &&
+              !card.hasElimsBadge &&
+              (cardP98 >= 155 || brightAliveRowCount >= 1)
           );
           const dnsVisibleAliveOnScreen =
             (wasAbsentDns || isRanklessGhostOut || gainedKillWhileOut) && !card.isEliminated && !card.hasElimsBadge;

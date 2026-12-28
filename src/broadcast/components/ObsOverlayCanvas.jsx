@@ -190,13 +190,13 @@ function HelmetIcon({ alive, aliveColor = '#2DD4A0' }) {
     >
       <path
         d="M12 3C7.2 3 3.5 6.8 3.5 11.6v3.2c0 1.4.8 2.6 2 3.2l1.8.9c.5.2 1.1.3 1.7.1V15h10v-3.4C19 6.8 16.8 3 12 3z"
-        fill={alive ? aliveColor : '#52525B'}
-        fillOpacity={alive ? 0.96 : 0.65}
+        fill={alive ? aliveColor : '#3F3F46'}
+        fillOpacity={alive ? 0.96 : 0.25}
       />
       <path
         d="M10.5 11.2h8.2v2.4h-8.2z"
         fill={alive ? '#090B10' : '#18181B'}
-        fillOpacity={alive ? 0.72 : 0.85}
+        fillOpacity={alive ? 0.72 : 0.45}
       />
     </svg>
   );
@@ -1022,7 +1022,7 @@ export function Top4EndgameHudView({
       {/* 4 separate sleek PMGC-style horizontal team cards, always centered for 4/3/2/1 teams */}
       <div
         data-top4-body
-        className="relative flex flex-nowrap items-stretch justify-center gap-3.5"
+        className="relative flex flex-nowrap items-stretch justify-center gap-2.5"
       >
         {teams.map((team) => {
           const overallRank = rankBySlot?.get(team.slotNumber) ?? '-';
@@ -1034,7 +1034,7 @@ export function Top4EndgameHudView({
           return (
             <div
               key={team.slotNumber}
-              className="relative w-[304px] shrink-0 overflow-hidden shadow-2xl"
+              className="relative w-[258px] shrink-0 overflow-hidden shadow-2xl"
               style={{
                 opacity: eliminated ? 0.48 : 1,
                 border: isProbLeader ? `1px solid ${hexToRgba(w.lastManColor || '#FFFFFF', 0.65)}` : lineCss,
@@ -1100,7 +1100,7 @@ export function Top4EndgameHudView({
 
                 {/* Right Dark Status Section with 4 PUBG Helmet Icons (shrink-0 = guaranteed unclipped!) */}
                 <div
-                  className="flex items-center justify-center gap-1.5 px-2.5 shrink-0 min-w-[134px]"
+                  className="flex items-center justify-center gap-1 px-2 shrink-0 min-w-[112px]"
                   style={rightStyle}
                 >
                   {aliveArr.map((isAlive, idx) => (

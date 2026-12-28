@@ -47,6 +47,7 @@ function standingsToLeaderboard(standings) {
     : 0;
   const overallSorted = computeStandingsSorted(standings);
   const overallById = new Map(overallSorted.map((r) => [r.id, r]));
+  const overallRankById = new Map(overallSorted.map((r, idx) => [r.id, idx + 1]));
 
   const teams = [];
   for (let i = 0; i < rows.length; i += 1) {
@@ -89,6 +90,7 @@ function standingsToLeaderboard(standings) {
       teamLogoPath: r.logoUrl ? sanitizeRemoteAssetUrl(String(r.logoUrl)) : '',
       teamKills: Math.max(0, Number(score.kills) || 0),
       overallPoints: ov ? ov.totalPts : Math.max(0, Number(score.kills) || 0),
+      overallRank: overallRankById.get(id) ?? 999,
       isEliminated,
       aliveCount,
       aliveMask: [0, 1, 2, 3].map((idx) => idx < aliveCount),
@@ -99,6 +101,7 @@ function standingsToLeaderboard(standings) {
 
   teams.sort(
     (a, b) =>
+      (a.overallRank ?? 999) - (b.overallRank ?? 999) ||
       computeLiveOverallPts(b) - computeLiveOverallPts(a) ||
       b.teamKills - a.teamKills ||
       a.slotNumber - b.slotNumber
@@ -278,7 +281,9 @@ export default function RemotePmgcOverlayLayer({
   const top4LeaderPct = useMemo(() => Math.max(...Array.from(top4Probs.values()), 0), [top4Probs]);
   const rankBySlot = useMemo(() => {
     const list = snapshot.leaderboard.length > 0 ? snapshot.leaderboard : top4Teams;
-    return new Map(list.map((t, i) => [t.slotNumber, i + 1]));
+    return new Map(
+      list.map((t, i) => [t.slotNumber, Number.isFinite(t.overallRank) && t.overallRank < 999 ? t.overallRank : i + 1])
+    );
   }, [snapshot.leaderboard, top4Teams]);
 
   const showTop4 =
