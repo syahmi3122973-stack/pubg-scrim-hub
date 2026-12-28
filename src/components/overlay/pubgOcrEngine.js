@@ -321,7 +321,7 @@ function parseKillsLineMeta(rawText) {
     .replace(/(?:^|\s)[OQDU[\]()@©]+(?=\s+(?:elim|e\b|s[a-z]{2,}|dmn|denn|emn|ebm|skm|shn|sb))/g, ' 0 ')
     .replace(/O(?=\s*(?:elim|e\b))/gi, '0')
     .replace(/(?:^|\s)[Il|!]+(?=\s+(?:elim|e\b|d[a-z]{2,}|m[a-z]{2,}|s[a-z]{2,}|[a-z]{4,}))/g, ' 1 ')
-    .replace(/^B(?=\s*(?:elim|e|d))/g, '6');
+    .replace(/^[Bb](?=\s*(?:elim|e|d))/g, '6');
 
   // Prefer number cleanly followed by whitespace + elim-word, avoiding '31' merged with 'e'/'l'
   const mWord = fixed.match(/(?:^|\s)(\d{1,2})\s+(?:e|elim|elims|elimination|eliminations|d[a-z]*on|[a-z]{4,})/i);
@@ -1247,10 +1247,12 @@ function isolateLeadingDigitCanvas(lineCanvas) {
 async function readIsolatedDigitCandidate(worker, lineCanvas, lineHint = null) {
   const iso = isolateLeadingDigitCanvas(lineCanvas);
   if (!iso) return null;
-  if (iso.looksLikeEleven) return 11;
-  if (iso.looksLikeFive) return 5;
-  if (iso.looksLikeNine && (lineHint === null || lineHint === 6 || lineHint === 9 || lineHint === 8)) return 9;
-  if (iso.looksLikeSix && (lineHint !== 9 || iso.sixStrict)) return 6;
+  if (iso.looksLikeEleven) return { value: 11, conf: 95 };
+  if (iso.looksLikeFive) return { value: 5, conf: 95 };
+  if (iso.looksLikeNine && (lineHint === null || lineHint === 6 || lineHint === 9 || lineHint === 8)) {
+    return { value: 9, conf: 92 };
+  }
+  if (iso.looksLikeSix && (lineHint !== 9 || iso.sixStrict)) return { value: 6, conf: 92 };
 
   const psmList = iso.singleDigitLikely ? ['10', '8', '7'] : ['7', '8'];
   for (const psm of psmList) {
@@ -1275,7 +1277,8 @@ async function readIsolatedDigitCandidate(worker, lineCanvas, lineHint = null) {
     if (val === 6 && lineHint === 9 && !iso.sixStrict) {
       val = 9;
     }
-    return val;
+    const conf = Number(dRes?.data?.confidence) || 0;
+    return { value: val, conf };
   }
   return null;
 }
@@ -1285,8 +1288,9 @@ async function readIsolatedDigitCandidate(worker, lineCanvas, lineHint = null) {
  * and PUBG Mobile singular/plural grammar checks ("1 elimination" vs "X eliminations").
  */
 async function recognizeKillsInRow(worker, canvas, band, x, w, isGoldBg) {
-  const kx = x + w * 0.72;
-  const kw = w * 0.26;
+  // Start past the floating supply-crate button (right edge ~0.719 of right card width)
+  const kx = x + w * 0.735;
+  const kw = w * 0.245;
   const padY = Math.max(1, Math.round(band.h * 0.085));
   const cropH = Math.max(8, band.h + padY * 2);
   // Keep upscaled digit height in Tesseract LSTM's optimal ~56-70px range at any screenshot resolution
@@ -1310,13 +1314,14 @@ async function recognizeKillsInRow(worker, canvas, band, x, w, isGoldBg) {
   });
   const res1 = await worker.recognize(lineCropA);
   const meta1 = parseKillsLineMeta(res1?.data?.text);
+  const conf1 = Number(res1?.data?.confidence) || 0;
   if (meta1.isSingular && (meta1.kills === null || meta1.kills <= 1)) {
     return 1;
   }
 
   // Verify leading digit on dedicated isolated numeric crop using Live Capture's structural classifier
   const d1 = await readIsolatedDigitCandidate(worker, lineCropA, meta1.kills);
-  if (meta1.kills !== null && d1 !== null && meta1.kills === d1 && !(meta1.isPlural && d1 === 1)) {
+  if (meta1.kills !== null && d1 !== null && meta1.kills === d1.value && !(meta1.isPlural && d1.value === 1)) {
     return meta1.kills;
   }
 
@@ -1336,6 +1341,7 @@ async function recognizeKillsInRow(worker, canvas, band, x, w, isGoldBg) {
   });
   const res2 = await worker.recognize(lineCropB);
   const meta2 = parseKillsLineMeta(res2?.data?.text);
+  const conf2 = Number(res2?.data?.confidence) || 0;
   if (meta2.isSingular && (meta2.kills === null || meta2.kills <= 1)) {
     return 1;
   }
@@ -1358,6 +1364,7 @@ async function recognizeKillsInRow(worker, canvas, band, x, w, isGoldBg) {
   worker.__shParamKey = null;
   const res3 = await worker.recognize(lineCropC);
   const meta3 = parseKillsLineMeta(res3?.data?.text);
+  const conf3 = Number(res3?.data?.confidence) || 0;
   if (meta3.isSingular && (meta3.kills === null || meta3.kills <= 1)) {
     return 1;
   }
@@ -1365,18 +1372,20 @@ async function recognizeKillsInRow(worker, canvas, band, x, w, isGoldBg) {
 
   const pluralSeen = meta1.isPlural || meta2.isPlural || meta3.isPlural;
   const votes = new Map();
-  const addVote = (val, weight) => {
+  const addVote = (val, weight, conf = 80) => {
     if (val === null || val === undefined || !Number.isFinite(val)) return;
+    // Scale down low-confidence guesses (e.g. isolated '6' guessed as '5' at conf=35)
+    const confFactor = conf >= 75 ? 1 : conf >= 55 ? 0.65 : 0.25;
     // If line clearly says plural "eliminations", 1 is grammatically impossible in PUBG Mobile
-    const wgt = pluralSeen && val === 1 ? weight * 0.2 : weight;
+    const wgt = (pluralSeen && val === 1 ? weight * 0.2 : weight) * confFactor;
     votes.set(val, (votes.get(val) || 0) + wgt);
   };
-  addVote(d2, 2.0);
-  addVote(d1, 2.0);
-  addVote(d3, 1.9);
-  addVote(meta2.kills, 1.9);
-  addVote(meta3.kills, 1.8);
-  addVote(meta1.kills, 1.6);
+  addVote(d2?.value, 2.0, d2?.conf);
+  addVote(d1?.value, 2.0, d1?.conf);
+  addVote(d3?.value, 1.9, d3?.conf);
+  addVote(meta2.kills, 1.9, conf2);
+  addVote(meta3.kills, 1.8, conf3);
+  addVote(meta1.kills, 1.6, conf1);
 
   let bestVal = null;
   let bestWeight = 0;
@@ -1398,9 +1407,10 @@ async function readRankBlockFromRegion(
   const rank = fixedRank || (await recognizeCardRankNumber(worker, canvas, { x, y, w, h }));
   if (!rank && !allowZeroRank) return null;
 
-  const ignBands = detectActiveRowBands(ctx, x + w * 0.2, y + h * 0.04, w * 0.48, h * 0.92, 4, isGoldBg);
+  // Stop IGN scan before the floating supply-crate button (~0.664 of right card width) so it never merges row 3 & 4
+  const ignBands = detectActiveRowBands(ctx, x + w * 0.2, y + h * 0.04, w * 0.44, h * 0.92, 4, isGoldBg);
   // Also scan the right "X eliminations" column so players with blank/invisible IGNs (e.g. Rank 18 row 4: "2 eliminations") are never skipped
-  const killBands = detectActiveRowBands(ctx, x + w * 0.72, y + h * 0.04, w * 0.25, h * 0.92, 4, isGoldBg);
+  const killBands = detectActiveRowBands(ctx, x + w * 0.735, y + h * 0.04, w * 0.24, h * 0.92, 4, isGoldBg);
   const bands = [...ignBands];
   for (const kb of killBands) {
     const kMid = kb.y + kb.h / 2;
@@ -1414,7 +1424,7 @@ async function readRankBlockFromRegion(
   for (const band of bands) {
     const ignScale = Math.max(1.4, Math.min(4.0, 42 / Math.max(8, band.h)));
     const retryIgnScale = Math.max(1.8, Math.min(5.0, 56 / Math.max(8, band.h)));
-    const ignCrop = prepareOcrCropCanvas(canvas, x + w * 0.2, band.y, w * 0.5, band.h, {
+    const ignCrop = prepareOcrCropCanvas(canvas, x + w * 0.2, band.y, w * 0.44, band.h, {
       scale: ignScale,
       mode: isGoldBg ? 'blue' : 'luma',
       adaptiveBg: true,
@@ -1430,7 +1440,7 @@ async function readRankBlockFromRegion(
     const ignRes = await worker.recognize(ignCrop);
     let ign = cleanOcrIgnLine(ignRes?.data?.text);
     if (ign.length < 3) {
-      const retryIgnCrop = prepareOcrCropCanvas(canvas, x + w * 0.205, band.y, w * 0.495, band.h, {
+      const retryIgnCrop = prepareOcrCropCanvas(canvas, x + w * 0.205, band.y, w * 0.435, band.h, {
         scale: retryIgnScale,
         mode: isGoldBg ? 'blue' : 'luma',
         adaptiveBg: true,
@@ -1799,6 +1809,20 @@ export function finalizeMatchResultBlocks(blocksByRank, attendanceRoster = []) {
     }
   }
 
+  // Remap impossible out-of-range rank (e.g. #21 in a 20-team lobby) into the missing 1..N rank slot
+  if (activeRoster.length >= 2) {
+    const present = new Set(matchedResults.map((r) => r.rank));
+    const missingInRange = [];
+    for (let rk = 1; rk <= activeRoster.length; rk += 1) {
+      if (!present.has(rk)) missingInRange.push(rk);
+    }
+    const overRange = matchedResults.filter((r) => r.rank > activeRoster.length);
+    if (overRange.length === 1 && missingInRange.length === 1) {
+      overRange[0].rank = missingInRange[0];
+      matchedResults.sort((a, b) => a.rank - b.rank);
+    }
+  }
+
   return {
     results: matchedResults,
     mvp: topMvp.kills >= 0 ? topMvp : null,
@@ -1830,7 +1854,7 @@ export async function extractMatchResultsFromFiles(files, attendanceRoster = [],
         label: `Memproses Result ${fIdx + 1}/${fileList.length}…`,
       });
 
-      const { canvas, ctx, width, height } = await loadImageToCanvas(fileList[fIdx], 710);
+      const { canvas, ctx, width, height } = await loadImageToCanvas(fileList[fIdx], 1080);
       const geo = detectResultTableGeometry(ctx, width, height);
       const candidates = [];
 
