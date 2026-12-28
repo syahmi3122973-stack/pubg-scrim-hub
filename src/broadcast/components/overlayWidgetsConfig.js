@@ -223,6 +223,10 @@ export const DEFAULT_OVERLAY_WIDGETS = {
     bannerShape: 'rect',
     bannerSkewPx: 0,
     surfaceStyle: 'faceted',
+    gradType: 'linear',
+    gradAngle: 115,
+    gradTarget: 'left',
+    gradStops: [],
     fontWeightStyle: 'normal',
     padX: 16,
     padY: 12,
@@ -462,6 +466,10 @@ export function mergeOverlayWidgets(raw) {
         lastManColor: normHex(r.lastManColor, def.lastManColor),
         displayFont: normFont(r.displayFont, def.displayFont),
         numberFont: normFont(r.numberFont, def.numberFont),
+        gradType: r.gradType === 'radial' ? 'radial' : 'linear',
+        gradAngle: Math.round(clamp(r.gradAngle, 0, 360, 115)),
+        gradTarget: ['left', 'right', 'both'].includes(r.gradTarget) ? r.gradTarget : 'left',
+        gradStops: normalizeGradStops(r.gradStops),
       };
     } else if (key === 'statusPill' || key === 'liveSidebar') {
       out[key] = {
@@ -478,6 +486,51 @@ export function mergeOverlayWidgets(raw) {
   }
 
   return out;
+}
+
+export function normalizeGradStops(raw) {
+  if (!Array.isArray(raw) || raw.length < 2) return [];
+  return raw
+    .slice(0, 5)
+    .map((s) => ({
+      color: normHex(s?.color, '#2563EB'),
+      pos: Math.round(clamp(s?.pos, 0, 100, 0)),
+      opacity: Number(clamp(s?.opacity, 0, 1, 1).toFixed(2)),
+    }))
+    .sort((a, b) => a.pos - b.pos);
+}
+
+/**
+ * Builds the exact CSS background for HUD Top 4 cards from designer gradient controls.
+ * Falls back cleanly to `accentColor` -> `bgColor2` when `gradStops` is empty.
+ */
+export function buildTop4GradientCss(w, { forceGradientOnly = false } = {}) {
+  const op = clamp(w?.bgOpacity, 0, 1, 0.88);
+  const sStyle = w?.surfaceStyle || 'faceted';
+  const rawStops = normalizeGradStops(w?.gradStops);
+  const stops =
+    rawStops.length >= 2
+      ? rawStops
+      : [
+          { color: normHex(w?.accentColor, '#250B3B'), pos: 0, opacity: 1 },
+          { color: normHex(w?.bgColor2, shadeHex(w?.accentColor || '#250B3B', 0.55)), pos: 100, opacity: 1 },
+        ];
+  const stopStr = stops
+    .map((s) => `${hexToRgba(s.color, forceGradientOnly ? s.opacity : s.opacity * op)} ${s.pos}%`)
+    .join(', ');
+
+  if (!forceGradientOnly && sStyle === 'solid') {
+    return hexToRgba(stops[0].color, stops[0].opacity * op);
+  }
+  const angle = Math.round(clamp(w?.gradAngle, 0, 360, 115));
+  const core =
+    w?.gradType === 'radial'
+      ? `radial-gradient(circle at 50% 50%, ${stopStr})`
+      : `linear-gradient(${angle}deg, ${stopStr})`;
+  if (!forceGradientOnly && sStyle === 'faceted') {
+    return `linear-gradient(125deg, rgba(255,255,255,0.14) 0%, rgba(255,255,255,0) 36%), ${core}`;
+  }
+  return core;
 }
 
 export function hexToRgba(hex, opacity = 0.95) {

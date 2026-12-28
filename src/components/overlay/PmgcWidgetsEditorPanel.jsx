@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import UmSlider from './UmSlider';
 import { OVERLAY_FONT_PRESETS } from './overlayEngine';
 import {
@@ -7,9 +7,429 @@ import {
   OVERLAY_WIDGET_META,
   WIDGET_SAMPLE_EVENTS,
   buildThemeFromSideRanking,
+  buildTop4GradientCss,
   flushOverlayWidgetsSync,
   mergeOverlayWidgets,
+  normalizeGradStops,
+  shadeHex,
 } from '../../broadcast/components/overlayWidgetsConfig';
+
+const TOP4_GRADIENT_PRESETS = [
+  {
+    label: 'Ice → Ember',
+    angle: 100,
+    type: 'linear',
+    stops: [
+      { color: '#67E8F9', pos: 0, opacity: 1 },
+      { color: '#3B82F6', pos: 45, opacity: 1 },
+      { color: '#EA580C', pos: 100, opacity: 1 },
+    ],
+  },
+  {
+    label: 'Cyber Neon',
+    angle: 115,
+    type: 'linear',
+    stops: [
+      { color: '#06B6D4', pos: 0, opacity: 1 },
+      { color: '#6366F1', pos: 52, opacity: 1 },
+      { color: '#EC4899', pos: 100, opacity: 1 },
+    ],
+  },
+  {
+    label: 'Gold Royal',
+    angle: 135,
+    type: 'linear',
+    stops: [
+      { color: '#FDE047', pos: 0, opacity: 1 },
+      { color: '#D97706', pos: 55, opacity: 1 },
+      { color: '#451A03', pos: 100, opacity: 1 },
+    ],
+  },
+  {
+    label: 'Crimson Dark',
+    angle: 120,
+    type: 'linear',
+    stops: [
+      { color: '#DC2626', pos: 0, opacity: 1 },
+      { color: '#7F1D1D', pos: 60, opacity: 1 },
+      { color: '#09090B', pos: 100, opacity: 1 },
+    ],
+  },
+  {
+    label: 'Emerald',
+    angle: 110,
+    type: 'linear',
+    stops: [
+      { color: '#34D399', pos: 0, opacity: 1 },
+      { color: '#047857', pos: 58, opacity: 1 },
+      { color: '#022C22', pos: 100, opacity: 1 },
+    ],
+  },
+  {
+    label: 'Obsidian',
+    angle: 180,
+    type: 'linear',
+    stops: [
+      { color: '#3F3F46', pos: 0, opacity: 1 },
+      { color: '#18181B', pos: 50, opacity: 1 },
+      { color: '#09090B', pos: 100, opacity: 1 },
+    ],
+  },
+];
+
+const GRAD_ANGLE_CHIPS = [0, 90, 115, 135, 180, 270];
+
+function Top4GradientStudio({ style, patchWidget }) {
+  const trackRef = useRef(null);
+  const draggingIdxRef = useRef(-1);
+  const [selectedIdx, setSelectedIdx] = useState(0);
+
+  const stops =
+    Array.isArray(style.gradStops) && style.gradStops.length >= 2
+      ? normalizeGradStops(style.gradStops)
+      : [
+          { color: style.accentColor || '#250B3B', pos: 0, opacity: 1 },
+          { color: style.bgColor2 || shadeHex(style.accentColor || '#250B3B', 0.55), pos: 100, opacity: 1 },
+        ];
+  const safeSel = Math.min(selectedIdx, stops.length - 1);
+  const curStop = stops[safeSel];
+  const [hexDraft, setHexDraft] = useState(curStop.color.toUpperCase());
+  useEffect(() => {
+    setHexDraft(curStop.color.toUpperCase());
+  }, [curStop.color, safeSel]);
+  const previewCss = buildTop4GradientCss({ ...style, gradStops: stops }, { forceGradientOnly: true });
+
+  const commitStops = (nextStops, immediate = false) => {
+    const clean = nextStops
+      .slice(0, 5)
+      .map((s) => ({ ...s, pos: Math.max(0, Math.min(100, Math.round(s.pos))) }));
+    patchWidget({ gradStops: clean }, immediate);
+  };
+
+  const posFromClientX = (clientX) => {
+    const rect = trackRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0) return 50;
+    return Math.max(0, Math.min(100, Math.round(((clientX - rect.left) / rect.width) * 100)));
+  };
+
+  const handleTrackClick = (e) => {
+    if (stops.length >= 5) return;
+    if (e.target !== e.currentTarget) return;
+    const pos = posFromClientX(e.clientX);
+    const baseColor = curStop?.color || '#FFFFFF';
+    const next = [...stops, { color: baseColor, pos, opacity: 1 }].sort((a, b) => a.pos - b.pos);
+    const newIdx = next.findIndex((s) => s.pos === pos && s.color === baseColor);
+    setSelectedIdx(newIdx >= 0 ? newIdx : next.length - 1);
+    commitStops(next, true);
+  };
+
+  const handleHandlePointerDown = (idx, e) => {
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    draggingIdxRef.current = idx;
+    setSelectedIdx(idx);
+  };
+
+  const handleHandlePointerMove = (e) => {
+    const idx = draggingIdxRef.current;
+    if (idx < 0) return;
+    const nextPos = posFromClientX(e.clientX);
+    const next = stops.map((s, i) => (i === idx ? { ...s, pos: nextPos } : s));
+    commitStops(next, false);
+  };
+
+  const handleHandlePointerUp = (e) => {
+    if (draggingIdxRef.current < 0) return;
+    e.currentTarget.releasePointerCapture?.(e.pointerId);
+    draggingIdxRef.current = -1;
+    const sorted = [...stops].sort((a, b) => a.pos - b.pos);
+    commitStops(sorted, true);
+    flushOverlayWidgetsSync();
+  };
+
+  const updateStop = (patch, immediate = false) => {
+    const next = stops.map((s, i) => (i === safeSel ? { ...s, ...patch } : s));
+    commitStops(next, immediate);
+  };
+
+  const removeStop = () => {
+    if (stops.length <= 2) return;
+    const next = stops.filter((_, i) => i !== safeSel);
+    setSelectedIdx(Math.max(0, safeSel - 1));
+    commitStops(next, true);
+  };
+
+  const reverseStops = () => {
+    const next = stops
+      .map((s) => ({ ...s, pos: 100 - s.pos }))
+      .sort((a, b) => a.pos - b.pos);
+    commitStops(next, true);
+  };
+
+  const distributeStops = () => {
+    const next = stops.map((s, i) => ({
+      ...s,
+      pos: Math.round((i / Math.max(1, stops.length - 1)) * 100),
+    }));
+    commitStops(next, true);
+  };
+
+  return (
+    <div className="pt-2.5 border-t border-white/[0.06] space-y-2.5">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[11px] font-semibold text-zinc-100">Gradient Studio</span>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={reverseStops}
+            title="Songsangkan arah warna"
+            className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[9px] font-bold text-zinc-200 cursor-pointer"
+          >
+            ⇄ Balik
+          </button>
+          <button
+            type="button"
+            onClick={distributeStops}
+            title="Ratakan jarak semua stop"
+            className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[9px] font-bold text-zinc-200 cursor-pointer"
+          >
+            Ratakan
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              patchWidget(
+                { gradStops: [], gradAngle: 115, gradType: 'linear', gradTarget: 'left', surfaceStyle: 'faceted' },
+                true
+              )
+            }
+            className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[9px] font-bold text-zinc-300 cursor-pointer"
+          >
+            Reset
+          </button>
+        </div>
+      </div>
+
+      {/* Surface Style + Target Zone */}
+      <div className="grid grid-cols-2 gap-1.5">
+        <div className="flex p-0.5 rounded-lg bg-[#0A0A0C] gap-0.5">
+          {[
+            { id: 'solid', label: 'Solid' },
+            { id: 'gradient', label: 'Grad' },
+            { id: 'faceted', label: 'Facet' },
+          ].map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => patchWidget({ surfaceStyle: opt.id }, true)}
+              className={`flex-1 py-1 rounded-md text-[10px] font-bold cursor-pointer transition ${
+                (style.surfaceStyle || 'faceted') === opt.id
+                  ? 'bg-[#D7FF00] text-zinc-950'
+                  : 'text-zinc-400 hover:text-white'
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+        <div className="flex p-0.5 rounded-lg bg-[#0A0A0C] gap-0.5">
+          {[
+            { id: 'left', label: 'Kiri' },
+            { id: 'right', label: 'Kanan' },
+            { id: 'both', label: 'Kedua' },
+          ].map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => patchWidget({ gradTarget: opt.id }, true)}
+              className={`flex-1 py-1 rounded-md text-[10px] font-bold cursor-pointer transition ${
+                (style.gradTarget || 'left') === opt.id
+                  ? 'bg-white text-zinc-950'
+                  : 'text-zinc-400 hover:text-white'
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Interactive Multi-Stop Gradient Bar */}
+      <div className="space-y-1">
+        <div
+          ref={trackRef}
+          onClick={handleTrackClick}
+          onPointerMove={handleHandlePointerMove}
+          onPointerUp={handleHandlePointerUp}
+          title={stops.length < 5 ? 'Klik bar untuk tambah stop warna (maks 5), seret pin untuk ubah posisi' : 'Seret pin untuk ubah posisi warna'}
+          className="relative h-7 rounded-lg cursor-crosshair select-none touch-none ring-1 ring-white/15"
+          style={{ background: previewCss }}
+        >
+          {stops.map((s, idx) => {
+            const active = idx === safeSel;
+            return (
+              <button
+                key={`${idx}-${s.pos}`}
+                type="button"
+                aria-label={`Stop ${idx + 1} (${s.pos}%)`}
+                onPointerDown={(e) => handleHandlePointerDown(idx, e)}
+                style={{ left: `${s.pos}%`, backgroundColor: s.color }}
+                className={`absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-4 h-7 rounded-full border-2 shadow-lg cursor-ew-resize transition-transform ${
+                  active ? 'border-[#D7FF00] scale-110 z-20' : 'border-white/90 z-10 hover:scale-105'
+                }`}
+              />
+            );
+          })}
+        </div>
+        <div className="flex items-center justify-between text-[9px] font-mono text-zinc-500">
+          <span>{stops.length}/5 stop · klik bar tambah warna</span>
+          <span>Stop #{safeSel + 1}: {curStop.pos}%</span>
+        </div>
+      </div>
+
+      {/* Selected Stop Inspector (flat single row + opacity slider) */}
+      <div className="space-y-2">
+        <div className="flex items-center gap-1.5">
+          <input
+            type="color"
+            aria-label="Warna stop dipilih"
+            value={curStop.color}
+            onChange={(e) => updateStop({ color: e.target.value }, false)}
+            className="w-8 h-7 rounded bg-transparent border border-white/15 cursor-pointer shrink-0"
+          />
+          <input
+            type="text"
+            aria-label="Kod hex stop"
+            value={hexDraft}
+            maxLength={7}
+            onChange={(e) => {
+              const v = e.target.value.toUpperCase();
+              setHexDraft(v);
+              if (/^#[0-9A-F]{6}$/.test(v.trim())) updateStop({ color: v.trim() }, true);
+            }}
+            onBlur={() => setHexDraft(curStop.color.toUpperCase())}
+            className="w-20 bg-[#0A0A0C] border border-white/[0.10] rounded-md px-2 py-1 text-[10px] font-mono font-bold text-white uppercase focus:outline-none focus:border-[#D7FF00]"
+          />
+          <div className="flex-1 min-w-0">
+            <SliderRow
+              label="Posisi"
+              value={curStop.pos}
+              min={0}
+              max={100}
+              displayValue={`${curStop.pos}%`}
+              onChange={(val) => updateStop({ pos: val }, false)}
+            />
+          </div>
+          {stops.length > 2 && (
+            <button
+              type="button"
+              onClick={removeStop}
+              aria-label="Buang stop warna"
+              title="Buang stop"
+              className="w-7 h-7 rounded-md bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 text-xs font-bold shrink-0 cursor-pointer"
+            >
+              ×
+            </button>
+          )}
+        </div>
+        <SliderRow
+          label="Opacity Stop"
+          value={curStop.opacity ?? 1}
+          min={0}
+          max={1}
+          step={0.01}
+          displayValue={`${Math.round((curStop.opacity ?? 1) * 100)}%`}
+          onChange={(val) => updateStop({ opacity: Number(val.toFixed(2)) }, false)}
+        />
+      </div>
+
+      {/* Type (Linear/Radial) + Angle */}
+      <div className="space-y-1.5">
+        <div className="flex items-center gap-1.5">
+          <div className="flex p-0.5 rounded-lg bg-[#0A0A0C] gap-0.5 shrink-0">
+            {[
+              { id: 'linear', label: 'Linear' },
+              { id: 'radial', label: 'Radial' },
+            ].map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => patchWidget({ gradType: t.id }, true)}
+                className={`px-2 py-1 rounded-md text-[10px] font-bold cursor-pointer transition ${
+                  (style.gradType || 'linear') === t.id
+                    ? 'bg-white text-zinc-950'
+                    : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+          {(style.gradType || 'linear') === 'linear' && (
+            <div className="flex-1 min-w-0">
+              <SliderRow
+                label="Sudut"
+                value={style.gradAngle ?? 115}
+                min={0}
+                max={360}
+                displayValue={`${style.gradAngle ?? 115}°`}
+                onChange={(val) => patchWidget({ gradAngle: val }, false)}
+              />
+            </div>
+          )}
+        </div>
+        {(style.gradType || 'linear') === 'linear' && (
+          <div className="grid grid-cols-6 gap-1">
+            {GRAD_ANGLE_CHIPS.map((deg) => (
+              <button
+                key={deg}
+                type="button"
+                onClick={() => patchWidget({ gradAngle: deg }, true)}
+                className={`py-0.5 rounded text-[9px] font-mono font-bold cursor-pointer transition ${
+                  (style.gradAngle ?? 115) === deg
+                    ? 'bg-[#D7FF00] text-zinc-950'
+                    : 'bg-[#0A0A0C] text-zinc-400 hover:text-white'
+                }`}
+              >
+                {deg}°
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Pro Gradient Presets */}
+      <div className="grid grid-cols-3 gap-1.5">
+        {TOP4_GRADIENT_PRESETS.map((gp) => (
+          <button
+            key={gp.label}
+            type="button"
+            onClick={() =>
+              patchWidget(
+                {
+                  surfaceStyle: style.surfaceStyle === 'solid' ? 'gradient' : style.surfaceStyle || 'faceted',
+                  gradType: gp.type,
+                  gradAngle: gp.angle,
+                  gradStops: gp.stops,
+                },
+                true
+              )
+            }
+            className="group relative h-7 rounded-md overflow-hidden ring-1 ring-white/15 hover:ring-[#D7FF00] transition cursor-pointer"
+            style={{
+              background: `linear-gradient(${gp.angle}deg, ${gp.stops.map((s) => `${s.color} ${s.pos}%`).join(', ')})`,
+            }}
+            title={gp.label}
+          >
+            <span className="absolute inset-0 flex items-center justify-center bg-black/25 group-hover:bg-black/10 text-[9px] font-bold text-white drop-shadow">
+              {gp.label}
+            </span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 const ACCENT_PRESETS = [
   { label: 'Ungu', hex: '#250B3B' },
@@ -405,6 +825,9 @@ export default function PmgcWidgetsEditorPanel({
                 )}
               </div>
             </div>
+
+            {/* Designer Gradient Studio (exclusively for HUD Top 4) */}
+            {isTop4 && <Top4GradientStudio style={style} patchWidget={patchWidget} />}
 
             {/* Warna Teks */}
             <div className="pt-2 border-t border-white/[0.06] space-y-2">

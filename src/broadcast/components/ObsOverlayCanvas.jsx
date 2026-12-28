@@ -19,6 +19,7 @@ import {
   WIDGET_SAMPLE_EVENTS,
   broadcastOverlayWidgetsMsg,
   flushOverlayWidgetsSync,
+  buildTop4GradientCss,
   getContrastTextColor,
   hexToRgba,
   loadOverlayWidgetsLocal,
@@ -941,8 +942,17 @@ export function Top4EndgameHudView({
   const w = widgetStyle;
   const displayFont = resolveWidgetFont(w.displayFont, "'Oswald', sans-serif");
   const numberFont = resolveWidgetFont(w.numberFont, "'JetBrains Mono', monospace");
-  const leftSurface = resolveSurfaceCss(w.accentColor, w.bgColor2 || shadeHex(w.accentColor, 0.55), w.bgOpacity, w.surfaceStyle || 'faceted');
+  const gradTarget = w.gradTarget || 'left';
+  const customGrad = buildTop4GradientCss(w);
+  const leftSurface =
+    gradTarget === 'left' || gradTarget === 'both'
+      ? customGrad
+      : resolveSurfaceCss(w.accentColor, w.bgColor2 || shadeHex(w.accentColor, 0.55), w.bgOpacity, w.surfaceStyle || 'faceted');
   const rightBg = hexToRgba(w.bgColor || '#090B10', Math.min(1, w.bgOpacity + 0.04));
+  const rightStyle =
+    gradTarget === 'right' || gradTarget === 'both'
+      ? { background: gradTarget === 'both' ? 'transparent' : customGrad, borderLeft: lineCss }
+      : { backgroundColor: rightBg, borderLeft: lineCss };
   const lineCol = hexToRgba(w.borderColor || '#FFFFFF', w.borderOpacity ?? 0.14);
   const lineCss = (w.borderWidth ?? 1) > 0 ? `${w.borderWidth ?? 1}px solid ${lineCol}` : 'none';
   const hdrTxt = w.badgeTextColor || getContrastTextColor(w.accentColor);
@@ -994,11 +1004,14 @@ export function Top4EndgameHudView({
                 borderRadius: `${w.borderRadius}px`,
               }}
             >
-              <div className="flex items-stretch h-[54px]">
+              <div
+                className="flex items-stretch h-[54px]"
+                style={gradTarget === 'both' ? { background: customGrad } : undefined}
+              >
                 {/* Left Colored/Gradient Team Section (flex-1 min-w-0 so it NEVER covers the 4 helmet icons!) */}
                 <div
                   className="flex items-center gap-1.5 px-2.5 flex-1 min-w-0 overflow-hidden"
-                  style={{ background: leftSurface }}
+                  style={gradTarget === 'both' ? undefined : { background: leftSurface }}
                 >
                   <div className="flex flex-col items-center justify-center leading-none shrink-0 min-w-[26px]">
                     <span
@@ -1047,7 +1060,7 @@ export function Top4EndgameHudView({
                 {/* Right Dark Status Section with 4 PUBG Helmet Icons (shrink-0 = guaranteed unclipped!) */}
                 <div
                   className="flex items-center justify-center gap-1.5 px-2.5 shrink-0 min-w-[134px]"
-                  style={{ backgroundColor: rightBg, borderLeft: lineCss }}
+                  style={rightStyle}
                 >
                   {aliveArr.map((isAlive, idx) => (
                     <HelmetIcon key={idx} alive={isAlive} aliveColor={aliveHelmetCol} />
