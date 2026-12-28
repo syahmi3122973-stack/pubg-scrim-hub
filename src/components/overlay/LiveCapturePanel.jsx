@@ -4602,13 +4602,13 @@ export default function LiveCapturePanel({
         return res;
       };
 
-      const waitSettledFrame = async (initialWaitMs = 700) => {
+      const waitSettledFrame = async (initialWaitMs = 380) => {
         await sleep(initialWaitMs);
         let prevFrame = captureFrame();
         let prevGeo = detectPostMatchResultScreen(prevFrame.ctx, prevFrame.canvas.width, prevFrame.canvas.height);
         let prevSig = prevGeo ? computePostMatchRightSignature(prevFrame.ctx, prevGeo) : null;
-        for (let attempt = 0; attempt < 3; attempt += 1) {
-          await sleep(attempt === 0 ? 220 : 300);
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          await sleep(attempt === 0 ? 160 : 220);
           const nextFrame = captureFrame();
           const nextGeo =
             detectPostMatchResultScreen(nextFrame.ctx, nextFrame.canvas.width, nextFrame.canvas.height) || prevGeo;
@@ -4617,7 +4617,7 @@ export default function LiveCapturePanel({
           prevFrame = nextFrame;
           prevGeo = nextGeo;
           prevSig = nextSig;
-          if (diff <= 1.5) break;
+          if (diff <= 1.8) break;
         }
         return { frame: prevFrame, geo: prevGeo, sig: prevSig };
       };
@@ -4668,21 +4668,49 @@ export default function LiveCapturePanel({
           return added;
         };
 
+        // Step -1 (Instant zero-scroll bonus): read any OTHER active screen already showing Result Hitam Kuning (e.g. Sumber C showing #18-#20!)
+        for (const extraKey of ['A', 'C']) {
+          if (extraKey === targetSrcKey || !streamsRef.current[extraKey] || !videoRefs.current[extraKey]?.videoWidth) continue;
+          const ev = videoRefs.current[extraKey];
+          let ec = workCanvasRefs.current[extraKey];
+          if (!ec) {
+            ec = document.createElement('canvas');
+            workCanvasRefs.current[extraKey] = ec;
+          }
+          const es = ev.videoWidth > 1280 ? 1280 / ev.videoWidth : 1;
+          ec.width = Math.round(ev.videoWidth * es);
+          ec.height = Math.round(ev.videoHeight * es);
+          const ectx = ec.getContext('2d', { willReadFrequently: true });
+          ectx.drawImage(ev, 0, 0, ec.width, ec.height);
+          const eGeo = detectPostMatchResultScreen(ectx, ec.width, ec.height);
+          if (eGeo) {
+            const ep = await extractPostMatchPageBlocksFromCanvas(ec, ectx, workerPool, eGeo, {
+              includeTopTwo: true,
+              includeRight: true,
+              skipClipped: false,
+            });
+            const got = absorbPage(ep, eGeo);
+            if (got > 0) {
+              appendLog('info', `Pre-seed ${got} rank daripada Sumber ${extraKey} (tanpa scroll).`);
+            }
+          }
+        }
+
         // Step 0: Anchor cleanly at TOP (#3) so Pass 1 always sweeps 1 -> N without starting halfway
         let lastSig = computePostMatchRightSignature(first.ctx, geo);
-        for (let up = 0; up < 6; up += 1) {
+        for (let up = 0; up < 5; up += 1) {
           if (postResultSweepRef.current.cancel) break;
           setFinalizingResultMsg(`Kembali ke atas senarai (#3)…`);
           const upRes = await reliableSwipe({
             serial: adb.serial,
             direction: 'up',
-            durationMs: 360,
+            durationMs: 300,
             xPct: 72,
             lowPct: 78,
             highPct: 24,
           });
           if (!upRes.ok) break;
-          const settled = await waitSettledFrame(560);
+          const settled = await waitSettledFrame(360);
           if (settled.sig && lastSig && diffPostMatchSignatures(lastSig, settled.sig) < 1.8) break;
           lastSig = settled.sig || lastSig;
         }
@@ -4698,9 +4726,9 @@ export default function LiveCapturePanel({
         absorbPage(p0, topGeo);
         lastSig = computePostMatchRightSignature(topStart.ctx, topGeo);
 
-        // Step 1: Pass 1 (1 -> N) using tight overlap steps (~1.0-1.2 cards/step, zero inertia!)
-        // so NO card is skipped between two clipped edges (never stop early on noNewCount while missing ranks).
-        const MAX_SWIPES = 24;
+        // Step 1: Pass 1 (1 -> N) using ~2.0-card overlap steps (36% drag, 1 full card overlap!)
+        // Skip re-OCRing pinned #1/#2 after step 2 to cut OCR time by ~40%.
+        const MAX_SWIPES = 14;
         for (let step = 1; step <= MAX_SWIPES; step += 1) {
           if (postResultSweepRef.current.cancel) {
             appendLog('info', 'Imbasan Result 1–22 dibatalkan oleh pengguna.');
@@ -4714,17 +4742,17 @@ export default function LiveCapturePanel({
           const swipeRes = await reliableSwipe({
             serial: adb.serial,
             direction: 'down',
-            durationMs: 760,
+            durationMs: 480,
             xPct: 72,
-            lowPct: 68,
-            highPct: 48,
+            lowPct: 74,
+            highPct: 38,
           });
           if (!swipeRes.ok) {
             appendLog('error', `ADB scroll Result gagal pada langkah #${step}: ${swipeRes.error || 'Terputus'}`);
             break;
           }
 
-          const settled = await waitSettledFrame(640);
+          const settled = await waitSettledFrame(380);
           const activeGeo = settled.geo || geo;
           if (settled.sig && lastSig && diffPostMatchSignatures(lastSig, settled.sig) < 1.8) {
             // Read bottom edge once with skipClipped: false in case last rank sits slightly short above footer
@@ -4733,7 +4761,7 @@ export default function LiveCapturePanel({
               settled.frame.ctx,
               workerPool,
               activeGeo,
-              { includeTopTwo: true, includeRight: true, skipClipped: false }
+              { includeTopTwo: false, includeRight: true, skipClipped: false }
             );
             absorbPage(tailPage, activeGeo);
             appendLog('info', `Pass 1 tamat di hujung bawah selepas ${step} scroll.`);
@@ -4746,7 +4774,7 @@ export default function LiveCapturePanel({
             settled.frame.ctx,
             workerPool,
             activeGeo,
-            { includeTopTwo: true, includeRight: true, skipClipped: true }
+            { includeTopTwo: step <= 2 || !wwcdBlk || !secondBlk, includeRight: true, skipClipped: true }
           );
           absorbPage(page, activeGeo);
         }
@@ -4762,7 +4790,8 @@ export default function LiveCapturePanel({
             'warn',
             `Semakan tidak lengkap (${needList.map((r) => `#${r}`).join(', ')}) — memulakan Pass 2 (N→1) via ADB…`
           );
-          for (let back = 1; back <= MAX_SWIPES; back += 1) {
+          const MAX_PASS2 = 12;
+          for (let back = 1; back <= MAX_PASS2; back += 1) {
             if (postResultSweepRef.current.cancel) break;
             audit = auditResultCompleteness(blocksByRank, expectedTeams, expectedTotalPlayers);
             if (audit.missingRanks.length === 0 && audit.incompleteRanks.length === 0) break;
@@ -4773,13 +4802,13 @@ export default function LiveCapturePanel({
             const upRes = await reliableSwipe({
               serial: adb.serial,
               direction: 'up',
-              durationMs: 760,
+              durationMs: 480,
               xPct: 72,
-              lowPct: 66,
-              highPct: 48,
+              lowPct: 72,
+              highPct: 42,
             });
             if (!upRes.ok) break;
-            const settled = await waitSettledFrame(640);
+            const settled = await waitSettledFrame(380);
             const activeGeo = settled.geo || geo;
             if (settled.sig && lastSig && diffPostMatchSignatures(lastSig, settled.sig) < 1.8) {
               appendLog('info', `Pass 2 sampai semula di hujung atas selepas ${back} scroll.`);
@@ -4791,7 +4820,7 @@ export default function LiveCapturePanel({
               settled.frame.ctx,
               workerPool,
               activeGeo,
-              { includeTopTwo: true, includeRight: true, skipClipped: true }
+              { includeTopTwo: !wwcdBlk || !secondBlk, includeRight: true, skipClipped: true }
             );
             absorbPage(page, activeGeo);
           }
