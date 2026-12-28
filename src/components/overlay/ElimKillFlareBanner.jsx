@@ -115,6 +115,10 @@ export default function ElimKillFlareBanner({
     hasCustomGrad && (gTarget === 'wing' || gTarget === 'all' || gTarget === 'right')
       ? buildTop4GradientCss(ws, { fallbackColor1: rightBgHex, fallbackColor2: shadeHex(rightBgHex, 0.72), opacityOverride: bgAlpha })
       : surfaceBackground(rightBgHex, shadeHex(rightBgHex, 0.72), bgAlpha, surfStyle);
+  const barSurface =
+    hasCustomGrad && (gTarget === 'bar' || gTarget === 'all')
+      ? buildTop4GradientCss(ws, { fallbackColor1: bottomAccentHex, fallbackColor2: shadeHex(bottomAccentHex, 0.7), opacityOverride: 1 })
+      : bottomAccentHex;
   const tierBannerSurface =
     hasCustomGrad && (gTarget === 'body' || gTarget === 'all' || gTarget === 'left')
       ? buildTop4GradientCss(ws, { fallbackColor1: leftBg1, fallbackColor2: accentCol, opacityOverride: bgAlpha })
@@ -762,7 +766,7 @@ export default function ElimKillFlareBanner({
                 right: 0,
                 bottom: 0,
                 height: 5,
-                backgroundColor: bottomAccentHex,
+                background: barSurface,
               }}
             />
           </div>
@@ -880,7 +884,7 @@ export default function ElimKillFlareBanner({
               top: 0,
               width: '100%',
               height: CARD_H,
-              backgroundColor: bottomAccentHex,
+              background: barSurface,
               willChange: 'clip-path, opacity',
             }}
           />

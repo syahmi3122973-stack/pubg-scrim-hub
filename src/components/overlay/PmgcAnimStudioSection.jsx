@@ -67,11 +67,14 @@ function SliderItem({ label, value, min, max, step = 1, unit = '', onChange }) {
   );
 }
 
-function ColorSwatch({ label, value, onChange }) {
+function ColorSwatch({ label, value, onChange, hint = '' }) {
   const safe = /^#[0-9a-f]{6}$/i.test(String(value || '')) ? String(value) : '#0B0D12';
   return (
     <label className="flex items-center justify-between gap-2 rounded-lg bg-[#121216] border border-white/[0.08] px-2.5 py-1.5 cursor-pointer hover:border-white/25 transition">
-      <span className="text-[11px] text-zinc-300 truncate">{label}</span>
+      <div className="min-w-0">
+        <span className="block text-[11px] text-zinc-300 truncate">{label}</span>
+        {hint ? <span className="block text-[9px] font-mono uppercase text-zinc-500">{hint}</span> : null}
+      </div>
       <input
         type="color"
         value={safe}
@@ -759,14 +762,78 @@ export default function PmgcAnimStudioSection({
                   ))}
                 </div>
                 <div className="grid grid-cols-2 gap-2">
-                  <ColorSwatch label="Warna Utama / Flare" value={style.accentColor} onChange={(v) => patch({ accentColor: v, badgeBgColor: '', ...(isUnstoppable ? { crownColor: v } : {}) }, false)} />
-                  <ColorSwatch label="Gradient Akhir" value={style.bgColor2} onChange={(v) => patch({ bgColor2: v }, false)} />
-                  <ColorSwatch label="Latar Kad Gelap" value={style.bgColor} onChange={(v) => patch({ bgColor: v }, false)} />
-                  <ColorSwatch label={isUnstoppable ? 'Panel Logo' : 'Sayap Kanan'} value={style.wingBgColor || style.accentColor} onChange={(v) => patch({ wingBgColor: v }, false)} />
-                  <ColorSwatch label="Bar Bawah / Wipe" value={style.barBgColor} onChange={(v) => patch({ barBgColor: v }, false)} />
-                  <ColorSwatch label="Garis Border" value={style.borderColor} onChange={(v) => patch({ borderColor: v }, false)} />
-                  <ColorSwatch label="Teks Utama" value={style.textColor} onChange={(v) => patch({ textColor: v }, false)} />
-                  <ColorSwatch label="Teks Label" value={style.badgeTextColor || '#FFFFFF'} onChange={(v) => patch({ badgeTextColor: v }, false)} />
+                  {(() => {
+                    const isFlareOrUnstop = isBanner && (effectiveAnimMode === 'flare' || effectiveAnimMode === 'unstoppable');
+                    const effectiveBarColor =
+                      isFlareOrUnstop && (!style.barBgColor || style.barBgColor.toUpperCase() === '#090B10')
+                        ? '#FF6B00'
+                        : style.barBgColor || '#090B10';
+                    const effectiveAccentColor =
+                      isFlareOrUnstop && (!style.accentColor || style.accentColor.toUpperCase() === '#250B3B')
+                        ? '#E61919'
+                        : style.accentColor || '#E61919';
+                    return (
+                      <>
+                        <ColorSwatch
+                          label="Warna Utama / Flare"
+                          hint={effectiveAccentColor}
+                          value={effectiveAccentColor}
+                          onChange={(v) => patch({ accentColor: v, badgeBgColor: '', ...(isUnstoppable ? { crownColor: v } : {}) }, false)}
+                        />
+                        <ColorSwatch
+                          label="Gradient Akhir"
+                          hint={style.bgColor2}
+                          value={style.bgColor2}
+                          onChange={(v) => patch({ bgColor2: v }, false)}
+                        />
+                        <ColorSwatch
+                          label="Latar Kad Gelap"
+                          hint={style.bgColor}
+                          value={style.bgColor}
+                          onChange={(v) => patch({ bgColor: v }, false)}
+                        />
+                        <ColorSwatch
+                          label={isUnstoppable ? 'Panel Logo' : 'Sayap Kanan'}
+                          hint={style.wingBgColor || effectiveAccentColor}
+                          value={style.wingBgColor || effectiveAccentColor}
+                          onChange={(v) => patch({ wingBgColor: v }, false)}
+                        />
+                        <ColorSwatch
+                          label={isFlareOrUnstop ? 'Wipe / Shard / Bar' : 'Bar Bawah'}
+                          hint={effectiveBarColor}
+                          value={effectiveBarColor}
+                          onChange={(v) => patch({ barBgColor: v }, false)}
+                        />
+                        <ColorSwatch
+                          label="Garis Border"
+                          hint={style.borderColor}
+                          value={style.borderColor}
+                          onChange={(v) => patch({ borderColor: v }, false)}
+                        />
+                        <ColorSwatch
+                          label="Teks Utama"
+                          hint={style.textColor}
+                          value={style.textColor}
+                          onChange={(v) => patch({ textColor: v }, false)}
+                        />
+                        <ColorSwatch
+                          label="Teks Label"
+                          hint={style.badgeTextColor || '#FFFFFF'}
+                          value={style.badgeTextColor || '#FFFFFF'}
+                          onChange={(v) => patch({ badgeTextColor: v }, false)}
+                        />
+                        {isFlareOrUnstop && (
+                          <button
+                            type="button"
+                            onClick={() => patch({ barBgColor: effectiveAccentColor }, true)}
+                            className="col-span-2 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-[10px] font-bold text-zinc-200 cursor-pointer transition"
+                          >
+                            Sama Warna Wipe / Shard dengan Warna Utama ({effectiveAccentColor.toUpperCase()})
+                          </button>
+                        )}
+                      </>
+                    );
+                  })()}
                   {isTop4 && (
                     <>
                       <ColorSwatch label="Bar Leader" value={style.leaderBarColor} onChange={(v) => patch({ leaderBarColor: v }, false)} />

@@ -888,8 +888,13 @@ export default function PmgcWidgetsEditorPanel({
                       onChange={(val) => patchWidget({ wingBgColor: val }, false)}
                     />
                     <SwatchBox
-                      label="Bar Bawah"
-                      value={style.barBgColor || defStyle.barBgColor || '#090B10'}
+                      label="Wipe / Bar"
+                      value={
+                        (style.animStyle === 'flare' || style.animStyle === 'unstoppable' || activeKey === 'mostKillLeader' || isCrown) &&
+                        (!style.barBgColor || style.barBgColor.toUpperCase() === '#090B10')
+                          ? '#FF6B00'
+                          : style.barBgColor || defStyle.barBgColor || '#FF6B00'
+                      }
                       onChange={(val) => patchWidget({ barBgColor: val }, false)}
                     />
                   </>

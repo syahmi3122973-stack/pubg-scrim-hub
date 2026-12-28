@@ -840,7 +840,7 @@ export default function UnstoppableBanner({
             right: '-2%',
             top: 0,
             height: CARD_H,
-            backgroundColor: bottomAccentHex,
+            background: barSurface,
             willChange: 'clip-path, opacity',
           }}
         />
