@@ -1019,9 +1019,11 @@ export default function LiveCapturePanel({
         const name = String(p?.ign || '').trim();
         return name.length >= 2 && !/^player\s*\d+$/i.test(name);
       });
-      // Periodically re-check OUT cards (every 12th scan) & never freeze a slot that still lacks real IGNs
+      // Periodically re-check OUT cards (every 12th scan), never freeze a slot lacking real IGNs,
+      // and keep OCR open for 4 settled scans so kills finish double-confirming after instant OUT.
       const dueForRecheck = elimScans > 0 && elimScans % 12 === 0;
-      if (stVal?.eliminated && elimScans >= 2 && !dueForRecheck && hasRealIgn && !(stVal.aliveHealFrames > 0) && trackedSlotsRef.current?.[sNum]) {
+      const killSettled = !Array.isArray(stVal?.killVoteWindow) || stVal.killVoteWindow.length === 0;
+      if (stVal?.eliminated && elimScans >= 4 && killSettled && !dueForRecheck && hasRealIgn && !(stVal.aliveHealFrames > 0) && trackedSlotsRef.current?.[sNum]) {
         settledOutMap.set(sNum, {
           kills: stVal.kills,
           players: cachedPlayers,
@@ -2200,7 +2202,7 @@ export default function LiveCapturePanel({
             !card.isEliminated &&
             ((cardP94 >= 182 && cardP98 >= 205) || (!card.hasElimsBadge && brightAliveRowCount >= 1 && cardP98 >= 195));
           const neededHealFrames = dnsVisibleAliveOnScreen ? 1 : clearlyAliveOnScreen ? 2 : 3;
-          if (prevSt.eliminated && card.isEliminated && card.hasElimsBadge && card.isDimmed && cardP98 < 155) {
+          if (prevSt.eliminated && card.isEliminated && card.hasElimsBadge && card.isDimmed && cardP98 < 162) {
             prevSt.settledElimScans = (prevSt.settledElimScans || 0) + 1;
             prevSt.aliveHealFrames = 0;
           } else if (prevSt.eliminated && (dnsVisibleAliveOnScreen || clearlyAliveOnScreen || strongBrightAlive)) {
@@ -2264,17 +2266,17 @@ export default function LiveCapturePanel({
           // for 60s+ when header OCR lags or misreads Team YY by 1-2 teams.
           const rowLumasNow = Array.isArray(card.rowMaxLumas) ? card.rowMaxLumas.map((n) => Number(n) || 0) : [];
           const maxRowLumaNow = rowLumasNow.length > 0 ? Math.max(...rowLumasNow) : 0;
-          const hasConfirmedElimsStamp = Boolean(card.hasElimsBadge && card.isDimmed && cardP98 < 155);
+          const hasConfirmedElimsStamp = Boolean(card.hasElimsBadge && card.isDimmed && cardP98 < 162);
           const hasStrongAliveRow = !card.hasElimsBadge && maxRowLumaNow >= 190;
-          // 1-scan instant OUT when circular Elims stamp is confirmed and all rows are dimmed (< 168)
-          const instantElimProof = Boolean(hasConfirmedElimsStamp && cardP98 < 155 && maxRowLumaNow < 168);
+          // 1-scan instant OUT whenever circular Elims stamp + dimmed card are visible (kill count keeps double-confirming separately)
+          const instantElimProof = Boolean(hasConfirmedElimsStamp && maxRowLumaNow < 178);
           const hudAllowsAnotherOut =
             maxAllowedOutByHud === null ||
             curElimTotalNow < maxAllowedOutByHud ||
             hasConfirmedElimsStamp;
           const canAdvanceElim =
             !nextEliminated &&
-            card.isEliminated &&
+            (card.isEliminated || instantElimProof) &&
             cardP98 < 162 &&
             !hasStrongAliveRow &&
             (hudAllowsAnotherOut || hasConfirmedElimsStamp);
