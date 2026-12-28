@@ -195,11 +195,14 @@ export function applyBetaCardPostProcess(card, srcCtx, onnxMap = {}, emaStateMap
     if (prevElims && !elimsRes.detected && Number(card.p98IgnLuma ?? 0) >= 135) {
       card.hasElimsBadge = false;
       card.isEliminated = false;
+      card.mlElimsConfirmed = false;
       elimsVetoed = true;
       notes.push(`elims_veto:${elimsRes.prob}`);
-    } else if (!prevElims && elimsRes.detected && elimsRes.prob >= 0.78 && Boolean(card.isDimmed) && Number(card.p98IgnLuma ?? 255) < 152) {
+    } else if (elimsRes.detected && elimsRes.prob >= 0.78) {
+      // Actual circular "ELIMINATED" badge confirmed by ML — flag OUT immediately (kills confirm separately)
       card.hasElimsBadge = true;
-      card.isEliminated = Boolean((card.rowBandCount || 0) >= 2);
+      card.isEliminated = true;
+      card.mlElimsConfirmed = true;
       notes.push(`elims_confirm:${elimsRes.prob}`);
     }
   }
