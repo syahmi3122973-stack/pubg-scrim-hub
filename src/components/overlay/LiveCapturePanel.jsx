@@ -1019,20 +1019,21 @@ export default function LiveCapturePanel({
         const name = String(p?.ign || '').trim();
         return name.length >= 2 && !/^player\s*\d+$/i.test(name);
       });
-      // Periodically re-check OUT cards (every 6th scan) & never freeze a slot that still lacks real IGNs
-      const dueForRecheck = elimScans > 0 && elimScans % 6 === 0;
-      if (stVal?.eliminated && elimScans >= 4 && !dueForRecheck && hasRealIgn && !(stVal.aliveHealFrames > 0) && trackedSlotsRef.current?.[sNum]) {
+      // Periodically re-check OUT cards (every 12th scan) & never freeze a slot that still lacks real IGNs
+      const dueForRecheck = elimScans > 0 && elimScans % 12 === 0;
+      if (stVal?.eliminated && elimScans >= 2 && !dueForRecheck && hasRealIgn && !(stVal.aliveHealFrames > 0) && trackedSlotsRef.current?.[sNum]) {
         settledOutMap.set(sNum, {
           kills: stVal.kills,
           players: cachedPlayers,
         });
       }
     }
-    // In Triple (A+B+C), let Sumber C skip Tesseract OCR for slots already active on A/B (cuts ~25-30% OCR load)
+    // In Triple (A+B+C), let B skip slots already read on A, and let C skip slots read on A/B (cuts ~30-45% OCR load)
     let skipSlotsSet = null;
-    if (captureModeRef.current === 'triple' && slotKey === 'C') {
+    if (captureModeRef.current === 'triple' && (slotKey === 'B' || slotKey === 'C')) {
       const covered = new Set();
-      for (const pk of ['A', 'B']) {
+      const priorKeys = slotKey === 'B' ? ['A'] : ['A', 'B'];
+      for (const pk of priorKeys) {
         if (!streamsRef.current[pk]) continue;
         const prevScan = lastScanRefs.current[pk];
         if (!prevScan?.ok || !Array.isArray(prevScan.cards)) continue;
@@ -3395,7 +3396,7 @@ export default function LiveCapturePanel({
     return undefined;
   }, [isRunning]);
 
-  const effectiveTimerMs = endgameTurbo ? 500 : Math.max(600, intervalMs);
+  const effectiveTimerMs = endgameTurbo ? 350 : Math.max(350, intervalMs);
   useEffect(() => {
     if (engineSource === 'rust_onnx' || !isRunning) return undefined;
     // Fair Replay Clock: gate ticks by video meta.mediaTime so 0.5x / 1x / 2x yield identical results
@@ -5960,6 +5961,7 @@ export default function LiveCapturePanel({
                 onChange={(e) => setIntervalMs(Number(e.target.value) || 1500)}
                 className="h-7 bg-[#101012] border border-white/[0.06] rounded-full px-2.5 text-[11px] font-medium text-white focus:outline-none focus:border-[#D7FF00] cursor-pointer"
               >
+                <option value={350}>0.35s (Pro)</option>
                 <option value={650}>0.65s (Ultra)</option>
                 <option value={1000}>1.0s (Laju)</option>
                 <option value={1500}>1.5s (Disyorkan)</option>
@@ -5968,9 +5970,9 @@ export default function LiveCapturePanel({
               {endgameTurbo && (
                 <span
                   className="px-2 py-0.5 rounded-full bg-amber-400/20 text-[10px] font-bold text-amber-300 animate-pulse whitespace-nowrap"
-                  title="<= 4 pasukan hidup: imbasan automatik 0.5s & halaman pasukan mati dilangkau"
+                  title="<= 4 pasukan hidup: imbasan automatik 0.35s & halaman pasukan mati dilangkau"
                 >
-                  ⚡ 0.5s
+                  ⚡ 0.35s
                 </span>
               )}
             </div>

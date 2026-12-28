@@ -108,12 +108,12 @@ function computeKillStripSignature(data, w, h) {
   return sig;
 }
 
-function isKillSigMatch(a, b, maxAvgDiff = 1.6) {
+function isKillSigMatch(a, b, maxAvgDiff = 2.4) {
   if (!a || !b || a.length !== b.length) return false;
   let sum = 0;
   for (let i = 0; i < a.length; i += 1) {
     const d = Math.abs(a[i] - b[i]);
-    if (d > 8) return false;
+    if (d > 12) return false;
     sum += d;
   }
   return sum / a.length <= maxAvgDiff;
@@ -149,7 +149,8 @@ function filterCrossSlotDuplicateIgns(pixelCards) {
  */
 export async function createSpectatorWorkerPool(size) {
   const hw = typeof navigator !== 'undefined' && navigator.hardwareConcurrency ? navigator.hardwareConcurrency : 4;
-  const poolSize = clampInt(size ?? Math.floor(hw / 2), 2, 8, 4);
+  // Utilize full multi-core desktop CPUs (up to 12 workers, leaving 1 core for UI/OBS) for ~2x faster parallel OCR
+  const poolSize = clampInt(size ?? Math.min(12, Math.max(4, hw - 1)), 2, 12, 6);
   const workers = await Promise.all(Array.from({ length: poolSize }, () => createWorker('eng')));
   const busy = new Array(poolSize).fill(false);
   const waiters = [];
