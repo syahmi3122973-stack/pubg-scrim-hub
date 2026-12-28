@@ -2256,20 +2256,27 @@ export default function LiveCapturePanel({
           // Physics invariant: block ambiguous dimmed OUTs above (totalSquads - Team YY HUD),
           // BUT never block a physically confirmed circular "Elims" stamp + dimmed card (cardP98 < 155)
           // for 60s+ when header OCR lags or misreads Team YY by 1-2 teams.
+          const rowLumasNow = Array.isArray(card.rowMaxLumas) ? card.rowMaxLumas.map((n) => Number(n) || 0) : [];
+          const maxRowLumaNow = rowLumasNow.length > 0 ? Math.max(...rowLumasNow) : 0;
           const hasConfirmedElimsStamp = Boolean(card.hasElimsBadge && card.isDimmed && cardP98 < 155);
+          const hasStrongAliveRow = !card.hasElimsBadge && maxRowLumaNow >= 190;
+          // 1-scan instant OUT only when circular Elims stamp AND ALL rows are clearly dimmed (< 155)
+          const instantElimProof = Boolean(hasConfirmedElimsStamp && cardP98 < 145 && maxRowLumaNow < 155);
           const hudAllowsAnotherOut =
             maxAllowedOutByHud === null ||
             curElimTotalNow < maxAllowedOutByHud ||
-            (hasConfirmedElimsStamp && (prevSt.pendingElimFrames || 0) >= 1);
+            hasConfirmedElimsStamp;
           const canAdvanceElim =
             !nextEliminated &&
             card.isEliminated &&
             cardP98 < 162 &&
+            !hasStrongAliveRow &&
             (hudAllowsAnotherOut || hasConfirmedElimsStamp);
-          const effectiveNeededElimFrames =
-            hasConfirmedElimsStamp && maxAllowedOutByHud !== null && curElimTotalNow >= maxAllowedOutByHud
-              ? Math.max(neededElimFrames, 2)
-              : neededElimFrames;
+          const effectiveNeededElimFrames = instantElimProof
+            ? 1
+            : hasConfirmedElimsStamp && maxAllowedOutByHud !== null && curElimTotalNow >= maxAllowedOutByHud
+            ? Math.max(neededElimFrames, 2)
+            : neededElimFrames;
           if (canAdvanceElim) {
             prevSt.aliveHealFrames = 0;
             prevSt.pendingElimFrames += 1;
