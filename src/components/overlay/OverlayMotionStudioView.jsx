@@ -2197,6 +2197,72 @@ export default function OverlayMotionStudioView({
             setDbSyncState({ status: 'synced', error: null });
           }
         }
+      } else if (msg.type === 'LIVE_SCORE_DELTA' && msg.payload && latestConfigRef.current?.standings) {
+        // Ultra-tiny (~0.5 KB) live kill/aliveCount/OUT fast path for remote OBS (Salad) over WS/Supabase
+        if (
+          !isStandingsOnly ||
+          (!hasPendingDbSaveRef.current && Date.now() - lastLocalEditAtRef.current > 2000)
+        ) {
+          lastRemoteBroadcastAtRef.current = Date.now();
+          const curSt = latestConfigRef.current.standings;
+          const { matches: dMatches, activeIdx: dActiveIdx } = getStandingsMatchState(curSt);
+          const targetIdx = Number.isFinite(Number(msg.payload.activeIdx)) ? Number(msg.payload.activeIdx) : dActiveIdx;
+          const patchList = Array.isArray(msg.payload.rows) ? msg.payload.rows : [];
+          if (patchList.length > 0 && targetIdx === dActiveIdx) {
+            const pMap = new Map(patchList.filter((p) => p?.id).map((p) => [p.id, p]));
+            const nextRows = (curSt.rows || []).map((r) => {
+              const p = pMap.get(r?.id);
+              if (!p) return r;
+              const elim = Boolean(p.eliminated);
+              const alv = elim ? 0 : Math.max(0, Math.min(4, Math.round(Number(p.aliveCount ?? r.aliveCount ?? 4))));
+              return {
+                ...r,
+                rank: p.rank ?? r.rank,
+                kills: Math.max(0, Number(p.kills) || 0),
+                eliminated: elim,
+                aliveCount: alv,
+                aliveMask: [0, 1, 2, 3].map((k) => k < alv),
+              };
+            });
+            const nextMatches = dMatches.map((m, i) => {
+              if (i !== dActiveIdx) return m;
+              const nextScores = { ...(m.scores || {}) };
+              for (const [rid, p] of pMap.entries()) {
+                const prevS = nextScores[rid] || {};
+                const elim = Boolean(p.eliminated);
+                const alv = elim ? 0 : Math.max(0, Math.min(4, Math.round(Number(p.aliveCount ?? prevS.aliveCount ?? 4))));
+                nextScores[rid] = {
+                  ...prevS,
+                  rank: p.rank ?? prevS.rank ?? '',
+                  kills: Math.max(0, Number(p.kills) || 0),
+                  eliminated: elim,
+                  aliveCount: alv,
+                  aliveMask: [0, 1, 2, 3].map((k) => k < alv),
+                };
+              }
+              const mv = msg.payload.mvp;
+              const applyMvp =
+                mv && mv.ign && Number(mv.kills) >= 1
+                  ? { mvpIgn: String(mv.ign).slice(0, 32), mvpKills: Math.max(0, Number(mv.kills) || 0) }
+                  : {};
+              return { ...m, scores: nextScores, ...applyMvp };
+            });
+            const nextCfg = {
+              ...latestConfigRef.current,
+              standings: {
+                ...curSt,
+                rows: nextRows,
+                matches: nextMatches,
+                ...(msg.payload.lastElimNotice ? { lastElimNotice: msg.payload.lastElimNotice } : {}),
+              },
+            };
+            latestConfigRef.current = nextCfg;
+            setConfig(nextCfg);
+            if (route.isObs || isCasterOnly || isStandingsOnly) {
+              setDbSyncState({ status: 'synced', error: null });
+            }
+          }
+        }
       } else if (msg.type === 'MASTER_FLAGS_PATCH' && msg.payload && isStandingsOnly) {
         lastRemoteBroadcastAtRef.current = Date.now();
         if (latestConfigRef.current?.standings) {
@@ -2517,15 +2583,17 @@ export default function OverlayMotionStudioView({
     };
     window.addEventListener('storage', handleStorage);
 
-    // Smart fallback DB sync: when WebSocket is active, check DB every 12s;
-    // when disconnected/stalled on mobile WebViews, fall back to 1.2s polling.
+    // Smart fallback DB sync: when WS is healthy & receiving traffic, check DB every 12s;
+    // when OBS WS goes silent (>4s) or drops, recover via 2.5s DB polling instead of waiting 12-24s.
     const standingsPollTimer =
       isExternalRoomMode || route.isObs
         ? setInterval(() => {
             if (cancelled) return;
             if (!route.isObs && document.visibilityState === 'hidden') return;
             const wsActive = remoteChannelRef.current?.state === 'joined';
-            if (wsActive && Date.now() - lastHydrateAt < 12000) return;
+            const wsSilent = route.isObs && Date.now() - lastRemoteBroadcastAtRef.current > 4000;
+            const minPollGapMs = wsSilent ? 2500 : 12000;
+            if (wsActive && Date.now() - lastHydrateAt < minPollGapMs) return;
             if (!hasPendingDbSaveRef.current) {
               hydrateFromDb({ pushLocalIfEmpty: false, allowRetry: false });
             }
@@ -5494,6 +5562,31 @@ export default function OverlayMotionStudioView({
             message: `Side Ranking & OBS dikemas kini (${sideRankingApplied.length} pasukan): ${sideRankingApplied.map((s) => `S${s.slot}(${s.kills}K,alive:${s.alive}${s.elim ? ',OUT' : ''})`).join(', ')}`,
             details: { applied: sideRankingApplied, mvp: matchMvp || null },
           });
+          // Send ultra-tiny (~0.5 KB) delta immediately so remote OBS (Salad) updates in ~100-300ms
+          const deltaRows = nextRows
+            .filter((r) => patchByRowId.has(r.id))
+            .map((r) => ({
+              id: r.id,
+              rank: r.rank ?? '',
+              kills: Math.max(0, Number(r.kills) || 0),
+              aliveCount: Boolean(r.eliminated) ? 0 : Math.max(0, Math.min(4, Math.round(Number(r.aliveCount ?? 4)))),
+              eliminated: Boolean(r.eliminated),
+            }));
+          if (deltaRows.length > 0) {
+            sendRemoteSyncMessage(remoteChannelRef.current, {
+              type: 'LIVE_SCORE_DELTA',
+              roomId,
+              payload: {
+                activeIdx,
+                rows: deltaRows,
+                ...(matchMvp && matchMvp.ign && Number(matchMvp.kills) >= 1
+                  ? { mvp: { ign: String(matchMvp.ign).slice(0, 32), kills: Math.max(0, Number(matchMvp.kills) || 0) } }
+                  : {}),
+                ...(elimNotices.length > 0 ? { lastElimNotice: elimNotices[elimNotices.length - 1] } : {}),
+              },
+              timestamp: Date.now(),
+            });
+          }
         }
         return {
           ...base,
