@@ -2895,14 +2895,11 @@ export function learnFromAdbScan(mem, { zone = 'top', scan = null, canvasW = 0, 
         targetZone: 'mid',
         reason: `Swipe semula ke P2 dengan drag Y baharu (${mem.cal.midLowPct}%→${mem.cal.midHighPct}%)`,
       };
-    } else if (unresolvedCount >= 3 || shiftedCount >= 2) {
-      // HALF-CUT / MISALIGNED landing on MID -> nudge drag slightly & re-anchor cleanly at TOP next cycle
-      const nextDelta = Math.max(22, curDelta - 2);
-      mem.cal.midHighPct = Math.round(mem.cal.midLowPct - nextDelta);
-      mem.cal.tunedCount += 1;
+    } else if (unresolvedCount >= 4 && shiftedCount >= 3) {
+      // Only flag re-anchor on severe simultaneous blur+shift (never blindly shrink midHighPct on 1-frame smoke/blur!)
       mem.needsReanchorTop = true;
       tuned = true;
-      note = `Kad separuh terpotong (unresolved=${unresolvedCount}, shifted=${shiftedCount}): laras Y (${mem.cal.midLowPct}%→${mem.cal.midHighPct}%) + re-anchor TOP`;
+      note = `Kad kabur/berganjak teruk (unresolved=${unresolvedCount}, shifted=${shiftedCount}): re-anchor TOP tanpa ubah drag Y`;
     }
 
     if (tuned) {
@@ -2988,7 +2985,13 @@ export function planNextSmartAdbSwipe(
 
   if (mem) mem.activeRouteZones = neededZones;
 
-  // Re-anchor at TOP if MID landed crooked/cut on previous sweep (single mode only)
+  // If all alive teams fit on MID alone, stay locked without bouncing back to TOP
+  if (neededZones.length === 1 && neededZones[0] === 'mid' && normCur === 'mid') {
+    if (mem) mem.needsReanchorTop = false;
+    return null;
+  }
+
+  // Re-anchor at TOP if MID landed severely crooked/cut on previous sweep (single mode only)
   if (!isDualB && mem?.needsReanchorTop && normCur !== 'top') {
     return {
       direction: 'up',
@@ -3041,6 +3044,26 @@ export function planNextSmartAdbSwipe(
       desc: `Terus ke ${zoneLabel('bot')} (Langkau Tengah)`,
     };
   }
+  // Dual-Emulator B mode: exact 1-row (or 2-row) pixel-grid nudge for #21-#22 (keeps #15-#20 visible!)
+  if (isDualB && normCur === 'mid' && targetZone === 'bot') {
+    const botRows = Math.max(1, Math.min(2, Math.ceil((slotMap.bot?.length || 2) / 3)));
+    const pitch = cal.rowPitchPct || 26;
+    const stepDelta = Math.min(46, Math.max(18, Math.round(botRows * pitch * 0.96)));
+    const lowPct = Math.min(76, 62);
+    const highPct = Math.max(20, lowPct - stepDelta);
+    const durMs = botRows === 1 ? 420 : 560;
+    return {
+      direction: 'down',
+      durationMs: durMs,
+      xPct: cal.xPct,
+      lowPct,
+      highPct,
+      toZone: 'bot',
+      rowNudge: botRows,
+      routeZones: neededZones,
+      desc: `Nudge +${botRows} baris ke ${zoneLabel('bot')} [Y ${lowPct}%→${highPct}%]`,
+    };
+  }
   if (normCur === 'mid' && targetZone === 'bot') {
     return {
       direction: 'down',
@@ -3053,21 +3076,24 @@ export function planNextSmartAdbSwipe(
       desc: `Halaman ${zoneLabel('bot')}`,
     };
   }
-  // Dual-Emulator B mode: toggle cleanly between BOT (#21-#22) -> MID (#12-#20) with 1 short swipe (never bounce to TOP!)
+  // Dual-Emulator B mode: symmetric 1-row nudge back BOT (#21-#22) -> MID (#12-#20) (never bounce to TOP!)
   if (isDualB && normCur === 'bot' && targetZone === 'mid') {
-    const botRows = (slotMap.bot?.length || 2) <= 3 ? 1 : 2;
-    const stepDelta = Math.min(34, Math.max(18, Math.round(botRows * (cal.rowPitchPct || 26) * 0.92)));
-    const lowPct = Math.min(72, 46 + Math.round(stepDelta / 2));
-    const highPct = Math.max(24, lowPct - stepDelta);
+    const botRows = Math.max(1, Math.min(2, Math.ceil((slotMap.bot?.length || 2) / 3)));
+    const pitch = cal.rowPitchPct || 26;
+    const stepDelta = Math.min(46, Math.max(18, Math.round(botRows * pitch * 0.96)));
+    const lowPct = Math.min(76, 62);
+    const highPct = Math.max(20, lowPct - stepDelta);
+    const durMs = botRows === 1 ? 420 : 560;
     return {
       direction: 'up',
-      durationMs: 650,
+      durationMs: durMs,
       xPct: cal.xPct,
       lowPct,
       highPct,
       toZone: 'mid',
+      rowNudge: botRows,
       routeZones: neededZones,
-      desc: `Kembali ${zoneLabel('mid')} [Y ${highPct}%→${lowPct}%]`,
+      desc: `Nudge -${botRows} baris ke ${zoneLabel('mid')} [Y ${highPct}%→${lowPct}%]`,
     };
   }
   // From BOT -> TOP or BOT -> MID (single mode always anchors TOP first so MID never lands half-cut!)

@@ -625,6 +625,7 @@ export default function LiveCapturePanel({
   const cardTemporalBufRef = useRef(new Map()); // slot -> { rows: [[],[],[],[]], bg: [], p98: [], dim: [] }
   // Anti-loop guard for instant post-swipe ADB micro-correction (max 1 retry per 2.5s)
   const adbMicroAtRef = useRef(0);
+  const adbMicroInFlightRef = useRef(false);
   const [adbMemoryUi, setAdbMemoryUi] = useState({
     routeText: 'TOP → MID → BOT',
     xPct: 50,
@@ -1061,9 +1062,11 @@ export default function LiveCapturePanel({
         adbNow.enabled &&
         adbNow.bridgeOnline &&
         adbNow.serial &&
+        !adbMicroInFlightRef.current &&
         Date.now() - adbMicroAtRef.current >= 2500
       ) {
         adbMicroAtRef.current = Date.now();
+        adbMicroInFlightRef.current = true;
         const ms = tuneRes.microSwipe;
         sendAdbScrollSwipe({
           serial: adbNow.serial,
@@ -1077,7 +1080,7 @@ export default function LiveCapturePanel({
             if (res?.ok) {
               slotCacheRefs.current[adbMicroSlot].clear();
               adbZoneRef.current = ms.targetZone || 'mid';
-              const settleAt = Date.now() + 850;
+              const settleAt = Date.now() + 650;
               adbSettlingUntilRef.current = settleAt;
               adbLastScrollAtRef.current = settleAt;
               appendLog('info', `⚡ ADB Micro-Correct: ${ms.reason}`);
@@ -1086,14 +1089,17 @@ export default function LiveCapturePanel({
                 action: 'ADB_MICRO_CORRECT',
                 reasonCode: 'ADB_INSTANT_CORRECTION',
                 priority: 'normal',
-                source: 'A',
+                source: adbMicroSlot,
                 message: `ADB Micro-Correct: ${ms.reason}`,
                 details: { ...ms },
                 captureSnapshot: false,
               });
             }
           })
-          .catch(() => {});
+          .catch(() => {})
+          .finally(() => {
+            adbMicroInFlightRef.current = false;
+          });
       }
     }
 
@@ -3016,7 +3022,7 @@ export default function LiveCapturePanel({
   }, []);
 
   const runSingleCaptureCycle = useCallback(async () => {
-    if (scanningLockRef.current) return;
+    if (scanningLockRef.current || adbMicroInFlightRef.current) return;
     if (Date.now() < adbSettlingUntilRef.current) return;
     const cycleMatchIdx = activeMatchIdxRef.current;
     scanningLockRef.current = true;
@@ -3049,9 +3055,12 @@ export default function LiveCapturePanel({
       ) {
         const now = Date.now();
         const turbo = endgameTurboRef.current;
+        const isDualNudge = captureMode === 'dual';
         const effectiveHoldMs = turbo
           ? 1250
-          : Math.max(1600, adb.pageHoldMs, intervalMsRef.current * 2 + 250);
+          : isDualNudge
+            ? Math.max(1450, Math.min(adb.pageHoldMs, 2000))
+            : Math.max(1600, adb.pageHoldMs, intervalMsRef.current * 2 + 250);
         if (!adbLastScrollAtRef.current) {
           adbLastScrollAtRef.current = now;
         } else if (now - adbLastScrollAtRef.current >= effectiveHoldMs) {
@@ -3114,10 +3123,42 @@ export default function LiveCapturePanel({
                 }
               }
               slotCacheRefs.current[adbTargetSlot].clear();
-              const settleMs = turbo ? 850 : 1150;
-              const settleDoneAt = Date.now() + settleMs;
-              adbSettlingUntilRef.current = settleDoneAt;
-              adbLastScrollAtRef.current = settleDoneAt;
+              // Motion-settled poll: return as soon as frame stops moving for 2 ticks (saves 500–850ms vs blind sleep)
+              const maxSettleMs = swipeCfg.rowNudge ? 680 : turbo ? 820 : 1100;
+              const initWaitMs = swipeCfg.rowNudge ? 180 : 240;
+              const tSettle0 = Date.now();
+              let settleMs = maxSettleMs;
+              const vidTgt = videoRefs.current[adbTargetSlot];
+              const cTgt = workCanvasRefs.current[adbTargetSlot];
+              const ctxTgt = cTgt?.getContext?.('2d', { willReadFrequently: true });
+              if (vidTgt && ctxTgt && cTgt.width > 0 && cTgt.height > 0 && vidTgt.readyState >= 2) {
+                await new Promise((r) => window.setTimeout(r, initWaitMs));
+                let prevL = null;
+                let stillTicks = 0;
+                while (Date.now() - tSettle0 < maxSettleMs) {
+                  try {
+                    ctxTgt.drawImage(vidTgt, 0, 0, cTgt.width, cTgt.height);
+                    const curL = sampleGridLuma(ctxTgt, cTgt.width, cTgt.height);
+                    if (prevL && calcLumaDiffPct(prevL, curL) < 2) {
+                      stillTicks += 1;
+                      if (stillTicks >= 2) break;
+                    } else {
+                      stillTicks = 0;
+                    }
+                    prevL = curL;
+                  } catch {
+                    break;
+                  }
+                  await new Promise((r) => window.setTimeout(r, 95));
+                }
+                settleMs = Date.now() - tSettle0;
+                adbSettlingUntilRef.current = Date.now() + 30;
+              } else {
+                const settleDoneAt = Date.now() + maxSettleMs;
+                adbSettlingUntilRef.current = settleDoneAt;
+                settleMs = maxSettleMs;
+              }
+              adbLastScrollAtRef.current = Date.now();
               appendLog('info', `ADB Auto-Scroll → ${swipeCfg.desc}`);
               recordForensic({
                 category: 'ADB_SENSOR',
