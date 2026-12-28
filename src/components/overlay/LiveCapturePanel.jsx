@@ -4403,10 +4403,14 @@ export default function LiveCapturePanel({
   const runPostMatchFullResultSweep = useCallback(
     async (autoTriggered = false) => {
       if (postResultSweepRef.current.active) return false;
-      const video = videoRefs.current.A;
-      const stream = streamsRef.current.A;
+      const targetSrcKey =
+        captureModeRef.current !== 'single' && streamsRef.current.B && videoRefs.current.B?.videoWidth
+          ? 'B'
+          : 'A';
+      const video = videoRefs.current[targetSrcKey];
+      const stream = streamsRef.current[targetSrcKey];
       if (!video || !stream || video.readyState < 2 || !video.videoWidth) {
-        const msg = 'Sambung tingkap GameLoop (Sumber A) dahulu untuk imbas Result 1–22.';
+        const msg = `Sambung tingkap emulator (Sumber ${targetSrcKey}) dahulu untuk imbas Result 1–22.`;
         setSensorAlertBanner(msg);
         appendLog('warn', msg);
         return false;
@@ -4414,7 +4418,7 @@ export default function LiveCapturePanel({
       const adb = adbConfigRef.current;
       const allowTripleResultAdb = captureModeRef.current === 'triple';
       if ((!allowTripleResultAdb && !adb.enabled) || !adb.bridgeOnline || !adb.serial) {
-        const msg = 'ADB belum bersambung — pilih peranti Infinix (Sumber A) dan sambung ADB dahulu.';
+        const msg = `ADB belum bersambung — pilih peranti ADB (Sumber ${targetSrcKey}) dan sambung dahulu.`;
         setSensorAlertBanner(msg);
         appendLog('warn', msg);
         return false;
@@ -4424,14 +4428,14 @@ export default function LiveCapturePanel({
       postResultSweepRef.current = { active: true, cancel: false };
       setIsSweepingResult(true);
       setSensorAlertBanner('');
-      setFinalizingResultMsg('Menyedia imbasan Result 1–22 (ADB)…');
-      appendLog('info', `Memulakan imbasan Result Akhir 1–22 via ADB (${adb.serial})…`);
+      setFinalizingResultMsg(`Menyedia imbasan Result 1–22 di Sumber ${targetSrcKey} (ADB)…`);
+      appendLog('info', `Memulakan imbasan Result Akhir 1–22 pada Sumber ${targetSrcKey} via ADB (${adb.serial})…`);
 
       const captureFrame = () => {
-        let wCanvas = workCanvasRefs.current.A;
+        let wCanvas = workCanvasRefs.current[targetSrcKey];
         if (!wCanvas) {
           wCanvas = document.createElement('canvas');
-          workCanvasRefs.current.A = wCanvas;
+          workCanvasRefs.current[targetSrcKey] = wCanvas;
         }
         const scale = video.videoWidth > 1280 ? 1280 / video.videoWidth : 1;
         wCanvas.width = Math.round(video.videoWidth * scale);
@@ -4482,12 +4486,12 @@ export default function LiveCapturePanel({
       };
 
       const drawSweepOverlay = (geo, wwcdBlk, secondBlk, rightBlocks = [], rightOverlayMeta = []) => {
-        const oCanvas = overlayRefs.current.A;
-        const wCanvas = workCanvasRefs.current.A;
+        const oCanvas = overlayRefs.current[targetSrcKey];
+        const wCanvas = workCanvasRefs.current[targetSrcKey];
         if (!oCanvas || !wCanvas || !geo) return;
         oCanvas.width = wCanvas.width;
         oCanvas.height = wCanvas.height;
-        drawCalibrationOverlay(oCanvas, cropsRef.current.A, {
+        drawCalibrationOverlay(oCanvas, cropsRef.current[targetSrcKey], {
           isPostMatchResult: true,
           postGeo: geo,
           postMatch: {
@@ -5352,13 +5356,13 @@ export default function LiveCapturePanel({
         )}
       </div>
 
-      {/* Triple (A+B+C): Zero ADB during live 3x3 capture, keep compact ADB selector for Sumber A Post-Match Result (hitam kuning) */}
+      {/* Triple (A+B+C): Zero ADB during live 3x3 capture, keep compact ADB selector for Sumber B Post-Match Result (hitam kuning) */}
       {!replayState.active && captureMode === 'triple' && (
         <div className="bg-[#1c1c1f] border border-emerald-500/25 rounded-2xl px-4 py-3 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 flex-wrap min-w-0">
               <span className="text-xs font-bold text-white tracking-tight">
-                ADB Result Akhir (Sumber A · Hitam Kuning)
+                ADB Result Akhir (Sumber B · Hitam Kuning)
               </span>
               <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-[10px] font-bold text-emerald-300 uppercase shrink-0">
                 Live 3×3: Zero ADB
@@ -5391,7 +5395,7 @@ export default function LiveCapturePanel({
           <div className="flex flex-wrap items-end gap-2">
             <div className="space-y-1 flex-1 min-w-[220px]">
               <label className="block text-[10px] font-mono text-zinc-400">
-                Peranti ADB (Sumber A — cth: Infinix WiFi/USB)
+                Peranti ADB (Sumber B — cth: MSI/BlueStacks 5555/5556)
               </label>
               <select
                 value={adbConfig.serial}
@@ -5445,7 +5449,7 @@ export default function LiveCapturePanel({
             </button>
           </div>
           <p className="text-[10px] text-zinc-400 leading-snug">
-            Semasa live 3×3 (A+B+C), tiada auto-scroll dijalankan. Bila match tamat &amp; Sumber A berada di skrin Result Hitam Kuning, tekan <strong className="text-emerald-300">Result ADB</strong> untuk imbas 1–22 automatik pada peranti yang dipilih.
+            Semasa live 3×3 (A+B+C), tiada auto-scroll dijalankan. Bila match tamat &amp; Sumber B berada di skrin Result Hitam Kuning, tekan <strong className="text-emerald-300">Result ADB</strong> untuk imbas 1–22 automatik pada peranti yang dipilih.
           </p>
         </div>
       )}
