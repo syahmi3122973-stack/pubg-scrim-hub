@@ -949,12 +949,12 @@ export function Top4EndgameHudView({
       ? customGrad
       : resolveSurfaceCss(w.accentColor, w.bgColor2 || shadeHex(w.accentColor, 0.55), w.bgOpacity, w.surfaceStyle || 'faceted');
   const rightBg = hexToRgba(w.bgColor || '#090B10', Math.min(1, w.bgOpacity + 0.04));
+  const lineCol = hexToRgba(w.borderColor || '#FFFFFF', w.borderOpacity ?? 0.14);
+  const lineCss = (w.borderWidth ?? 1) > 0 ? `${w.borderWidth ?? 1}px solid ${lineCol}` : 'none';
   const rightStyle =
     gradTarget === 'right' || gradTarget === 'both'
       ? { background: gradTarget === 'both' ? 'transparent' : customGrad, borderLeft: lineCss }
       : { backgroundColor: rightBg, borderLeft: lineCss };
-  const lineCol = hexToRgba(w.borderColor || '#FFFFFF', w.borderOpacity ?? 0.14);
-  const lineCss = (w.borderWidth ?? 1) > 0 ? `${w.borderWidth ?? 1}px solid ${lineCol}` : 'none';
   const hdrTxt = w.badgeTextColor || getContrastTextColor(w.accentColor);
   const showLogo = w.showLogo !== false;
   const aliveHelmetCol =
