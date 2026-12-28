@@ -2741,16 +2741,16 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
   const aliveBarHex = resolveHexColor(st.ingameAliveBarColor, '#38BDF8');
   const [abR, abG, abB] = parseMasterAccentRgb(aliveBarHex);
 
-  // PMGC column order: RANK | [gap] [Flag] [Logo] [Tag] [gap] | ALIVE | PTS | [M.ELM] | [T.ELM]
+  // Column order: RANK | [gap] [Flag] [Logo] [Tag] [gap] | ALIVE | [M.ELM] | [T.ELM] | PTS
   const teamX = tblLeft + rankW;
   const mediaStartX = teamX + rankTeamGap;
   const teamColX = mediaStartX + (logoFlagSlideshow ? mediaW : flagSlotW + logoSlotW);
   const teamRightPad = showAlive ? teamAliveGap : 6;
   const teamColW = showTeam ? Math.max(24, teamBoxW - (teamColX - teamX) - teamRightPad) : 0;
   const aliveX = teamX + teamBoxW;
-  const ptsX = aliveX + aliveW;
-  const matchElmX = ptsX + ptsW;
+  const matchElmX = aliveX + aliveW;
   const totalElmX = matchElmX + matchElmW;
+  const ptsX = totalElmX + totalElmW;
 
   // Slideshow cross-fade between Team Logo and Country Flag (driven by frame clock, zero timers)
   const slideIntervalMs = clamp(Number(st.ingameLogoFlagIntervalSec) || 4, 2, 10) * 1000;
@@ -2814,7 +2814,7 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
     ctx.restore();
   };
 
-  // Header bar (RANK | TEAM | ALIVE | PTS | [M.ELM] | [T.ELM])
+  // Header bar (RANK | TEAM | ALIVE | [M.ELM] | [T.ELM] | PTS)
   if (hdrAlpha > 0.01) {
     ctx.fillStyle = `rgba(${hdrRankR}, ${hdrRankG}, ${hdrRankB}, ${hdrAlpha})`;
     fillSnappedRect(tblLeft, hdrTop, rankW, hdrH);
@@ -2958,21 +2958,21 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
         if (showAlive) fillSnappedRect(aliveX, rowTop, aliveW, rowH, isSliding);
       }
 
-      // 3. PTS Box (PMGC order: before ELIMS)
-      if (ptsAlpha > 0.01 && showPts) {
-        ctx.fillStyle = isDimmed
-          ? `rgba(${Math.round(ptsBgR * 0.45)}, ${Math.round(ptsBgG * 0.45)}, ${Math.round(ptsBgB * 0.45)}, ${Math.min(1, ptsAlpha + 0.06)})`
-          : `rgba(${ptsBgR}, ${ptsBgG}, ${ptsBgB}, ${ptsAlpha})`;
-        fillSnappedRect(ptsX, rowTop, ptsW, rowH, isSliding);
-      }
-
-      // 4. ELM Box(es): Current Match &/or Total Tournament
+      // 3. ELM Box(es): Current Match &/or Total Tournament (before PTS)
       if (elmAlpha > 0.01 && (showMatchElm || showTotalElm)) {
         ctx.fillStyle = isDimmed
           ? `rgba(${Math.round(elmBgR * 0.45)}, ${Math.round(elmBgG * 0.45)}, ${Math.round(elmBgB * 0.45)}, ${Math.min(1, elmAlpha + 0.06)})`
           : `rgba(${elmBgR}, ${elmBgG}, ${elmBgB}, ${elmAlpha})`;
         if (showMatchElm) fillSnappedRect(matchElmX, rowTop, matchElmW, rowH, isSliding);
         if (showTotalElm) fillSnappedRect(totalElmX, rowTop, totalElmW, rowH, isSliding);
+      }
+
+      // 4. PTS Box (last column)
+      if (ptsAlpha > 0.01 && showPts) {
+        ctx.fillStyle = isDimmed
+          ? `rgba(${Math.round(ptsBgR * 0.45)}, ${Math.round(ptsBgG * 0.45)}, ${Math.round(ptsBgB * 0.45)}, ${Math.min(1, ptsAlpha + 0.06)})`
+          : `rgba(${ptsBgR}, ${ptsBgG}, ${ptsBgB}, ${ptsAlpha})`;
+        fillSnappedRect(ptsX, rowTop, ptsW, rowH, isSliding);
       }
 
       // Subtle crisp horizontal hairline border (dims in lockstep with PMGC wipe)
@@ -3149,7 +3149,7 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
         ctx.restore();
       }
 
-      // PTS (PMGC order: before ELIMS)
+      // PTS (last column, after ELIMS)
       if (ptsPos) {
         ctx.textAlign = ptsPos.align;
         ctx.font = ptsFont;

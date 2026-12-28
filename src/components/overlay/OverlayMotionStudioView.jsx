@@ -5985,9 +5985,9 @@ export default function OverlayMotionStudioView({
       'RANK',
       showFlag || showLogo || showTeam ? 'TEAM' : null,
       showAlive ? 'ALIVE' : null,
-      showPts ? 'PTS' : null,
       showMatchElm ? (showTotalElm ? 'M.ELM' : 'ELIMS') : null,
       showTotalElm ? (showMatchElm ? 'T.ELM' : 'ELIMS') : null,
+      showPts ? 'PTS' : null,
     ]
       .filter(Boolean)
       .join(' · ');
