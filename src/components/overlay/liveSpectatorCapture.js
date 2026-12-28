@@ -2612,6 +2612,7 @@ export function stepSquadAliveState(
 export function evaluateCaptureSensorHealth({
   sourceA,
   sourceB,
+  sourceC = null,
   rows = [],
   bridgeConnected = false,
   mode = 'dual',
@@ -2698,26 +2699,35 @@ export function evaluateCaptureSensorHealth({
     };
   };
 
-  const aStatus = checkSource(sourceA, 'Sumber A (Atas)');
-  const bStatus = mode === 'dual' ? checkSource(sourceB, 'Sumber B (Bawah)') : null;
+  const isTriple = mode === 'triple';
+  const hasB = mode === 'dual' || isTriple;
+  const aStatus = checkSource(sourceA, isTriple ? 'Sumber A (Atas)' : 'Sumber A (Atas)');
+  const bStatus = hasB ? checkSource(sourceB, isTriple ? 'Sumber B (Tengah)' : 'Sumber B (Bawah)') : null;
+  const cStatus = isTriple ? checkSource(sourceC, 'Sumber C (Bawah)') : null;
 
   if (aStatus.level === 'error' || aStatus.code === 'REPLAY_PAUSED') issues.push(aStatus);
   if (bStatus && bStatus.level === 'error') issues.push(bStatus);
+  if (cStatus && cStatus.level === 'error') issues.push(cStatus);
 
-  // Check overlapping slots between Source A and Source B
+  // Check overlapping slots across active sources (A/B and A/C/B/C in Triple mode)
   const slotsA = new Set((sourceA?.detectedSlots || []).filter(Boolean));
   const slotsB = new Set((sourceB?.detectedSlots || []).filter(Boolean));
-  const overlap = [...slotsA].filter((s) => slotsB.has(s));
-  if (overlap.length > 0 && mode === 'dual') {
+  const slotsC = new Set((sourceC?.detectedSlots || []).filter(Boolean));
+  const overlapAB = hasB ? [...slotsA].filter((s) => slotsB.has(s)) : [];
+  const overlapAC = isTriple ? [...slotsA].filter((s) => slotsC.has(s)) : [];
+  const overlapBC = isTriple ? [...slotsB].filter((s) => slotsC.has(s)) : [];
+  const overlap = [...new Set([...overlapAB, ...overlapAC, ...overlapBC])];
+  if (overlap.length > 0 && hasB) {
     issues.push({
       level: 'warn',
       code: 'SLOT_OVERLAP',
-      message: `Slot #${overlap.join(', #')} kelihatan di KEDUA-DUA Sumber A & B. Skrol satu emulator ke atas/bawah supaya liputan penuh #03–#22 tanpa bertindih.`,
+      message: `Slot #${overlap.join(', #')} bertindih antara skrin (${isTriple ? 'A / B / C' : 'A & B'}). Laraskan halaman supaya liputan penuh #03–#22 tanpa bertindih.`,
     });
   }
 
   if (aStatus.level === 'warn') issues.push(aStatus);
   if (bStatus && bStatus.level === 'warn') issues.push(bStatus);
+  if (cStatus && cStatus.level === 'warn') issues.push(cStatus);
 
   const activeSheetTeams = (rows || []).filter(
     (r) => !r?.hidden && String(r?.teamName || '').trim().length > 0
@@ -2775,20 +2785,26 @@ export function evaluateCaptureSensorHealth({
 
   const adbOk =
     isReplayMode ||
+    mode === 'triple' ||
     mode !== 'single' ||
     !adbAutoScroll?.enabled ||
     (adbAutoScroll.bridgeOnline && Boolean(adbAutoScroll.serial) && !adbAutoScroll.lastError);
   const aReady =
     aStatus.level === 'ok' ||
     (isReplayMode && (aStatus.code === 'WAITING_FRAME' || aStatus.code === 'REPLAY_PAUSED'));
-  // In single-emulator fallback while B isn't connected yet, allow running with warning if A is OK and ADB (if enabled) is ready
-  const canRun = aReady && adbOk && (mode !== 'dual' || bStatus?.level !== 'error' || !sourceB?.streamActive);
+  // In dual/triple fallback while secondary source isn't connected yet, allow running with warning if A is OK
+  const canRun =
+    aReady &&
+    adbOk &&
+    (!hasB || bStatus?.level !== 'error' || !sourceB?.streamActive) &&
+    (!isTriple || cStatus?.level !== 'error' || !sourceC?.streamActive);
 
   return {
     overall,
     canRun,
     aStatus,
     bStatus,
+    cStatus,
     overlap,
     activeSheetTeams,
     issues,

@@ -211,6 +211,7 @@ function loadSavedCrops() {
       return {
         A: parsed?.A || { ...EMULATOR_CROP_PRESETS.auto },
         B: parsed?.B || { ...EMULATOR_CROP_PRESETS.auto },
+        C: parsed?.C || { ...EMULATOR_CROP_PRESETS.auto },
       };
     }
   } catch {
@@ -219,6 +220,7 @@ function loadSavedCrops() {
   return {
     A: { ...EMULATOR_CROP_PRESETS.auto },
     B: { ...EMULATOR_CROP_PRESETS.auto },
+    C: { ...EMULATOR_CROP_PRESETS.auto },
   };
 }
 
@@ -382,7 +384,7 @@ export default function LiveCapturePanel({
   onSensorSummaryChange,
 }) {
   const [crops, setCrops] = useState(loadSavedCrops);
-  const [showFineCrop, setShowFineCrop] = useState({ A: false, B: false });
+  const [showFineCrop, setShowFineCrop] = useState({ A: false, B: false, C: false });
   const [engineSource, setEngineSource] = useState(() => {
     try {
       const saved = window.localStorage.getItem(ENGINE_SOURCE_STORAGE_KEY);
@@ -519,16 +521,29 @@ export default function LiveCapturePanel({
       frozenSeconds: 0,
       lastScanAt: 0,
     },
+    C: {
+      streamActive: false,
+      width: 0,
+      height: 0,
+      occupiedCount: 0,
+      detectedSlots: [],
+      unresolvedSlots: 0,
+      duplicateSlots: [],
+      remainingTeams: null,
+      lastScanReason: '',
+      frozenSeconds: 0,
+      lastScanAt: 0,
+    },
   });
 
   const [trackedSlots, setTrackedSlots] = useState({});
 
-  const videoRefs = useRef({ A: null, B: null });
-  const overlayRefs = useRef({ A: null, B: null });
-  const streamsRef = useRef({ A: null, B: null });
-  const workCanvasRefs = useRef({ A: null, B: null });
+  const videoRefs = useRef({ A: null, B: null, C: null });
+  const overlayRefs = useRef({ A: null, B: null, C: null });
+  const streamsRef = useRef({ A: null, B: null, C: null });
+  const workCanvasRefs = useRef({ A: null, B: null, C: null });
   const workerRef = useRef(null);
-  const slotCacheRefs = useRef({ A: new Map(), B: new Map() });
+  const slotCacheRefs = useRef({ A: new Map(), B: new Map(), C: new Map() });
   const ignCacheRef = useRef(new Map());
   const visualIdentitiesRef = useRef(new Map());
   const bootstrapGateRef = useRef(null);
@@ -546,8 +561,12 @@ export default function LiveCapturePanel({
   const [bootstrapPhase, setBootstrapPhase] = useState('IDLE');
   const [bootstrapProgress, setBootstrapProgress] = useState({ done: 0, total: 0 });
   const debugHistoryRef = useRef(loadDebugHistory());
-  const sigRefs = useRef({ A: { sig: null, unchangedSince: 0 }, B: { sig: null, unchangedSince: 0 } });
-  const lastScanRefs = useRef({ A: null, B: null });
+  const sigRefs = useRef({
+    A: { sig: null, unchangedSince: 0 },
+    B: { sig: null, unchangedSince: 0 },
+    C: { sig: null, unchangedSince: 0 },
+  });
+  const lastScanRefs = useRef({ A: null, B: null, C: null });
   const perMatchStoreRef = useRef({});
   const hydratedMatchKeyRef = useRef('');
   const prevMatchIdxRef = useRef(activeMatchIdx);
@@ -714,6 +733,7 @@ export default function LiveCapturePanel({
     if (!isInitialMount) {
       slotCacheRefs.current.A.clear();
       slotCacheRefs.current.B.clear();
+      slotCacheRefs.current.C.clear();
       ignCacheRef.current.clear();
       visualIdentitiesRef.current.clear();
       bootstrapGateRef.current = null;
@@ -753,6 +773,7 @@ export default function LiveCapturePanel({
     }
     drawCalibrationOverlay(overlayRefs.current.A, crops.A, lastScanRefs.current.A, trackedSlotsRef.current, stabilityRef.current);
     drawCalibrationOverlay(overlayRefs.current.B, crops.B, lastScanRefs.current.B, trackedSlotsRef.current, stabilityRef.current);
+    drawCalibrationOverlay(overlayRefs.current.C, crops.C, lastScanRefs.current.C, trackedSlotsRef.current, stabilityRef.current);
   }, [crops]);
 
   const appendLog = useCallback((kind, msg) => {
@@ -770,6 +791,7 @@ export default function LiveCapturePanel({
       evaluateCaptureSensorHealth({
         sourceA: sourceMeta.A,
         sourceB: sourceMeta.B,
+        sourceC: sourceMeta.C,
         rows,
         bridgeConnected,
         mode: captureMode,
@@ -1084,6 +1106,7 @@ export default function LiveCapturePanel({
         tuneRes.microSwipe &&
         isRunningRef.current &&
         !replayActiveRef.current &&
+        captureModeRef.current !== 'triple' &&
         (captureModeRef.current === 'single' || Boolean(streamsRef.current.B)) &&
         adbNow.enabled &&
         adbNow.bridgeOnline &&
@@ -1633,6 +1656,7 @@ export default function LiveCapturePanel({
         trackedSlotsRef.current = {};
         slotCacheRefs.current.A.clear();
         slotCacheRefs.current.B.clear();
+        slotCacheRefs.current.C.clear();
         ignCacheRef.current.clear();
         remConsensusRef.current = {
           candidate: stableRemainingTeams,
@@ -2650,6 +2674,9 @@ export default function LiveCapturePanel({
       if (overlayRefs.current.B && lastScanRefs.current.B) {
         drawCalibrationOverlay(overlayRefs.current.B, cropsRef.current.B, lastScanRefs.current.B, nextTracked, nextStability);
       }
+      if (overlayRefs.current.C && lastScanRefs.current.C) {
+        drawCalibrationOverlay(overlayRefs.current.C, cropsRef.current.C, lastScanRefs.current.C, nextTracked, nextStability);
+      }
       const updatedStore = {
         ...perMatchStoreRef.current,
         [String(targetMatchIdx)]: {
@@ -3067,17 +3094,19 @@ export default function LiveCapturePanel({
       );
       const tasks = [];
       if (hasActiveSourceA) tasks.push(processOneSource('A'));
-      if (captureMode === 'dual' && streamsRef.current.B) tasks.push(processOneSource('B'));
+      if ((captureMode === 'dual' || captureMode === 'triple') && streamsRef.current.B) tasks.push(processOneSource('B'));
+      if (captureMode === 'triple' && streamsRef.current.C) tasks.push(processOneSource('C'));
       if (tasks.length === 0) return;
       const results = await Promise.all(tasks);
       applyStabilityAndSync(results, cycleMatchIdx);
 
       // Step ADB Auto-Scroll skipping dead OUT pages and tightening hold in Endgame Turbo
-      // In single mode scrolls Emulator A; in dual mode scrolls ONLY Emulator B (#12–#20 <-> #21–#22)
+      // Single: scrolls Emulator A | Dual: scrolls ONLY Emulator B (#12–#20 <-> #21–#22) | Triple (A+B+C): NO ADB needed!
       const adb = adbConfigRef.current;
       const adbTargetSlot = captureMode === 'dual' ? 'B' : 'A';
-      const adbTargetReady = captureMode === 'single' || Boolean(streamsRef.current.B);
+      const adbTargetReady = captureMode === 'single' || (captureMode === 'dual' && Boolean(streamsRef.current.B));
       if (
+        captureMode !== 'triple' &&
         isRunningRef.current &&
         !replayActiveRef.current &&
         adbTargetReady &&
@@ -4074,6 +4103,7 @@ export default function LiveCapturePanel({
     adbMicroAtRef.current = 0;
     slotCacheRefs.current.A.clear();
     slotCacheRefs.current.B.clear();
+    slotCacheRefs.current.C.clear();
     ignCacheRef.current.clear();
     visualIdentitiesRef.current.clear();
     bootstrapGateRef.current = null;
@@ -4215,7 +4245,7 @@ export default function LiveCapturePanel({
       const livePlayers = (liveEntry?.players || [])
         .map((p) => String(p?.ign || '').trim())
         .filter(isRealIgn);
-      const isFreshLive = liveEntry?.source === 'A' || liveEntry?.source === 'B';
+      const isFreshLive = liveEntry?.source === 'A' || liveEntry?.source === 'B' || liveEntry?.source === 'C';
       let players = sheetPlayers.length > 0 ? sheetPlayers : livePlayers;
       if (isFreshLive && livePlayers.length >= 2) {
         if (sheetPlayers.length === 0) {
@@ -4873,7 +4903,7 @@ export default function LiveCapturePanel({
   const handleDownloadSnapshotFrames = () => {
     const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
     let savedCount = 0;
-    for (const key of ['A', 'B']) {
+    for (const key of ['A', 'B', 'C']) {
       const c = workCanvasRefs.current[key];
       if (!c || !c.width || !c.height) continue;
       c.toBlob(
@@ -4901,7 +4931,8 @@ export default function LiveCapturePanel({
   const renderSourceCard = (slotKey, title, subtitle) => {
     const meta = sourceMeta[slotKey];
     const crop = crops[slotKey];
-    const status = slotKey === 'A' ? health.aStatus : health.bStatus;
+    const status =
+      slotKey === 'A' ? health.aStatus : slotKey === 'B' ? health.bStatus : health.cStatus;
 
     return (
       <div className="bg-[#0F0F13] border border-white/[0.08] rounded-xl p-3.5 space-y-3 min-w-0">
@@ -5129,6 +5160,15 @@ export default function LiveCapturePanel({
                 </button>
                 <button
                   type="button"
+                  onClick={() => setCaptureMode('triple')}
+                  className={`px-3 py-1 rounded-full text-[11px] font-semibold transition cursor-pointer ${
+                    captureMode === 'triple' ? 'bg-emerald-400 text-zinc-950 font-bold' : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  Triple (A+B+C)
+                </button>
+                <button
+                  type="button"
                   onClick={() => setCaptureMode('single')}
                   className={`px-3 py-1 rounded-full text-[11px] font-semibold transition cursor-pointer ${
                     captureMode === 'single' ? 'bg-white text-zinc-950 font-bold' : 'text-zinc-400 hover:text-white'
@@ -5277,8 +5317,18 @@ export default function LiveCapturePanel({
         )}
       </div>
 
-      {/* ADB Auto-Scroll Controls (Single: Emulator A | Dual: Emulator B #12–#20 ↔ #21–#22) */}
-      {!replayState.active && (
+      {/* ADB Auto-Scroll Controls (hidden in Triple A+B+C mode since all #03–#22 fit simultaneously!) */}
+      {!replayState.active && captureMode === 'triple' && (
+        <div className="bg-emerald-500/10 border border-emerald-500/25 rounded-2xl px-4 py-2.5 flex items-center justify-between gap-2">
+          <span className="text-xs font-semibold text-emerald-300">
+            Mod 3 Skrin Aktif (A + B + C) — liputan penuh #03–#22 serentak tanpa ADB Auto-Scroll.
+          </span>
+          <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-[10px] font-bold text-emerald-200 uppercase shrink-0">
+            Zero ADB
+          </span>
+        </div>
+      )}
+      {!replayState.active && captureMode !== 'triple' && (
         <div className="bg-[#1c1c1f] border border-white/[0.055] rounded-[24px] p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="min-w-0">
@@ -5511,11 +5561,33 @@ export default function LiveCapturePanel({
         </div>
       )}
 
-      {/* Dual Video Viewports */}
-      <div className={`grid gap-4 ${captureMode === 'dual' ? 'grid-cols-1 lg:grid-cols-2' : 'grid-cols-1'}`}>
-        {renderSourceCard('A', 'Sumber A — Skrin Atas (Emulator 1)', 'Contoh: GameLoop memaparkan Slot #03 – #13')}
-        {captureMode === 'dual' &&
-          renderSourceCard('B', 'Sumber B — Skrin Bawah (Emulator 2)', 'Contoh: BlueStacks memaparkan Slot #14 – #22')}
+      {/* Video Viewports (Single / Dual / Triple A+B+C) */}
+      <div
+        className={`grid gap-4 ${
+          captureMode === 'triple'
+            ? 'grid-cols-1 lg:grid-cols-3'
+            : captureMode === 'dual'
+            ? 'grid-cols-1 lg:grid-cols-2'
+            : 'grid-cols-1'
+        }`}
+      >
+        {renderSourceCard(
+          'A',
+          'Sumber A — Skrin Atas',
+          captureMode === 'triple'
+            ? 'Contoh: Slot #03 – #11'
+            : 'Contoh: GameLoop memaparkan Slot #03 – #13'
+        )}
+        {(captureMode === 'dual' || captureMode === 'triple') &&
+          renderSourceCard(
+            'B',
+            captureMode === 'triple' ? 'Sumber B — Skrin Tengah' : 'Sumber B — Skrin Bawah (Emulator 2)',
+            captureMode === 'triple'
+              ? 'Contoh: Slot #12 – #20'
+              : 'Contoh: BlueStacks memaparkan Slot #14 – #22'
+          )}
+        {captureMode === 'triple' &&
+          renderSourceCard('C', 'Sumber C — Skrin Bawah', 'Contoh: Slot #21 – #22 (tanpa ADB)')}
       </div>
         </>
       )}
