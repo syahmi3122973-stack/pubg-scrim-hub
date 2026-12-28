@@ -782,9 +782,16 @@ export default function LiveCapturePanel({
 
   const refreshAdbStatus = useCallback(async (autoConnectIfEmpty = false) => {
     let status = await probeAdbBridge();
-    if (status.bridgeOnline && !status.preferredSerial && autoConnectIfEmpty) {
-      await connectAdbTarget('127.0.0.1:5555');
-      status = await probeAdbBridge();
+    if (status.bridgeOnline && autoConnectIfEmpty) {
+      const has5555 = status.devices.some((d) => d.serial === '127.0.0.1:5555' && d.state === 'device');
+      const has5556 = status.devices.some((d) => d.serial === '127.0.0.1:5556' && d.state === 'device');
+      const targets = [];
+      if (!has5555) targets.push('127.0.0.1:5555');
+      if (!has5556) targets.push('127.0.0.1:5556');
+      if (targets.length > 0 && (!status.preferredSerial || !has5555 || !has5556)) {
+        await Promise.allSettled(targets.map((t) => connectAdbTarget(t)));
+        status = await probeAdbBridge();
+      }
     }
     setAdbConfig((prev) => {
       const stillValid = status.devices.some((d) => d.serial === prev.serial && d.state === 'device');
@@ -5317,7 +5324,7 @@ export default function LiveCapturePanel({
                 onClick={() => refreshAdbStatus(true)}
                 className="h-7 px-2.5 rounded-full hover:bg-white/[0.06] text-[11px] font-medium text-zinc-300 hover:text-white transition cursor-pointer"
               >
-                Connect 5555
+                Connect 5555/5556
               </button>
               <button
                 type="button"
@@ -5362,11 +5369,22 @@ export default function LiveCapturePanel({
                   {adbConfig.devices.length === 0 ? (
                     <option value="">-- Tiada peranti --</option>
                   ) : (
-                    adbConfig.devices.map((d) => (
-                      <option key={d.serial} value={d.serial}>
-                        {d.serial} ({d.state})
-                      </option>
-                    ))
+                    adbConfig.devices.map((d) => {
+                      const tag =
+                        d.serial === '127.0.0.1:5555'
+                          ? 'GameLoop/BS'
+                          : d.serial === '127.0.0.1:5556'
+                          ? 'MSI/BS2'
+                          : d.serial.includes(':')
+                          ? 'WiFi'
+                          : 'USB';
+                      const label = d.model ? `${d.model} · ${tag} (${d.serial})` : `${d.serial} · ${tag}`;
+                      return (
+                        <option key={d.serial} value={d.serial}>
+                          {label} [{d.state}]
+                        </option>
+                      );
+                    })
                   )}
                 </select>
               </div>

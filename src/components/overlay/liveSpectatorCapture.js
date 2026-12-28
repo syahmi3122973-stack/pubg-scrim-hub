@@ -243,11 +243,20 @@ export const EMULATOR_CROP_PRESETS = {
   },
   bluestacks_win: {
     id: 'bluestacks_win',
-    label: 'BlueStacks Tingkap',
+    label: 'BlueStacks / MSI Tingkap',
     topPct: 4.2,
     bottomPct: 0,
     leftPct: 0,
     rightPct: 3.8,
+  },
+  scrcpy_phone: {
+    id: 'scrcpy_phone',
+    label: 'Phone Ultrawide (scrcpy 20:9)',
+    autoDetect: true,
+    topPct: 0,
+    bottomPct: 0,
+    leftPct: 5.5,
+    rightPct: 5.5,
   },
   fullscreen: {
     id: 'fullscreen',
