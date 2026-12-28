@@ -1314,14 +1314,39 @@ export function packKillBatchBinary(ctx, cards = []) {
         if (v < minRowLuma) minRowLuma = v;
         if (v > maxRowLuma) maxRowLuma = v;
       }
-      // Locate horizontal bright ink runs across [60%..94%], then anchor right AFTER the wide gap separating IGN from "/X Eliminations"
+      // Find tight vertical ink bounds FIRST so padded band height (bh~28px) never inflates slash/2-digit gap checks
       const inkThresh = Math.max(minRowLuma + 22, Math.round(minRowLuma + (maxRowLuma - minRowLuma) * 0.42));
+      let inkY0 = 0;
+      let inkY1 = bh - 1;
+      for (let y = 0; y < bh; y += 1) {
+        let rInk = 0;
+        for (let x = 0; x < scanW; x += 1) {
+          if (fullLuma[y * scanW + x] >= inkThresh) rInk += 1;
+        }
+        if (rInk >= 3) {
+          inkY0 = Math.max(0, y - 1);
+          break;
+        }
+      }
+      for (let y = bh - 1; y >= inkY0; y -= 1) {
+        let rInk = 0;
+        for (let x = 0; x < scanW; x += 1) {
+          if (fullLuma[y * scanW + x] >= inkThresh) rInk += 1;
+        }
+        if (rInk >= 3) {
+          inkY1 = Math.min(bh - 1, y + 1);
+          break;
+        }
+      }
+      const inkH = Math.max(8, inkY1 - inkY0 + 1);
+
+      // Locate horizontal bright ink runs within tight inkY0..inkY1, then anchor right AFTER the IGN->"/X" gap
       const allRuns = [];
       let inRun = false;
       let rStart = 0;
       for (let x = 0; x < scanW; x += 1) {
         let cnt = 0;
-        for (let y = 0; y < bh; y += 1) {
+        for (let y = inkY0; y <= inkY1; y += 1) {
           if (fullLuma[y * scanW + x] >= inkThresh) cnt += 1;
         }
         if (cnt >= 2) {
@@ -1336,58 +1361,60 @@ export function packKillBatchBinary(ctx, cards = []) {
       }
       if (inRun) allRuns.push({ s: rStart, e: scanW - 1, w: scanW - rStart });
 
-      // Find the gap separating left IGN tail from "/X Eliminations" (any gap >= 4.5% of card width, or >= 0.45*bh)
-      const minGapPx = Math.max(4, Math.round(Math.min(card.w * 0.045, bh * 1.1)));
+      // Wide gap separates left IGN tail from "/X Eliminations" (never mistake "1"->"Eliminations" ~12px gap)
+      const minGapPx = Math.max(10, Math.round(card.w * 0.052));
       let anchorIdx = 0;
       for (let i = 1; i < allRuns.length; i += 1) {
         const gap = allRuns[i].s - allRuns[i - 1].e;
-        if (gap >= minGapPx && allRuns[i].s <= Math.round(scanW * 0.82)) {
+        if (gap >= minGapPx && allRuns[i].s <= Math.round(scanW * 0.72)) {
           anchorIdx = i;
         }
       }
       const runs = allRuns.slice(anchorIdx);
 
-      // Pick the digit run (skip thin leftmost '/' slash run if a second run follows cleanly)
+      // Pick the digit run using tight inkH (prevents padded bh from gluing "2"+"E" or failing to skip thick "/")
+      const slashMaxW = Math.max(6, Math.round(inkH * 0.58));
+      const twoDigGap = Math.max(2, Math.min(4, Math.round(inkH * 0.24)));
       let dx0 = Math.round(scanW * 0.31);
       let dx1 = Math.min(scanW - 1, Math.round(scanW * 0.65));
-      if (runs.length >= 2 && runs[0].w <= Math.max(5, Math.round(bh * 0.48))) {
+      if (runs.length >= 2 && runs[0].w <= slashMaxW) {
         dx0 = Math.max(0, runs[1].s - 2);
         let endIdx = runs[1].e;
-        // Include second digit of a 2-digit number (e.g. "10", "11") if gap is tight (< 0.28*bh)
-        if (runs.length >= 3 && runs[2].s - runs[1].e <= Math.max(3, Math.round(bh * 0.28)) && runs[2].e - runs[1].s <= Math.round(bh * 1.15)) {
+        // Include second digit of a 2-digit number (e.g. "10", "11") only when tight (< 0.24*inkH)
+        if (runs.length >= 3 && runs[2].s - runs[1].e <= twoDigGap && runs[2].e - runs[1].s <= Math.round(inkH * 1.15)) {
           endIdx = runs[2].e;
         }
         dx1 = Math.min(scanW - 1, endIdx + 2);
       } else if (runs.length === 1) {
         dx0 = Math.max(0, runs[0].s - 2);
-        dx1 = Math.min(scanW - 1, Math.min(runs[0].e + 2, dx0 + Math.round(bh * 1.15)));
+        dx1 = Math.min(scanW - 1, Math.min(runs[0].e + 2, dx0 + Math.round(inkH * 1.15)));
       }
       let kw = Math.max(6, dx1 - dx0 + 1);
-      // Trim excess vertical black margin around the glyph so thin digits ('1') aren't squashed into noise/0 by Rust bilinear resize
-      let ty0 = 0;
-      let ty1 = bh - 1;
-      for (let y = 0; y < bh; y += 1) {
+      // Trim excess vertical black margin inside inkY0..inkY1 around the selected digit column
+      let ty0 = inkY0;
+      let ty1 = inkY1;
+      for (let y = inkY0; y <= inkY1; y += 1) {
         let rowInk = 0;
         for (let x = 0; x < kw; x += 1) {
           if (fullLuma[y * scanW + (dx0 + x)] >= inkThresh) rowInk += 1;
         }
         if (rowInk >= 1) {
-          ty0 = Math.max(0, y - 1);
+          ty0 = Math.max(inkY0, y - 1);
           break;
         }
       }
-      for (let y = bh - 1; y >= ty0; y -= 1) {
+      for (let y = inkY1; y >= ty0; y -= 1) {
         let rowInk = 0;
         for (let x = 0; x < kw; x += 1) {
           if (fullLuma[y * scanW + (dx0 + x)] >= inkThresh) rowInk += 1;
         }
         if (rowInk >= 1) {
-          ty1 = Math.min(bh - 1, y + 1);
+          ty1 = Math.min(inkY1, y + 1);
           break;
         }
       }
-      const kh = ty1 - ty0 + 1 >= 8 ? ty1 - ty0 + 1 : bh;
-      const ky0 = kh === bh ? 0 : ty0;
+      const kh = ty1 - ty0 + 1 >= 8 ? ty1 - ty0 + 1 : inkH;
+      const ky0 = kh === inkH ? inkY0 : ty0;
       const luma = new Uint8Array(kw * kh);
       // Contrast-stretch raw luma [minRowLuma..maxRowLuma] -> [0..255] so dimmed/eliminated
       // cards aren't near-black (0.07..0.28) when evaluated by Rust ONNX.

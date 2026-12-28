@@ -970,8 +970,10 @@ export default function LiveCapturePanel({
       wCanvas = document.createElement('canvas');
       workCanvasRefs.current[slotKey] = wCanvas;
     }
-    // Keep max width cleanly around 1280px so 16:9 captures run fast (<180ms/source)
-    const scale = video.videoWidth > 1280 ? 1280 / video.videoWidth : 1;
+    // Keep standard 16:9 captures at 1280px for speed, but preserve 1600px on ultrawide scrcpy phones
+    // (Infinix 20:9 inside 16:9 has narrower pillarboxed digits that lose Tesseract confidence at 1280px)
+    const maxCapW = cropsRef.current?.[slotKey]?.id === 'scrcpy_phone' ? 1600 : 1280;
+    const scale = video.videoWidth > maxCapW ? maxCapW / video.videoWidth : 1;
     wCanvas.width = Math.round(video.videoWidth * scale);
     wCanvas.height = Math.round(video.videoHeight * scale);
     const wCtx = wCanvas.getContext('2d', { willReadFrequently: true });
@@ -3002,7 +3004,8 @@ export default function LiveCapturePanel({
                         rowMaxLuma: Array.isArray(c.rowMaxLumas) ? c.rowMaxLumas[idx] ?? null : null,
                         rawKillLine: Array.isArray(c.rawKillLines) ? c.rawKillLines[idx] ?? null : null,
                       },
-                      captureSnapshot: true,
+                      cooldownMs: 15000,
+                      captureSnapshot: false,
                     });
                   }
                 });
