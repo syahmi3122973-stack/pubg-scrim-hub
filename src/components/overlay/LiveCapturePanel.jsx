@@ -6262,17 +6262,27 @@ export default function LiveCapturePanel({
               <button
                 type="button"
                 onClick={() => {
-                  const rec = forensicRecorderRef.current;
-                  if (!rec) return;
-                  const payload = buildForensicDebugPayload();
-                  const { filename, blob, entryCount } = rec.buildZipBlob(payload);
-                  const url = URL.createObjectURL(blob);
-                  const a = document.createElement('a');
-                  a.href = url;
-                  a.download = filename;
-                  a.click();
-                  URL.revokeObjectURL(url);
-                  appendLog('info', `Export Forensik .zip siap (${entryCount} fail: report + summary + frames/crops).`);
+                  try {
+                    const rec = forensicRecorderRef.current;
+                    if (!rec) {
+                      appendLog('warn', 'Forensik Recorder belum bersedia.');
+                      return;
+                    }
+                    const payload = buildForensicDebugPayload();
+                    const { filename, blob, entryCount } = rec.buildZipBlob(payload);
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = filename;
+                    a.style.display = 'none';
+                    document.body.appendChild(a);
+                    a.click();
+                    a.remove();
+                    window.setTimeout(() => URL.revokeObjectURL(url), 10000);
+                    appendLog('info', `Export Forensik .zip siap (${entryCount} fail: report + summary + frames/crops).`);
+                  } catch (err) {
+                    appendLog('error', `Gagal muat turun Forensik .zip: ${err?.message || err}`);
+                  }
                 }}
                 className="h-7 px-2.5 rounded-md bg-[#D7FF00]/15 hover:bg-[#D7FF00]/25 border border-[#D7FF00]/45 text-[10px] font-black text-[#D7FF00] inline-flex items-center gap-1 cursor-pointer"
                 title="Muat turun 1 fail .zip lengkap: forensic-report.json + summary.txt + semua gambar skrin & crop kad"

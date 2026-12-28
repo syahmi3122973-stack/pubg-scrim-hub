@@ -2200,16 +2200,22 @@ export async function scanSpectatorCanvas(
           const plausibleIgns = Array.isArray(ignList) ? ignList.filter(isPlausibleIgn) : [];
           let belongsToOtherSlot = false;
           if (resolvedSlot && sheetRows && sheetRows.length > 0 && plausibleIgns.length >= 2) {
-            for (const sr of sheetRows) {
-              const sNum = Number(sr?.slot);
-              if (!sNum || sNum === resolvedSlot) continue;
+            const countRosterHits = (sr) => {
               const srIgns = String(sr?.players || '')
                 .split(',')
                 .map((p) => p.trim())
                 .filter(isPlausibleIgn);
-              if (srIgns.length < 2) continue;
-              const hits = plausibleIgns.filter((pi) => srIgns.some((si) => ignSimilarity(pi, si) >= 0.58)).length;
-              if (hits >= 2) {
+              if (srIgns.length < 2) return 0;
+              return plausibleIgns.filter((pi) => srIgns.some((si) => ignSimilarity(pi, si) >= 0.58)).length;
+            };
+            const ownRow = sheetRows.find((sr) => Number(sr?.slot) === resolvedSlot);
+            const ownHits = ownRow ? countRosterHits(ownRow) : 0;
+            for (const sr of sheetRows) {
+              const sNum = Number(sr?.slot);
+              if (!sNum || sNum === resolvedSlot) continue;
+              const hits = countRosterHits(sr);
+              // Only reject as cross-slot shift when another slot strictly outmatches resolvedSlot's own roster
+              if (hits >= 2 && hits > ownHits) {
                 belongsToOtherSlot = true;
                 break;
               }
