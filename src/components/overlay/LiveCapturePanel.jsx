@@ -1012,7 +1012,26 @@ export default function LiveCapturePanel({
 
     // Closed-loop ADB Scroll Memory: in single mode learn from A; in dual mode learn from B (#12–#20 <-> #21–#22)
     const adbLearnSlot = captureModeRef.current === 'dual' ? 'B' : 'A';
-    if (slotKey === adbLearnSlot && scan?.ok && Array.isArray(scan.cards) && scan.cards.length > 0) {
+    if (scan?.reason === 'HALF_CUT_GRID_SKIP') {
+      forensicStatsRef.current.partialSkipped += 1;
+      recordForensic({
+        category: 'ADB_SENSOR',
+        action: 'FRAME_SKIPPED',
+        reasonCode: 'HALF_CUT_GRID_SKIP',
+        priority: 'high',
+        source: slotKey,
+        canvas: wCanvas,
+        message: `Frame ${slotKey} ditolak — kad terpotong separuh di ${scan.halfCut?.cutYPct ?? '?'}% (baris ${(scan.halfCut?.row ?? 0) + 1}, ${scan.halfCut?.matchedCols ?? 0} lajur)`,
+        details: { halfCut: scan.halfCut || null, source: slotKey },
+        captureSnapshot: true,
+      });
+    }
+    if (
+      slotKey === adbLearnSlot &&
+      (scan?.ok || scan?.reason === 'HALF_CUT_GRID_SKIP') &&
+      Array.isArray(scan.cards) &&
+      scan.cards.length > 0
+    ) {
       const resKey = video.videoWidth && video.videoHeight ? `${video.videoWidth}x${video.videoHeight}` : 'default';
       if (adbScrollMemRef.current.resKey !== resKey) {
         const nextMem = createAdbScrollMemory(resKey);
@@ -1947,12 +1966,19 @@ export default function LiveCapturePanel({
                 });
               }
             } else if (card.totalKills < nextKills) {
+              const cleanFullZeroCorrection =
+                card.totalKills === 0 &&
+                knownRowCount >= 2 &&
+                (card.rowBandCount || 0) >= knownRowCount &&
+                Boolean(card.allRowsHaveElimWord) &&
+                readConf >= 75 &&
+                candidateWeight >= 4;
               const lowerAllowed =
                 !missingBandGuard &&
                 Boolean(card.allRowsHaveElimWord) &&
                 readConf >= 75 &&
                 (lowerDrop >= 4 || card.isEliminated || (strongLowerConsensus && readConf >= 76 && candidateWeight >= 4)) &&
-                (card.totalKills >= 1 || nextKills <= 2 || lowerDrop >= 4);
+                (card.totalKills >= 1 || nextKills <= 2 || lowerDrop >= 4 || cleanFullZeroCorrection);
               if (lowerAllowed) {
                 if (candidateWeight >= neededLowerFrames) {
                   const prevCommitted = nextKills;

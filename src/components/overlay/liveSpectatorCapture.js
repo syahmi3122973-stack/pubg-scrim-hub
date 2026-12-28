@@ -1826,6 +1826,99 @@ function repairGridAscendingSlots(pixelCards) {
  * Full single-frame extraction pass on one Spectator screenshot/video canvas.
  * Detects grid layout, health status, `Team YY` counter, occupied slots, kills, and eliminated flags.
  */
+/**
+ * Pixel-level cross-column guard against half-scrolled frames where cards are cut in half
+ * (causing upper-row player kills to bleed into the lower card's crop box, e.g. #10 -> #13).
+ * Clean cards never share a sharp quiet-row downward step >= 11.5 luma at the same interior Y across >= 2 columns.
+ */
+function detectHalfCutGrid(ctx, occupiedCards = []) {
+  if (!ctx || !Array.isArray(occupiedCards) || occupiedCards.length < 2) {
+    return { isHalfCut: false, row: -1, cutYPct: 0, matchedCols: 0, maxDrop: 0 };
+  }
+  const { width: cw, height: ch } = ctx.canvas;
+  const rows = [[], [], []];
+  for (const c of occupiedCards) {
+    const r = Math.floor((Number(c?.index) || 0) / 3);
+    if (r >= 0 && r < 3 && c.w >= 48 && c.h >= 48) rows[r].push(c);
+  }
+
+  const probeCard = (rect) => {
+    const x0 = Math.max(0, Math.round(rect.x + rect.w * 0.08));
+    const x1 = Math.min(cw, Math.round(rect.x + rect.w * 0.92));
+    const y0 = Math.max(0, Math.round(rect.y));
+    const y1 = Math.min(ch, Math.round(rect.y + rect.h));
+    const rw = x1 - x0;
+    const rh = y1 - y0;
+    if (rw < 30 || rh < 48) return null;
+    const data = ctx.getImageData(x0, y0, rw, rh).data;
+    const rowMean = new Float32Array(rh);
+    const rowP95 = new Float32Array(rh);
+    const strideX = Math.max(2, Math.floor(rw / 64));
+    const sampleBuf = [];
+    for (let y = 0; y < rh; y += 1) {
+      sampleBuf.length = 0;
+      let sum = 0;
+      const base = y * rw * 4;
+      for (let x = 0; x < rw; x += strideX) {
+        const i = base + x * 4;
+        const l = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+        sum += l;
+        sampleBuf.push(l);
+      }
+      if (sampleBuf.length === 0) continue;
+      rowMean[y] = sum / sampleBuf.length;
+      sampleBuf.sort((a, b) => a - b);
+      rowP95[y] = sampleBuf[Math.min(sampleBuf.length - 1, Math.floor(sampleBuf.length * 0.95))];
+    }
+    const quiet = [];
+    for (let y = 0; y < rh; y += 1) {
+      if (rowP95[y] < 85) quiet.push(rowMean[y]);
+    }
+    if (quiet.length < 6) return null;
+    quiet.sort((a, b) => a - b);
+    const cardBg = quiet[Math.floor(quiet.length * 0.2)];
+
+    const s0 = Math.round(rh * 0.18);
+    const s1 = Math.round(rh * 0.80) - 7;
+    let bestDrop = 0;
+    let bestY = -1;
+    for (let y = s0; y < s1; y += 1) {
+      const pMax = Math.max(rowP95[y], rowP95[y + 1], rowP95[y + 2]);
+      if (pMax >= 90) continue;
+      const topM = (rowMean[y] + rowMean[y + 1] + rowMean[y + 2]) / 3;
+      const botM = (rowMean[y + 4] + rowMean[y + 5] + rowMean[y + 6]) / 3;
+      const d = topM - botM;
+      if (d > bestDrop && topM >= cardBg + 7.5) {
+        bestDrop = d;
+        bestY = y;
+      }
+    }
+    if (bestY < 0 || bestDrop < 11.5) return null;
+    return { drop: bestDrop, yPct: (bestY / rh) * 100 };
+  };
+
+  for (let r = 0; r < 3; r += 1) {
+    if (rows[r].length < 2) continue;
+    const hits = rows[r].map(probeCard).filter(Boolean);
+    if (hits.length < 2) continue;
+    for (let i = 0; i < hits.length; i += 1) {
+      const cluster = hits.filter((h) => Math.abs(h.yPct - hits[i].yPct) <= 3.5);
+      if (cluster.length >= 2) {
+        const avgYPct = cluster.reduce((a, b) => a + b.yPct, 0) / cluster.length;
+        const maxDrop = Math.max(...cluster.map((h) => h.drop));
+        return {
+          isHalfCut: true,
+          row: r,
+          cutYPct: Number(avgYPct.toFixed(1)),
+          matchedCols: cluster.length,
+          maxDrop: Number(maxDrop.toFixed(1)),
+        };
+      }
+    }
+  }
+  return { isHalfCut: false, row: -1, cutYPct: 0, matchedCols: 0, maxDrop: 0 };
+}
+
 export async function scanSpectatorCanvas(
   canvas,
   crop = EMULATOR_CROP_PRESETS.auto,
@@ -1935,6 +2028,22 @@ export async function scanSpectatorCanvas(
       cards: pixelCards,
       occupiedCount: occupiedCards.length,
       reason: 'NO_SPECTATOR_GRID',
+    };
+  }
+
+  // Reject half-scrolled frames BEFORE OCR/ONNX/Beta Elims so upper-row kills can never bleed into lower cards
+  const halfCut = detectHalfCutGrid(ctx, occupiedCards);
+  if (halfCut.isHalfCut) {
+    return {
+      ok: false,
+      diag,
+      layout,
+      halfCut,
+      remainingTeams: null,
+      remainingPlayers: null,
+      cards: pixelCards,
+      occupiedCount: occupiedCards.length,
+      reason: 'HALF_CUT_GRID_SKIP',
     };
   }
 
@@ -2811,7 +2920,29 @@ export function inferAdbZoneFromSlots(slots = []) {
 }
 
 export function learnFromAdbScan(mem, { zone = 'top', scan = null, canvasW = 0, canvasH = 0 } = {}) {
-  if (!mem || !scan?.ok || !Array.isArray(scan.cards)) return { tuned: false, note: '' };
+  if (!mem || !scan || !Array.isArray(scan.cards)) return { tuned: false, note: '' };
+  // On a half-cut frame, never pollute pageSlots or wildly alter midHighPct — send a small alignment nudge instead
+  if (scan.reason === 'HALF_CUT_GRID_SKIP' && scan.halfCut?.isHalfCut) {
+    const cutY = Number(scan.halfCut.cutYPct) || 50;
+    const pitch = mem.cal.rowPitchPct || 26;
+    const nudgeDir = cutY >= 50 ? 'down' : 'up';
+    const frac = cutY >= 50 ? (100 - cutY) / 100 : cutY / 100;
+    const stepDelta = Math.max(8, Math.min(20, Math.round(pitch * Math.max(0.32, Math.min(0.75, frac)))));
+    return {
+      tuned: false,
+      note: `Kad terpotong di ${cutY}% (baris ${scan.halfCut.row + 1}): nudge halus ${nudgeDir}`,
+      microSwipe: {
+        direction: nudgeDir,
+        durationMs: 420,
+        xPct: mem.cal.xPct,
+        lowPct: nudgeDir === 'down' ? 60 : 52,
+        highPct: nudgeDir === 'down' ? Math.max(28, 60 - stepDelta) : Math.max(28, 52 - stepDelta),
+        targetZone: zone === 'bot' ? 'bot' : zone === 'mid' ? 'mid' : 'top',
+        reason: `Betulkan kad terpotong (${cutY}%) dengan nudge ${nudgeDir}`,
+      },
+    };
+  }
+  if (!scan.ok) return { tuned: false, note: '' };
   const occSlots = scan.cards
     .filter((c) => c.isOccupied && Number.isFinite(Number(c.slot)) && Number(c.slot) >= 1)
     .map((c) => Number(c.slot))
@@ -2860,18 +2991,19 @@ export function learnFromAdbScan(mem, { zone = 'top', scan = null, canvasW = 0, 
     const rowStepPct = mem.cal.rowPitchPct || 26;
 
     if (midMin !== null && midMin > topMax + 1) {
-      // OVERSHOOT: skipped slots between TOP and MID (e.g. TOP ended #11, MID started #14 -> skipped #12,#13!)
+      // OVERSHOOT: dampened ±2%..4% convergence (eliminates 73%->29%->39%->32% ping-pong)
+      mem.cal.midGoodStreak = 0;
       const skippedRows = Math.max(1, Math.ceil((midMin - (topMax + 1)) / 3));
-      const shrink = Math.min(10, Math.max(3, Math.round(skippedRows * rowStepPct * 0.25)));
+      const shrink = Math.min(4, Math.max(2, Math.round(skippedRows * rowStepPct * 0.12)));
       const nextDelta = Math.max(20, curDelta - shrink);
       mem.cal.midHighPct = Math.round(mem.cal.midLowPct - nextDelta);
       mem.cal.tunedCount += 1;
       tuned = true;
       note = `Overshoot (langkau #${topMax + 1}..#${midMin - 1}): pendekkan drag Y -${shrink}% (${mem.cal.midLowPct}%→${mem.cal.midHighPct}%)`;
-      const nudgeDelta = Math.min(28, Math.max(12, Math.round(skippedRows * rowStepPct * 0.72)));
+      const nudgeDelta = Math.min(24, Math.max(10, Math.round(skippedRows * rowStepPct * 0.65)));
       microSwipe = {
         direction: 'up',
-        durationMs: 700,
+        durationMs: 650,
         xPct: mem.cal.xPct,
         lowPct: Math.min(72, 42 + Math.round(nudgeDelta / 2)),
         highPct: Math.max(24, 42 - Math.round(nudgeDelta / 2)),
@@ -2879,13 +3011,19 @@ export function learnFromAdbScan(mem, { zone = 'top', scan = null, canvasW = 0, 
         reason: `Undur halus +${skippedRows} baris (betulkan langkau #${topMax + 1}..#${midMin - 1})`,
       };
     } else if (midMin !== null && midMin <= topMin + 2 && uniqueSlots.length >= 6) {
-      // UNDERSHOOT: still sitting on TOP page -> boost drag Y by pixel-grid delta + touch slop
-      const grow = Math.min(12, Math.max(5, Math.round(rowStepPct * 0.28)));
-      const nextDelta = Math.min(58, curDelta + grow);
-      mem.cal.midHighPct = Math.round(mem.cal.midLowPct - nextDelta);
-      mem.cal.tunedCount += 1;
-      tuned = true;
-      note = `Undershoot (masih di #${midMin}): panjangkan drag Y +${grow}% (${mem.cal.midLowPct}%→${mem.cal.midHighPct}%)`;
+      // UNDERSHOOT: lock against 1-frame blips once stable streak >= 2, otherwise gentle ±2%..4% nudge
+      if ((mem.cal.midGoodStreak || 0) >= 2) {
+        mem.cal.midGoodStreak = 1;
+        note = `Undershoot sekali selepas stabil — kekalkan drag Y (${mem.cal.midLowPct}%→${mem.cal.midHighPct}%)`;
+      } else {
+        mem.cal.midGoodStreak = 0;
+        const grow = Math.min(4, Math.max(2, Math.round(rowStepPct * 0.12)));
+        const nextDelta = Math.min(58, curDelta + grow);
+        mem.cal.midHighPct = Math.round(mem.cal.midLowPct - nextDelta);
+        mem.cal.tunedCount += 1;
+        tuned = true;
+        note = `Undershoot (masih di #${midMin}): panjangkan drag Y +${grow}% (${mem.cal.midLowPct}%→${mem.cal.midHighPct}%)`;
+      }
       microSwipe = {
         direction: 'down',
         durationMs: Math.max(900, mem.cal.midDurationMs),
@@ -2900,6 +3038,9 @@ export function learnFromAdbScan(mem, { zone = 'top', scan = null, canvasW = 0, 
       mem.needsReanchorTop = true;
       tuned = true;
       note = `Kad kabur/berganjak teruk (unresolved=${unresolvedCount}, shifted=${shiftedCount}): re-anchor TOP tanpa ubah drag Y`;
+    } else if (midMin !== null && midMin > topMin + 2 && midMin <= topMax + 1) {
+      // Clean landing on P2: increment stability streak to lock drag Y
+      mem.cal.midGoodStreak = Math.min(10, (mem.cal.midGoodStreak || 0) + 1);
     }
 
     if (tuned) {
