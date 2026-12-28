@@ -1442,7 +1442,9 @@ async function readRankBlockFromRegion(
       const retryIgn = cleanOcrIgnLine(retryRes?.data?.text);
       if (retryIgn.length > ign.length) ign = retryIgn;
     }
-    const kills = await recognizeKillsInRow(worker, canvas, band, x, w, isGoldBg);
+    const rawKills = await recognizeKillsInRow(worker, canvas, band, x, w, isGoldBg);
+    // Reject impossible single-player OCR hallucinations (e.g. "0"/"4" misread as "40" on blurry frames)
+    const kills = rawKills > 25 ? 0 : rawKills;
 
     if (ign.length >= 2 || kills > 0) {
       players.push({ ign: ign || `Player ${players.length + 1}`, kills });

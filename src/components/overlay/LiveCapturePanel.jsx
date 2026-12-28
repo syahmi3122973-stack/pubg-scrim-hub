@@ -4508,7 +4508,7 @@ export default function LiveCapturePanel({
           wCanvas = document.createElement('canvas');
           workCanvasRefs.current[targetSrcKey] = wCanvas;
         }
-        const scale = video.videoWidth > 1280 ? 1280 / video.videoWidth : 1;
+        const scale = video.videoWidth > 1920 ? 1920 / video.videoWidth : 1;
         wCanvas.width = Math.round(video.videoWidth * scale);
         wCanvas.height = Math.round(video.videoHeight * scale);
         const wCtx = wCanvas.getContext('2d', { willReadFrequently: true });
@@ -4677,7 +4677,7 @@ export default function LiveCapturePanel({
             ec = document.createElement('canvas');
             workCanvasRefs.current[extraKey] = ec;
           }
-          const es = ev.videoWidth > 1280 ? 1280 / ev.videoWidth : 1;
+          const es = ev.videoWidth > 1920 ? 1920 / ev.videoWidth : 1;
           ec.width = Math.round(ev.videoWidth * es);
           ec.height = Math.round(ev.videoHeight * es);
           const ectx = ec.getContext('2d', { willReadFrequently: true });
