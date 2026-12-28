@@ -2073,8 +2073,9 @@ const INGAME_STANDINGS_ROW_CY = [
 ];
 
 const standingsMotionTracker = new WeakMap();
-const RANK_FX_DURATION_MS = 2600;
-const RANK_SLIDE_DURATION_MS = 460;
+const RANK_FX_DURATION_MS = 2000;
+const RANK_SLIDE_DURATION_MS = 220;
+const ELIM_WIPE_DURATION_MS = 240;
 
 /**
  * Track live ranking and score transitions per canvas so rows animate and glow
@@ -2089,11 +2090,21 @@ function getStandingsMotionState(ctx, sorted) {
   const curPts = new Map();
   const curKills = new Map();
   const curElim = new Map();
+  const curAlive = new Map();
   for (let i = 0; i < sorted.length; i++) {
-    curOrder.set(sorted[i].id, i);
-    curPts.set(sorted[i].id, sorted[i].totalPts);
-    curKills.set(sorted[i].id, Math.max(0, Number(sorted[i].kills) || 0));
-    curElim.set(sorted[i].id, Boolean(sorted[i].eliminated));
+    const r = sorted[i];
+    curOrder.set(r.id, i);
+    curPts.set(r.id, r.totalPts);
+    curKills.set(r.id, Math.max(0, Number(r.kills) || 0));
+    curElim.set(r.id, Boolean(r.eliminated));
+    const aNum = Number.isFinite(Number(r.aliveCount))
+      ? Math.max(0, Math.min(4, Math.round(Number(r.aliveCount))))
+      : Array.isArray(r.aliveMask)
+      ? Math.max(0, Math.min(4, r.aliveMask.slice(0, 4).filter(Boolean).length))
+      : r.eliminated
+      ? 0
+      : 4;
+    curAlive.set(r.id, aNum);
   }
 
   let state = standingsMotionTracker.get(key);
@@ -2103,6 +2114,7 @@ function getStandingsMotionState(ctx, sorted) {
       prevPts: curPts,
       prevKills: curKills,
       prevElim: curElim,
+      prevAlive: curAlive,
       fx: new Map(),
     };
     standingsMotionTracker.set(key, state);
@@ -2162,6 +2174,8 @@ function getStandingsMotionState(ctx, sorted) {
               ? oldFx.ptsDelta
               : 0,
           justEliminated: !wasElim && Boolean(row.eliminated),
+          preElimAliveCount: !wasElim && Boolean(row.eliminated) ? Math.max(1, state.prevAlive?.get(row.id) ?? 1) : 0,
+          elimSlideDelayMs: !wasElim && Boolean(row.eliminated) && Math.abs(fromIdx - toIdx) > 0.02 ? RANK_SLIDE_DURATION_MS : 0,
           changedAt: now,
         });
       } else if (oldFx && now - oldFx.changedAt < RANK_FX_DURATION_MS) {
@@ -2173,6 +2187,7 @@ function getStandingsMotionState(ctx, sorted) {
     state.prevPts = curPts;
     state.prevKills = curKills;
     state.prevElim = curElim;
+    state.prevAlive = curAlive;
   }
 
   for (const [id, entry] of state.fx.entries()) {
@@ -2186,19 +2201,15 @@ function getStandingsMotionState(ctx, sorted) {
 
 function drawRankChangeGlow(ctx, x, y, w, h, radius, motion, now) {
   if (!motion) return;
+  // PMGC-style cyan/teal highlight strictly when points/kills increase (no thick left bar, no persistent idle glow)
+  if ((motion.ptsDelta || 0) <= 0) return;
   const elapsed = now - motion.changedAt;
   if (elapsed < 0 || elapsed > RANK_FX_DURATION_MS) return;
 
-  const fadeIn = clamp(elapsed / 120);
-  const fadeOut = clamp(1 - Math.max(0, elapsed - 420) / (RANK_FX_DURATION_MS - 420));
+  const fadeIn = clamp(elapsed / 100);
+  const fadeOut = clamp(1 - Math.max(0, elapsed - 380) / (RANK_FX_DURATION_MS - 380));
   const env = fadeIn * fadeOut;
   if (env <= 0.01) return;
-
-  const isUp = motion.rankDelta > 0;
-  const isDown = motion.rankDelta < 0;
-  const fillRgb = isUp ? '215, 255, 0' : isDown ? '251, 113, 133' : '250, 204, 21';
-  const beamRgb = isUp ? '255, 255, 220' : isDown ? '255, 205, 215' : '255, 245, 185';
-  const barColor = isUp ? '#D7FF00' : isDown ? '#FB7185' : '#FACC15';
 
   ctx.save();
   if (radius > 0) {
@@ -2209,27 +2220,33 @@ function drawRankChangeGlow(ctx, x, y, w, h, radius, motion, now) {
   }
   ctx.clip();
 
-  // Soft outer/background glow pulse
-  ctx.fillStyle = `rgba(${fillRgb}, ${(isUp ? 0.36 : isDown ? 0.2 : 0.26) * env})`;
+  // Soft cyan/teal inner wash strongest near top & bottom edges (PMGC style)
+  const wash = ctx.createLinearGradient(x, y, x, y + h);
+  wash.addColorStop(0, `rgba(46, 188, 164, ${0.28 * env})`);
+  wash.addColorStop(0.5, `rgba(52, 112, 133, ${0.12 * env})`);
+  wash.addColorStop(1, `rgba(46, 188, 164, ${0.28 * env})`);
+  ctx.fillStyle = wash;
   ctx.fillRect(x, y, w, h);
 
-  // Travelling cahaya sweep (2 passes over first 1.7s)
-  if (elapsed < 1700) {
-    const cycle = (elapsed % 850) / 850;
-    const beamW = Math.max(44, w * 0.42);
+  // Travelling pale cyan-white shimmer band across the row
+  if (elapsed < 1500) {
+    const cycle = (elapsed % 750) / 750;
+    const beamW = Math.max(48, w * 0.44);
     const sweepX = x - beamW + cycle * (w + beamW * 2);
-    const grad = ctx.createLinearGradient(sweepX, y, sweepX + beamW, y);
-    grad.addColorStop(0, `rgba(${beamRgb}, 0)`);
-    grad.addColorStop(0.5, `rgba(${beamRgb}, ${(isUp ? 0.72 : 0.42) * env})`);
-    grad.addColorStop(1, `rgba(${beamRgb}, 0)`);
-    ctx.fillStyle = grad;
+    const shimmer = ctx.createLinearGradient(sweepX, y, sweepX + beamW, y);
+    shimmer.addColorStop(0, 'rgba(186, 245, 236, 0)');
+    shimmer.addColorStop(0.5, `rgba(186, 245, 236, ${0.42 * env})`);
+    shimmer.addColorStop(1, 'rgba(186, 245, 236, 0)');
+    ctx.fillStyle = shimmer;
     ctx.fillRect(x, y, w, h);
   }
 
-  // Left luminous edge bar
-  ctx.fillStyle = barColor;
-  ctx.globalAlpha = clamp(env * 1.15);
-  ctx.fillRect(x, y, 4, h);
+  // Crisp glowing horizontal TOP & BOTTOM cyan/teal border lines (no thick left bar)
+  ctx.fillStyle = `rgba(46, 188, 164, ${0.95 * env})`;
+  ctx.shadowColor = `rgba(46, 188, 164, ${0.85 * env})`;
+  ctx.shadowBlur = 8;
+  ctx.fillRect(x, y, w, 1.5);
+  ctx.fillRect(x, y + h - 1.5, w, 1.5);
   ctx.restore();
 }
 
@@ -2914,7 +2931,7 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
 
   for (const { i, row, motion, rowTop, isSliding, isRising } of paintItems) {
     const ry = rowTop + rowH / 2 + 0.5;
-    const isDimmed = Boolean(row.eliminated);
+    const isDimmedFinal = Boolean(row.eliminated);
 
     if (isRising) {
       ctx.save();
@@ -2923,268 +2940,280 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
       ctx.restore();
     }
 
-    // 1. Left Rank Strip
-    if (rankAlpha > 0.01) {
-      ctx.fillStyle = isDimmed
-        ? `rgba(${Math.round(rankBgR * 0.45)}, ${Math.round(rankBgG * 0.45)}, ${Math.round(rankBgB * 0.45)}, ${rankAlpha})`
-        : `rgba(${rankBgR}, ${rankBgG}, ${rankBgB}, ${rankAlpha})`;
-      fillSnappedRect(tblLeft, rowTop, rankW, rowH, isSliding);
-    }
-
-    // 2. Center [Flag] + [Logo] + Team Name Box & 2b. ALIVE box
-    if (teamAlpha > 0.01) {
-      ctx.fillStyle = isDimmed
-        ? `rgba(${Math.round(teamBgR * 0.55)}, ${Math.round(teamBgG * 0.55)}, ${Math.round(teamBgB * 0.55)}, ${Math.min(1, teamAlpha + 0.08)})`
-        : `rgba(${teamBgR}, ${teamBgG}, ${teamBgB}, ${teamAlpha})`;
-      if (teamBoxW > 0) fillSnappedRect(teamX, rowTop, teamBoxW, rowH, isSliding);
-      if (showAlive) fillSnappedRect(aliveX, rowTop, aliveW, rowH, isSliding);
-    }
-
-    // 3. PTS Box (PMGC order: before ELIMS)
-    if (ptsAlpha > 0.01 && showPts) {
-      ctx.fillStyle = isDimmed
-        ? `rgba(${Math.round(ptsBgR * 0.45)}, ${Math.round(ptsBgG * 0.45)}, ${Math.round(ptsBgB * 0.45)}, ${Math.min(1, ptsAlpha + 0.06)})`
-        : `rgba(${ptsBgR}, ${ptsBgG}, ${ptsBgB}, ${ptsAlpha})`;
-      fillSnappedRect(ptsX, rowTop, ptsW, rowH, isSliding);
-    }
-
-    // 4. ELM Box(es): Current Match &/or Total Tournament
-    if (elmAlpha > 0.01 && (showMatchElm || showTotalElm)) {
-      ctx.fillStyle = isDimmed
-        ? `rgba(${Math.round(elmBgR * 0.45)}, ${Math.round(elmBgG * 0.45)}, ${Math.round(elmBgB * 0.45)}, ${Math.min(1, elmAlpha + 0.06)})`
-        : `rgba(${elmBgR}, ${elmBgG}, ${elmBgB}, ${elmAlpha})`;
-      if (showMatchElm) fillSnappedRect(matchElmX, rowTop, matchElmW, rowH, isSliding);
-      if (showTotalElm) fillSnappedRect(totalElmX, rowTop, totalElmW, rowH, isSliding);
-    }
-
-    // Subtle crisp horizontal hairline border only
-    if (
-      Math.max(rankAlpha, teamAlpha, elmAlpha, ptsAlpha) > 0.04 &&
-      dividerPx > 0.05 &&
-      dividerOpacity > 0.005
-    ) {
-      ctx.fillStyle = `rgba(255, 255, 255, ${dividerOpacity})`;
-      ctx.fillRect(tblLeft, rowTop + rowH - dividerPx, tblW, dividerPx);
-    }
-
-    ctx.save();
-    ctx.textBaseline = 'middle';
-    const textShadowBlur = Math.min(rankAlpha, teamAlpha, elmAlpha, ptsAlpha) < 0.35 ? 6 : 3;
-
-    // Rank digit (1..N)
-    ctx.textAlign = rankPos.align;
-    ctx.shadowColor = isDarkHexColor(rankTextColor) ? 'transparent' : 'rgba(0, 0, 0, 0.85)';
-    ctx.shadowBlur = isDarkHexColor(rankTextColor) ? 0 : textShadowBlur;
-    ctx.fillStyle = isDimmed ? 'rgba(212, 212, 216, 0.45)' : rankTextColor;
-    ctx.font = rankFont;
-    ctx.fillText(String(i + 1), rankPos.x, ry, rankPos.maxW);
-
-    // Country Flag Emoji + Code & Optional Team Logo (side-by-side or cross-fade slideshow)
-    {
-      const flagEmoji = String(row.countryFlag || '').trim();
-      const flagCode = String(row.countryCode || '').trim().toUpperCase();
-      const hasFlag = showFlag && Boolean(flagEmoji || flagCode);
-      const logoImg = effectiveShowLogo && row.logoUrl ? getCachedImage(row.logoUrl) : null;
-      const hasLogo = Boolean(logoImg);
-      const rowAlphaDim = isDimmed ? 0.45 : 1;
-
-      const flagDrawAlpha = logoFlagSlideshow
-        ? hasLogo
-          ? slideFlagAlpha
-          : 1
-        : 1;
-      const logoDrawAlpha = logoFlagSlideshow
-        ? hasFlag
-          ? slideLogoAlpha
-          : 1
-        : 1;
-
-      const flagBoxX = mediaStartX + 2;
-      const flagBoxW = logoFlagSlideshow ? Math.max(20, mediaW - 4) : Math.max(20, flagSlotW - 4);
-      const logoBoxCx = logoFlagSlideshow ? mediaStartX + mediaW / 2 : mediaStartX + flagSlotW + logoSlotW / 2;
-      const logoBoxMax = logoFlagSlideshow ? mediaW - 4 : logoSlotW - 2;
-
-      if (hasFlag && flagDrawAlpha > 0.02) {
-        ctx.save();
-        ctx.globalAlpha = opacity * rowAlphaDim * flagDrawAlpha;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        const fcx = flagBoxX + flagBoxW / 2;
-        const flagSvgUrl = getCountryFlagDataUrl(flagCode, flagEmoji);
-        const flagImg = flagSvgUrl ? getCachedImage(flagSvgUrl) : null;
-        if (flagImg && flagCode) {
-          const fw = Math.max(16, Math.min(22, flagBoxW - 4));
-          const fh = Math.round((fw * 2) / 3);
-          const fxPos = fcx - fw / 2;
-          const fyPos = rowTop + Math.max(2, Math.round(rowH * 0.17));
-          ctx.shadowBlur = 0;
-          ctx.drawImage(flagImg, fxPos, fyPos, fw, fh);
-          ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
-          ctx.lineWidth = 0.75;
-          ctx.strokeRect(fxPos, fyPos, fw, fh);
-          const codePx = Math.max(8, Math.min(10, Math.round(rowH * 0.25)));
-          ctx.fillStyle = isDimmed ? 'rgba(161, 161, 170, 0.7)' : 'rgba(255, 255, 255, 0.94)';
-          ctx.font = `700 ${codePx}px ${fontFamily}`;
-          ctx.fillText(flagCode, fcx, rowTop + rowH * 0.8, flagBoxW);
-        } else if (flagImg) {
-          const fw = Math.max(18, Math.min(24, flagBoxW - 2));
-          const fh = Math.round((fw * 2) / 3);
-          const fxPos = fcx - fw / 2;
-          const fyPos = ry - fh / 2;
-          ctx.shadowBlur = 0;
-          ctx.drawImage(flagImg, fxPos, fyPos, fw, fh);
-          ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
-          ctx.lineWidth = 0.75;
-          ctx.strokeRect(fxPos, fyPos, fw, fh);
-        } else if (flagEmoji && flagCode) {
-          const emojiPx = Math.max(12, Math.min(18, Math.round(rowH * 0.42)));
-          const codePx = Math.max(8, Math.min(10, Math.round(rowH * 0.25)));
-          ctx.shadowBlur = 0;
-          ctx.font = `400 ${emojiPx}px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif`;
-          ctx.fillText(flagEmoji, fcx, rowTop + rowH * 0.36, flagBoxW);
-          ctx.fillStyle = isDimmed ? 'rgba(161, 161, 170, 0.7)' : 'rgba(255, 255, 255, 0.92)';
-          ctx.font = `700 ${codePx}px ${fontFamily}`;
-          ctx.fillText(flagCode, fcx, rowTop + rowH * 0.78, flagBoxW);
-        } else if (flagEmoji) {
-          const emojiPx = Math.max(14, Math.min(24, Math.round(rowH * 0.56)));
-          ctx.shadowBlur = 0;
-          ctx.font = `400 ${emojiPx}px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif`;
-          ctx.fillText(flagEmoji, fcx, ry, flagBoxW);
-        } else {
-          const codePx = Math.max(9, Math.min(13, Math.round(rowH * 0.32)));
-          ctx.fillStyle = isDimmed ? 'rgba(161, 161, 170, 0.7)' : 'rgba(255, 255, 255, 0.92)';
-          ctx.font = `700 ${codePx}px ${fontFamily}`;
-          ctx.fillText(flagCode, fcx, ry, flagBoxW);
-        }
-        ctx.restore();
+    const paintRowPass = (isDimmed, forcedAliveCount = null) => {
+      // 1. Left Rank Strip
+      if (rankAlpha > 0.01) {
+        ctx.fillStyle = isDimmed
+          ? `rgba(${Math.round(rankBgR * 0.45)}, ${Math.round(rankBgG * 0.45)}, ${Math.round(rankBgB * 0.45)}, ${rankAlpha})`
+          : `rgba(${rankBgR}, ${rankBgG}, ${rankBgB}, ${rankAlpha})`;
+        fillSnappedRect(tblLeft, rowTop, rankW, rowH, isSliding);
       }
 
-      if (hasLogo && logoDrawAlpha > 0.02) {
-        const drawable = getNormalizedLogoDrawable(logoImg);
-        const srcW = drawable.naturalWidth || drawable.width || 1;
-        const srcH = drawable.naturalHeight || drawable.height || 1;
-        const pad = 2;
-        const box = Math.max(14, Math.min(logoBoxMax, rowH - pad * 2));
-        const aspect = srcW / Math.max(1, srcH);
-        const dw = aspect >= 1 ? box : box * aspect;
-        const dh = aspect >= 1 ? box / aspect : box;
-        ctx.save();
-        ctx.globalAlpha = opacity * rowAlphaDim * logoDrawAlpha;
-        ctx.shadowColor = 'rgba(0, 0, 0, 0.7)';
-        ctx.shadowBlur = 4;
-        ctx.drawImage(
-          drawable,
-          logoBoxCx - dw / 2,
-          rowTop + (rowH - dh) / 2,
-          dw,
-          dh
-        );
-        ctx.restore();
+      // 2. Center [Flag] + [Logo] + Team Name Box & 2b. ALIVE box
+      if (teamAlpha > 0.01) {
+        ctx.fillStyle = isDimmed
+          ? `rgba(${Math.round(teamBgR * 0.55)}, ${Math.round(teamBgG * 0.55)}, ${Math.round(teamBgB * 0.55)}, ${Math.min(1, teamAlpha + 0.08)})`
+          : `rgba(${teamBgR}, ${teamBgG}, ${teamBgB}, ${teamAlpha})`;
+        if (teamBoxW > 0) fillSnappedRect(teamX, rowTop, teamBoxW, rowH, isSliding);
+        if (showAlive) fillSnappedRect(aliveX, rowTop, aliveW, rowH, isSliding);
       }
-    }
 
-    // Team Name (condensed PMGC style, supporting custom alignment & per-team font size)
-    if (teamPos) {
-      ctx.textAlign = teamPos.align;
-      ctx.shadowColor = isDarkHexColor(teamTextColor) ? 'transparent' : 'rgba(0, 0, 0, 0.85)';
-      ctx.shadowBlur = isDarkHexColor(teamTextColor) ? 0 : textShadowBlur;
-      ctx.fillStyle = isDimmed ? 'rgba(161, 161, 170, 0.58)' : teamTextColor;
-      ctx.font = row.tagFontPx >= 8 ? `700 ${clamp(row.tagFontPx, 8, 28)}px ${fontFamily}` : teamFont;
-      ctx.fillText(
-        String(row.teamTag || row.teamName || '').trim().toUpperCase(),
-        teamPos.x,
-        ry,
-        teamPos.maxW
-      );
-    }
+      // 3. PTS Box (PMGC order: before ELIMS)
+      if (ptsAlpha > 0.01 && showPts) {
+        ctx.fillStyle = isDimmed
+          ? `rgba(${Math.round(ptsBgR * 0.45)}, ${Math.round(ptsBgG * 0.45)}, ${Math.round(ptsBgB * 0.45)}, ${Math.min(1, ptsAlpha + 0.06)})`
+          : `rgba(${ptsBgR}, ${ptsBgG}, ${ptsBgB}, ${ptsAlpha})`;
+        fillSnappedRect(ptsX, rowTop, ptsW, rowH, isSliding);
+      }
 
-    // ALIVE 4 mini bars (default biru #38BDF8 = hidup, dimmed = mati; compact kiri->kanan)
-    if (showAlive) {
-      const rawBarW = Number(st.ingameAliveBarW);
-      const rawBarH = Number(st.ingameAliveBarH);
-      const barGap = 3;
-      const autoBarW = Math.max(4, Math.min(7, Math.floor((aliveW - 14 - barGap * 3) / 4)));
-      const autoBarH = Math.max(10, Math.min(17, Math.round(rowH * 0.44)));
-      const maxFitBarW = Math.max(3, Math.floor((aliveW - 8 - barGap * 3) / 4));
-      const barW =
-        Number.isFinite(rawBarW) && rawBarW >= 4
-          ? clamp(Math.round(rawBarW), 4, Math.max(4, Math.min(16, maxFitBarW)))
-          : autoBarW;
-      const barH =
-        Number.isFinite(rawBarH) && rawBarH >= 6
-          ? clamp(Math.round(rawBarH), 6, Math.max(6, Math.min(28, rowH - 4)))
-          : autoBarH;
-      const totalBarsW = barW * 4 + barGap * 3;
-      const startBarX = aliveX + (aliveW - totalBarsW) / 2;
-      const barY = rowTop + (rowH - barH) / 2;
-      const aliveNum = isDimmed
-        ? 0
-        : Number.isFinite(Number(row.aliveCount))
-        ? clamp(Math.round(Number(row.aliveCount)), 0, 4)
-        : Array.isArray(row.aliveMask)
-        ? Math.max(0, Math.min(4, row.aliveMask.slice(0, 4).filter(Boolean).length))
-        : 4;
+      // 4. ELM Box(es): Current Match &/or Total Tournament
+      if (elmAlpha > 0.01 && (showMatchElm || showTotalElm)) {
+        ctx.fillStyle = isDimmed
+          ? `rgba(${Math.round(elmBgR * 0.45)}, ${Math.round(elmBgG * 0.45)}, ${Math.round(elmBgB * 0.45)}, ${Math.min(1, elmAlpha + 0.06)})`
+          : `rgba(${elmBgR}, ${elmBgG}, ${elmBgB}, ${elmAlpha})`;
+        if (showMatchElm) fillSnappedRect(matchElmX, rowTop, matchElmW, rowH, isSliding);
+        if (showTotalElm) fillSnappedRect(totalElmX, rowTop, totalElmW, rowH, isSliding);
+      }
+
+      // Subtle crisp horizontal hairline border (dims in lockstep with PMGC wipe)
+      if (
+        Math.max(rankAlpha, teamAlpha, elmAlpha, ptsAlpha) > 0.04 &&
+        dividerPx > 0.05 &&
+        dividerOpacity > 0.005
+      ) {
+        ctx.fillStyle = `rgba(255, 255, 255, ${isDimmed ? dividerOpacity * 0.35 : dividerOpacity})`;
+        ctx.fillRect(tblLeft, rowTop + rowH - dividerPx, tblW, dividerPx);
+      }
 
       ctx.save();
-      for (let b = 0; b < 4; b++) {
-        const bx = startBarX + b * (barW + barGap);
-        if (b < aliveNum) {
-          ctx.fillStyle = aliveBarHex;
-          ctx.shadowColor = `rgba(${abR}, ${abG}, ${abB}, 0.55)`;
-          ctx.shadowBlur = 4;
-        } else {
-          ctx.fillStyle = 'rgba(148, 163, 184, 0.24)';
-          ctx.shadowBlur = 0;
-          ctx.shadowColor = 'transparent';
+      ctx.textBaseline = 'middle';
+      const textShadowBlur = Math.min(rankAlpha, teamAlpha, elmAlpha, ptsAlpha) < 0.35 ? 6 : 3;
+
+      // Rank digit (1..N)
+      ctx.textAlign = rankPos.align;
+      ctx.shadowColor = isDarkHexColor(rankTextColor) ? 'transparent' : 'rgba(0, 0, 0, 0.85)';
+      ctx.shadowBlur = isDarkHexColor(rankTextColor) ? 0 : textShadowBlur;
+      ctx.fillStyle = isDimmed ? 'rgba(212, 212, 216, 0.45)' : rankTextColor;
+      ctx.font = rankFont;
+      ctx.fillText(String(i + 1), rankPos.x, ry, rankPos.maxW);
+
+      // Country Flag Emoji + Code & Optional Team Logo (side-by-side or cross-fade slideshow)
+      {
+        const flagEmoji = String(row.countryFlag || '').trim();
+        const flagCode = String(row.countryCode || '').trim().toUpperCase();
+        const hasFlag = showFlag && Boolean(flagEmoji || flagCode);
+        const logoImg = effectiveShowLogo && row.logoUrl ? getCachedImage(row.logoUrl) : null;
+        const hasLogo = Boolean(logoImg);
+        const rowAlphaDim = isDimmed ? 0.45 : 1;
+
+        const flagDrawAlpha = logoFlagSlideshow ? (hasLogo ? slideFlagAlpha : 1) : 1;
+        const logoDrawAlpha = logoFlagSlideshow ? (hasFlag ? slideLogoAlpha : 1) : 1;
+
+        const flagBoxX = mediaStartX + 2;
+        const flagBoxW = logoFlagSlideshow ? Math.max(20, mediaW - 4) : Math.max(20, flagSlotW - 4);
+        const logoBoxCx = logoFlagSlideshow ? mediaStartX + mediaW / 2 : mediaStartX + flagSlotW + logoSlotW / 2;
+        const logoBoxMax = logoFlagSlideshow ? mediaW - 4 : logoSlotW - 2;
+
+        if (hasFlag && flagDrawAlpha > 0.02) {
+          ctx.save();
+          ctx.globalAlpha = opacity * rowAlphaDim * flagDrawAlpha;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          const fcx = flagBoxX + flagBoxW / 2;
+          const flagSvgUrl = getCountryFlagDataUrl(flagCode, flagEmoji);
+          const flagImg = flagSvgUrl ? getCachedImage(flagSvgUrl) : null;
+          if (flagImg && flagCode) {
+            const fw = Math.max(16, Math.min(22, flagBoxW - 4));
+            const fh = Math.round((fw * 2) / 3);
+            const fxPos = fcx - fw / 2;
+            const fyPos = rowTop + Math.max(2, Math.round(rowH * 0.17));
+            ctx.shadowBlur = 0;
+            ctx.drawImage(flagImg, fxPos, fyPos, fw, fh);
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+            ctx.lineWidth = 0.75;
+            ctx.strokeRect(fxPos, fyPos, fw, fh);
+            const codePx = Math.max(8, Math.min(10, Math.round(rowH * 0.25)));
+            ctx.fillStyle = isDimmed ? 'rgba(161, 161, 170, 0.7)' : 'rgba(255, 255, 255, 0.94)';
+            ctx.font = `700 ${codePx}px ${fontFamily}`;
+            ctx.fillText(flagCode, fcx, rowTop + rowH * 0.8, flagBoxW);
+          } else if (flagImg) {
+            const fw = Math.max(18, Math.min(24, flagBoxW - 2));
+            const fh = Math.round((fw * 2) / 3);
+            const fxPos = fcx - fw / 2;
+            const fyPos = ry - fh / 2;
+            ctx.shadowBlur = 0;
+            ctx.drawImage(flagImg, fxPos, fyPos, fw, fh);
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+            ctx.lineWidth = 0.75;
+            ctx.strokeRect(fxPos, fyPos, fw, fh);
+          } else if (flagEmoji && flagCode) {
+            const emojiPx = Math.max(12, Math.min(18, Math.round(rowH * 0.42)));
+            const codePx = Math.max(8, Math.min(10, Math.round(rowH * 0.25)));
+            ctx.shadowBlur = 0;
+            ctx.font = `400 ${emojiPx}px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif`;
+            ctx.fillText(flagEmoji, fcx, rowTop + rowH * 0.36, flagBoxW);
+            ctx.fillStyle = isDimmed ? 'rgba(161, 161, 170, 0.7)' : 'rgba(255, 255, 255, 0.92)';
+            ctx.font = `700 ${codePx}px ${fontFamily}`;
+            ctx.fillText(flagCode, fcx, rowTop + rowH * 0.78, flagBoxW);
+          } else if (flagEmoji) {
+            const emojiPx = Math.max(14, Math.min(24, Math.round(rowH * 0.56)));
+            ctx.shadowBlur = 0;
+            ctx.font = `400 ${emojiPx}px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif`;
+            ctx.fillText(flagEmoji, fcx, ry, flagBoxW);
+          } else {
+            const codePx = Math.max(9, Math.min(13, Math.round(rowH * 0.32)));
+            ctx.fillStyle = isDimmed ? 'rgba(161, 161, 170, 0.7)' : 'rgba(255, 255, 255, 0.92)';
+            ctx.font = `700 ${codePx}px ${fontFamily}`;
+            ctx.fillText(flagCode, fcx, ry, flagBoxW);
+          }
+          ctx.restore();
         }
-        ctx.fillRect(bx, barY, barW, barH);
+
+        if (hasLogo && logoDrawAlpha > 0.02) {
+          const drawable = getNormalizedLogoDrawable(logoImg);
+          const srcW = drawable.naturalWidth || drawable.width || 1;
+          const srcH = drawable.naturalHeight || drawable.height || 1;
+          const pad = 2;
+          const box = Math.max(14, Math.min(logoBoxMax, rowH - pad * 2));
+          const aspect = srcW / Math.max(1, srcH);
+          const dw = aspect >= 1 ? box : box * aspect;
+          const dh = aspect >= 1 ? box / aspect : box;
+          ctx.save();
+          ctx.globalAlpha = opacity * rowAlphaDim * logoDrawAlpha;
+          ctx.shadowColor = 'rgba(0, 0, 0, 0.7)';
+          ctx.shadowBlur = 4;
+          ctx.drawImage(drawable, logoBoxCx - dw / 2, rowTop + (rowH - dh) / 2, dw, dh);
+          ctx.restore();
+        }
+      }
+
+      // Team Name (condensed PMGC style, supporting custom alignment & per-team font size)
+      if (teamPos) {
+        ctx.textAlign = teamPos.align;
+        ctx.shadowColor = isDarkHexColor(teamTextColor) ? 'transparent' : 'rgba(0, 0, 0, 0.85)';
+        ctx.shadowBlur = isDarkHexColor(teamTextColor) ? 0 : textShadowBlur;
+        ctx.fillStyle = isDimmed ? 'rgba(161, 161, 170, 0.58)' : teamTextColor;
+        ctx.font = row.tagFontPx >= 8 ? `700 ${clamp(row.tagFontPx, 8, 28)}px ${fontFamily}` : teamFont;
+        ctx.fillText(
+          String(row.teamTag || row.teamName || '').trim().toUpperCase(),
+          teamPos.x,
+          ry,
+          teamPos.maxW
+        );
+      }
+
+      // ALIVE 4 mini bars (Alive & Dead only — no knocked state)
+      if (showAlive) {
+        const rawBarW = Number(st.ingameAliveBarW);
+        const rawBarH = Number(st.ingameAliveBarH);
+        const barGap = 3;
+        const autoBarW = Math.max(4, Math.min(7, Math.floor((aliveW - 14 - barGap * 3) / 4)));
+        const autoBarH = Math.max(10, Math.min(17, Math.round(rowH * 0.44)));
+        const maxFitBarW = Math.max(3, Math.floor((aliveW - 8 - barGap * 3) / 4));
+        const barW =
+          Number.isFinite(rawBarW) && rawBarW >= 4
+            ? clamp(Math.round(rawBarW), 4, Math.max(4, Math.min(16, maxFitBarW)))
+            : autoBarW;
+        const barH =
+          Number.isFinite(rawBarH) && rawBarH >= 6
+            ? clamp(Math.round(rawBarH), 6, Math.max(6, Math.min(28, rowH - 4)))
+            : autoBarH;
+        const totalBarsW = barW * 4 + barGap * 3;
+        const startBarX = aliveX + (aliveW - totalBarsW) / 2;
+        const barY = rowTop + (rowH - barH) / 2;
+        const aliveNum =
+          forcedAliveCount !== null
+            ? clamp(forcedAliveCount, 0, 4)
+            : isDimmed
+            ? 0
+            : Number.isFinite(Number(row.aliveCount))
+            ? clamp(Math.round(Number(row.aliveCount)), 0, 4)
+            : Array.isArray(row.aliveMask)
+            ? Math.max(0, Math.min(4, row.aliveMask.slice(0, 4).filter(Boolean).length))
+            : 4;
+
+        ctx.save();
+        for (let b = 0; b < 4; b++) {
+          const bx = startBarX + b * (barW + barGap);
+          if (b < aliveNum) {
+            ctx.fillStyle = aliveBarHex;
+            ctx.shadowColor = `rgba(${abR}, ${abG}, ${abB}, 0.55)`;
+            ctx.shadowBlur = 4;
+          } else {
+            ctx.fillStyle = 'rgba(148, 163, 184, 0.24)';
+            ctx.shadowBlur = 0;
+            ctx.shadowColor = 'transparent';
+          }
+          ctx.fillRect(bx, barY, barW, barH);
+        }
+        ctx.restore();
+      }
+
+      // PTS (PMGC order: before ELIMS)
+      if (ptsPos) {
+        ctx.textAlign = ptsPos.align;
+        ctx.font = ptsFont;
+        ctx.shadowColor = isDarkHexColor(ptsTextColor) ? 'transparent' : 'rgba(0, 0, 0, 0.85)';
+        ctx.shadowBlur = isDarkHexColor(ptsTextColor) ? 0 : textShadowBlur;
+        ctx.fillStyle = row.disqualified
+          ? 'rgba(251, 113, 133, 0.92)'
+          : isDimmed
+          ? 'rgba(161, 161, 170, 0.58)'
+          : ptsTextColor;
+        ctx.fillText(row.disqualified ? 'DISQ' : padMasterStat(row.totalPts), ptsPos.x, ry, ptsPos.maxW);
+      }
+
+      // ELM (Current Match &/or Total Tournament)
+      if (matchElmPos || totalElmPos) {
+        ctx.font = elmFont;
+        ctx.shadowColor = isDarkHexColor(elmTextColor) ? 'transparent' : 'rgba(0, 0, 0, 0.85)';
+        ctx.shadowBlur = isDarkHexColor(elmTextColor) ? 0 : textShadowBlur;
+        ctx.fillStyle = row.disqualified
+          ? 'rgba(251, 113, 133, 0.78)'
+          : isDimmed
+          ? 'rgba(161, 161, 170, 0.58)'
+          : elmTextColor;
+        if (matchElmPos) {
+          ctx.textAlign = matchElmPos.align;
+          ctx.fillText(row.disqualified ? '-' : padMasterStat(row.matchKills), matchElmPos.x, ry, matchElmPos.maxW);
+        }
+        if (totalElmPos) {
+          ctx.textAlign = totalElmPos.align;
+          ctx.fillText(row.disqualified ? '-' : padMasterStat(row.kills), totalElmPos.x, ry, totalElmPos.maxW);
+        }
       }
       ctx.restore();
-    }
+    };
 
-    // PTS (PMGC order: before ELIMS)
-    if (ptsPos) {
-      ctx.textAlign = ptsPos.align;
-      ctx.font = ptsFont;
-      ctx.shadowColor = isDarkHexColor(ptsTextColor) ? 'transparent' : 'rgba(0, 0, 0, 0.85)';
-      ctx.shadowBlur = isDarkHexColor(ptsTextColor) ? 0 : textShadowBlur;
-      ctx.fillStyle = row.disqualified
-        ? 'rgba(251, 113, 133, 0.92)'
-        : isDimmed
-        ? 'rgba(161, 161, 170, 0.58)'
-        : ptsTextColor;
-      ctx.fillText(row.disqualified ? 'DISQ' : padMasterStat(row.totalPts), ptsPos.x, ry, ptsPos.maxW);
-    }
+    // PMGC crisp linear left-to-right dimming wipe (~240ms) after optional rank slide settles
+    const wipeDelay = motion?.elimSlideDelayMs || 0;
+    const wipeElapsed = motion?.justEliminated ? now - motion.changedAt - wipeDelay : -1;
+    const inElimWipe = Boolean(isDimmedFinal && motion?.justEliminated && wipeElapsed < ELIM_WIPE_DURATION_MS);
 
-    // ELM (Current Match &/or Total Tournament)
-    if (matchElmPos || totalElmPos) {
-      ctx.font = elmFont;
-      ctx.shadowColor = isDarkHexColor(elmTextColor) ? 'transparent' : 'rgba(0, 0, 0, 0.85)';
-      ctx.shadowBlur = isDarkHexColor(elmTextColor) ? 0 : textShadowBlur;
-      ctx.fillStyle = row.disqualified
-        ? 'rgba(251, 113, 133, 0.78)'
-        : isDimmed
-        ? 'rgba(161, 161, 170, 0.58)'
-        : elmTextColor;
-      if (matchElmPos) {
-        ctx.textAlign = matchElmPos.align;
-        ctx.fillText(row.disqualified ? '-' : padMasterStat(row.matchKills), matchElmPos.x, ry, matchElmPos.maxW);
+    if (inElimWipe) {
+      const wipeT = wipeElapsed <= 0 ? 0 : clamp(wipeElapsed / ELIM_WIPE_DURATION_MS);
+      const splitX = tblLeft + tblW * wipeT;
+      if (wipeT > 0) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(tblLeft, rowTop, Math.max(0, splitX - tblLeft), rowH);
+        ctx.clip();
+        paintRowPass(true, 0);
+        ctx.restore();
       }
-      if (totalElmPos) {
-        ctx.textAlign = totalElmPos.align;
-        ctx.fillText(row.disqualified ? '-' : padMasterStat(row.kills), totalElmPos.x, ry, totalElmPos.maxW);
+      if (wipeT < 1) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(splitX, rowTop, Math.max(0, tblLeft + tblW - splitX), rowH);
+        ctx.clip();
+        paintRowPass(false, motion.preElimAliveCount || 1);
+        ctx.restore();
       }
-    }
-    ctx.restore();
-
-    if (row.eliminated && motion?.justEliminated) {
-      const elimFade = clamp(1 - (now - motion.changedAt) / 1400);
-      if (elimFade > 0.01) {
-        ctx.fillStyle = `rgba(244, 63, 94, ${0.62 * elimFade})`;
-        ctx.fillRect(tblLeft, rowTop, 4, rowH);
+    } else {
+      paintRowPass(isDimmedFinal, null);
+      if (!isDimmedFinal && motion && (motion.ptsDelta || 0) > 0) {
+        drawRankChangeGlow(ctx, tblLeft, rowTop, tblW, rowH, 0, motion, now);
       }
-    } else if (!row.eliminated && motion && (motion.rankDelta !== 0 || motion.ptsDelta !== 0)) {
-      drawRankChangeGlow(ctx, tblLeft, rowTop, tblW, rowH, 0, motion, now);
     }
   }
 
