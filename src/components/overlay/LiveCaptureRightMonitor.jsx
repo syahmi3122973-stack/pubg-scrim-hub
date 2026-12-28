@@ -406,20 +406,54 @@ export default function LiveCaptureRightMonitor({
                               {teamLabel}
                             </div>
                             <div className="flex items-center gap-1.5 mt-0.5">
-                              <div className="inline-flex items-center gap-[2px]" title={`Alive: ${aliveCount}/4`}>
+                              <div
+                                role="group"
+                                aria-label={`Ubah bilangan pemain hidup slot ${slotNum} (${eliminated ? 0 : aliveCount}/4)`}
+                                className="inline-flex items-center -ml-1"
+                              >
                                 {[0, 1, 2, 3].map((barIdx) => {
                                   const isAliveBar = !eliminated && barIdx < aliveCount;
+                                  const nextAlive =
+                                    !eliminated && barIdx === aliveCount - 1 ? aliveCount - 1 : barIdx + 1;
                                   return (
-                                    <span
+                                    <button
                                       key={barIdx}
-                                      className="inline-block w-[4px] h-[9px] rounded-[1px] transition-colors"
-                                      style={{
-                                        backgroundColor: isAliveBar ? aliveBarColor : 'rgba(113, 113, 122, 0.35)',
-                                      }}
-                                    />
+                                      type="button"
+                                      disabled={isLocked}
+                                      aria-label={`Slot ${slotNum}: set ${nextAlive} daripada 4 hidup`}
+                                      title={
+                                        isLocked
+                                          ? 'Baris dikunci'
+                                          : nextAlive === 0
+                                          ? 'Klik: set 0/4 (OUT)'
+                                          : `Klik: set ${nextAlive}/4 hidup`
+                                      }
+                                      onClick={() =>
+                                        onUpdateRow?.(
+                                          row.id,
+                                          {
+                                            aliveCount: nextAlive,
+                                            aliveMask: [0, 1, 2, 3].map((k) => k < nextAlive),
+                                            eliminated: nextAlive === 0,
+                                          },
+                                          { immediateRemote: true, flushNow: true }
+                                        )
+                                      }
+                                      className="px-[2px] py-1 flex items-center justify-center rounded-[2px] hover:bg-white/[0.08] focus:outline-none focus-visible:ring-1 focus-visible:ring-[#D7FF00] transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed group"
+                                    >
+                                      <span
+                                        className="block w-[5px] h-[11px] rounded-[1px] transition-all duration-150 group-hover:scale-y-110"
+                                        style={{
+                                          backgroundColor: isAliveBar ? aliveBarColor : 'rgba(113, 113, 122, 0.35)',
+                                        }}
+                                      />
+                                    </button>
                                   );
                                 })}
                               </div>
+                              <span className="text-[9px] font-mono text-zinc-400 tabular-nums shrink-0">
+                                {eliminated ? 'OUT' : `A${aliveCount}`}
+                              </span>
                               {subName && (
                                 <span className="font-sans text-[9px] text-zinc-500 truncate">
                                   {subName}

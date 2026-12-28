@@ -4203,7 +4203,9 @@ export default function OverlayMotionStudioView({
           'rank' in normalizedPatch ||
           'kills' in normalizedPatch ||
           'bonusPts' in normalizedPatch ||
-          'eliminated' in normalizedPatch;
+          'eliminated' in normalizedPatch ||
+          'aliveCount' in normalizedPatch ||
+          'aliveMask' in normalizedPatch;
         const clearedRowIds = new Set();
         const nextRows = (base.standings?.rows || []).map((row) => {
           if (row.id !== rowId) {
@@ -4273,14 +4275,14 @@ export default function OverlayMotionStudioView({
                   eliminated: Boolean(updatedRow.eliminated),
                   ...(updatedRow.eliminated
                     ? { aliveCount: 0, aliveMask: [false, false, false, false] }
-                    : Number.isFinite(Number(updatedRow.aliveCount)) && !('eliminated' in rowPatch && Number(updatedRow.aliveCount) === 0)
+                    : Number.isFinite(Number(updatedRow.aliveCount)) && !('eliminated' in normalizedPatch && Number(updatedRow.aliveCount) === 0)
                     ? {
                         aliveCount: Math.max(0, Math.min(4, Math.round(Number(updatedRow.aliveCount)))),
                         aliveMask: [0, 1, 2, 3].map(
                           (k) => k < Math.max(0, Math.min(4, Math.round(Number(updatedRow.aliveCount))))
                         ),
                       }
-                    : 'eliminated' in rowPatch
+                    : 'eliminated' in normalizedPatch
                     ? { aliveCount: 4, aliveMask: [true, true, true, true] }
                     : {}),
                 },
