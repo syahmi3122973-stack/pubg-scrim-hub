@@ -1502,7 +1502,12 @@ export default function LiveCapturePanel({
       let stableRemainingTeams = null;
       const rawRemList = validResults.map((r) => r.scan?.remainingTeams).filter((n) => Number.isFinite(n) && n >= 1);
       if (rawRemList.length > 0) {
-        const rawRem = Math.min(...rawRemList);
+        // In Multi-Screen mode (A+B+C), use median to prevent one misread header (e.g. 18 -> 13) from corrupting Team YY
+        const sortedRem = [...rawRemList].sort((a, b) => a - b);
+        const rawRem =
+          sortedRem.length >= 3
+            ? sortedRem[Math.floor(sortedRem.length / 2)]
+            : sortedRem[0];
         // Lock true match lobby size early so absent/AFK Sheet teams (e.g. #21 on Miramar) never inflate placement math
         if (
           !lobbyTeamsRef.current &&
@@ -2225,11 +2230,27 @@ export default function LiveCapturePanel({
             Number.isFinite(stableRemainingTeams) && stableRemainingTeams >= 1 && totalSquads >= stableRemainingTeams
               ? Math.max(0, totalSquads - stableRemainingTeams)
               : null;
-          const hudAllowsAnotherOut = maxAllowedOutByHud === null || curElimTotalNow < maxAllowedOutByHud;
-          if (!nextEliminated && card.isEliminated && cardP98 < 162 && hudAllowsAnotherOut) {
+          // Physics invariant: block ambiguous dimmed OUTs above (totalSquads - Team YY HUD),
+          // BUT never block a physically confirmed circular "Elims" stamp + dimmed card (cardP98 < 155)
+          // for 60s+ when header OCR lags or misreads Team YY by 1-2 teams.
+          const hasConfirmedElimsStamp = Boolean(card.hasElimsBadge && card.isDimmed && cardP98 < 155);
+          const hudAllowsAnotherOut =
+            maxAllowedOutByHud === null ||
+            curElimTotalNow < maxAllowedOutByHud ||
+            (hasConfirmedElimsStamp && (prevSt.pendingElimFrames || 0) >= 1);
+          const canAdvanceElim =
+            !nextEliminated &&
+            card.isEliminated &&
+            cardP98 < 162 &&
+            (hudAllowsAnotherOut || hasConfirmedElimsStamp);
+          const effectiveNeededElimFrames =
+            hasConfirmedElimsStamp && maxAllowedOutByHud !== null && curElimTotalNow >= maxAllowedOutByHud
+              ? Math.max(neededElimFrames, 2)
+              : neededElimFrames;
+          if (canAdvanceElim) {
             prevSt.aliveHealFrames = 0;
             prevSt.pendingElimFrames += 1;
-            if (prevSt.pendingElimFrames >= neededElimFrames) {
+            if (prevSt.pendingElimFrames >= effectiveNeededElimFrames) {
               nextEliminated = true;
               nextElimTotal += 1;
 
@@ -2342,7 +2363,7 @@ export default function LiveCapturePanel({
                 if (audioAlerts) playSensorTone('elim');
               }
             }
-          } else if (!nextEliminated && card.isEliminated && !hudAllowsAnotherOut) {
+          } else if (!nextEliminated && card.isEliminated && !hudAllowsAnotherOut && !hasConfirmedElimsStamp) {
             prevSt.pendingElimFrames = 0;
             recordForensic({
               category: 'STATUS_OUT',
