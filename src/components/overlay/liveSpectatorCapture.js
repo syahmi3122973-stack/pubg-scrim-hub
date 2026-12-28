@@ -1295,8 +1295,9 @@ export function packKillBatchBinary(ctx, cards = []) {
   const crops = [];
   for (const card of cards) {
     if (!card?.isOccupied || !card.slot || !Array.isArray(card.bands)) continue;
-    const scanX = Math.max(0, Math.round(card.x + card.w * 0.705));
-    const scanW = Math.max(12, Math.min(ctx.canvas.width - scanX, Math.round(card.w * 0.115)));
+    // Dynamic wide band [60%..94%] supports 16:9 GameLoop/MSI (~68%) AND 20.3:9 scrcpy ultrawide (~78%-83%)
+    const scanX = Math.max(0, Math.round(card.x + card.w * 0.60));
+    const scanW = Math.max(16, Math.min(ctx.canvas.width - scanX, Math.round(card.w * 0.34)));
     for (let r = 0; r < Math.min(4, card.bands.length); r += 1) {
       const b = card.bands[r];
       const by = Math.max(0, Math.round(b.y - 1));
@@ -1312,9 +1313,9 @@ export function packKillBatchBinary(ctx, cards = []) {
         if (v < minRowLuma) minRowLuma = v;
         if (v > maxRowLuma) maxRowLuma = v;
       }
-      // Locate horizontal bright ink runs in "/X Eliminations": Run #0 = '/', Run #1 = digit X (stop before 'Eliminations')
+      // Locate horizontal bright ink runs across [60%..94%], then anchor right AFTER the wide gap separating IGN from "/X Eliminations"
       const inkThresh = Math.max(minRowLuma + 22, Math.round(minRowLuma + (maxRowLuma - minRowLuma) * 0.42));
-      const runs = [];
+      const allRuns = [];
       let inRun = false;
       let rStart = 0;
       for (let x = 0; x < scanW; x += 1) {
@@ -1328,20 +1329,31 @@ export function packKillBatchBinary(ctx, cards = []) {
             rStart = x;
           }
         } else if (inRun) {
-          runs.push({ s: rStart, e: x - 1, w: x - rStart });
+          allRuns.push({ s: rStart, e: x - 1, w: x - rStart });
           inRun = false;
         }
       }
-      if (inRun) runs.push({ s: rStart, e: scanW - 1, w: scanW - rStart });
+      if (inRun) allRuns.push({ s: rStart, e: scanW - 1, w: scanW - rStart });
+
+      // Find the gap separating left IGN tail from "/X Eliminations" (any gap >= 4.5% of card width, or >= 0.45*bh)
+      const minGapPx = Math.max(4, Math.round(Math.min(card.w * 0.045, bh * 1.1)));
+      let anchorIdx = 0;
+      for (let i = 1; i < allRuns.length; i += 1) {
+        const gap = allRuns[i].s - allRuns[i - 1].e;
+        if (gap >= minGapPx && allRuns[i].s <= Math.round(scanW * 0.82)) {
+          anchorIdx = i;
+        }
+      }
+      const runs = allRuns.slice(anchorIdx);
 
       // Pick the digit run (skip thin leftmost '/' slash run if a second run follows cleanly)
-      let dx0 = Math.round(scanW * 0.22);
-      let dx1 = Math.min(scanW - 1, Math.round(scanW * 0.62));
+      let dx0 = Math.round(scanW * 0.31);
+      let dx1 = Math.min(scanW - 1, Math.round(scanW * 0.65));
       if (runs.length >= 2 && runs[0].w <= Math.max(5, Math.round(bh * 0.48))) {
         dx0 = Math.max(0, runs[1].s - 2);
         let endIdx = runs[1].e;
-        // Include second digit of a 2-digit number (e.g. "10") if gap is tight (< 0.25*bh)
-        if (runs.length >= 3 && runs[2].s - runs[1].e <= Math.max(3, Math.round(bh * 0.26)) && runs[2].e - runs[1].s <= Math.round(bh * 1.15)) {
+        // Include second digit of a 2-digit number (e.g. "10", "11") if gap is tight (< 0.28*bh)
+        if (runs.length >= 3 && runs[2].s - runs[1].e <= Math.max(3, Math.round(bh * 0.28)) && runs[2].e - runs[1].s <= Math.round(bh * 1.15)) {
           endIdx = runs[2].e;
         }
         dx1 = Math.min(scanW - 1, endIdx + 2);
@@ -1396,9 +1408,9 @@ export async function readSpectatorCardKills(
   const rowThresh = isDimmedCard ? Math.max(40, Math.min(54, Math.round(bgMedian + 24))) : 60;
   const bands = detectActiveRowBands(
     ctx,
-    rect.x + rect.w * 0.715,
+    rect.x + rect.w * 0.63,
     rect.y + rect.h * 0.03,
-    rect.w * 0.265,
+    rect.w * 0.35,
     rect.h * 0.94,
     4,
     false,
@@ -2930,28 +2942,48 @@ export function inferAdbZoneFromSlots(slots = []) {
 
 export function learnFromAdbScan(mem, { zone = 'top', scan = null, canvasW = 0, canvasH = 0 } = {}) {
   if (!mem || !scan || !Array.isArray(scan.cards)) return { tuned: false, note: '' };
-  // On a half-cut frame, never pollute pageSlots or wildly alter midHighPct — send a small alignment nudge instead
+  // On a half-cut frame, never pollute pageSlots or wildly alter midHighPct — send a gentle alignment nudge
+  // (capped at 2 consecutive nudges before re-anchoring cleanly to TOP wall to stop MSI/BS ping-pong loops!)
   if (scan.reason === 'HALF_CUT_GRID_SKIP' && scan.halfCut?.isHalfCut) {
+    mem.halfCutStreak = (mem.halfCutStreak || 0) + 1;
+    if (mem.halfCutStreak >= 3) {
+      mem.halfCutStreak = 0;
+      mem.needsReanchorTop = true;
+      return {
+        tuned: false,
+        note: `Kad terpotong 3× berturut — re-anchor TOP untuk hentikan ping-pong`,
+        microSwipe: {
+          direction: 'up',
+          durationMs: mem.cal.topDurationMs || 420,
+          xPct: mem.cal.xPct,
+          lowPct: mem.cal.topLowPct || 88,
+          highPct: mem.cal.topHighPct || 24,
+          targetZone: 'top',
+          reason: `Re-anchor TOP selepas 3× half-cut berturut`,
+        },
+      };
+    }
     const cutY = Number(scan.halfCut.cutYPct) || 50;
     const pitch = mem.cal.rowPitchPct || 26;
     const nudgeDir = cutY >= 50 ? 'down' : 'up';
     const frac = cutY >= 50 ? (100 - cutY) / 100 : cutY / 100;
-    const stepDelta = Math.max(8, Math.min(20, Math.round(pitch * Math.max(0.32, Math.min(0.75, frac)))));
+    const stepDelta = Math.max(6, Math.min(14, Math.round(pitch * Math.max(0.22, Math.min(0.52, frac)))));
     return {
       tuned: false,
-      note: `Kad terpotong di ${cutY}% (baris ${scan.halfCut.row + 1}): nudge halus ${nudgeDir}`,
+      note: `Kad terpotong di ${cutY}% (cubaan ${mem.halfCutStreak}/2): nudge halus ${nudgeDir}`,
       microSwipe: {
         direction: nudgeDir,
-        durationMs: 420,
+        durationMs: 380,
         xPct: mem.cal.xPct,
         lowPct: nudgeDir === 'down' ? 60 : 52,
-        highPct: nudgeDir === 'down' ? Math.max(28, 60 - stepDelta) : Math.max(28, 52 - stepDelta),
+        highPct: nudgeDir === 'down' ? Math.max(30, 60 - stepDelta) : Math.max(30, 52 - stepDelta),
         targetZone: zone === 'bot' ? 'bot' : zone === 'mid' ? 'mid' : 'top',
         reason: `Betulkan kad terpotong (${cutY}%) dengan nudge ${nudgeDir}`,
       },
     };
   }
   if (!scan.ok) return { tuned: false, note: '' };
+  mem.halfCutStreak = 0;
   const occSlots = scan.cards
     .filter((c) => c.isOccupied && Number.isFinite(Number(c.slot)) && Number(c.slot) >= 1)
     .map((c) => Number(c.slot))

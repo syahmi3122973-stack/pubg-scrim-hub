@@ -1089,7 +1089,7 @@ export default function LiveCapturePanel({
         adbNow.bridgeOnline &&
         adbNow.serial &&
         !adbMicroInFlightRef.current &&
-        Date.now() - adbMicroAtRef.current >= 2500
+        Date.now() - adbMicroAtRef.current >= 3500
       ) {
         adbMicroAtRef.current = Date.now();
         adbMicroInFlightRef.current = true;
@@ -4978,9 +4978,16 @@ export default function LiveCapturePanel({
             </div>
           )}
           {meta.streamActive && (
-            <div className="absolute bottom-2 left-2 px-2 py-0.5 rounded bg-black/75 border border-white/10 text-[10px] font-mono text-zinc-300">
-              {meta.width}×{meta.height} {meta.remainingTeams ? `• Team ${meta.remainingTeams}` : ''}
-              {meta.frozenSeconds >= 5 ? ` • Beku ${meta.frozenSeconds}s` : ''}
+            <div className="absolute bottom-2 left-2 flex flex-wrap items-center gap-1.5 max-w-[calc(100%-16px)]">
+              <div className="px-2 py-0.5 rounded bg-black/75 border border-white/10 text-[10px] font-mono text-zinc-300">
+                {meta.width}×{meta.height} {meta.remainingTeams ? `• Team ${meta.remainingTeams}` : ''}
+                {meta.frozenSeconds >= 5 ? ` • Beku ${meta.frozenSeconds}s` : ''}
+              </div>
+              {meta.width > 0 && (meta.width < 1280 || meta.height < 680) && (
+                <div className="px-2 py-0.5 rounded bg-amber-500/90 text-[10px] font-bold text-zinc-950">
+                  Resolusi rendah — besarkan tingkap (≥1280×720)
+                </div>
+              )}
             </div>
           )}
         </div>
