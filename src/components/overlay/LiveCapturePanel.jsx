@@ -399,7 +399,7 @@ export default function LiveCapturePanel({
   const [isRunning, setIsRunning] = useState(false);
   const [autoPauseOnError, setAutoPauseOnError] = useState(true);
   const [audioAlerts, setAudioAlerts] = useState(true);
-  const [intervalMs, setIntervalMs] = useState(1500);
+  const [intervalMs, setIntervalMs] = useState(1000);
   const [sensorAlertBanner, setSensorAlertBanner] = useState('');
   const [eventLog, setEventLog] = useState([]);
   const [showAdbGuide, setShowAdbGuide] = useState(false);
@@ -614,6 +614,7 @@ export default function LiveCapturePanel({
   const runPostMatchFullResultSweepRef = useRef(null);
   const prevHealthRef = useRef('ready');
   const scanningLockRef = useRef(false);
+  const lastCycleMsRef = useRef(1500);
   const trainSnapAtRef = useRef(0);
 
   const cropsRef = useRef(crops);
@@ -1880,8 +1881,9 @@ export default function LiveCapturePanel({
           const adbCycling = Boolean(
             captureModeRef.current === 'single' && adbNowVote?.enabled && adbNowVote?.bridgeOnline && adbNowVote?.serial
           );
-          const isSubSecond = !adbCycling && (intervalMsRef.current < 950 || endgameTurboRef.current);
-          // Always require >= 2 settled frames (3 at stationary sub-1s Turbo), plus +1 extra frame for big >=+4 jumps when not ADB-cycling
+          // Gate 3-frame smoothing on ACTUAL measured cycle speed (<1.1s), not the dropdown label
+          // (3-screen OCR cycles average ~2.5-3.0s; forcing 3 cycles would stall live ranking 6-9s!)
+          const isSubSecond = !adbCycling && lastCycleMsRef.current < 1100;
           const baseNeededKillFrames =
             isRunningRef.current && syncModeRef.current === 'live'
               ? isSubSecond ? 3 : 2
@@ -1892,19 +1894,17 @@ export default function LiveCapturePanel({
           const readConf = Number.isFinite(Number(card.digitConf))
             ? Math.min(avgConf, Number(card.digitConf))
             : avgConf;
-          // Fast-confirm clean +1 kills on ALIVE cards (all rows anchored with 'Eliminations', no bracket/empty glitch) so ADB scrolling never drops real kills
+          // Fast-confirm clean +1/+2 kills on ALIVE cards so live overlay updates on the very next scan
           const fastCleanPlusOne =
-            jumpDelta === 1 &&
             !card.isEliminated &&
-            !card.isDimmed &&
             !card.hasFailedKillRow &&
-            Boolean(card.allRowsHaveElimWord) &&
-            readConf >= 75;
+            ((jumpDelta === 1 && ((!card.isDimmed && readConf >= 68) || (Boolean(card.allRowsHaveElimWord) && readConf >= 75))) ||
+              (jumpDelta === 2 && !card.isDimmed && Boolean(card.allRowsHaveElimWord) && readConf >= 78));
           const neededKillFrames =
             fastCleanPlusOne
               ? 1
               : jumpDelta >= 4 && !adbCycling
-                ? Math.max(3, baseNeededKillFrames + 1)
+                ? Math.max(2, baseNeededKillFrames)
                 : baseNeededKillFrames;
           const lowerDrop = nextKills - card.totalKills;
           const strongLowerConsensus = lowerDrop >= 1 && lowerDrop <= 3 && !card.isEliminated;
@@ -2265,8 +2265,8 @@ export default function LiveCapturePanel({
           const maxRowLumaNow = rowLumasNow.length > 0 ? Math.max(...rowLumasNow) : 0;
           const hasConfirmedElimsStamp = Boolean(card.hasElimsBadge && card.isDimmed && cardP98 < 155);
           const hasStrongAliveRow = !card.hasElimsBadge && maxRowLumaNow >= 190;
-          // 1-scan instant OUT only when circular Elims stamp AND ALL rows are clearly dimmed (< 155)
-          const instantElimProof = Boolean(hasConfirmedElimsStamp && cardP98 < 145 && maxRowLumaNow < 155);
+          // 1-scan instant OUT when circular Elims stamp is confirmed and all rows are dimmed (< 168)
+          const instantElimProof = Boolean(hasConfirmedElimsStamp && cardP98 < 155 && maxRowLumaNow < 168);
           const hudAllowsAnotherOut =
             maxAllowedOutByHud === null ||
             curElimTotalNow < maxAllowedOutByHud ||
@@ -2832,8 +2832,8 @@ export default function LiveCapturePanel({
             const existing = nowDripMap.get(slotKey);
             const curShownK = existing ? existing.shownKills : basePrevK;
 
-            if (Number.isFinite(targetK) && targetK - curShownK >= 2 && !upd.newlyEliminated) {
-              // Large jump (+2..+5+): push +1 immediately and drip remaining +1 every 1.00s
+            if (Number.isFinite(targetK) && targetK - curShownK >= 3 && !upd.newlyEliminated) {
+              // Large jump (+3..+5+): push +1 immediately and drip remaining +1 every 220ms
               const firstStepK = curShownK + 1;
               nowDripMap.set(slotKey, {
                 targetKills: targetK,
@@ -2884,7 +2884,7 @@ export default function LiveCapturePanel({
                 window.clearInterval(killDripTimerRef.current);
                 killDripTimerRef.current = null;
               }
-            }, 450);
+            }, 220);
           }
         }
       }
@@ -3195,6 +3195,7 @@ export default function LiveCapturePanel({
     if (scanningLockRef.current || adbMicroInFlightRef.current) return;
     if (Date.now() < adbSettlingUntilRef.current) return;
     const cycleMatchIdx = activeMatchIdxRef.current;
+    const cycleStartAt = Date.now();
     scanningLockRef.current = true;
     try {
       const vidA = videoRefs.current.A;
@@ -3360,6 +3361,10 @@ export default function LiveCapturePanel({
       setSensorAlertBanner(msg);
       appendLog('error', msg);
     } finally {
+      const elapsed = Date.now() - cycleStartAt;
+      if (elapsed >= 50 && elapsed <= 15000) {
+        lastCycleMsRef.current = elapsed;
+      }
       scanningLockRef.current = false;
     }
   }, [captureMode, processOneSource, applyStabilityAndSync, getNextSmartAdbSwipe, appendLog, audioAlerts, autoPauseOnError]);
@@ -3417,11 +3422,23 @@ export default function LiveCapturePanel({
         }
       };
     }
-    const timer = window.setInterval(() => {
-      runSingleCaptureCycleRef.current?.();
-    }, effectiveTimerMs);
-    runSingleCaptureCycleRef.current?.();
-    return () => window.clearInterval(timer);
+    // Self-scheduling loop eliminates dead idle gaps when OCR takes longer than effectiveTimerMs
+    let cancelled = false;
+    let nextTimer = null;
+    const loop = async () => {
+      if (cancelled) return;
+      const t0 = Date.now();
+      await runSingleCaptureCycleRef.current?.();
+      if (cancelled) return;
+      const spent = Date.now() - t0;
+      const waitMs = Math.max(100, effectiveTimerMs - spent);
+      nextTimer = window.setTimeout(loop, waitMs);
+    };
+    loop();
+    return () => {
+      cancelled = true;
+      if (nextTimer) window.clearTimeout(nextTimer);
+    };
   }, [engineSource, isRunning, effectiveTimerMs]);
 
   const handleRustEngineTick = useCallback(
