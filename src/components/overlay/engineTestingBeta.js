@@ -137,11 +137,17 @@ export function fuseBetaKillDecision({
   if (hasTess && hasOnnx && tessKills === onnxKills) {
     return { kills: tessKills, source: 'hybrid_agree', agreed: true, held: false };
   }
-  if (hasOnnx && onnxConf >= BETA_ENGINE_META.onnxRescueConf && (!hasTess || tessConf < 60)) {
+  // Never let a single ONNX read silently wipe a real Tesseract kill down to 0 (e.g. 11->0, 3->0, 1->0)
+  // unless Tesseract is genuinely unreadable (< 40%) AND ONNX is overwhelmingly confident (>= 96%).
+  const blocksZeroWipe = hasTess && tessKills >= 1 && onnxKills === 0 && !(tessConf < 40 && onnxConf >= 0.96);
+  if (hasOnnx && onnxConf >= BETA_ENGINE_META.onnxRescueConf && (!hasTess || (tessConf < 60 && !blocksZeroWipe))) {
     return { kills: onnxKills, source: 'onnx_rescue', agreed: false, held: false };
   }
-  if (hasOnnx && onnxConf >= BETA_ENGINE_META.onnxPrimaryConf && hasTess && tessConf < 75) {
+  if (hasOnnx && onnxConf >= BETA_ENGINE_META.onnxPrimaryConf && hasTess && tessConf < 75 && !blocksZeroWipe && onnxKills >= tessKills) {
     return { kills: onnxKills, source: 'onnx_primary', agreed: false, held: false };
+  }
+  if (blocksZeroWipe) {
+    return { kills: tessKills, source: 'tess_hold_no_zero_wipe', agreed: false, held: true };
   }
   if (hasTess && hasOnnx && tessConf >= 75 && onnxConf >= 0.75 && tessKills !== onnxKills) {
     return { kills: tessKills, source: 'hybrid_conflict_hold', agreed: false, held: true };

@@ -1690,8 +1690,12 @@ export default function LiveCapturePanel({
 
       // Engine Testing Beta (Phase 4): isolated hybrid router per source canvas (A & B safe in dual mode!)
       if (engineSourceRef.current === BETA_ENGINE_KEY && validResults.length > 0) {
-        const onnxFresh = Date.now() - latestBetaOnnxRef.current.ts <= 3500 ? latestBetaOnnxRef.current.map : {};
+        const onnxFreshBySource =
+          Date.now() - latestBetaOnnxRef.current.ts <= 3500
+            ? latestBetaOnnxRef.current.bySource || {}
+            : {};
         for (const { slotKey: betaSlotKey, scan: betaScan } of validResults) {
+          const onnxFresh = onnxFreshBySource[betaSlotKey] || {};
           const wCanvasBeta = workCanvasRefs.current[betaSlotKey] || workCanvasRefs.current.A;
           const ctxBeta = wCanvasBeta?.getContext?.('2d', { willReadFrequently: true });
           for (const c of betaScan?.cards || []) {
@@ -2841,8 +2845,9 @@ export default function LiveCapturePanel({
         if (baseCards.length > 0 || validResults.length > 1 || stableRemainingPlayers !== null || stableRemainingTeams !== null) {
           const sendObserve = async () => {
             let onnxMap = {};
+            const onnxBySource = {};
             try {
-              // Run batched ONNX on EVERY active screen (A and B in dual-emulator mode!)
+              // Run batched ONNX on EVERY active screen (A, B, C) and scope Beta cache per sourceKey
               for (const vr of validResults) {
                 const vc = workCanvasRefs.current[vr.slotKey];
                 const vctx = vc?.getContext?.('2d', { willReadFrequently: true });
@@ -2856,11 +2861,12 @@ export default function LiveCapturePanel({
                 });
                 if (kr.ok) {
                   const part = (await kr.json()) || {};
+                  onnxBySource[vr.slotKey] = part;
                   onnxMap = { ...onnxMap, ...part };
                 }
               }
               if (engineSourceRef.current === BETA_ENGINE_KEY && Object.keys(onnxMap).length > 0) {
-                latestBetaOnnxRef.current = { ts: Date.now(), map: onnxMap };
+                latestBetaOnnxRef.current = { ts: Date.now(), map: onnxMap, bySource: onnxBySource };
               }
             } catch {
               onnxMap = {};

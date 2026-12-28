@@ -1361,18 +1361,43 @@ export function packKillBatchBinary(ctx, cards = []) {
         dx0 = Math.max(0, runs[0].s - 2);
         dx1 = Math.min(scanW - 1, Math.min(runs[0].e + 2, dx0 + Math.round(bh * 1.15)));
       }
-      const kw = Math.max(6, dx1 - dx0 + 1);
-      const luma = new Uint8Array(kw * bh);
-      // Contrast-stretch raw luma [minRowLuma..maxRowLuma] -> [0..255] so dimmed/eliminated
-      // cards aren't near-black (0.07..0.28) when evaluated by Rust pubg_digits_v2.onnx.
-      const dynRange = Math.max(20, maxRowLuma - minRowLuma);
+      let kw = Math.max(6, dx1 - dx0 + 1);
+      // Trim excess vertical black margin around the glyph so thin digits ('1') aren't squashed into noise/0 by Rust bilinear resize
+      let ty0 = 0;
+      let ty1 = bh - 1;
       for (let y = 0; y < bh; y += 1) {
+        let rowInk = 0;
         for (let x = 0; x < kw; x += 1) {
-          const rawV = fullLuma[y * scanW + (dx0 + x)];
+          if (fullLuma[y * scanW + (dx0 + x)] >= inkThresh) rowInk += 1;
+        }
+        if (rowInk >= 1) {
+          ty0 = Math.max(0, y - 1);
+          break;
+        }
+      }
+      for (let y = bh - 1; y >= ty0; y -= 1) {
+        let rowInk = 0;
+        for (let x = 0; x < kw; x += 1) {
+          if (fullLuma[y * scanW + (dx0 + x)] >= inkThresh) rowInk += 1;
+        }
+        if (rowInk >= 1) {
+          ty1 = Math.min(bh - 1, y + 1);
+          break;
+        }
+      }
+      const kh = ty1 - ty0 + 1 >= 8 ? ty1 - ty0 + 1 : bh;
+      const ky0 = kh === bh ? 0 : ty0;
+      const luma = new Uint8Array(kw * kh);
+      // Contrast-stretch raw luma [minRowLuma..maxRowLuma] -> [0..255] so dimmed/eliminated
+      // cards aren't near-black (0.07..0.28) when evaluated by Rust ONNX.
+      const dynRange = Math.max(20, maxRowLuma - minRowLuma);
+      for (let y = 0; y < kh; y += 1) {
+        for (let x = 0; x < kw; x += 1) {
+          const rawV = fullLuma[(ky0 + y) * scanW + (dx0 + x)];
           luma[y * kw + x] = Math.max(0, Math.min(255, Math.round(((rawV - minRowLuma) * 255) / dynRange)));
         }
       }
-      crops.push({ slot: Number(card.slot) & 0xff, row: r & 0xff, w: kw, h: bh, luma });
+      crops.push({ slot: Number(card.slot) & 0xff, row: r & 0xff, w: kw, h: kh, luma });
     }
   }
   if (crops.length === 0) return null;
@@ -1899,8 +1924,10 @@ function detectHalfCutGrid(ctx, occupiedCards = []) {
     quiet.sort((a, b) => a - b);
     const cardBg = quiet[Math.floor(quiet.length * 0.2)];
 
-    const s0 = Math.round(rh * 0.18);
-    const s1 = Math.round(rh * 0.80) - 7;
+    // Strictly interior scan [30%..78%] prevents MSI App Player's clean top card border (~24%-26%)
+    // from triggering false HALF_CUT_GRID_SKIP. A real half-cut always splits populated rows above AND below.
+    const s0 = Math.round(rh * 0.30);
+    const s1 = Math.round(rh * 0.78) - 7;
     let bestDrop = 0;
     let bestY = -1;
     for (let y = s0; y < s1; y += 1) {
@@ -1909,7 +1936,23 @@ function detectHalfCutGrid(ctx, occupiedCards = []) {
       const topM = (rowMean[y] + rowMean[y + 1] + rowMean[y + 2]) / 3;
       const botM = (rowMean[y + 4] + rowMean[y + 5] + rowMean[y + 6]) / 3;
       const d = topM - botM;
-      if (d > bestDrop && topM >= cardBg + 7.5) {
+      if (d > bestDrop && topM >= cardBg + 7.5 && botM <= cardBg + 5.5) {
+        let hasAbove = false;
+        for (let ay = 0; ay < y - 4; ay += 1) {
+          if (rowP95[ay] >= 115) {
+            hasAbove = true;
+            break;
+          }
+        }
+        if (!hasAbove) continue;
+        let hasBelow = false;
+        for (let by = y + 8; by < rh; by += 1) {
+          if (rowP95[by] >= 115) {
+            hasBelow = true;
+            break;
+          }
+        }
+        if (!hasBelow) continue;
         bestDrop = d;
         bestY = y;
       }
