@@ -9,6 +9,7 @@ import {
   buildThemeFromSideRanking,
   buildTop4GradientCss,
   flushOverlayWidgetsSync,
+  getContrastTextColor,
   mergeOverlayWidgets,
   normalizeGradStops,
   shadeHex,
@@ -79,7 +80,52 @@ const TOP4_GRADIENT_PRESETS = [
 
 const GRAD_ANGLE_CHIPS = [0, 90, 115, 135, 180, 270];
 
-function Top4GradientStudio({ style, patchWidget }) {
+function getGradTargetOptions(widgetKey) {
+  if (widgetKey === 'top4Endgame') {
+    return [
+      { id: 'left', label: 'Kiri' },
+      { id: 'right', label: 'Kanan' },
+      { id: 'both', label: 'Kedua' },
+    ];
+  }
+  if (widgetKey === 'statusPill') {
+    return [
+      { id: 'left', label: 'Badge' },
+      { id: 'right', label: 'Bar' },
+      { id: 'both', label: 'Kedua' },
+    ];
+  }
+  if (widgetKey === 'liveSidebar') {
+    return [
+      { id: 'left', label: 'Header' },
+      { id: 'right', label: 'Baris' },
+      { id: 'both', label: 'Kedua' },
+    ];
+  }
+  if (widgetKey === 'throneCrown') {
+    return [
+      { id: 'wing', label: 'Logo' },
+      { id: 'body', label: 'Data' },
+      { id: 'bar', label: 'Bar' },
+      { id: 'all', label: 'Semua' },
+    ];
+  }
+  return [
+    { id: 'body', label: 'Badan' },
+    { id: 'wing', label: 'Sayap' },
+    { id: 'bar', label: 'Bar' },
+    { id: 'all', label: 'Semua' },
+  ];
+}
+
+function GradientStudio({
+  style,
+  patchWidget,
+  targetOptions,
+  defaultTarget = 'body',
+  onApplyAll,
+  applyAllDone = false,
+}) {
   const trackRef = useRef(null);
   const draggingIdxRef = useRef(-1);
   const [selectedIdx, setSelectedIdx] = useState(0);
@@ -98,6 +144,7 @@ function Top4GradientStudio({ style, patchWidget }) {
     setHexDraft(curStop.color.toUpperCase());
   }, [curStop.color, safeSel]);
   const previewCss = buildTop4GradientCss({ ...style, gradStops: stops }, { forceGradientOnly: true });
+  const activeTarget = style.gradTarget || defaultTarget;
 
   const commitStops = (nextStops, immediate = false) => {
     const clean = nextStops
@@ -174,11 +221,25 @@ function Top4GradientStudio({ style, patchWidget }) {
     commitStops(next, true);
   };
 
+  const applyAutoContrast = () => {
+    const baseHex = stops[0]?.color || style.accentColor || '#250B3B';
+    const nextTxt = getContrastTextColor(baseHex);
+    patchWidget({ badgeTextColor: nextTxt }, true);
+  };
+
   return (
     <div className="pt-2.5 border-t border-white/[0.06] space-y-2.5">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex items-center justify-between gap-2 flex-wrap">
         <span className="text-[11px] font-semibold text-zinc-100">Gradient Studio</span>
         <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={applyAutoContrast}
+            title="Auto warna teks hitam/putih ikut kecerahan gradient"
+            className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[9px] font-bold text-zinc-200 cursor-pointer"
+          >
+            Kontras
+          </button>
           <button
             type="button"
             onClick={reverseStops}
@@ -199,7 +260,7 @@ function Top4GradientStudio({ style, patchWidget }) {
             type="button"
             onClick={() =>
               patchWidget(
-                { gradStops: [], gradAngle: 115, gradType: 'linear', gradTarget: 'left', surfaceStyle: 'faceted' },
+                { gradStops: [], gradAngle: 115, gradType: 'linear', gradTarget: defaultTarget, surfaceStyle: 'faceted' },
                 true
               )
             }
@@ -211,7 +272,7 @@ function Top4GradientStudio({ style, patchWidget }) {
       </div>
 
       {/* Surface Style + Target Zone */}
-      <div className="grid grid-cols-2 gap-1.5">
+      <div className="space-y-1.5">
         <div className="flex p-0.5 rounded-lg bg-[#0A0A0C] gap-0.5">
           {[
             { id: 'solid', label: 'Solid' },
@@ -233,17 +294,13 @@ function Top4GradientStudio({ style, patchWidget }) {
           ))}
         </div>
         <div className="flex p-0.5 rounded-lg bg-[#0A0A0C] gap-0.5">
-          {[
-            { id: 'left', label: 'Kiri' },
-            { id: 'right', label: 'Kanan' },
-            { id: 'both', label: 'Kedua' },
-          ].map((opt) => (
+          {targetOptions.map((opt) => (
             <button
               key={opt.id}
               type="button"
               onClick={() => patchWidget({ gradTarget: opt.id }, true)}
               className={`flex-1 py-1 rounded-md text-[10px] font-bold cursor-pointer transition ${
-                (style.gradTarget || 'left') === opt.id
+                activeTarget === opt.id
                   ? 'bg-white text-zinc-950'
                   : 'text-zinc-400 hover:text-white'
               }`}
@@ -427,6 +484,20 @@ function Top4GradientStudio({ style, patchWidget }) {
           </button>
         ))}
       </div>
+
+      {typeof onApplyAll === 'function' && (
+        <button
+          type="button"
+          onClick={onApplyAll}
+          className={`w-full py-1.5 rounded-lg text-[10px] font-bold transition cursor-pointer ${
+            applyAllDone
+              ? 'bg-emerald-500/25 text-emerald-200 ring-1 ring-emerald-400/40'
+              : 'bg-white/[0.08] hover:bg-white/[0.14] text-zinc-100'
+          }`}
+        >
+          {applyAllDone ? '✓ Style disalin ke semua banner' : 'Apply Style ke Semua Banner'}
+        </button>
+      )}
     </div>
   );
 }
@@ -499,6 +570,7 @@ export default function PmgcWidgetsEditorPanel({
   singleLayerMode = false,
   titleOverride = null,
 }) {
+  const [applyAllDone, setApplyAllDone] = useState(false);
   const widgets = mergeOverlayWidgets(overlayWidgets);
   const activeKey = OVERLAY_WIDGET_KEYS.includes(selectedWidgetKey)
     ? selectedWidgetKey
@@ -512,8 +584,10 @@ export default function PmgcWidgetsEditorPanel({
   const isCrown = activeKey === 'throneCrown';
   const hasDualFonts =
     activeKey === 'top4Endgame' || activeKey === 'statusPill' || activeKey === 'liveSidebar';
+  const gradTargetOptions = getGradTargetOptions(activeKey);
+  const defaultGradTarget = defStyle.gradTarget || (isTop4 ? 'left' : isCrown ? 'wing' : 'body');
 
-  const accentHex = isCrown ? style.crownColor : style.accentColor;
+  const accentHex = isCrown ? style.accentColor || style.crownColor : style.accentColor;
   const curAccentLower = String(accentHex || '').toLowerCase();
 
   const patchWidget = (patch, immediateRemote = true) => {
@@ -522,6 +596,30 @@ export default function PmgcWidgetsEditorPanel({
       [activeKey]: { ...style, ...patch },
     });
     onChangeWidgets(next, immediateRemote);
+  };
+
+  const handleApplyStyleToAll = () => {
+    const nextMap = { ...widgets };
+    const shared = {
+      surfaceStyle: style.surfaceStyle || 'faceted',
+      gradType: style.gradType || 'linear',
+      gradAngle: style.gradAngle ?? 115,
+      gradStops: Array.isArray(style.gradStops) ? style.gradStops : [],
+      accentColor: style.accentColor,
+      bgColor2: style.bgColor2,
+      badgeBgColor: style.badgeBgColor || '',
+      wingBgColor: style.wingBgColor || '',
+      barBgColor: style.barBgColor || '',
+      borderColor: style.borderColor,
+      borderOpacity: style.borderOpacity,
+    };
+    for (const key of OVERLAY_WIDGET_KEYS) {
+      if (key === activeKey) continue;
+      nextMap[key] = { ...nextMap[key], ...shared };
+    }
+    onChangeWidgets(mergeOverlayWidgets(nextMap), true);
+    setApplyAllDone(true);
+    window.setTimeout(() => setApplyAllDone(false), 1800);
   };
 
   const handleResetStyle = () => {
@@ -600,124 +698,82 @@ export default function PmgcWidgetsEditorPanel({
         </div>
       )}
 
-      {isCrown ? (
-        <>
-          <div className="grid grid-cols-2 gap-3">
-            <SliderRow
-              label="Saiz / Skala"
-              value={style.scale ?? 1}
-              min={0.5}
-              max={1.8}
-              step={0.05}
-              displayValue={`${Math.round((style.scale ?? 1) * 100)}%`}
-              onChange={(val) => patchWidget({ scale: val }, false)}
-            />
-            <SliderRow
-              label="Opacity"
-              value={style.opacity ?? 0.98}
-              min={0.1}
-              max={1}
-              step={0.05}
-              displayValue={`${Math.round((style.opacity ?? 0.98) * 100)}%`}
-              onChange={(val) => patchWidget({ opacity: val }, false)}
-            />
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <SliderRow
-              label="Posisi X"
-              value={style.x || 0}
-              min={-1920}
-              max={1920}
-              step={5}
-              displayValue={`${style.x || 0}px`}
-              onChange={(val) => patchWidget({ x: val }, false)}
-            />
-            <SliderRow
-              label="Posisi Y"
-              value={style.y || 0}
-              min={-1080}
-              max={1080}
-              step={5}
-              displayValue={`${style.y || 0}px`}
-              onChange={(val) => patchWidget({ y: val }, false)}
-            />
-          </div>
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[10px] text-zinc-400">
-              Auto-trigger 1× bila baki pasukan turun &gt;15 → ≤15 (pasukan kill tertinggi &gt; 0).
-            </span>
-            <button
-              type="button"
-              onClick={() => patchWidget({ x: 0, y: 0, scale: 1, opacity: 0.98 }, true)}
-              className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[10px] font-bold text-zinc-200 cursor-pointer shrink-0"
-            >
-              Reset Posisi
-            </button>
-          </div>
-        </>
-      ) : (
-        <>
-          {/* Saiz, Opacity, Posisi X, Posisi Y (identical to `Teks Live · In-Game Standings`) */}
-          <div className="grid grid-cols-2 gap-3">
-            <SliderRow
-              label="Saiz"
-              value={style.scale}
-              min={0.5}
-              max={1.8}
-              step={0.05}
-              displayValue={`${Math.round(style.scale * 100)}%`}
-              onChange={(val) => patchWidget({ scale: Number(val.toFixed(2)) }, false)}
-            />
-            <SliderRow
-              label="Opacity"
-              value={style.bgOpacity}
-              min={0.1}
-              max={1}
-              step={0.05}
-              displayValue={`${Math.round(style.bgOpacity * 100)}%`}
-              onChange={(val) => patchWidget({ bgOpacity: Number(val.toFixed(2)) }, false)}
-            />
-          </div>
+      {/* 1. Saiz & Posisi */}
+      <div className="space-y-2">
+        <div className="grid grid-cols-2 gap-3">
+          <SliderRow
+            label="Saiz"
+            value={style.scale}
+            min={0.5}
+            max={1.8}
+            step={0.05}
+            displayValue={`${Math.round(style.scale * 100)}%`}
+            onChange={(val) => patchWidget({ scale: Number(val.toFixed(2)) }, false)}
+          />
+          <SliderRow
+            label="Opacity"
+            value={isCrown ? style.opacity ?? style.bgOpacity : style.bgOpacity}
+            min={0.1}
+            max={1}
+            step={0.05}
+            displayValue={`${Math.round((isCrown ? style.opacity ?? style.bgOpacity : style.bgOpacity) * 100)}%`}
+            onChange={(val) => {
+              const v = Number(val.toFixed(2));
+              patchWidget(isCrown ? { bgOpacity: v, opacity: v } : { bgOpacity: v }, false);
+            }}
+          />
+        </div>
 
-          <div className="space-y-2">
-            <div className="grid grid-cols-2 gap-3">
-              <SliderRow
-                label="Posisi X"
-                value={style.x}
-                min={-1920}
-                max={1920}
-                step={5}
-                displayValue={`${style.x}px`}
-                onChange={(val) => patchWidget({ x: val }, false)}
-              />
-              <SliderRow
-                label="Posisi Y"
-                value={style.y}
-                min={-1080}
-                max={1080}
-                step={5}
-                displayValue={`${style.y}px`}
-                onChange={(val) => patchWidget({ y: val }, false)}
-              />
-            </div>
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] text-zinc-400">
-                Seret terus kotak di Stage untuk pindah atau tarik bucu untuk saiz
-              </span>
-              <button
-                type="button"
-                onClick={() =>
-                  patchWidget({ x: 0, y: 0, scale: 1, bgOpacity: defStyle.bgOpacity }, true)
-                }
-                className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[10px] font-bold text-zinc-200 cursor-pointer shrink-0"
-              >
-                Reset Posisi
-              </button>
-            </div>
-          </div>
+        <div className="grid grid-cols-2 gap-3">
+          <SliderRow
+            label="Posisi X"
+            value={style.x}
+            min={-1920}
+            max={1920}
+            step={5}
+            displayValue={`${style.x}px`}
+            onChange={(val) => patchWidget({ x: val }, false)}
+          />
+          <SliderRow
+            label="Posisi Y"
+            value={style.y}
+            min={-1080}
+            max={1080}
+            step={5}
+            displayValue={`${style.y}px`}
+            onChange={(val) => patchWidget({ y: val }, false)}
+          />
+        </div>
 
-          {/* Theme Card mirroring `renderMaster1AccentColorCard` */}
-          <div className="rounded-lg bg-[#121216] border border-white/[0.08] p-2.5 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[10px] text-zinc-400">
+            {isCrown
+              ? 'Auto-trigger 1× bila baki pasukan turun >15 → ≤15 (kill tertinggi > 0).'
+              : 'Seret terus kotak di Stage untuk pindah atau tarik bucu untuk saiz'}
+          </span>
+          <button
+            type="button"
+            onClick={() =>
+              patchWidget(
+                {
+                  x: 0,
+                  y: 0,
+                  scale: 1,
+                  bgOpacity: defStyle.bgOpacity,
+                  ...(isCrown ? { opacity: defStyle.opacity ?? 0.98 } : {}),
+                },
+                true
+              )
+            }
+            className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[10px] font-bold text-zinc-200 cursor-pointer shrink-0"
+          >
+            Reset Posisi
+          </button>
+        </div>
+      </div>
+
+      {/* 2. Warna & Gradient (flat Ultramock sections, no nested heavy cards) */}
+      <div className="pt-2.5 border-t border-white/[0.08] space-y-3">
             {/* Tema Warna Utama */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2">
@@ -742,7 +798,12 @@ export default function PmgcWidgetsEditorPanel({
                   value={style.accentColor}
                   onChange={(e) =>
                     patchWidget(
-                      { accentColor: e.target.value, badgeBgColor: '', badgeTextColor: '' },
+                      {
+                        accentColor: e.target.value,
+                        badgeBgColor: '',
+                        badgeTextColor: '',
+                        ...(isCrown ? { crownColor: e.target.value } : {}),
+                      },
                       false
                     )
                   }
@@ -755,7 +816,12 @@ export default function PmgcWidgetsEditorPanel({
                     title={p.label}
                     onClick={() =>
                       patchWidget(
-                        { accentColor: p.hex, badgeBgColor: '', badgeTextColor: '' },
+                        {
+                          accentColor: p.hex,
+                          badgeBgColor: '',
+                          badgeTextColor: '',
+                          ...(isCrown ? { crownColor: p.hex } : {}),
+                        },
                         true
                       )
                     }
@@ -770,11 +836,11 @@ export default function PmgcWidgetsEditorPanel({
               </div>
             </div>
 
-            {/* Warna Kotak Baris (Label / Data / Border / Header) */}
+            {/* Warna Kotak Baris (per-zon) */}
             <div className="pt-2 border-t border-white/[0.06] space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-medium text-zinc-200">
-                  Warna Kotak (Label / Data / Garis)
+                  {isBanner ? 'Warna Zon (Utama / Data / Sayap / Bar)' : 'Warna Kotak (Label / Data / Garis)'}
                 </span>
                 <button
                   type="button"
@@ -782,9 +848,13 @@ export default function PmgcWidgetsEditorPanel({
                     patchWidget(
                       {
                         bgColor: defStyle.bgColor,
+                        bgColor2: defStyle.bgColor2,
                         badgeBgColor: '',
+                        wingBgColor: '',
+                        barBgColor: defStyle.barBgColor,
                         borderColor: '#FFFFFF',
                         ...(isTop4 ? { headerBgColor: '#090B10', leaderBarColor: defStyle.leaderBarColor } : {}),
+                        ...(isCrown ? { crownColor: defStyle.crownColor } : {}),
                       },
                       true
                     )
@@ -796,50 +866,113 @@ export default function PmgcWidgetsEditorPanel({
               </div>
               <div className="grid grid-cols-4 gap-1.5">
                 <SwatchBox
-                  label="Label"
+                  label={isBanner ? 'Utama' : 'Label'}
                   value={style.badgeBgColor || style.accentColor}
-                  onChange={(val) => patchWidget({ badgeBgColor: val }, false)}
+                  onChange={(val) =>
+                    patchWidget(
+                      isBanner ? { accentColor: val, badgeBgColor: val } : { badgeBgColor: val },
+                      false
+                    )
+                  }
                 />
                 <SwatchBox
                   label="Data"
                   value={style.bgColor}
                   onChange={(val) => patchWidget({ bgColor: val }, false)}
                 />
-                <SwatchBox
-                  label="Garis"
-                  value={style.borderColor || '#FFFFFF'}
-                  onChange={(val) => patchWidget({ borderColor: val }, false)}
-                />
-                {isTop4 ? (
-                  <SwatchBox
-                    label="Header"
-                    value={style.headerBgColor || '#090B10'}
-                    onChange={(val) => patchWidget({ headerBgColor: val }, false)}
-                  />
+                {isBanner ? (
+                  <>
+                    <SwatchBox
+                      label={isCrown ? 'Panel Logo' : 'Sayap'}
+                      value={style.wingBgColor || style.accentColor}
+                      onChange={(val) => patchWidget({ wingBgColor: val }, false)}
+                    />
+                    <SwatchBox
+                      label="Bar Bawah"
+                      value={style.barBgColor || defStyle.barBgColor || '#090B10'}
+                      onChange={(val) => patchWidget({ barBgColor: val }, false)}
+                    />
+                  </>
                 ) : (
-                  <SwatchBox
-                    label="Accent"
-                    value={style.accentColor}
-                    onChange={(val) => patchWidget({ accentColor: val }, false)}
-                  />
+                  <>
+                    <SwatchBox
+                      label="Garis"
+                      value={style.borderColor || '#FFFFFF'}
+                      onChange={(val) => patchWidget({ borderColor: val }, false)}
+                    />
+                    {isTop4 ? (
+                      <SwatchBox
+                        label="Header"
+                        value={style.headerBgColor || '#090B10'}
+                        onChange={(val) => patchWidget({ headerBgColor: val }, false)}
+                      />
+                    ) : (
+                      <SwatchBox
+                        label="Accent"
+                        value={style.accentColor}
+                        onChange={(val) => patchWidget({ accentColor: val }, false)}
+                      />
+                    )}
+                  </>
                 )}
               </div>
+              {isBanner && (
+                <div className="grid grid-cols-3 gap-1.5">
+                  <SwatchBox
+                    label="Accent 2"
+                    value={style.bgColor2 || shadeHex(style.accentColor, 0.55)}
+                    onChange={(val) => patchWidget({ bgColor2: val }, false)}
+                  />
+                  <SwatchBox
+                    label="Garis"
+                    value={style.borderColor || '#FFFFFF'}
+                    onChange={(val) => patchWidget({ borderColor: val }, false)}
+                  />
+                  {isCrown ? (
+                    <SwatchBox
+                      label="Mahkota"
+                      value={style.crownColor || style.accentColor}
+                      onChange={(val) => patchWidget({ crownColor: val }, false)}
+                    />
+                  ) : (
+                    <SwatchBox
+                      label="Teks"
+                      value={style.textColor}
+                      onChange={(val) => patchWidget({ textColor: val }, false)}
+                    />
+                  )}
+                </div>
+              )}
             </div>
 
-            {/* Designer Gradient Studio (exclusively for HUD Top 4) */}
-            {isTop4 && <Top4GradientStudio style={style} patchWidget={patchWidget} />}
+            {/* Unified Designer Gradient Studio (ALL banners & widgets!) */}
+            <GradientStudio
+              style={style}
+              patchWidget={patchWidget}
+              targetOptions={gradTargetOptions}
+              defaultTarget={defaultGradTarget}
+              onApplyAll={handleApplyStyleToAll}
+              applyAllDone={applyAllDone}
+            />
 
             {/* Warna Teks */}
             <div className="pt-2 border-t border-white/[0.06] space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-medium text-zinc-200">
-                  Warna Teks (Label / Data{isTop4 ? ' / Leader / Last Man' : ''})
+                  Warna Teks{isTop4 ? ' (Label / Data / #Rank / Win%)' : ' (Label / Data)'}
                 </span>
                 <div className="flex items-center gap-1">
                   <button
                     type="button"
                     onClick={() =>
-                      patchWidget({ textColor: '#FFFFFF', badgeTextColor: '#FFFFFF' }, true)
+                      patchWidget(
+                        {
+                          textColor: '#FFFFFF',
+                          badgeTextColor: '#FFFFFF',
+                          ...(isTop4 ? { rankTextColor: '', winTextColor: '' } : {}),
+                        },
+                        true
+                      )
                     }
                     className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[9px] font-bold text-white cursor-pointer"
                   >
@@ -868,25 +1001,171 @@ export default function PmgcWidgetsEditorPanel({
                 {isTop4 && (
                   <>
                     <SwatchBox
-                      label="Leader"
-                      value={style.leaderBarColor}
-                      onChange={(val) => patchWidget({ leaderBarColor: val }, false)}
+                      label="#Rank"
+                      value={style.rankTextColor || style.badgeTextColor || '#FFFFFF'}
+                      onChange={(val) => patchWidget({ rankTextColor: val }, false)}
                     />
                     <SwatchBox
-                      label="Last Man"
-                      value={style.lastManColor}
-                      onChange={(val) => patchWidget({ lastManColor: val }, false)}
+                      label="Win%"
+                      value={style.winTextColor || style.badgeTextColor || '#FFFFFF'}
+                      onChange={(val) => patchWidget({ winTextColor: val }, false)}
                     />
                   </>
                 )}
               </div>
+              {isTop4 && (
+                <div className="grid grid-cols-2 gap-1.5">
+                  <SwatchBox
+                    label="Leader / Helmet"
+                    value={style.leaderBarColor}
+                    onChange={(val) => patchWidget({ leaderBarColor: val }, false)}
+                  />
+                  <SwatchBox
+                    label="Last Man"
+                    value={style.lastManColor}
+                    onChange={(val) => patchWidget({ lastManColor: val }, false)}
+                  />
+                </div>
+              )}
             </div>
 
-            {/* Saiz Kotak & Garisan */}
+            {/* 3. Teks & Sizing (HUD Top 4 extra designer sliders included!) */}
             <div className="pt-2 border-t border-white/[0.06] space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-medium text-zinc-200">
-                  Saiz Kotak &amp; Garis
+                  {isTop4 ? 'Font & Sizing (Logo / TAG / #Rank / Win%)' : 'Jenis Font'}
+                </span>
+                {isTop4 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      patchWidget(
+                        { logoSize: 28, fontSize: 18, numberFontSize: 11, subFontSize: 9, rankWinGap: 2 },
+                        true
+                      )
+                    }
+                    className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[9px] font-bold text-zinc-200 cursor-pointer"
+                  >
+                    Reset Saiz
+                  </button>
+                )}
+              </div>
+              {hasDualFonts ? (
+                <div className="grid grid-cols-2 gap-1.5">
+                  <select
+                    aria-label="Display Font"
+                    value={style.displayFont}
+                    onChange={(e) => patchWidget({ displayFont: e.target.value }, true)}
+                    className="w-full min-w-0 bg-[#0A0A0C] border border-white/[0.10] rounded-lg px-2 py-1.5 text-[11px] font-semibold text-white focus:outline-none focus:border-[#D7FF00] cursor-pointer"
+                  >
+                    {OVERLAY_FONT_PRESETS.map((f) => (
+                      <option key={f.id} value={f.id} className="bg-zinc-950 text-white">
+                        {f.label}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Number Font"
+                    value={style.numberFont}
+                    onChange={(e) => patchWidget({ numberFont: e.target.value }, true)}
+                    className="w-full min-w-0 bg-[#0A0A0C] border border-white/[0.10] rounded-lg px-2 py-1.5 text-[11px] font-semibold text-white focus:outline-none focus:border-[#D7FF00] cursor-pointer"
+                  >
+                    {OVERLAY_FONT_PRESETS.map((f) => (
+                      <option key={f.id} value={f.id} className="bg-zinc-950 text-white">
+                        {f.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : (
+                <select
+                  aria-label="Jenis Font"
+                  value={style.fontFamily}
+                  onChange={(e) => patchWidget({ fontFamily: e.target.value }, true)}
+                  className="w-full min-w-0 bg-[#0A0A0C] border border-white/[0.10] rounded-lg px-2 py-1.5 text-[11px] font-semibold text-white focus:outline-none focus:border-[#D7FF00] cursor-pointer"
+                >
+                  {OVERLAY_FONT_PRESETS.map((f) => (
+                    <option key={f.id} value={f.id} className="bg-zinc-950 text-white">
+                      {f.label}
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              <SliderRow
+                label={isTop4 ? 'Saiz Nama Team (TAG)' : 'Saiz Font'}
+                value={style.fontSize}
+                min={10}
+                max={48}
+                displayValue={`${style.fontSize}px`}
+                onChange={(val) => patchWidget({ fontSize: val }, false)}
+              />
+
+              {isTop4 && (
+                <div className="grid grid-cols-2 gap-x-2.5 gap-y-2">
+                  <SliderRow
+                    label="Saiz Logo"
+                    value={Number(style.logoSize) > 0 ? Number(style.logoSize) : 28}
+                    min={16}
+                    max={44}
+                    displayValue={`${Number(style.logoSize) > 0 ? Number(style.logoSize) : 28}px`}
+                    onChange={(val) => patchWidget({ logoSize: val }, false)}
+                  />
+                  <SliderRow
+                    label="Gap #Rank / Win%"
+                    value={Number.isFinite(Number(style.rankWinGap)) ? Number(style.rankWinGap) : 2}
+                    min={0}
+                    max={10}
+                    displayValue={`${Number.isFinite(Number(style.rankWinGap)) ? Number(style.rankWinGap) : 2}px`}
+                    onChange={(val) => patchWidget({ rankWinGap: val }, false)}
+                  />
+                  <SliderRow
+                    label="Saiz #Rank"
+                    value={Number(style.numberFontSize) > 0 ? Math.min(24, Number(style.numberFontSize)) : 11}
+                    min={9}
+                    max={24}
+                    displayValue={`${Number(style.numberFontSize) > 0 ? Math.min(24, Number(style.numberFontSize)) : 11}px`}
+                    onChange={(val) => patchWidget({ numberFontSize: val }, false)}
+                  />
+                  <SliderRow
+                    label="Saiz Win%"
+                    value={Number(style.subFontSize) > 0 ? Math.min(20, Number(style.subFontSize)) : 9}
+                    min={8}
+                    max={20}
+                    displayValue={`${Number(style.subFontSize) > 0 ? Math.min(20, Number(style.subFontSize)) : 9}px`}
+                    onChange={(val) => patchWidget({ subFontSize: val }, false)}
+                  />
+                </div>
+              )}
+
+              {isBanner && (
+                <div className="space-y-1">
+                  <span className="block text-[10px] text-zinc-400">Penjajaran Teks</span>
+                  <div className="grid grid-cols-3 gap-1">
+                    {ALIGN_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => patchWidget({ textAlign: opt.id }, true)}
+                        className={`py-1 rounded text-[10px] font-bold border cursor-pointer transition ${
+                          (style.textAlign || 'left') === opt.id
+                            ? 'bg-[#D7FF00] border-[#D7FF00] text-zinc-950'
+                            : 'bg-[#0A0A0C] border-white/[0.08] text-zinc-300 hover:border-white/25'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* 4. Bentuk & Garis */}
+            <div className="pt-2 border-t border-white/[0.06] space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-zinc-200">
+                  Bentuk &amp; Garis
                 </span>
                 <div className="flex items-center gap-2">
                   <label className="inline-flex items-center gap-1 text-[10px] text-zinc-300 cursor-pointer">
@@ -962,86 +1241,7 @@ export default function PmgcWidgetsEditorPanel({
                 onChange={(val) => patchWidget({ borderRadius: val }, false)}
               />
             </div>
-
-            {/* Jenis Font, Saiz Font & Penjajaran */}
-            <div className="pt-2 border-t border-white/[0.06] space-y-2">
-              <span className="block text-[11px] font-medium text-zinc-200">Jenis Font</span>
-              {hasDualFonts ? (
-                <div className="grid grid-cols-2 gap-1.5">
-                  <select
-                    aria-label="Display Font"
-                    value={style.displayFont}
-                    onChange={(e) => patchWidget({ displayFont: e.target.value }, true)}
-                    className="w-full min-w-0 bg-[#0A0A0C] border border-white/[0.10] rounded-lg px-2 py-1.5 text-[11px] font-semibold text-white focus:outline-none focus:border-[#D7FF00] cursor-pointer"
-                  >
-                    {OVERLAY_FONT_PRESETS.map((f) => (
-                      <option key={f.id} value={f.id} className="bg-zinc-950 text-white">
-                        {f.label}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    aria-label="Number Font"
-                    value={style.numberFont}
-                    onChange={(e) => patchWidget({ numberFont: e.target.value }, true)}
-                    className="w-full min-w-0 bg-[#0A0A0C] border border-white/[0.10] rounded-lg px-2 py-1.5 text-[11px] font-semibold text-white focus:outline-none focus:border-[#D7FF00] cursor-pointer"
-                  >
-                    {OVERLAY_FONT_PRESETS.map((f) => (
-                      <option key={f.id} value={f.id} className="bg-zinc-950 text-white">
-                        {f.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              ) : (
-                <select
-                  aria-label="Jenis Font"
-                  value={style.fontFamily}
-                  onChange={(e) => patchWidget({ fontFamily: e.target.value }, true)}
-                  className="w-full min-w-0 bg-[#0A0A0C] border border-white/[0.10] rounded-lg px-2 py-1.5 text-[11px] font-semibold text-white focus:outline-none focus:border-[#D7FF00] cursor-pointer"
-                >
-                  {OVERLAY_FONT_PRESETS.map((f) => (
-                    <option key={f.id} value={f.id} className="bg-zinc-950 text-white">
-                      {f.label}
-                    </option>
-                  ))}
-                </select>
-              )}
-
-              <SliderRow
-                label="Saiz Font"
-                value={style.fontSize}
-                min={10}
-                max={48}
-                displayValue={`${style.fontSize}px`}
-                onChange={(val) => patchWidget({ fontSize: val }, false)}
-              />
-
-              {isBanner && (
-                <div className="space-y-1">
-                  <span className="block text-[10px] text-zinc-400">Penjajaran Teks</span>
-                  <div className="grid grid-cols-3 gap-1">
-                    {ALIGN_OPTIONS.map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => patchWidget({ textAlign: opt.id }, true)}
-                        className={`py-1 rounded text-[10px] font-bold border cursor-pointer transition ${
-                          (style.textAlign || 'left') === opt.id
-                            ? 'bg-[#D7FF00] border-[#D7FF00] text-zinc-950'
-                            : 'bg-[#0A0A0C] border-white/[0.08] text-zinc-300 hover:border-white/25'
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-        </>
-      )}
+      </div>
     </div>
   );
 }

@@ -156,10 +156,18 @@ const COMMON_VISUAL_DEFAULTS = {
   bannerShape: 'skewed',
   bannerSkewPx: 18,
   surfaceStyle: 'faceted',
+  gradType: 'linear',
+  gradAngle: 115,
+  gradTarget: 'body',
+  gradStops: [],
   fontWeightStyle: 'italic',
   showWing: true,
   showTeamBar: true,
   showLogo: true,
+  logoSize: 0,
+  rankWinGap: 2,
+  rankTextColor: '',
+  winTextColor: '',
   showSheen: true,
   showSlamFlash: true,
   showShutterBars: true,
@@ -189,6 +197,7 @@ export const DEFAULT_OVERLAY_WIDGETS = {
     bannerShape: 'rect',
     bannerSkewPx: 0,
     surfaceStyle: 'solid',
+    gradTarget: 'left',
     fontWeightStyle: 'normal',
     padX: 14,
     padY: 8,
@@ -206,6 +215,7 @@ export const DEFAULT_OVERLAY_WIDGETS = {
     bannerShape: 'rect',
     bannerSkewPx: 0,
     surfaceStyle: 'solid',
+    gradTarget: 'left',
     fontWeightStyle: 'normal',
     padX: 14,
     padY: 8,
@@ -267,6 +277,7 @@ export const DEFAULT_OVERLAY_WIDGETS = {
     bgColor: '#0D0505',
     bgColor2: '#4A0808',
     barBgColor: '#FF6B00',
+    gradTarget: 'wing',
     bgOpacity: 0.98,
     fontFamily: 'default',
     fontSize: 30,
@@ -415,6 +426,12 @@ export function mergeOverlayWidgets(raw) {
       surfaceStyle: ['faceted', 'gradient', 'solid'].includes(r.surfaceStyle)
         ? r.surfaceStyle
         : def.surfaceStyle,
+      gradType: r.gradType === 'radial' ? 'radial' : 'linear',
+      gradAngle: Math.round(clamp(r.gradAngle, 0, 360, def.gradAngle ?? 115)),
+      gradTarget: ['left', 'right', 'both', 'body', 'wing', 'bar', 'all'].includes(r.gradTarget)
+        ? r.gradTarget
+        : def.gradTarget || 'body',
+      gradStops: normalizeGradStops(r.gradStops),
       fontWeightStyle: ['normal', 'italic'].includes(r.fontWeightStyle)
         ? r.fontWeightStyle
         : def.fontWeightStyle,
@@ -428,6 +445,10 @@ export function mergeOverlayWidgets(raw) {
       showWing: r.showWing !== false,
       showTeamBar: r.showTeamBar !== false,
       showLogo: r.showLogo !== false,
+      logoSize: Math.round(clamp(r.logoSize, 0, 64, def.logoSize || 0)),
+      rankWinGap: Math.round(clamp(r.rankWinGap, 0, 12, def.rankWinGap ?? 2)),
+      rankTextColor: normOptHex(r.rankTextColor),
+      winTextColor: normOptHex(r.winTextColor),
       showSheen: r.showSheen !== false,
       showSlamFlash: r.showSlamFlash !== false,
       showShutterBars: r.showShutterBars !== false,
@@ -466,10 +487,6 @@ export function mergeOverlayWidgets(raw) {
         lastManColor: normHex(r.lastManColor, def.lastManColor),
         displayFont: normFont(r.displayFont, def.displayFont),
         numberFont: normFont(r.numberFont, def.numberFont),
-        gradType: r.gradType === 'radial' ? 'radial' : 'linear',
-        gradAngle: Math.round(clamp(r.gradAngle, 0, 360, 115)),
-        gradTarget: ['left', 'right', 'both'].includes(r.gradTarget) ? r.gradTarget : 'left',
-        gradStops: normalizeGradStops(r.gradStops),
       };
     } else if (key === 'statusPill' || key === 'liveSidebar') {
       out[key] = {
@@ -504,16 +521,21 @@ export function normalizeGradStops(raw) {
  * Builds the exact CSS background for HUD Top 4 cards from designer gradient controls.
  * Falls back cleanly to `accentColor` -> `bgColor2` when `gradStops` is empty.
  */
-export function buildTop4GradientCss(w, { forceGradientOnly = false } = {}) {
-  const op = clamp(w?.bgOpacity, 0, 1, 0.88);
+export function buildTop4GradientCss(
+  w,
+  { forceGradientOnly = false, fallbackColor1 = '', fallbackColor2 = '', opacityOverride = null } = {}
+) {
+  const op = opacityOverride !== null ? clamp(opacityOverride, 0, 1, 0.88) : clamp(w?.bgOpacity, 0, 1, 0.88);
   const sStyle = w?.surfaceStyle || 'faceted';
   const rawStops = normalizeGradStops(w?.gradStops);
+  const c1Fallback = normHex(fallbackColor1 || w?.accentColor, '#250B3B');
+  const c2Fallback = normHex(fallbackColor2 || w?.bgColor2, shadeHex(c1Fallback, 0.55));
   const stops =
     rawStops.length >= 2
       ? rawStops
       : [
-          { color: normHex(w?.accentColor, '#250B3B'), pos: 0, opacity: 1 },
-          { color: normHex(w?.bgColor2, shadeHex(w?.accentColor || '#250B3B', 0.55)), pos: 100, opacity: 1 },
+          { color: c1Fallback, pos: 0, opacity: 1 },
+          { color: c2Fallback, pos: 100, opacity: 1 },
         ];
   const stopStr = stops
     .map((s) => `${hexToRgba(s.color, forceGradientOnly ? s.opacity : s.opacity * op)} ${s.pos}%`)

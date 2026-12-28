@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import gsap from 'gsap';
 import { resolveFontFamilyByName } from './overlayEngine';
-import { hexToRgba, shadeHex } from '../../broadcast/components/overlayWidgetsConfig';
+import { buildTop4GradientCss, hexToRgba, shadeHex } from '../../broadcast/components/overlayWidgetsConfig';
 
 function surfaceBackground(c1Hex, c2Hex, opacity, surfaceStyle = 'faceted') {
   const c1 = hexToRgba(c1Hex, opacity);
@@ -88,6 +88,20 @@ export default function UnstoppableBanner({
   const bottomAccentHex = ws.barBgColor && ws.barBgColor !== '#090B10' ? ws.barBgColor : '#FF6B00';
   const bgAlpha = Number.isFinite(Number(ws.bgOpacity)) ? Number(ws.bgOpacity) : 0.98;
   const surfStyle = ws.surfaceStyle || 'faceted';
+  const hasCustomGrad = Array.isArray(ws.gradStops) && ws.gradStops.length >= 2;
+  const gTarget = ws.gradTarget || 'wing';
+  const rightSurface =
+    hasCustomGrad && (gTarget === 'body' || gTarget === 'all' || gTarget === 'right')
+      ? buildTop4GradientCss(ws, { fallbackColor1: rightBg1, fallbackColor2: rightBg2, opacityOverride: bgAlpha })
+      : surfaceBackground(rightBg1, rightBg2, bgAlpha, surfStyle);
+  const leftSurface =
+    hasCustomGrad && (gTarget === 'wing' || gTarget === 'all' || gTarget === 'left')
+      ? buildTop4GradientCss(ws, { fallbackColor1: leftBgHex, fallbackColor2: shadeHex(leftBgHex, 0.72), opacityOverride: bgAlpha })
+      : surfaceBackground(leftBgHex, shadeHex(leftBgHex, 0.72), bgAlpha, surfStyle);
+  const barSurface =
+    hasCustomGrad && (gTarget === 'bar' || gTarget === 'all')
+      ? buildTop4GradientCss(ws, { fallbackColor1: bottomAccentHex, fallbackColor2: shadeHex(bottomAccentHex, 0.7), opacityOverride: 1 })
+      : bottomAccentHex;
   const borderCol = hexToRgba(ws.borderColor || '#FFFFFF', Number.isFinite(Number(ws.borderOpacity)) ? Number(ws.borderOpacity) : 0.14);
   const borderW = Number.isFinite(Number(ws.borderWidth)) ? Math.max(0, Number(ws.borderWidth)) : 0;
   const borderCss = borderW > 0 ? `${borderW}px solid ${borderCol}` : 'none';
@@ -581,7 +595,7 @@ export default function UnstoppableBanner({
             right: 0,
             top: RIGHT_TOP,
             height: RIGHT_H,
-            background: surfaceBackground(rightBg1, rightBg2, bgAlpha, surfStyle),
+            background: rightSurface,
             border: borderCss,
             borderRadius: `${cardRadius}px`,
             boxShadow: '0 16px 40px rgba(0,0,0,0.65)',
@@ -701,7 +715,7 @@ export default function UnstoppableBanner({
             top: 0,
             width: `${RIGHT_SPLIT_PCT}%`,
             height: CARD_H,
-            background: surfaceBackground(leftBgHex, shadeHex(leftBgHex, 0.72), bgAlpha, surfStyle),
+            background: leftSurface,
             border: borderCss,
             borderRadius: `${cardRadius}px`,
             boxShadow: '0 16px 38px rgba(0,0,0,0.58)',
@@ -720,7 +734,7 @@ export default function UnstoppableBanner({
               right: 0,
               bottom: 0,
               height: 5,
-              backgroundColor: bottomAccentHex,
+              background: barSurface,
             }}
           />
 

@@ -139,7 +139,16 @@ function SurvivalBar({ percent, isLeader, leaderColor = '#CCFF00' }) {
   );
 }
 
-function TeamBadge({ tag, logoPath, baseOrigin, sizeClass = 'w-7 h-7', eliminated = false, fontFamily }) {
+function TeamBadge({
+  tag,
+  logoPath,
+  baseOrigin,
+  sizeClass = 'w-7 h-7',
+  sizePx = null,
+  plain = false,
+  eliminated = false,
+  fontFamily,
+}) {
   const [imgFailed, setImgFailed] = useState(false);
   const url = resolveLogoUrl(logoPath, baseOrigin);
 
@@ -147,21 +156,25 @@ function TeamBadge({ tag, logoPath, baseOrigin, sizeClass = 'w-7 h-7', eliminate
     setImgFailed(false);
   }, [logoPath]);
 
+  const dimStyle = sizePx ? { width: `${sizePx}px`, height: `${sizePx}px` } : undefined;
+  const dimClass = sizePx ? '' : sizeClass;
+
   if (url && !imgFailed) {
     return (
       <img
         src={url}
         alt={tag}
         onError={() => setImgFailed(true)}
-        className={`${sizeClass} object-contain shrink-0 rounded-sm bg-black/40 ${eliminated ? 'grayscale' : ''}`}
+        className={`${dimClass} object-contain shrink-0 ${plain ? '' : 'rounded-sm bg-black/40'} ${eliminated ? 'grayscale' : ''}`}
+        style={dimStyle}
       />
     );
   }
 
   return (
     <div
-      className={`${sizeClass} shrink-0 flex items-center justify-center rounded-sm border border-white/15 bg-[#161616] text-[10px] font-bold tracking-wider text-white/85`}
-      style={{ fontFamily: fontFamily || "'Oswald', sans-serif" }}
+      className={`${dimClass} shrink-0 flex items-center justify-center rounded-sm ${plain ? 'bg-white/10' : 'border border-white/15 bg-[#161616]'} text-[10px] font-bold tracking-wider text-white/85`}
+      style={{ fontFamily: fontFamily || "'Oswald', sans-serif", ...dimStyle }}
     >
       {(tag || 'TM').slice(0, 3)}
     </div>
@@ -262,6 +275,23 @@ function resolveBannerVisual(eventType, widgets) {
   const skewPx = shape === 'skewed' ? Math.max(0, Number(w.bannerSkewPx ?? 18)) : 0;
   const borderRadius = shape === 'rounded' ? Math.max(6, Number(w.borderRadius ?? 8)) : Number(w.borderRadius ?? 0);
 
+  const hasCustomGrad = Array.isArray(w.gradStops) && w.gradStops.length >= 2;
+  const gTarget = w.gradTarget || 'body';
+  const barHex = w.barBgColor || w.bgColor || '#090B10';
+  const barAlpha = Math.min(1, opacity + 0.04);
+  const bgSurface =
+    hasCustomGrad && (gTarget === 'body' || gTarget === 'all' || gTarget === 'left')
+      ? buildTop4GradientCss(w, { fallbackColor1: tagBg, fallbackColor2: accent2Hex })
+      : resolveSurfaceCss(tagBg, accent2Hex, opacity, w.surfaceStyle || 'faceted');
+  const wingSurface =
+    hasCustomGrad && (gTarget === 'wing' || gTarget === 'all' || gTarget === 'right')
+      ? buildTop4GradientCss(w, { fallbackColor1: wingBg, fallbackColor2: shadeHex(wingBg, 0.72) })
+      : resolveSurfaceCss(wingBg, shadeHex(wingBg, 0.72), opacity, w.surfaceStyle || 'faceted');
+  const barSurface =
+    hasCustomGrad && (gTarget === 'bar' || gTarget === 'all')
+      ? buildTop4GradientCss(w, { fallbackColor1: barHex, fallbackColor2: shadeHex(barHex, 0.72), opacityOverride: barAlpha })
+      : hexToRgba(barHex, barAlpha);
+
   return {
     widgetKey,
     raw: w,
@@ -272,8 +302,9 @@ function resolveBannerVisual(eventType, widgets) {
     tagText,
     wingBg,
     wingText,
-    barBg: hexToRgba(w.barBgColor || w.bgColor || '#090B10', Math.min(1, opacity + 0.04)),
-    bgSurface: resolveSurfaceCss(tagBg, accent2Hex, opacity, w.surfaceStyle || 'faceted'),
+    barBg: barSurface,
+    bgSurface,
+    wingSurface,
     textColor: w.textColor || '#FFFFFF',
     borderColor: hexToRgba(w.borderColor || '#FFFFFF', w.borderOpacity ?? 0.14),
     borderWidth: w.borderWidth ?? 1,
@@ -722,7 +753,7 @@ export const PmgcEventBannerView = React.forwardRef(function PmgcEventBannerView
               paddingLeft: v.skewPx > 0 ? `${Math.round(v.skewPx * 0.5)}px` : 0,
               paddingRight: v.skewPx > 0 ? `${Math.round(v.skewPx * 0.5)}px` : 0,
               transform: `translateX(${shiftStatic}px)`,
-              background: resolveSurfaceCss(v.wingBg, shadeHex(v.wingBg, 0.72), v.raw?.bgOpacity ?? 0.92, v.raw?.surfaceStyle || 'faceted'),
+              background: v.wingSurface,
               clipPath: skewCss,
               border: borderCss,
               borderRadius: v.shape === 'rounded' ? `${v.borderRadius}px` : 0,
@@ -835,7 +866,7 @@ export const PmgcEventBannerView = React.forwardRef(function PmgcEventBannerView
               height: '26px',
               width: v.showWing ? '278px' : '460px',
               transform: `translateX(${shiftStatic - (v.showWing ? 91 : 0)}px)`,
-              backgroundColor: v.barBg,
+              background: v.barBg,
               clipPath: v.skewPx > 0 ? `polygon(${Math.round(v.skewPx * 0.45)}px 0, 100% 0, calc(100% - ${Math.round(v.skewPx * 0.45)}px) 100%, 0 100%)` : undefined,
               border: borderCss,
               fontFamily: v.fontFamily,
@@ -956,10 +987,16 @@ export function Top4EndgameHudView({
       ? { background: gradTarget === 'both' ? 'transparent' : customGrad, borderLeft: lineCss }
       : { backgroundColor: rightBg, borderLeft: lineCss };
   const hdrTxt = w.badgeTextColor || getContrastTextColor(w.accentColor);
+  const rankTxtCol = w.rankTextColor || hdrTxt;
+  const winTxtCol = w.winTextColor || hdrTxt;
+  const logoPx = Number(w.logoSize) > 0 ? Math.max(16, Math.min(44, Number(w.logoSize))) : 28;
+  const rankPx = Number(w.numberFontSize) > 0 ? Math.min(24, Number(w.numberFontSize)) : 11;
+  const winPx = Number(w.subFontSize) > 0 ? Math.min(20, Number(w.subFontSize)) : 9;
+  const rankWinGap = Number.isFinite(Number(w.rankWinGap)) ? Math.max(0, Math.min(12, Number(w.rankWinGap))) : 2;
   const showLogo = w.showLogo !== false;
   const aliveHelmetCol =
     w.leaderBarColor && w.leaderBarColor !== '#FFFFFF' ? w.leaderBarColor : '#2DD4A0';
-  const teamFontSize = Math.max(16, Math.min(30, w.fontSize + 2));
+  const teamFontSize = Math.max(14, Math.min(34, w.fontSize + 2));
 
   useEffect(() => {
     if (previewElapsedMs === null || previewElapsedMs === undefined) return undefined;
@@ -1008,45 +1045,24 @@ export function Top4EndgameHudView({
                 className="flex items-stretch h-[54px]"
                 style={gradTarget === 'both' ? { background: customGrad } : undefined}
               >
-                {/* Left Colored/Gradient Team Section (flex-1 min-w-0 so it NEVER covers the 4 helmet icons!) */}
+                {/* Left Colored/Gradient Team Section: Logo -> Tag -> #Rank/Win% aligned right */}
                 <div
                   className="flex items-center gap-1.5 px-2.5 flex-1 min-w-0 overflow-hidden"
                   style={gradTarget === 'both' ? undefined : { background: leftSurface }}
                 >
-                  <div className="flex flex-col items-center justify-center leading-none shrink-0 min-w-[26px]">
-                    <span
-                      className="font-bold opacity-85 tabular-nums"
-                      style={{
-                        color: hdrTxt,
-                        fontFamily: numberFont,
-                        fontSize: `${Number(w.numberFontSize) > 0 ? Math.min(20, Number(w.numberFontSize)) : 11}px`,
-                      }}
-                    >
-                      #{overallRank}
-                    </span>
-                    <span
-                      className="font-bold uppercase opacity-70 mt-0.5 tabular-nums"
-                      style={{
-                        color: hdrTxt,
-                        fontFamily: numberFont,
-                        fontSize: `${Number(w.subFontSize) > 0 ? Math.min(16, Number(w.subFontSize)) : 9}px`,
-                      }}
-                    >
-                      {winProb}%
-                    </span>
-                  </div>
                   {showLogo && (
                     <TeamBadge
                       tag={team.teamTag}
                       logoPath={team.teamLogoPath}
                       baseOrigin={baseOrigin}
-                      sizeClass="w-7 h-7"
+                      sizePx={logoPx}
+                      plain
                       eliminated={eliminated}
                       fontFamily={displayFont}
                     />
                   )}
                   <span
-                    className="font-extrabold tracking-[0.05em] uppercase leading-none truncate min-w-0"
+                    className="font-extrabold tracking-[0.05em] uppercase leading-none truncate flex-1 min-w-0"
                     style={{
                       fontFamily: displayFont,
                       fontSize: `${teamFontSize}px`,
@@ -1055,6 +1071,31 @@ export function Top4EndgameHudView({
                   >
                     {team.teamTag}
                   </span>
+                  <div
+                    className="flex flex-col items-end justify-center leading-none shrink-0 ml-auto min-w-[26px]"
+                    style={{ gap: `${rankWinGap}px` }}
+                  >
+                    <span
+                      className="font-bold opacity-90 tabular-nums"
+                      style={{
+                        color: rankTxtCol,
+                        fontFamily: numberFont,
+                        fontSize: `${rankPx}px`,
+                      }}
+                    >
+                      #{overallRank}
+                    </span>
+                    <span
+                      className="font-bold uppercase opacity-75 tabular-nums"
+                      style={{
+                        color: winTxtCol,
+                        fontFamily: numberFont,
+                        fontSize: `${winPx}px`,
+                      }}
+                    >
+                      {winProb}%
+                    </span>
+                  </div>
                 </div>
 
                 {/* Right Dark Status Section with 4 PUBG Helmet Icons (shrink-0 = guaranteed unclipped!) */}
@@ -1127,6 +1168,19 @@ export function StatusPillView({
   const badgeTxt = w.badgeTextColor || getContrastTextColor(badgeBg);
   const padX = w.padX ?? 14;
   const padY = w.padY ?? 6;
+  const hasCustomGrad = Array.isArray(w.gradStops) && w.gradStops.length >= 2;
+  const gTarget = w.gradTarget || 'left';
+  const customGrad = buildTop4GradientCss(w, { fallbackColor1: badgeBg, fallbackColor2: shadeHex(badgeBg, 0.55) });
+  const containerBg =
+    hasCustomGrad && (gTarget === 'right' || gTarget === 'both' || gTarget === 'all')
+      ? customGrad
+      : bg;
+  const badgeSurface =
+    hasCustomGrad && (gTarget === 'left' || gTarget === 'both' || gTarget === 'all')
+      ? gTarget === 'both' || gTarget === 'all'
+        ? 'transparent'
+        : customGrad
+      : badgeBg;
 
   return (
     <div
@@ -1134,7 +1188,7 @@ export function StatusPillView({
       onPointerDown={onPointerDown}
       className={`flex items-stretch overflow-hidden ${className}`}
       style={{
-        backgroundColor: bg,
+        background: containerBg,
         border: lineCss,
         borderRadius: `${w.borderRadius}px`,
         transform: `translate(calc(-50% + ${w.x}px), ${w.y}px) scale(${w.scale})`,
@@ -1144,7 +1198,7 @@ export function StatusPillView({
     >
       <div
         className="flex items-center"
-        style={{ backgroundColor: badgeBg, color: badgeTxt, padding: `${padY}px ${padX}px`, borderRight: lineCss }}
+        style={{ background: badgeSurface, color: badgeTxt, padding: `${padY}px ${padX}px`, borderRight: lineCss }}
       >
         <span
           className="font-bold tracking-[0.12em] uppercase leading-none"
@@ -1212,6 +1266,15 @@ export const LiveSidebarView = React.forwardRef(function LiveSidebarView(
   const ptsFontSize = Math.max(11, Math.round(w.fontSize + 1));
   const tagFontSize = Math.max(10, Math.round(w.fontSize - 1));
   const rankFontSize = Math.max(12, Math.round(w.fontSize + 2));
+  const hasCustomGrad = Array.isArray(w.gradStops) && w.gradStops.length >= 2;
+  const gTarget = w.gradTarget || 'left';
+  const customGrad = buildTop4GradientCss(w, { fallbackColor1: w.accentColor, fallbackColor2: shadeHex(w.accentColor, 0.55) });
+  const sidebarBg = hasCustomGrad && (gTarget === 'both' || gTarget === 'all') ? customGrad : bg;
+  const headerBg =
+    hasCustomGrad && (gTarget === 'left' || gTarget === 'all')
+      ? customGrad
+      : hexToRgba(w.bgColor, Math.min(1, w.bgOpacity + 0.04));
+  const rowSurface = hasCustomGrad && gTarget === 'right' ? customGrad : rowBg;
 
   return (
     <aside
@@ -1220,7 +1283,7 @@ export const LiveSidebarView = React.forwardRef(function LiveSidebarView(
       onPointerDown={onPointerDown}
       className={`w-[348px] border border-white/15 overflow-hidden shadow-2xl ${className}`}
       style={{
-        backgroundColor: bg,
+        background: sidebarBg,
         borderRadius: `${w.borderRadius}px`,
         transform: `translate(${w.x}px, ${w.y}px) scale(${w.scale})`,
         transformOrigin: 'top right',
@@ -1229,7 +1292,7 @@ export const LiveSidebarView = React.forwardRef(function LiveSidebarView(
     >
       <div
         className="flex items-center justify-between px-3 py-2 border-b border-white/10"
-        style={{ backgroundColor: hexToRgba(w.bgColor, Math.min(1, w.bgOpacity + 0.04)) }}
+        style={{ background: headerBg }}
       >
         <div className="flex items-center gap-2">
           <span className="w-1 h-3.5" style={{ backgroundColor: w.accentColor }} />
@@ -1291,7 +1354,7 @@ export const LiveSidebarView = React.forwardRef(function LiveSidebarView(
                   else rowRefs.current.delete(team.slotNumber);
                 }}
                 className="relative flex items-center justify-between h-[36px] px-2 border border-white/10 rounded-[2px] overflow-hidden transition-opacity duration-300"
-                style={{ backgroundColor: rowBg, opacity: eliminated ? 0.45 : 1 }}
+                style={{ background: rowSurface, opacity: eliminated ? 0.45 : 1 }}
               >
                 <div
                   data-flash-bar

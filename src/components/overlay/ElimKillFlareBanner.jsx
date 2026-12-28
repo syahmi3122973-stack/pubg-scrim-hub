@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import gsap from 'gsap';
 import { resolveFontFamilyByName } from './overlayEngine';
-import { hexToRgba, shadeHex } from '../../broadcast/components/overlayWidgetsConfig';
+import { buildTop4GradientCss, hexToRgba, shadeHex } from '../../broadcast/components/overlayWidgetsConfig';
 
 function surfaceBackground(c1Hex, c2Hex, opacity, surfaceStyle = 'faceted') {
   const c1 = hexToRgba(c1Hex, opacity);
@@ -105,6 +105,16 @@ export default function ElimKillFlareBanner({
   const bottomAccentHex = ws.barBgColor && ws.barBgColor !== '#090B10' ? ws.barBgColor : '#FF6B00';
   const bgAlpha = Number.isFinite(Number(ws.bgOpacity)) ? Number(ws.bgOpacity) : 0.96;
   const surfStyle = ws.surfaceStyle || 'faceted';
+  const hasCustomGrad = Array.isArray(ws.gradStops) && ws.gradStops.length >= 2;
+  const gTarget = ws.gradTarget || 'body';
+  const leftSurface =
+    hasCustomGrad && (gTarget === 'body' || gTarget === 'all' || gTarget === 'left')
+      ? buildTop4GradientCss(ws, { fallbackColor1: leftBg1, fallbackColor2: leftBg2, opacityOverride: bgAlpha })
+      : surfaceBackground(leftBg1, leftBg2, bgAlpha, surfStyle);
+  const rightSurface =
+    hasCustomGrad && (gTarget === 'wing' || gTarget === 'all' || gTarget === 'right')
+      ? buildTop4GradientCss(ws, { fallbackColor1: rightBgHex, fallbackColor2: shadeHex(rightBgHex, 0.72), opacityOverride: bgAlpha })
+      : surfaceBackground(rightBgHex, shadeHex(rightBgHex, 0.72), bgAlpha, surfStyle);
   const borderCol = hexToRgba(ws.borderColor || '#FFFFFF', Number.isFinite(Number(ws.borderOpacity)) ? Number(ws.borderOpacity) : 0.14);
   const borderW = Number.isFinite(Number(ws.borderWidth)) ? Math.max(0, Number(ws.borderWidth)) : 0;
   const borderCss = borderW > 0 ? `${borderW}px solid ${borderCol}` : 'none';
@@ -538,7 +548,7 @@ export default function ElimKillFlareBanner({
               top: LEFT_TOP,
               width: `${rightSplitPct + 1}%`, // +1% tuck under Right Panel prevents seam gap
               height: LEFT_H,
-              background: surfaceBackground(leftBg1, leftBg2, bgAlpha, surfStyle),
+              background: leftSurface,
               border: borderCss,
               borderRadius: `${cardRadius}px`,
               boxShadow: '0 16px 40px rgba(0,0,0,0.65)',
@@ -732,7 +742,7 @@ export default function ElimKillFlareBanner({
               top: 0,
               width: '100%',
               height: CARD_H,
-              background: surfaceBackground(rightBgHex, shadeHex(rightBgHex, 0.72), bgAlpha, surfStyle),
+              background: rightSurface,
               border: borderCss,
               borderRadius: `${cardRadius}px`,
               boxShadow: '0 16px 38px rgba(0,0,0,0.58)',
