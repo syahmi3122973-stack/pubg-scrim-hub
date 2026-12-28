@@ -10138,7 +10138,8 @@ export default function OverlayMotionStudioView({
     const playersById = new Map((st.rows || []).map((r) => [r?.id, r?.players || '']));
     const hudStyle = getMaster1HudStyle(st, Math.max(1, sortedCasterRows.length));
     const z = Math.max(0.35, Math.min(2.5, Number(casterScale) || 0.9));
-    const colTemplate = `${Math.max(36, Math.round(hudStyle.layout.rankW))}px minmax(0, 1fr) 56px 68px ${Math.max(44, Math.round(hudStyle.layout.ptsW * 0.9))}px`;
+    const aliveBarHex = String(st.ingameAliveBarColor || '').trim() || '#38BDF8';
+    const colTemplate = `${Math.max(36, Math.round(hudStyle.layout.rankW))}px minmax(0, 1fr) 44px 54px 62px ${Math.max(44, Math.round(hudStyle.layout.ptsW * 0.9))}px`;
     const justifyFromAlign = (al) =>
       al === 'left'
         ? 'justify-start text-left'
@@ -10338,6 +10339,51 @@ export default function OverlayMotionStudioView({
 
                 <div
                   style={{
+                    backgroundColor: isDimmed ? hudStyle.css.teamBgDim : hudStyle.css.teamBg,
+                  }}
+                  className="px-1 py-0.5 flex items-center justify-center border-l border-white/[0.04]"
+                  title={
+                    row.disqualified
+                      ? 'DISQ'
+                      : isDimmed
+                      ? 'Eliminated (0/4)'
+                      : `${Math.max(0, Math.min(4, Math.round(Number(row.aliveCount) || 0)))}/4 hidup`
+                  }
+                  aria-label={
+                    row.disqualified
+                      ? 'DISQ'
+                      : `${isDimmed ? 0 : Math.max(0, Math.min(4, Math.round(Number(row.aliveCount) || 0)))} daripada 4 hidup`
+                  }
+                >
+                  <div className="inline-flex items-center gap-[2.5px]">
+                    {[0, 1, 2, 3].map((k) => {
+                      const aliveMask =
+                        Array.isArray(row.aliveMask) && row.aliveMask.length === 4
+                          ? row.aliveMask
+                          : null;
+                      const isAliveSlot =
+                        !isDimmed &&
+                        !row.disqualified &&
+                        (aliveMask ? Boolean(aliveMask[k]) : k < (Number(row.aliveCount) || 0));
+                      return (
+                        <span
+                          key={k}
+                          style={{
+                            backgroundColor: isAliveSlot
+                              ? aliveBarHex
+                              : isDimmed
+                              ? 'rgba(255,255,255,0.10)'
+                              : 'rgba(255,255,255,0.18)',
+                          }}
+                          className="w-[4px] h-[12px] rounded-[1px] shrink-0 transition-colors duration-200"
+                        />
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div
+                  style={{
                     backgroundColor: isDimmed ? hudStyle.css.elmBgDim : hudStyle.css.elmBg,
                     color: row.disqualified
                       ? 'rgba(251, 113, 133, 0.78)'
@@ -10468,6 +10514,7 @@ export default function OverlayMotionStudioView({
                 >
                   <div style={{ backgroundColor: hudStyle.css.hdrRank }} className={`py-1.5 px-1 flex items-center ${justifyFromAlign(hudStyle.align.rank)}`}>RANK</div>
                   <div style={{ backgroundColor: hudStyle.css.hdrTeam }} className={`py-1.5 px-2 flex items-center ${justifyFromAlign(hudStyle.align.team)}`}>TEAM</div>
+                  <div style={{ backgroundColor: hudStyle.css.hdrTeam }} className="py-1.5 px-1 flex items-center justify-center border-l border-white/[0.06]">ALIVE</div>
                   <div style={{ backgroundColor: hudStyle.css.hdrElm }} className="py-1.5 px-1 flex items-center justify-center">ELM</div>
                   <div className="py-1.5 px-1 flex items-center justify-center bg-[#12151E]">GAP PTS</div>
                   <div style={{ backgroundColor: hudStyle.css.hdrPts }} className={`py-1.5 px-1 flex items-center ${justifyFromAlign(hudStyle.align.pts)}`}>PTS</div>
@@ -10491,6 +10538,7 @@ export default function OverlayMotionStudioView({
             >
               <div style={{ backgroundColor: hudStyle.css.hdrRank }} className={`py-1.5 px-1 flex items-center ${justifyFromAlign(hudStyle.align.rank)}`}>RANK</div>
               <div style={{ backgroundColor: hudStyle.css.hdrTeam }} className={`py-1.5 px-2 flex items-center ${justifyFromAlign(hudStyle.align.team)}`}>TEAM</div>
+              <div style={{ backgroundColor: hudStyle.css.hdrTeam }} className="py-1.5 px-1 flex items-center justify-center border-l border-white/[0.06]">ALIVE</div>
               <div style={{ backgroundColor: hudStyle.css.hdrElm }} className="py-1.5 px-1 flex items-center justify-center">ELM</div>
               <div className="py-1.5 px-1 flex items-center justify-center bg-[#12151E]">GAP PTS</div>
               <div style={{ backgroundColor: hudStyle.css.hdrPts }} className={`py-1.5 px-1 flex items-center ${justifyFromAlign(hudStyle.align.pts)}`}>PTS</div>
