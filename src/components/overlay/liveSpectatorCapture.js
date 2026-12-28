@@ -149,7 +149,7 @@ function filterCrossSlotDuplicateIgns(pixelCards) {
  */
 export async function createSpectatorWorkerPool(size) {
   const hw = typeof navigator !== 'undefined' && navigator.hardwareConcurrency ? navigator.hardwareConcurrency : 4;
-  const poolSize = clampInt(size ?? Math.floor(hw / 2), 2, 5, 3);
+  const poolSize = clampInt(size ?? Math.floor(hw / 2), 2, 8, 4);
   const workers = await Promise.all(Array.from({ length: poolSize }, () => createWorker('eng')));
   const busy = new Array(poolSize).fill(false);
   const waiters = [];
@@ -1997,6 +1997,7 @@ export async function scanSpectatorCanvas(
     visualIdentitiesBySlot = null,
     extractIgns = false,
     settledOutMap = null,
+    skipSlotsSet = null,
   } = options;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   const { width, height } = canvas;
@@ -2177,6 +2178,13 @@ export async function scanSpectatorCanvas(
         .filter((card) => card.isOccupied)
         .map(async (card) => {
           const detected = card.slot;
+
+          // Fast-path: in Triple (A+B+C), skip Kill & IGN OCR on Sumber C for slots already covered by A/B
+          if (detected && skipSlotsSet && skipSlotsSet.has(detected)) {
+            if (slotCacheByCell) slotCacheByCell.set(card.index, detected);
+            card.skippedOverlap = true;
+            return;
+          }
 
           // Fast-path: already-settled dead squad (OUT for >= 3 scans) skips both Kill and IGN Tesseract calls
           const settledInfo =

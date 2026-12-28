@@ -1026,6 +1026,20 @@ export default function LiveCapturePanel({
         });
       }
     }
+    // In Triple (A+B+C), let Sumber C skip Tesseract OCR for slots already active on A/B (cuts ~25-30% OCR load)
+    let skipSlotsSet = null;
+    if (captureModeRef.current === 'triple' && slotKey === 'C') {
+      const covered = new Set();
+      for (const pk of ['A', 'B']) {
+        if (!streamsRef.current[pk]) continue;
+        const prevScan = lastScanRefs.current[pk];
+        if (!prevScan?.ok || !Array.isArray(prevScan.cards)) continue;
+        for (const c of prevScan.cards) {
+          if (c?.isOccupied && c.slot && !c.shiftedFrameSuspect) covered.add(Number(c.slot));
+        }
+      }
+      if (covered.size > 0) skipSlotsSet = covered;
+    }
     const scan = await scanSpectatorCanvas(wCanvas, crop, worker, {
       slotCacheByCell: isSingleMode ? null : slotCacheRefs.current[slotKey],
       skipSlotOcrIfCached: hasCachedAll,
@@ -1034,6 +1048,7 @@ export default function LiveCapturePanel({
       visualIdentitiesBySlot: visualIdentitiesRef.current,
       extractIgns: !isRunningRef.current,
       settledOutMap,
+      skipSlotsSet,
     });
     const scanMs = Math.round(performance.now() - scanT0);
     forensicStatsRef.current.lastScanMs = scanMs;
@@ -1745,7 +1760,7 @@ export default function LiveCapturePanel({
           continue;
         }
         for (const card of scan.cards) {
-          if (!card.isOccupied) continue;
+          if (!card.isOccupied || card.skippedOverlap) continue;
           if (!card.slot) {
             recordForensic({
               category: 'KILL_REJECTED',
@@ -2856,7 +2871,7 @@ export default function LiveCapturePanel({
                 window.clearInterval(killDripTimerRef.current);
                 killDripTimerRef.current = null;
               }
-            }, 1000);
+            }, 450);
           }
         }
       }
@@ -2879,7 +2894,7 @@ export default function LiveCapturePanel({
               for (const vr of validResults) {
                 const vc = workCanvasRefs.current[vr.slotKey];
                 const vctx = vc?.getContext?.('2d', { willReadFrequently: true });
-                const vCards = (vr.scan?.cards || []).filter((c) => c.isOccupied && c.slot);
+                const vCards = (vr.scan?.cards || []).filter((c) => c.isOccupied && c.slot && !c.skippedOverlap);
                 const bin = vctx && vCards.length > 0 ? packKillBatchBinary(vctx, vCards) : null;
                 if (!bin) continue;
                 const kr = await fetch('http://127.0.0.1:3030/api/engine/infer-kill-batch', {
