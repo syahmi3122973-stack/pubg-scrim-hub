@@ -1009,8 +1009,9 @@ export default function LiveCapturePanel({
     forensicStatsRef.current.lastScanMs = scanMs;
     lastScanRefs.current[slotKey] = scan;
 
-    // Closed-loop ADB Scroll Memory: learn exact page slot map + safe X + auto-tune Y drag from scanned boxes
-    if (slotKey === 'A' && scan?.ok && Array.isArray(scan.cards) && scan.cards.length > 0) {
+    // Closed-loop ADB Scroll Memory: in single mode learn from A; in dual mode learn from B (#12–#20 <-> #21–#22)
+    const adbLearnSlot = captureModeRef.current === 'dual' ? 'B' : 'A';
+    if (slotKey === adbLearnSlot && scan?.ok && Array.isArray(scan.cards) && scan.cards.length > 0) {
       const resKey = video.videoWidth && video.videoHeight ? `${video.videoWidth}x${video.videoHeight}` : 'default';
       if (adbScrollMemRef.current.resKey !== resKey) {
         const nextMem = createAdbScrollMemory(resKey);
@@ -1051,11 +1052,12 @@ export default function LiveCapturePanel({
       }
       // Instant 1-shot ADB micro-correction on overshoot/undershoot (with 2.5s anti-loop guard)
       const adbNow = adbConfigRef.current;
+      const adbMicroSlot = captureModeRef.current === 'dual' ? 'B' : 'A';
       if (
         tuneRes.microSwipe &&
         isRunningRef.current &&
         !replayActiveRef.current &&
-        captureModeRef.current === 'single' &&
+        (captureModeRef.current === 'single' || Boolean(streamsRef.current.B)) &&
         adbNow.enabled &&
         adbNow.bridgeOnline &&
         adbNow.serial &&
@@ -1073,7 +1075,7 @@ export default function LiveCapturePanel({
         })
           .then((res) => {
             if (res?.ok) {
-              slotCacheRefs.current.A.clear();
+              slotCacheRefs.current[adbMicroSlot].clear();
               adbZoneRef.current = ms.targetZone || 'mid';
               const settleAt = Date.now() + 850;
               adbSettlingUntilRef.current = settleAt;
@@ -1630,12 +1632,12 @@ export default function LiveCapturePanel({
       const batchUpdates = [];
       let didUpdate = false;
 
-      // Engine Testing Beta (Phase 4): isolated hybrid router (ONNX + Tesseract + 16x16 Elims ML + EMA)
+      // Engine Testing Beta (Phase 4): isolated hybrid router per source canvas (A & B safe in dual mode!)
       if (engineSourceRef.current === BETA_ENGINE_KEY && validResults.length > 0) {
-        const wCanvasBeta = workCanvasRefs.current.A;
-        const ctxBeta = wCanvasBeta?.getContext?.('2d', { willReadFrequently: true });
         const onnxFresh = Date.now() - latestBetaOnnxRef.current.ts <= 3500 ? latestBetaOnnxRef.current.map : {};
-        for (const { scan: betaScan } of validResults) {
+        for (const { slotKey: betaSlotKey, scan: betaScan } of validResults) {
+          const wCanvasBeta = workCanvasRefs.current[betaSlotKey] || workCanvasRefs.current.A;
+          const ctxBeta = wCanvasBeta?.getContext?.('2d', { willReadFrequently: true });
           for (const c of betaScan?.cards || []) {
             if (!c.isOccupied || !c.slot) continue;
             const meta = applyBetaCardPostProcess(c, ctxBeta, onnxFresh, betaEmaRef.current);
@@ -1646,8 +1648,8 @@ export default function LiveCapturePanel({
                 reasonCode: meta.elimsVetoed ? 'BETA_ELIMS_VETO' : 'BETA_HYBRID_FUSED',
                 priority: 'normal',
                 slot: Number(c.slot),
-                source: 'A',
-                message: `Beta Hybrid Slot #${c.slot}: ${meta.notes.join(', ')}`,
+                source: betaSlotKey,
+                message: `Beta Hybrid Slot #${c.slot} (${betaSlotKey}): ${meta.notes.join(', ')}`,
                 details: meta,
                 captureSnapshot: false,
               });
@@ -2765,29 +2767,34 @@ export default function LiveCapturePanel({
       if (isRunningRef.current && validResults.length > 0) {
         const primaryScan = validResults[0].scan;
         const wCanvas = workCanvasRefs.current.A;
-        const ctxA = wCanvas?.getContext?.('2d', { willReadFrequently: true });
         const simNowMs =
           replayActiveRef.current && replayMediaTimeRef.current > 0
             ? Math.round(replayMediaTimeRef.current * 1000)
             : null;
         const baseCards = (primaryScan?.cards || []).filter((c) => c.isOccupied && c.slot);
-        if (baseCards.length > 0 || stableRemainingPlayers !== null || stableRemainingTeams !== null) {
+        if (baseCards.length > 0 || validResults.length > 1 || stableRemainingPlayers !== null || stableRemainingTeams !== null) {
           const sendObserve = async () => {
             let onnxMap = {};
             try {
-              const bin = ctxA ? packKillBatchBinary(ctxA, baseCards) : null;
-              if (bin) {
+              // Run batched ONNX on EVERY active screen (A and B in dual-emulator mode!)
+              for (const vr of validResults) {
+                const vc = workCanvasRefs.current[vr.slotKey];
+                const vctx = vc?.getContext?.('2d', { willReadFrequently: true });
+                const vCards = (vr.scan?.cards || []).filter((c) => c.isOccupied && c.slot);
+                const bin = vctx && vCards.length > 0 ? packKillBatchBinary(vctx, vCards) : null;
+                if (!bin) continue;
                 const kr = await fetch('http://127.0.0.1:3030/api/engine/infer-kill-batch', {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/octet-stream' },
                   body: bin,
                 });
                 if (kr.ok) {
-                  onnxMap = (await kr.json()) || {};
-                  if (engineSourceRef.current === BETA_ENGINE_KEY) {
-                    latestBetaOnnxRef.current = { ts: Date.now(), map: onnxMap };
-                  }
+                  const part = (await kr.json()) || {};
+                  onnxMap = { ...onnxMap, ...part };
                 }
+              }
+              if (engineSourceRef.current === BETA_ENGINE_KEY && Object.keys(onnxMap).length > 0) {
+                latestBetaOnnxRef.current = { ts: Date.now(), map: onnxMap };
               }
             } catch {
               onnxMap = {};
@@ -2953,6 +2960,16 @@ export default function LiveCapturePanel({
 
     // Compute ALL non-eliminated slots (no <= 8 artificial cap!) so Minimum-Page Set Cover
     // skips ANY page whose squads are all eliminated (e.g. only Page 1 + Page 3 alive -> 2 scrolls TOP <-> BOT!)
+    const isDualMode = captureModeRef.current === 'dual';
+    const effectivePagesMode = isDualMode ? 4 : pagesMode;
+    // In dual mode, Emulator A already watches #3-#11 live, so exclude those slots from B's scroll target
+    const coveredByA = isDualMode
+      ? new Set(
+          (lastScanRefs.current.A?.cards || [])
+            .filter((c) => c.isOccupied && Number.isFinite(Number(c.slot)))
+            .map((c) => Number(c.slot))
+        )
+      : null;
     let aliveSlots = [];
     if (!inPhase1 && trackedCount >= 4) {
       aliveSlots = (hasConfiguredRoster
@@ -2962,17 +2979,17 @@ export default function LiveCapturePanel({
             return eliminated ? null : sn;
           })
         : Object.values(tracked).map((t) => (t.eliminated ? null : Number(t.slot)))
-      ).filter((s) => Number.isFinite(s) && s >= 1);
+      ).filter((s) => Number.isFinite(s) && s >= 1 && (!coveredByA || !coveredByA.has(s)));
     }
 
     const mem = adbScrollMemRef.current;
     const plan = planNextSmartAdbSwipe(mem, {
-      pagesMode,
-      curZone: adbZoneRef.current || 'top',
+      pagesMode: effectivePagesMode,
+      curZone: adbZoneRef.current || (isDualMode ? 'mid' : 'top'),
       aliveSlots,
       forceAllPages: inPhase1 && trackedCount < 4,
     });
-    const allZoneOrder = pagesMode === 2 ? ['top', 'bot'] : ['top', 'mid', 'bot'];
+    const allZoneOrder = isDualMode ? ['mid', 'bot'] : pagesMode === 2 ? ['top', 'bot'] : ['top', 'mid', 'bot'];
     const routeList = mem?.activeRouteZones || allZoneOrder;
     const zoneTag = (z) => (z === 'top' ? 'P1' : z === 'mid' ? 'P2' : 'P3');
     const skippedZones = allZoneOrder.filter((z) => !routeList.includes(z));
@@ -3017,16 +3034,18 @@ export default function LiveCapturePanel({
       applyStabilityAndSync(results, cycleMatchIdx);
 
       // Step ADB Auto-Scroll skipping dead OUT pages and tightening hold in Endgame Turbo
-      // Never auto-swipe when the Post-Match Result screen is visible
+      // In single mode scrolls Emulator A; in dual mode scrolls ONLY Emulator B (#12–#20 <-> #21–#22)
       const adb = adbConfigRef.current;
+      const adbTargetSlot = captureMode === 'dual' ? 'B' : 'A';
+      const adbTargetReady = captureMode === 'single' || Boolean(streamsRef.current.B);
       if (
         isRunningRef.current &&
         !replayActiveRef.current &&
-        captureMode === 'single' &&
+        adbTargetReady &&
         adb.enabled &&
         adb.bridgeOnline &&
         adb.serial &&
-        !lastScanRefs.current.A?.isPostMatchResult
+        !lastScanRefs.current[adbTargetSlot]?.isPostMatchResult
       ) {
         const now = Date.now();
         const turbo = endgameTurboRef.current;
@@ -3094,7 +3113,7 @@ export default function LiveCapturePanel({
                   bootstrapGateRef.current.sweepCycles += 1;
                 }
               }
-              slotCacheRefs.current.A.clear();
+              slotCacheRefs.current[adbTargetSlot].clear();
               const settleMs = turbo ? 850 : 1150;
               const settleDoneAt = Date.now() + settleMs;
               adbSettlingUntilRef.current = settleDoneAt;
@@ -5177,14 +5196,14 @@ export default function LiveCapturePanel({
         )}
       </div>
 
-      {/* 1-Emulator ADB Auto-Scroll Controls (Ultramock flat card) */}
-      {captureMode === 'single' && !replayState.active && (
+      {/* ADB Auto-Scroll Controls (Single: Emulator A | Dual: Emulator B #12–#20 ↔ #21–#22) */}
+      {!replayState.active && (
         <div className="bg-[#1c1c1f] border border-white/[0.055] rounded-[24px] p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="text-xs font-bold text-white tracking-tight">
-                  ADB Auto-Scroll
+                  {captureMode === 'dual' ? 'ADB Auto-Scroll (Emulator B: #12–#20 ↔ #21–#22)' : 'ADB Auto-Scroll'}
                 </span>
                 <span
                   className={`inline-flex items-center gap-1.5 text-[10px] font-medium ${
@@ -5265,7 +5284,9 @@ export default function LiveCapturePanel({
           {adbConfig.enabled && (
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 pt-2 border-t border-white/[0.07] items-end">
               <div className="space-y-1">
-                <label className="block text-[10px] font-mono text-zinc-400">Peranti ADB</label>
+                <label className="block text-[10px] font-mono text-zinc-400">
+                  {captureMode === 'dual' ? 'Peranti ADB (Emulator B)' : 'Peranti ADB'}
+                </label>
                 <select
                   value={adbConfig.serial}
                   onChange={(e) => setAdbConfig((p) => ({ ...p, serial: e.target.value, lastError: '' }))}
@@ -5285,15 +5306,22 @@ export default function LiveCapturePanel({
               <div className="space-y-1">
                 <label className="block text-[10px] font-mono text-zinc-400">Kitaran Halaman</label>
                 <select
-                  value={adbConfig.pagesMode}
+                  value={captureMode === 'dual' ? 4 : adbConfig.pagesMode}
+                  disabled={captureMode === 'dual'}
                   onChange={(e) => {
                     adbPageStepRef.current = 0;
                     setAdbConfig((p) => ({ ...p, pagesMode: Number(e.target.value) || 3 }));
                   }}
-                  className="w-full bg-[#141418] border border-white/10 rounded-lg px-2 py-1.5 text-xs text-white"
+                  className="w-full bg-[#141418] border border-white/10 rounded-lg px-2 py-1.5 text-xs text-white disabled:opacity-75"
                 >
-                  <option value={3}>3 Halaman (Atas → Tengah → Bawah)</option>
-                  <option value={2}>2 Halaman (Atas ↔ Bawah)</option>
+                  {captureMode === 'dual' ? (
+                    <option value={4}>Dual B: Tengah ↔ Bawah (#12–#20 ↔ #21–#22)</option>
+                  ) : (
+                    <>
+                      <option value={3}>3 Halaman (Atas → Tengah → Bawah)</option>
+                      <option value={2}>2 Halaman (Atas ↔ Bawah)</option>
+                    </>
+                  )}
                 </select>
               </div>
               <div className="space-y-1">
@@ -5321,7 +5349,7 @@ export default function LiveCapturePanel({
                     lowPct: cal.midLowPct,
                     highPct: cal.midHighPct,
                   });
-                  if (res.ok) slotCacheRefs.current.A.clear();
+                  if (res.ok) slotCacheRefs.current[captureMode === 'dual' ? 'B' : 'A'].clear();
                   appendLog(res.ok ? 'info' : 'error', res.ok ? `Test ADB Scroll Bawah (X ${cal.xPct}% · Y ${cal.midLowPct}%→${cal.midHighPct}%) berjaya!` : `Gagal scroll: ${res.error}`);
                 }}
                 className="h-8 px-2.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 disabled:opacity-40 border border-sky-500/40 text-xs font-bold text-sky-200 cursor-pointer"
@@ -5341,7 +5369,7 @@ export default function LiveCapturePanel({
                     lowPct: cal.topLowPct,
                     highPct: cal.topHighPct,
                   });
-                  if (res.ok) slotCacheRefs.current.A.clear();
+                  if (res.ok) slotCacheRefs.current[captureMode === 'dual' ? 'B' : 'A'].clear();
                   appendLog(res.ok ? 'info' : 'error', res.ok ? 'Test ADB Scroll Atas (#03) berjaya!' : `Gagal scroll: ${res.error}`);
                 }}
                 className="h-8 px-2.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 disabled:opacity-40 border border-sky-500/40 text-xs font-bold text-sky-200 cursor-pointer"

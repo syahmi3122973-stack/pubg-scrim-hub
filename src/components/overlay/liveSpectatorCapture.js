@@ -2935,7 +2935,8 @@ export function planNextSmartAdbSwipe(
 ) {
   const cal = mem?.cal || loadAdbScrollCalibration('default');
   const normCur = curZone === 'bot' || curZone === 'bottom' ? 'bot' : curZone === 'mid' ? 'mid' : 'top';
-  const allZones = pagesMode === 2 ? ['top', 'bot'] : ['top', 'mid', 'bot'];
+  const isDualB = pagesMode === 4;
+  const allZones = isDualB ? ['mid', 'bot'] : pagesMode === 2 ? ['top', 'bot'] : ['top', 'mid', 'bot'];
 
   // Exact non-overlapping 3x3 slot coverage defaults (P1: #3–#11, P2: #12–#20, P3: #21–#23)
   const slotMap = {
@@ -2948,18 +2949,19 @@ export function planNextSmartAdbSwipe(
   if (!forceAllPages && Array.isArray(aliveSlots) && aliveSlots.length > 0) {
     const aliveUnique = [...new Set(aliveSlots.map((n) => Number(n)).filter((n) => Number.isFinite(n) && n >= 1))];
     // Candidate subsets ordered by fewest pages first, preferring wall-anchored (top/bot) over mid
-    const candidates =
-      pagesMode === 2
-        ? [['top'], ['bot'], ['top', 'bot']]
-        : [
-            ['top'],
-            ['bot'],
-            ['mid'],
-            ['top', 'bot'],
-            ['top', 'mid'],
-            ['mid', 'bot'],
-            ['top', 'mid', 'bot'],
-          ];
+    const candidates = isDualB
+      ? [['mid'], ['bot'], ['mid', 'bot']]
+      : pagesMode === 2
+      ? [['top'], ['bot'], ['top', 'bot']]
+      : [
+          ['top'],
+          ['bot'],
+          ['mid'],
+          ['top', 'bot'],
+          ['top', 'mid'],
+          ['mid', 'bot'],
+          ['top', 'mid', 'bot'],
+        ];
     // On equal page count & wall preference, prefer keeping current zone to avoid redundant jump
     let best = null;
     for (const subset of candidates) {
@@ -2986,8 +2988,8 @@ export function planNextSmartAdbSwipe(
 
   if (mem) mem.activeRouteZones = neededZones;
 
-  // Re-anchor at TOP if MID landed crooked/cut on previous sweep
-  if (mem?.needsReanchorTop && normCur !== 'top') {
+  // Re-anchor at TOP if MID landed crooked/cut on previous sweep (single mode only)
+  if (!isDualB && mem?.needsReanchorTop && normCur !== 'top') {
     return {
       direction: 'up',
       durationMs: cal.topDurationMs,
@@ -3051,7 +3053,24 @@ export function planNextSmartAdbSwipe(
       desc: `Halaman ${zoneLabel('bot')}`,
     };
   }
-  // From BOT -> TOP or BOT -> MID (always anchor TOP first so MID never lands half-cut!)
+  // Dual-Emulator B mode: toggle cleanly between BOT (#21-#22) -> MID (#12-#20) with 1 short swipe (never bounce to TOP!)
+  if (isDualB && normCur === 'bot' && targetZone === 'mid') {
+    const botRows = (slotMap.bot?.length || 2) <= 3 ? 1 : 2;
+    const stepDelta = Math.min(34, Math.max(18, Math.round(botRows * (cal.rowPitchPct || 26) * 0.92)));
+    const lowPct = Math.min(72, 46 + Math.round(stepDelta / 2));
+    const highPct = Math.max(24, lowPct - stepDelta);
+    return {
+      direction: 'up',
+      durationMs: 650,
+      xPct: cal.xPct,
+      lowPct,
+      highPct,
+      toZone: 'mid',
+      routeZones: neededZones,
+      desc: `Kembali ${zoneLabel('mid')} [Y ${highPct}%→${lowPct}%]`,
+    };
+  }
+  // From BOT -> TOP or BOT -> MID (single mode always anchors TOP first so MID never lands half-cut!)
   return {
     direction: 'up',
     durationMs: cal.topDurationMs,
