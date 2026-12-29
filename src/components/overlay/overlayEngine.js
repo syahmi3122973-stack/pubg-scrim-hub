@@ -2900,11 +2900,23 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
   }
   ctx.restore();
 
-  // Clip sliding rows cleanly within table body
+  // Clip sliding rows cleanly within table body on exact snapped device pixels
+  // so Row 1 / Row N never get shaved by subpixel AA against the header or ALIVE/DEAD legend bar.
   ctx.save();
   ctx.beginPath();
-  ctx.rect(tblLeft, rowsTop, tblW, rowsBot - rowsTop);
-  ctx.clip();
+  if (canSnapDev) {
+    const cx1 = Math.round(tblLeft * mat.a + mat.e);
+    const cy1 = Math.round(rowsTop * mat.d + mat.f);
+    const cx2 = Math.round((tblLeft + tblW) * mat.a + mat.e);
+    const cy2 = Math.round(rowsBot * mat.d + mat.f);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.rect(cx1, cy1, Math.max(0, cx2 - cx1), Math.max(0, cy2 - cy1));
+    ctx.clip();
+    ctx.setTransform(mat.a, mat.b, mat.c, mat.d, mat.e, mat.f);
+  } else {
+    ctx.rect(tblLeft, rowsTop, tblW, rowsBot - rowsTop);
+    ctx.clip();
+  }
 
   const rankFont = `700 ${rankFontPx}px ${fontFamily}`;
   const teamFont = `700 ${teamFontPx}px ${fontFamily}`;
