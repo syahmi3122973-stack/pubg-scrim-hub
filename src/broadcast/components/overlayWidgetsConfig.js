@@ -1,3 +1,5 @@
+import { mergeWwcdBumper } from '../../components/overlay/wwcdBumperEngine';
+
 /**
  * Unified Canva-style & Animation Studio configuration schema, deep-merge defaults,
  * and real-time cross-tab / OBS WebSocket sync helpers for all 8 PMGC Live Overlay widgets.
@@ -502,6 +504,9 @@ export function mergeOverlayWidgets(raw) {
     }
   }
 
+  // Persisted Animation Studio-only config (not mounted on Stage/OBS yet)
+  out.wwcdBumper = mergeWwcdBumper(src.wwcdBumper);
+
   return out;
 }
 
@@ -655,6 +660,7 @@ export function buildThemeFromSideRanking(standings = {}, currentWidgets = null)
       accentColor,
       fontFamily: displayFont,
     },
+    wwcdBumper: cur.wwcdBumper,
   });
 }
 
