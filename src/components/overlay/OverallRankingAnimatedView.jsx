@@ -53,8 +53,10 @@ export default function OverallRankingAnimatedView({
 
   // Live drag override so dragging feels 60fps instant without spamming DB/WS on every pixel
   const [dragOverride, setDragOverride] = useState(null); // { blockId, x, y }
+  const [groupOverride, setGroupOverride] = useState(null); // { offsetX, offsetY, scale }
   const [snapGuides, setSnapGuides] = useState([]); // [{ axis: 'x'|'y', pos: number }]
   const dragRef = useRef(null);
+  const groupDragRef = useRef(null);
   const rootRef = useRef(null);
   const blockRefs = useRef({ title: null, pill: null, banner: null, table: null });
   const [obsTriggerCount, setObsTriggerCount] = useState(0);
@@ -163,10 +165,38 @@ export default function OverallRankingAnimatedView({
     return { x: pos.x, y: pos.y, w, h, cx: pos.x + w / 2, cy: pos.y + h / 2, r: pos.x + w, b: pos.y + h };
   }, [style.layout]);
 
+  // Whole-poster drag (reposition all) & corner resize (scale all)
+  const isWholeSelected = interactiveEdit && (!selectedBlock || selectedBlock === 'all');
+
+  const handleGroupDragStart = useCallback(
+    (e, mode = 'move', corner = 'se') => {
+      if (!isWholeSelected) return;
+      e.stopPropagation();
+      const rootRect = rootRef.current?.parentElement?.getBoundingClientRect() || rootRef.current?.getBoundingClientRect();
+      const canvasScale = rootRect ? rootRect.width / CANVAS_W : 1;
+      groupDragRef.current = {
+        mode,
+        corner,
+        startX: e.clientX,
+        startY: e.clientY,
+        origOffsetX: style.offsetX || 0,
+        origOffsetY: style.offsetY || 0,
+        origScale: style.scale || 1,
+        canvasScale: Math.max(0.08, canvasScale),
+      };
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    },
+    [isWholeSelected, style.offsetX, style.offsetY, style.scale]
+  );
+
   // Pointer drag + magnetic snap guides (Stage edit mode only)
   const handleBlockPointerDown = useCallback(
     (e, blockId) => {
       if (!interactiveEdit) return;
+      if (isWholeSelected) {
+        handleGroupDragStart(e, 'move');
+        return;
+      }
       e.stopPropagation();
       onSelectBlock?.(blockId);
       const pos = style.layout?.[blockId] || DEFAULT_OVERALL_LAYOUT[blockId];
@@ -182,11 +212,51 @@ export default function OverallRankingAnimatedView({
       };
       e.currentTarget.setPointerCapture?.(e.pointerId);
     },
-    [interactiveEdit, onSelectBlock, style.layout]
+    [interactiveEdit, isWholeSelected, handleGroupDragStart, onSelectBlock, style.layout]
   );
 
   const handleCanvasPointerMove = useCallback(
     (e) => {
+      const gd = groupDragRef.current;
+      if (gd) {
+        const dx = (e.clientX - gd.startX) / gd.canvasScale;
+        const dy = (e.clientY - gd.startY) / gd.canvasScale;
+        if (gd.mode === 'move') {
+          let nx = gd.origOffsetX + dx;
+          let ny = gd.origOffsetY + dy;
+          const guides = [];
+          if (style.snapEnabled) {
+            if (Math.abs(nx) <= 18) {
+              nx = 0;
+              guides.push({ axis: 'x', pos: CANVAS_W / 2 });
+            }
+            if (Math.abs(ny) <= 18) {
+              ny = 0;
+              guides.push({ axis: 'y', pos: CANVAS_H / 2 });
+            }
+          }
+          setGroupOverride({
+            offsetX: Math.round(Math.max(-600, Math.min(600, nx))),
+            offsetY: Math.round(Math.max(-400, Math.min(400, ny))),
+            scale: gd.origScale,
+          });
+          setSnapGuides(guides);
+        } else {
+          // Corner resize: dragging outward increases scale uniformly
+          const signX = gd.corner.includes('w') ? -1 : 1;
+          const signY = gd.corner.includes('n') ? -1 : 1;
+          const radialDelta = (dx * signX + dy * signY) / 1400;
+          const nextScale = Math.round(Math.max(0.4, Math.min(1.45, gd.origScale + radialDelta)) * 100) / 100;
+          setGroupOverride({
+            offsetX: gd.origOffsetX,
+            offsetY: gd.origOffsetY,
+            scale: nextScale,
+          });
+          setSnapGuides([]);
+        }
+        return;
+      }
+
       const d = dragRef.current;
       if (!d) return;
       let nx = d.origX + (e.clientX - d.startX) / d.canvasScale;
@@ -260,6 +330,21 @@ export default function OverallRankingAnimatedView({
   );
 
   const handleCanvasPointerUp = useCallback(() => {
+    const gd = groupDragRef.current;
+    if (gd) {
+      groupDragRef.current = null;
+      setSnapGuides([]);
+      if (groupOverride) {
+        onChangeOverallStyle?.({
+          offsetX: groupOverride.offsetX,
+          offsetY: groupOverride.offsetY,
+          scale: groupOverride.scale,
+        });
+      }
+      setGroupOverride(null);
+      return;
+    }
+
     const d = dragRef.current;
     if (!d) return;
     dragRef.current = null;
@@ -277,7 +362,7 @@ export default function OverallRankingAnimatedView({
       onChangeOverallStyle?.({ layout: nextLayout });
     }
     setDragOverride(null);
-  }, [dragOverride, style.layout, onChangeOverallStyle]);
+  }, [groupOverride, dragOverride, style.layout, onChangeOverallStyle]);
 
   // Native OBS CEF source-switch + browser visibilitychange triggers (Salad OBS)
   useEffect(() => {
@@ -461,13 +546,19 @@ export default function OverallRankingAnimatedView({
   const bannerPos = getBlockPos('banner');
   const tablePos = getBlockPos('table');
 
+  const effScale = groupOverride?.scale ?? style.scale;
+  const effOffsetX = groupOverride?.offsetX ?? style.offsetX;
+  const effOffsetY = groupOverride?.offsetY ?? style.offsetY;
+
   const blockEditClass = (id) =>
     interactiveEdit
-      ? `pointer-events-auto cursor-grab active:cursor-grabbing ${
-          selectedBlock === id
-            ? 'outline-2 outline-dashed outline-[#D7FF00] outline-offset-4'
-            : 'hover:outline-1 hover:outline-dashed hover:outline-sky-400/70 hover:outline-offset-4'
-        }`
+      ? isWholeSelected
+        ? 'pointer-events-auto cursor-move'
+        : `pointer-events-auto cursor-grab active:cursor-grabbing ${
+            selectedBlock === id
+              ? 'outline-2 outline-dashed outline-[#D7FF00] outline-offset-4'
+              : 'hover:outline-1 hover:outline-dashed hover:outline-sky-400/70 hover:outline-offset-4'
+          }`
       : 'pointer-events-none';
 
   const renderColumnHeader = () => (
@@ -607,37 +698,63 @@ export default function OverallRankingAnimatedView({
 
   return (
     <div
-      ref={rootRef}
       onPointerMove={interactiveEdit ? handleCanvasPointerMove : undefined}
       onPointerUp={interactiveEdit ? handleCanvasPointerUp : undefined}
       onPointerCancel={interactiveEdit ? handleCanvasPointerUp : undefined}
       className={`${
         interactiveEdit ? 'pointer-events-auto' : 'pointer-events-none'
       } select-none w-[1920px] h-[1080px] relative overflow-hidden bg-transparent`}
-      style={{
-        transform:
-          style.scale !== 1 || style.offsetX !== 0 || style.offsetY !== 0
-            ? `translate(${style.offsetX}px, ${style.offsetY}px) scale(${style.scale})`
-            : 'none',
-        transformOrigin: 'center center',
-      }}
     >
-      {/* Live snap guides (Stage edit mode only) */}
+      {/* Live snap guides in 1920x1080 stage coordinates (Stage edit mode only) */}
       {interactiveEdit &&
         snapGuides.map((g, i) =>
           g.axis === 'x' ? (
             <div
               key={`gx-${i}`}
-              className="pointer-events-none absolute inset-y-0 w-[2px] bg-[#D7FF00] z-[90] opacity-85"
+              className="pointer-events-none absolute inset-y-0 w-[3px] bg-[#D7FF00] z-[90] opacity-90"
               style={{ left: `${g.pos}px` }}
             />
           ) : (
             <div
               key={`gy-${i}`}
-              className="pointer-events-none absolute inset-x-0 h-[2px] bg-[#D7FF00] z-[90] opacity-85"
+              className="pointer-events-none absolute inset-x-0 h-[3px] bg-[#D7FF00] z-[90] opacity-90"
               style={{ top: `${g.pos}px` }}
             />
           )
+        )}
+
+      {/* Transform wrapper: moves & scales the entire poster together */}
+      <div
+        ref={rootRef}
+        onPointerDown={isWholeSelected ? (e) => handleGroupDragStart(e, 'move') : undefined}
+        className={`absolute inset-0 ${isWholeSelected ? 'cursor-move' : ''}`}
+        style={{
+          transform:
+            effScale !== 1 || effOffsetX !== 0 || effOffsetY !== 0
+              ? `translate(${effOffsetX}px, ${effOffsetY}px) scale(${effScale})`
+              : 'none',
+          transformOrigin: 'center center',
+        }}
+      >
+        {/* Whole-poster bounding frame & 4 corner resize handles (Stage edit mode -> 'Semua') */}
+        {isWholeSelected && (
+          <div className="pointer-events-none absolute inset-[22px] border-[3px] border-dashed border-[#D7FF00]/80 rounded-lg z-[80]">
+            <div className="absolute -top-9 left-3 px-2.5 py-1 rounded bg-black/85 border border-[#D7FF00]/60 text-[#D7FF00] font-mono text-[18px] font-bold whitespace-nowrap">
+              Seret gerak semua · Bucu untuk resize · {(effScale * 100).toFixed(0)}% ({effOffsetX}, {effOffsetY})
+            </div>
+            {[
+              ['nw', '-top-4 -left-4 cursor-nwse-resize'],
+              ['ne', '-top-4 -right-4 cursor-nesw-resize'],
+              ['sw', '-bottom-4 -left-4 cursor-nesw-resize'],
+              ['se', '-bottom-4 -right-4 cursor-nwse-resize'],
+            ].map(([corner, posCls]) => (
+              <div
+                key={corner}
+                onPointerDown={(e) => handleGroupDragStart(e, 'resize', corner)}
+                className={`pointer-events-auto absolute w-8 h-8 rounded-md bg-[#D7FF00] border-[3px] border-zinc-950 shadow-xl ${posCls}`}
+              />
+            ))}
+          </div>
         )}
 
       {/* Block 1: Title (RANKING) */}
@@ -922,6 +1039,7 @@ export default function OverallRankingAnimatedView({
           )}
         </div>
       )}
+      </div>
     </div>
   );
 }

@@ -3,6 +3,7 @@ import {
   AlignCenterHorizontal,
   ImagePlus,
   Magnet,
+  Maximize2,
   Play,
   RotateCcw,
   Trash2,
@@ -180,10 +181,21 @@ export default function OverallRankingEditorPanel({
     : null;
   const top1Manual = top1Raw?.manualStats || { damage: '', knocks: '', avgSurvival: '' };
 
+  const isWholeMode = !selectedBlock || selectedBlock === 'all';
   const activeBlockId = OVERALL_BLOCKS.some((b) => b.id === selectedBlock)
     ? selectedBlock
     : 'banner';
   const activeBlockPos = ov.layout?.[activeBlockId] || DEFAULT_OVERALL_LAYOUT[activeBlockId];
+
+  const handleFitToStage = () => {
+    onUpdateStyle({
+      scale: 0.96,
+      offsetX: 0,
+      offsetY: 0,
+      layout: DEFAULT_OVERALL_LAYOUT,
+    });
+    onSelectBlock?.('all');
+  };
 
   const updateBlockPos = (blockId, patch) => {
     onUpdateStyle({
@@ -246,6 +258,15 @@ export default function OverallRankingEditorPanel({
         >
           <ImagePlus className="w-3.5 h-3.5" />
           Foto Player Top 1
+        </button>
+        <button
+          type="button"
+          onClick={handleFitToStage}
+          title="Fit semula seluruh poster kemas ke tengah Stage 1920x1080"
+          className="h-8 px-2.5 rounded-lg bg-[#D7FF00]/15 hover:bg-[#D7FF00]/25 border border-[#D7FF00]/45 text-[#D7FF00] text-[11px] font-black inline-flex items-center gap-1 cursor-pointer transition"
+        >
+          <Maximize2 className="w-3.5 h-3.5" />
+          Fit Stage
         </button>
         <button
           type="button"
@@ -378,7 +399,7 @@ export default function OverallRankingEditorPanel({
                           { immediateRemote: true, flushNow: true }
                         )
                       }
-                      className="w-full h-7 px-2 rounded bg-zinc-950 border border-blue-400/35 text-[11px] font-mono font-bold text-white focus:outline-none focus:border-blue-400"
+                      className="w-full h-7 px-2 rounded bg-zinc-950 border border-blue-400/35 text-[11px] font-mono font-bold text-white placeholder:text-zinc-600 focus:outline-none focus:border-blue-400"
                     />
                   </label>
                 ))}
@@ -643,69 +664,124 @@ export default function OverallRankingEditorPanel({
           <div className="rounded-lg bg-white/[0.03] border border-white/10 p-2.5 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[10px] font-black uppercase tracking-wider text-zinc-200">
-                Blok Aktif (Drag di Stage)
+                Mod Drag di Stage
               </span>
               <button
                 type="button"
-                onClick={() => onUpdateStyle({ layout: DEFAULT_OVERALL_LAYOUT, scale: 1, offsetX: 0, offsetY: 0 })}
+                onClick={handleFitToStage}
                 className="h-6 px-2 rounded bg-white/5 hover:bg-white/10 text-[9px] font-bold text-zinc-300 inline-flex items-center gap-1 cursor-pointer"
               >
-                <RotateCcw className="w-3 h-3" /> Reset Semua
+                <RotateCcw className="w-3 h-3" /> Reset &amp; Fit
               </button>
             </div>
-            <div className="grid grid-cols-4 gap-1">
+            <div className="grid grid-cols-5 gap-1">
+              <button
+                type="button"
+                onClick={() => onSelectBlock?.('all')}
+                className={`h-7 rounded-md border text-[9px] font-black uppercase cursor-pointer transition truncate px-1 ${
+                  isWholeMode
+                    ? 'bg-[#D7FF00]/20 border-[#D7FF00]/60 text-[#D7FF00]'
+                    : 'bg-zinc-950 border-white/10 text-zinc-400 hover:text-white'
+                }`}
+              >
+                Semua
+              </button>
               {OVERALL_BLOCKS.map((b) => (
                 <button
                   key={b.id}
                   type="button"
                   onClick={() => onSelectBlock?.(b.id)}
                   className={`h-7 rounded-md border text-[9px] font-bold uppercase cursor-pointer transition truncate px-1 ${
-                    activeBlockId === b.id
+                    !isWholeMode && activeBlockId === b.id
                       ? 'bg-[#D7FF00]/15 border-[#D7FF00]/50 text-[#D7FF00]'
                       : 'bg-zinc-950 border-white/10 text-zinc-400 hover:text-white'
                   }`}
                 >
-                  {b.label}
+                  {b.id === 'pill' ? 'Pill' : b.id === 'banner' ? 'Banner' : b.id === 'table' ? 'Jadual' : b.label}
                 </button>
               ))}
             </div>
-            <div className="grid grid-cols-3 gap-2">
-              <MiniSlider
-                label="Posisi X"
-                value={activeBlockPos.x}
-                min={-200}
-                max={1800}
-                step={2}
-                fmt={(v) => `${v}px`}
-                onChange={(v) => updateBlockPos(activeBlockId, { x: v })}
-              />
-              <MiniSlider
-                label="Posisi Y"
-                value={activeBlockPos.y}
-                min={-120}
-                max={980}
-                step={2}
-                fmt={(v) => `${v}px`}
-                onChange={(v) => updateBlockPos(activeBlockId, { y: v })}
-              />
-              <MiniSlider
-                label="Saiz Blok"
-                value={activeBlockPos.scale}
-                min={0.4}
-                max={1.8}
-                step={0.01}
-                fmt={(v) => `${v.toFixed(2)}×`}
-                onChange={(v) => updateBlockPos(activeBlockId, { scale: v })}
-              />
-            </div>
-            <button
-              type="button"
-              onClick={centerActiveBlockX}
-              className="w-full h-7 rounded-md bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] font-bold text-zinc-200 inline-flex items-center justify-center gap-1 cursor-pointer"
-            >
-              <AlignCenterHorizontal className="w-3.5 h-3.5" />
-              Tengahkan Secara Mendatar ({OVERALL_BLOCKS.find((b) => b.id === activeBlockId)?.label})
-            </button>
+            {isWholeMode ? (
+              <div className="space-y-2">
+                <div className="grid grid-cols-3 gap-2">
+                  <MiniSlider
+                    label="Saiz Semua"
+                    value={ov.scale}
+                    min={0.4}
+                    max={1.45}
+                    step={0.01}
+                    fmt={(v) => `${v.toFixed(2)}×`}
+                    onChange={(v) => onUpdateStyle({ scale: v })}
+                  />
+                  <MiniSlider
+                    label="Posisi X"
+                    value={ov.offsetX}
+                    min={-600}
+                    max={600}
+                    step={2}
+                    fmt={(v) => `${v}px`}
+                    onChange={(v) => onUpdateStyle({ offsetX: v })}
+                  />
+                  <MiniSlider
+                    label="Posisi Y"
+                    value={ov.offsetY}
+                    min={-400}
+                    max={400}
+                    step={2}
+                    fmt={(v) => `${v}px`}
+                    onChange={(v) => onUpdateStyle({ offsetY: v })}
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onUpdateStyle({ offsetX: 0, offsetY: 0 })}
+                  className="w-full h-7 rounded-md bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] font-bold text-zinc-200 inline-flex items-center justify-center gap-1 cursor-pointer"
+                >
+                  <AlignCenterHorizontal className="w-3.5 h-3.5" />
+                  Tengahkan Semua (X: 0, Y: 0)
+                </button>
+              </div>
+            ) : (
+              <>
+                <div className="grid grid-cols-3 gap-2">
+                  <MiniSlider
+                    label="Posisi X"
+                    value={activeBlockPos.x}
+                    min={-200}
+                    max={1800}
+                    step={2}
+                    fmt={(v) => `${v}px`}
+                    onChange={(v) => updateBlockPos(activeBlockId, { x: v })}
+                  />
+                  <MiniSlider
+                    label="Posisi Y"
+                    value={activeBlockPos.y}
+                    min={-120}
+                    max={980}
+                    step={2}
+                    fmt={(v) => `${v}px`}
+                    onChange={(v) => updateBlockPos(activeBlockId, { y: v })}
+                  />
+                  <MiniSlider
+                    label="Saiz Blok"
+                    value={activeBlockPos.scale}
+                    min={0.4}
+                    max={1.8}
+                    step={0.01}
+                    fmt={(v) => `${v.toFixed(2)}×`}
+                    onChange={(v) => updateBlockPos(activeBlockId, { scale: v })}
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={centerActiveBlockX}
+                  className="w-full h-7 rounded-md bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] font-bold text-zinc-200 inline-flex items-center justify-center gap-1 cursor-pointer"
+                >
+                  <AlignCenterHorizontal className="w-3.5 h-3.5" />
+                  Tengahkan Secara Mendatar ({OVERALL_BLOCKS.find((b) => b.id === activeBlockId)?.label})
+                </button>
+              </>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-2">

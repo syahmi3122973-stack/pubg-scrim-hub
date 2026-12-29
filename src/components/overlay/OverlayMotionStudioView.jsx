@@ -1307,7 +1307,7 @@ export default function OverlayMotionStudioView({
   const [pmgcTestEvent, setPmgcTestEvent] = useState(null);
   const [wwcdBumperEvent, setWwcdBumperEvent] = useState(null);
   const [overallReplaySignal, setOverallReplaySignal] = useState(0);
-  const [selectedOverallBlock, setSelectedOverallBlock] = useState('banner');
+  const [selectedOverallBlock, setSelectedOverallBlock] = useState('all');
   const [playerCutoutOpen, setPlayerCutoutOpen] = useState(false);
   const [playerCutoutRowId, setPlayerCutoutRowId] = useState(null);
   const [pmgcResetSignal, setPmgcResetSignal] = useState(0);
