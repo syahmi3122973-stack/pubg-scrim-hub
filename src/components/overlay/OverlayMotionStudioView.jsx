@@ -76,6 +76,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import { getWwcdBumperTotalDurationMs } from './wwcdBumperEngine';
 import OverlayStage from './OverlayStage';
 import LiveCaptureRightMonitor from './LiveCaptureRightMonitor';
 import { recordGlobalForensicEvent } from './liveForensicRecorder';
@@ -2285,12 +2286,14 @@ export default function OverlayMotionStudioView({
       } else if (msg.type === 'PMGC_WIDGET_TEST' && msg.event) {
         setPmgcTestEvent({ ...msg.event, _ts: Date.now() });
       } else if (msg.type === 'TRIGGER_WWCD_BUMPER' && msg.event) {
+        lastRemoteBroadcastAtRef.current = Date.now();
         setWwcdBumperEvent({
           ...msg.event,
           _overrideConfig: msg.wwcdBumper || null,
           _ts: Date.now(),
         });
       } else if (msg.type === 'STOP_WWCD_BUMPER') {
+        lastRemoteBroadcastAtRef.current = Date.now();
         setWwcdBumperEvent(null);
       } else if (msg.type === 'PMGC_RESET_TRACKERS') {
         setPmgcResetSignal((n) => n + 1);
@@ -3116,17 +3119,16 @@ export default function OverlayMotionStudioView({
   // Safety auto-clear so the Sheets LIVE badge always resets even if Mini Stage is collapsed
   useEffect(() => {
     if (!wwcdBumperEvent?._ts) return undefined;
-    const speed = Math.max(
-      0.5,
-      Number(wwcdBumperEvent._overrideConfig?.speed ?? config?.overlayWidgets?.wwcdBumper?.speed) || 1
-    );
-    const timeoutMs = Math.ceil(6060 / speed) + 450;
+    const effectiveCfg = wwcdBumperEvent._overrideConfig || config?.overlayWidgets?.wwcdBumper;
+    const speed = Math.max(0.5, Number(effectiveCfg?.speed) || 1);
+    const totalMs = getWwcdBumperTotalDurationMs(effectiveCfg);
+    const timeoutMs = Math.ceil(totalMs / speed) + 450;
     const ts = wwcdBumperEvent._ts;
     const timer = setTimeout(() => {
       setWwcdBumperEvent((cur) => (cur?._ts === ts ? null : cur));
     }, timeoutMs);
     return () => clearTimeout(timer);
-  }, [wwcdBumperEvent, config?.overlayWidgets?.wwcdBumper?.speed]);
+  }, [wwcdBumperEvent, config?.overlayWidgets?.wwcdBumper]);
   const supportedMime = useMemo(() => getSupportedWebmMimeType(), []);
   const activeSceneConfig = useMemo(
     () => resolveConfigForScene(config, config.activeSceneId),

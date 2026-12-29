@@ -54,7 +54,10 @@ export function buildLocalWsUrl(roomId) {
 }
 export const CLOUD_PROFILES_ROOM_ID = 'scrimhub_cloud_profiles';
 export const PRODUCTION_ORIGIN = 'https://scrim.rykhor.my';
-export const CF_REALTIME_URL = String(import.meta.env?.VITE_CF_REALTIME_URL || '')
+export const DEFAULT_CF_REALTIME_URL = 'https://scrimhub-realtime.syahmi3122973.workers.dev';
+export const CF_REALTIME_URL = String(
+  import.meta.env?.VITE_CF_REALTIME_URL || DEFAULT_CF_REALTIME_URL
+)
   .trim()
   .replace(/\/+$/, '');
 const CHANNEL_NAME = 'scrimhub-overlay-motion-v2';

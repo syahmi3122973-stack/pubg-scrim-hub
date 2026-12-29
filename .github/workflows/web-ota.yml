@@ -29,6 +29,8 @@ jobs:
           cache: npm
 
       - name: Install dependencies and build Vite dist
+        env:
+          VITE_CF_REALTIME_URL: https://scrimhub-realtime.syahmi3122973.workers.dev
         run: npm ci && npm run build
 
       - name: Package web-dist.zip and web-manifest.json
