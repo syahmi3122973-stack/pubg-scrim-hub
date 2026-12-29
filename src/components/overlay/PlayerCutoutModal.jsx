@@ -15,10 +15,12 @@ import {
 import {
   DEFAULT_OVERALL_RANKING_SOURCE,
   PLAYER_LAYOUT_PRESETS,
+  buildSurfaceBg,
   mergeOverallRankingSource,
   normalizeManualStats,
   normalizePlayerPhotos,
 } from './overallRankingConfig';
+import { resolveFontFamilyByName } from './overlayEngine';
 import { getCountryFlagDataUrl } from './countryFlags';
 import {
   cutPlayerBackgroundAI,
@@ -29,10 +31,12 @@ import {
 } from '../../utils/playerCutout';
 import { uploadPlayerCutoutToStorage } from './sync';
 
-const PREVIEW_W = 620;
-const PREVIEW_H = 310;
-const BANNER_TOP = 112;
-const BANNER_H = 198;
+// Exact 1:1 coordinate space matching OverallRankingAnimatedView Hero Banner (1728px wide, 196px blue bar).
+const HERO_W = 1728;
+const HERO_H = 340;
+const HERO_BAR_H = 196;
+const HERO_CUTOUT_ORIGIN_X = 26;
+const HERO_CUTOUT_BOTTOM = 2;
 
 export default function PlayerCutoutModal({
   open,
@@ -54,6 +58,7 @@ export default function PlayerCutoutModal({
   const [busySlot, setBusySlot] = useState(-1);
   const [brushMode, setBrushMode] = useState(null); // null | { slotIdx, tool: 'erase'|'restore', size: 22 }
   const [rawSlots, setRawSlots] = useState({});
+  const [heroPreviewScale, setHeroPreviewScale] = useState(0.4);
 
   const rawFilesRef = useRef(new Map()); // slotIdx -> original File for re-cutting with new tolerance
   const previewRef = useRef(null);
@@ -323,17 +328,32 @@ export default function PlayerCutoutModal({
     e.currentTarget.setPointerCapture?.(e.pointerId);
   };
 
+  // Keep 1:1 scaled Hero Banner preview fitted cleanly inside the modal
+  useEffect(() => {
+    if (!open) return undefined;
+    const el = previewRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return undefined;
+    const update = () => {
+      const w = el.clientWidth || 640;
+      setHeroPreviewScale(w / HERO_W);
+    };
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    update();
+    return () => ro.disconnect();
+  }, [open, brushMode]);
+
   const handlePreviewPointerMove = (e) => {
     const d = dragRef.current;
     if (!d || !previewRef.current) return;
     const rect = previewRef.current.getBoundingClientRect();
-    const scaleFactor = PREVIEW_W / Math.max(1, rect.width);
+    const scaleFactor = HERO_W / Math.max(1, rect.width);
     const nx = Math.round(d.origX + (e.clientX - d.startX) * scaleFactor);
     const ny = Math.round(d.origY + (e.clientY - d.startY) * scaleFactor);
     setPhotos((prev) =>
       prev.map((p) =>
         p.slotIdx === d.slotIdx
-          ? { ...p, x: Math.max(-160, Math.min(620, nx)), y: Math.max(-120, Math.min(260, ny)) }
+          ? { ...p, x: Math.max(-200, Math.min(1200, nx)), y: Math.max(-160, Math.min(260, ny)) }
           : p
       )
     );
@@ -349,7 +369,33 @@ export default function PlayerCutoutModal({
 
   const selectedPhoto = photos.find((p) => p.slotIdx === selectedSlot) || null;
   const flagUrl = activeRow ? getCountryFlagDataUrl(activeRow.countryCode, activeRow.countryFlag) : '';
-  const bannerBg = `linear-gradient(${style.bannerGradAngle}deg, ${style.bannerColor1}, ${style.bannerColor2})`;
+  const bannerBg = buildSurfaceBg(
+    style.bannerMode,
+    style.bannerColor1,
+    style.bannerColor2,
+    style.bannerGradAngle,
+    1
+  );
+  const bannerFontStack = resolveFontFamilyByName(style.bannerFont);
+  const teamTagDisplay = String(activeRow?.teamTag || activeRow?.teamName || 'TEAM').toUpperCase();
+  const teamTagFitPx =
+    teamTagDisplay.length >= 10
+      ? Math.round(style.bannerTagSizePx * 0.62)
+      : teamTagDisplay.length >= 7
+      ? Math.round(style.bannerTagSizePx * 0.78)
+      : style.bannerTagSizePx;
+  const previewStats =
+    style.statsMode === 'manual'
+      ? [
+          { label: style.manualStatLabel1 || 'DAMAGE', value: manualStats.damage || '0' },
+          { label: style.manualStatLabel2 || 'KNOCKS', value: manualStats.knocks || '0' },
+          { label: style.manualStatLabel3 || 'AVG. SURVIVAL', value: manualStats.avgSurvival || '00:00' },
+        ]
+      : [
+          { label: style.autoStatLabel1 || 'PLACE PTS.', value: String(activeRow?.placePts ?? 0) },
+          { label: style.autoStatLabel2 || 'ELIMS', value: String(activeRow?.kills ?? 0) },
+          { label: style.autoStatLabel3 || 'TOTAL PTS.', value: String(activeRow?.totalPts ?? 0) },
+        ];
 
   return (
     <div
@@ -358,7 +404,7 @@ export default function PlayerCutoutModal({
       aria-modal="true"
       aria-label="Pengurus Foto Player Top 1"
     >
-      <div className="relative w-full max-w-[1080px] max-h-[92vh] overflow-hidden flex flex-col rounded-2xl bg-[#0D0F14] border border-white/15 shadow-2xl">
+      <div className="relative w-full max-w-[1280px] max-h-[92vh] overflow-hidden flex flex-col rounded-2xl bg-[#0D0F14] border border-white/15 shadow-2xl">
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-white/10 bg-[#11141C]">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -706,66 +752,147 @@ export default function PlayerCutoutModal({
                 onPointerMove={handlePreviewPointerMove}
                 onPointerUp={handlePreviewPointerUp}
                 onPointerCancel={handlePreviewPointerUp}
-                className="relative w-full aspect-[2/1] rounded-xl overflow-hidden border border-white/15 select-none touch-none"
+                className="relative w-full rounded-xl overflow-hidden border border-white/15 select-none touch-none"
                 style={{
+                  aspectRatio: `${HERO_W} / ${HERO_H}`,
                   backgroundImage:
                     'repeating-conic-gradient(#1a1e28 0% 25%, #12151d 0% 50%)',
-                  backgroundSize: '20px 20px',
+                  backgroundSize: '18px 18px',
                 }}
               >
-                {/* Simulated Top 1 Banner bar */}
+                {/* Exact 1:1 1728x340 Hero Banner replica scaled to fit modal */}
                 <div
-                  className="absolute left-0 right-0 flex items-center justify-end gap-3 px-5"
+                  className="absolute top-0 left-0 origin-top-left"
                   style={{
-                    top: `${(BANNER_TOP / PREVIEW_H) * 100}%`,
-                    height: `${(BANNER_H / PREVIEW_H) * 100}%`,
-                    background: bannerBg,
-                    borderTop: `2px solid ${style.bannerBorderColor}`,
-                    borderBottom: `2px solid ${style.bannerBorderColor}`,
+                    width: `${HERO_W}px`,
+                    height: `${HERO_H}px`,
+                    transform: `scale(${heroPreviewScale})`,
                   }}
                 >
-                  {flagUrl && (
-                    <img src={flagUrl} alt="" className="w-6 h-4 object-cover rounded-[1px] opacity-90" />
-                  )}
-                  {activeRow?.logoUrl && (
-                    <img src={activeRow.logoUrl} alt="" className="w-14 h-14 object-contain opacity-90" />
-                  )}
-                  <span
-                    className="text-2xl font-black uppercase tracking-tight opacity-85"
-                    style={{ color: style.bannerTagColor, fontFamily: "'Oswald', sans-serif" }}
+                  <div
+                    className="absolute inset-x-0 bottom-0 flex items-center justify-end pr-[28px] overflow-hidden"
+                    style={{
+                      height: `${HERO_BAR_H}px`,
+                      background: bannerBg,
+                      opacity: style.bannerOpacity,
+                      border: `${style.bannerBorderPx}px solid ${style.bannerBorderColor}`,
+                      borderRadius: `${style.bannerRadiusPx}px`,
+                    }}
                   >
-                    {activeRow?.teamTag || activeRow?.teamName || 'TEAM'}
-                  </span>
-                </div>
+                    <div className="relative z-10 flex items-center gap-[20px]">
+                      {style.showTop1Flag && flagUrl && (
+                        <img
+                          src={flagUrl}
+                          alt=""
+                          className="w-[52px] h-[34px] object-cover border border-white/25 shadow shrink-0"
+                        />
+                      )}
+                      {style.showTop1Logo && activeRow?.logoUrl && (
+                        <img
+                          src={activeRow.logoUrl}
+                          alt=""
+                          className="w-[126px] h-[126px] object-contain shrink-0"
+                        />
+                      )}
+                      <div className="flex flex-col">
+                        <div
+                          className="grid items-center mb-1"
+                          style={{ gridTemplateColumns: '250px 168px 132px 190px' }}
+                        >
+                          <span
+                            className="text-center font-bold uppercase tracking-[0.08em]"
+                            style={{
+                              color: style.bannerLabelColor,
+                              fontFamily: bannerFontStack,
+                              fontSize: `${style.bannerLabelSizePx}px`,
+                            }}
+                          >
+                            TEAM
+                          </span>
+                          {previewStats.map((st) => (
+                            <span
+                              key={st.label}
+                              className="text-center font-bold uppercase tracking-[0.08em] whitespace-nowrap"
+                              style={{
+                                color: style.bannerLabelColor,
+                                fontFamily: bannerFontStack,
+                                fontSize: `${style.bannerLabelSizePx}px`,
+                              }}
+                            >
+                              {st.label}
+                            </span>
+                          ))}
+                        </div>
+                        <div
+                          className="grid items-center"
+                          style={{ gridTemplateColumns: '250px 168px 132px 190px' }}
+                        >
+                          <span
+                            className="text-center font-black uppercase leading-none whitespace-nowrap px-2"
+                            style={{
+                              color: style.bannerTagColor,
+                              fontFamily: bannerFontStack,
+                              fontSize: `${teamTagFitPx}px`,
+                            }}
+                          >
+                            {teamTagDisplay}
+                          </span>
+                          {previewStats.map((st) => (
+                            <div
+                              key={st.label}
+                              className="flex items-center justify-center h-[88px] border-l border-white/45"
+                            >
+                              <span
+                                className="font-black tabular-nums leading-none whitespace-nowrap"
+                                style={{
+                                  color: style.bannerTextColor,
+                                  fontFamily: bannerFontStack,
+                                  fontSize: `${style.bannerStatSizePx}px`,
+                                }}
+                              >
+                                {st.value}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
 
-                {/* Overlapping player cutouts */}
-                {photos.map((photo) => {
-                  const isSel = selectedSlot === photo.slotIdx;
-                  return (
-                    <img
-                      key={photo.slotIdx}
-                      src={photo.url}
-                      alt={`P${photo.slotIdx + 1}`}
-                      draggable={false}
-                      onPointerDown={(e) => handlePreviewPointerDown(e, photo)}
-                      className={`absolute bottom-0 origin-bottom cursor-grab active:cursor-grabbing ${
-                        isSel ? 'drop-shadow-[0_0_8px_rgba(96,165,250,0.95)]' : ''
-                      }`}
-                      style={{
-                        left: `${(photo.x / PREVIEW_W) * 100}%`,
-                        bottom: `${((photo.y * -1) / PREVIEW_H) * 100}%`,
-                        height: `${(285 / PREVIEW_H) * 100 * photo.scale}%`,
-                        width: 'auto',
-                        maxWidth: 'none',
-                        zIndex: 10 + (photo.zIndex || 1),
-                        transform: photo.flipX ? 'scaleX(-1)' : 'none',
-                      }}
-                    />
-                  );
-                })}
+                  {/* Full-width cutout layer — clipped ONLY at bottom edge of banner (matches Stage & OBS 1:1) */}
+                  <div
+                    className="absolute inset-x-0 top-0 overflow-hidden z-20"
+                    style={{ bottom: `${HERO_CUTOUT_BOTTOM}px` }}
+                  >
+                    {photos.map((photo) => {
+                      const isSel = selectedSlot === photo.slotIdx;
+                      return (
+                        <img
+                          key={photo.slotIdx}
+                          src={photo.url}
+                          alt={`P${photo.slotIdx + 1}`}
+                          draggable={false}
+                          onPointerDown={(e) => handlePreviewPointerDown(e, photo)}
+                          className={`absolute origin-bottom cursor-grab active:cursor-grabbing ${
+                            isSel ? 'drop-shadow-[0_0_16px_rgba(215,255,0,0.95)]' : ''
+                          }`}
+                          style={{
+                            left: `${HERO_CUTOUT_ORIGIN_X + photo.x}px`,
+                            bottom: `${photo.y * -1}px`,
+                            height: `${Math.round(290 * photo.scale)}px`,
+                            width: 'auto',
+                            maxWidth: 'none',
+                            zIndex: 10 + (photo.zIndex || 1),
+                            transform: photo.flipX ? 'scaleX(-1)' : 'none',
+                          }}
+                        />
+                      );
+                    })}
+                  </div>
+                </div>
                 {photos.length === 0 && (
-                  <div className="absolute inset-x-0 top-6 text-center text-xs font-semibold text-zinc-400">
-                    Muat naik 1–4 gambar player di sebelah kiri untuk pratonton susunan rapat.
+                  <div className="absolute inset-x-0 top-3 text-center text-[11px] font-semibold text-zinc-300 drop-shadow">
+                    Muat naik 1–4 gambar player di kiri — pratonton ini tepat 1:1 dengan Hero Banner sebenar.
                   </div>
                 )}
               </div>

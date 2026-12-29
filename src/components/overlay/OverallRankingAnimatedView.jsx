@@ -979,7 +979,7 @@ export default function OverallRankingAnimatedView({
           </div>
 
           {style.showPlayerCutouts && top1?.playerPhotos?.length > 0 && (
-            <div className="absolute left-[26px] top-[-36px] bottom-[2px] w-[620px] overflow-hidden pointer-events-none z-20">
+            <div className="absolute left-0 right-0 top-[-180px] bottom-[2px] overflow-hidden pointer-events-none z-20">
               {top1.playerPhotos.map((p) => (
                 <img
                   key={p.id || p.slotIdx}
@@ -988,7 +988,7 @@ export default function OverallRankingAnimatedView({
                   alt=""
                   className="absolute origin-bottom drop-shadow-[0_10px_22px_rgba(0,0,0,0.52)]"
                   style={{
-                    left: `${p.x}px`,
+                    left: `${26 + p.x}px`,
                     bottom: `${p.y * -1}px`,
                     height: `${Math.round(290 * p.scale)}px`,
                     width: 'auto',
