@@ -23,10 +23,12 @@ import {
   STINGER3D_HEIGHT,
   STINGER3D_PALETTES,
   STINGER3D_WIDTH,
-  createStinger3dRenderer,
   getStinger3dMetrics,
-  makeDefaultStingerEmblem,
   mergeStinger3d,
+} from './stinger3dConfig';
+import {
+  createStinger3dRenderer,
+  ensureStingerFontsLoaded,
 } from './stinger3dEngine';
 import { mergeOverlayWidgets } from '../../broadcast/components/overlayWidgetsConfig';
 
@@ -62,8 +64,8 @@ const COLOR_GROUPS = [
 ];
 
 const WIPE_STYLES = [
+  { id: 'angled-slash', label: 'Diagonal Sweep (Pro)' },
   { id: 'center-doors', label: 'Center Doors' },
-  { id: 'angled-slash', label: 'Diagonal Slash' },
   { id: 'slide-left', label: 'Slide Kiri' },
   { id: 'radial', label: 'Radial' },
   { id: 'fade', label: 'Fade' },
@@ -180,8 +182,7 @@ export default function Stinger3dStudioSection({ config, onChangeOverlayWidgets 
   const [dropActive, setDropActive] = useState(false);
 
   const [loadedLogoImg, setLoadedLogoImg] = useState(null);
-  const [defaultEmblem, setDefaultEmblem] = useState(null);
-  const [logoStatus, setLogoStatus] = useState('Logo Lalai (Upload PNG bebas)');
+  const [logoStatus, setLogoStatus] = useState('Emblem Vektor 3D (Upload PNG bebas)');
 
   const [copiedJson, setCopiedJson] = useState(false);
   const [importDraft, setImportDraft] = useState('');
@@ -202,17 +203,42 @@ export default function Stinger3dStudioSection({ config, onChangeOverlayWidgets 
 
   const supportedMime = useMemo(() => getSupportedWebmMimeType(), []);
 
-  // Generate default geometric esports crest once on client mount
+  // Dispose WebGL context cleanly on unmount (prevents GPU context exhaustion)
   useEffect(() => {
-    setDefaultEmblem(makeDefaultStingerEmblem());
+    return () => {
+      try {
+        rendererRef.current?.dispose?.();
+      } catch {
+        // noop
+      }
+      rendererRef.current = null;
+    };
   }, []);
+
+  // Ensure selected condensed broadcast webfont is loaded before canvas draw
+  useEffect(() => {
+    let alive = true;
+    ensureStingerFontsLoaded(cfg.fontFamily).then(() => {
+      if (alive) {
+        const canvas = canvasRef.current;
+        const renderer = rendererRef.current;
+        if (canvas && renderer) {
+          const ctx = canvas.getContext('2d');
+          if (ctx) renderer.renderFrame(ctx, currentMsRef.current, cfgRef.current, logoRef.current);
+        }
+      }
+    });
+    return () => {
+      alive = false;
+    };
+  }, [cfg.fontFamily]);
 
   // Decode persisted logoDataUrl when present
   useEffect(() => {
     let cancelled = false;
     if (!cfg.logoDataUrl) {
       setLoadedLogoImg(null);
-      setLogoStatus('Logo Lalai (Upload PNG bebas)');
+      setLogoStatus('Emblem Vektor 3D (Upload PNG bebas)');
       return undefined;
     }
     loadImageUrl(cfg.logoDataUrl)
@@ -233,14 +259,15 @@ export default function Stinger3dStudioSection({ config, onChangeOverlayWidgets 
     };
   }, [cfg.logoDataUrl]);
 
-  const activeLogoSource = loadedLogoImg || defaultEmblem;
+  // null triggers pure mathematical Bezier 3D mesh inside stinger3dEngine (infinite sharpness!)
+  const activeLogoSource = loadedLogoImg || null;
   const thumbPreviewUrl = cfg.logoDataUrl || '';
 
   const drawNow = useCallback((ms) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     if (!rendererRef.current && typeof document !== 'undefined') {
-      rendererRef.current = createStinger3dRenderer();
+      rendererRef.current = createStinger3dRenderer(STINGER3D_WIDTH, STINGER3D_HEIGHT);
     }
     const renderer = rendererRef.current;
     if (!renderer) return;
@@ -414,14 +441,16 @@ export default function Stinger3dStudioSection({ config, onChangeOverlayWidgets 
     setExportProgress(0);
     setExportNotice('');
 
+    let offRenderer = null;
     try {
       await document.fonts?.ready?.catch(() => {});
+      await ensureStingerFontsLoaded(cfgRef.current.fontFamily);
       const [outW, outH] = exportRes === '1920x1080' ? [1920, 1080] : [1280, 720];
       const offCanvas = document.createElement('canvas');
       offCanvas.width = outW;
       offCanvas.height = outH;
       const offCtx = offCanvas.getContext('2d', { alpha: true });
-      const offRenderer = createStinger3dRenderer();
+      offRenderer = createStinger3dRenderer(outW, outH);
       if (!offCtx) throw new Error('Gagal cipta kanvas export.');
       offCtx.imageSmoothingEnabled = true;
       offCtx.imageSmoothingQuality = 'high';
@@ -538,6 +567,11 @@ export default function Stinger3dStudioSection({ config, onChangeOverlayWidgets 
     } catch (err) {
       setExportNotice(`Export gagal: ${err?.message || 'Tidak diketahui'}`);
     } finally {
+      try {
+        offRenderer?.dispose?.();
+      } catch {
+        // noop
+      }
       setExporting(false);
     }
   };
@@ -588,7 +622,10 @@ export default function Stinger3dStudioSection({ config, onChangeOverlayWidgets 
                 <Grid3X3 className="w-3.5 h-3.5" />
                 <span>{previewBg === 'alpha' ? 'Alpha Grid' : 'Latar Gelap'}</span>
               </button>
-              <span className="text-[11px] font-mono text-zinc-400 px-1.5">
+              <span className="px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-400/30 text-[10px] font-black uppercase tracking-wider text-cyan-300">
+                True 3D PBR
+              </span>
+              <span className="text-[11px] font-mono text-zinc-400 px-1">
                 OBS Cut: <span className="text-cyan-300 font-bold">{metrics.obsCutMsAtSpeed}ms</span>
               </span>
             </div>
@@ -1153,8 +1190,8 @@ export default function Stinger3dStudioSection({ config, onChangeOverlayWidgets 
                 <UmSlider
                   label="Saiz Tajuk Utama"
                   valueText={`${cfg.titleSize}px`}
-                  min={36}
-                  max={128}
+                  min={42}
+                  max={148}
                   step={2}
                   value={cfg.titleSize}
                   onChange={(e) => patchCfg({ titleSize: Number(e.target.value) })}
@@ -1162,8 +1199,8 @@ export default function Stinger3dStudioSection({ config, onChangeOverlayWidgets 
                 <UmSlider
                   label="Jarak Baris (Line Height)"
                   valueText={`${cfg.titleLineHeight.toFixed(2)}`}
-                  min={0.85}
-                  max={1.35}
+                  min={0.82}
+                  max={1.32}
                   step={0.02}
                   value={cfg.titleLineHeight}
                   onChange={(e) => patchCfg({ titleLineHeight: Number(e.target.value) })}
@@ -1171,8 +1208,8 @@ export default function Stinger3dStudioSection({ config, onChangeOverlayWidgets 
                 <UmSlider
                   label="Saiz Teks Badge"
                   valueText={`${cfg.badgeSize}px`}
-                  min={20}
-                  max={72}
+                  min={22}
+                  max={84}
                   step={1}
                   value={cfg.badgeSize}
                   onChange={(e) => patchCfg({ badgeSize: Number(e.target.value) })}

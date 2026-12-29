@@ -18,7 +18,8 @@ import {
 import OverlayStage from './OverlayStage';
 import PmgcAnimStudioSection from './PmgcAnimStudioSection';
 import WwcdBumperStudioSection from './WwcdBumperStudioSection';
-import Stinger3dStudioSection from './Stinger3dStudioSection';
+
+const Stinger3dStudioSection = React.lazy(() => import('./Stinger3dStudioSection'));
 import { OVERLAY_FONT_PRESETS } from './overlayEngine';
 import { ELIM_ANIM_PRESETS, normalizeSceneSource } from './presets';
 
@@ -346,10 +347,18 @@ export default function ElimAnimationStudioPanel({
         </div>
 
         {selectedAnimLayer === 'stinger3d' ? (
-          <Stinger3dStudioSection
-            config={config}
-            onChangeOverlayWidgets={onChangeOverlayWidgets}
-          />
+          <React.Suspense
+            fallback={
+              <div className="h-96 rounded-[24px] bg-[#1c1c1f] border border-white/[0.06] flex items-center justify-center text-xs font-mono text-zinc-400">
+                Memuatkan enjin True 3D WebGL…
+              </div>
+            }
+          >
+            <Stinger3dStudioSection
+              config={config}
+              onChangeOverlayWidgets={onChangeOverlayWidgets}
+            />
+          </React.Suspense>
         ) : selectedAnimLayer === 'wwcdBumper' ? (
           <WwcdBumperStudioSection
             config={config}

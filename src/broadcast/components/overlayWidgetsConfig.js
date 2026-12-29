@@ -1,5 +1,5 @@
 import { mergeWwcdBumper } from '../../components/overlay/wwcdBumperEngine';
-import { mergeStinger3d } from '../../components/overlay/stinger3dEngine';
+import { mergeStinger3d } from '../../components/overlay/stinger3dConfig';
 
 /**
  * Unified Canva-style & Animation Studio configuration schema, deep-merge defaults,
