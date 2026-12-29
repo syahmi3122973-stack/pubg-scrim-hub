@@ -1,12 +1,19 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import gsap from 'gsap';
-import { computeStandingsSorted } from './overlayEngine';
+import { computeStandingsSorted, resolveFontFamilyByName } from './overlayEngine';
 import { getCountryFlagDataUrl } from './countryFlags';
 import {
+  DEFAULT_OVERALL_LAYOUT,
+  buildSurfaceBg,
+  formatShortMatchLabel,
   hexToRgba,
   mergeOverallRankingSource,
   normalizePlayerPhotos,
 } from './overallRankingConfig';
+
+const CANVAS_W = 1920;
+const CANVAS_H = 1080;
+const SNAP_THRESHOLD = 12;
 
 function isOffLocalhost() {
   if (typeof window === 'undefined') return false;
@@ -24,21 +31,33 @@ function sanitizeUrl(url) {
 }
 
 /**
- * Transparent 1920x1080 broadcast Overall Ranking poster with GSAP reveal choreography.
- * Automatically swaps Top 1 hero banner & player cutouts when #1 changes.
- * Replays automatically on OBS scene/source switch (`obsSourceActiveChanged` /
- * `obsSourceVisibleChanged`), `visibilitychange`, or remote `replaySignal` bump.
+ * Transparent 1920x1080 broadcast Overall Ranking poster with:
+ * - Independent draggable & scalable blocks (`title`, `pill`, `banner`, `table`) with live snap guides on Stage.
+ * - Full Solid & Gradient coloring + per-block Google Font selection (`resolveFontFamilyByName`).
+ * - GSAP reveal choreography triggered by OBS CEF events, `visibilitychange`, or remote WS `replaySignal`.
  */
 export default function OverallRankingAnimatedView({
   config,
   sourceConfig,
   replaySignal = 0,
   isStageMode = false,
+  interactiveEdit = false,
+  selectedBlock = null,
+  onSelectBlock = null,
+  onChangeOverallStyle = null,
 }) {
   const style = useMemo(
     () => mergeOverallRankingSource(sourceConfig || config?.overallRankingSource),
     [sourceConfig, config?.overallRankingSource]
   );
+
+  // Live drag override so dragging feels 60fps instant without spamming DB/WS on every pixel
+  const [dragOverride, setDragOverride] = useState(null); // { blockId, x, y }
+  const [snapGuides, setSnapGuides] = useState([]); // [{ axis: 'x'|'y', pos: number }]
+  const dragRef = useRef(null);
+  const rootRef = useRef(null);
+  const blockRefs = useRef({ title: null, pill: null, banner: null, table: null });
+  const [obsTriggerCount, setObsTriggerCount] = useState(0);
 
   const standings = config?.standings;
   const sortedRows = useMemo(() => computeStandingsSorted(standings), [standings]);
@@ -50,7 +69,6 @@ export default function OverallRankingAnimatedView({
     return map;
   }, [standings?.rows]);
 
-  // Always render 20 slots (#1–#10 left, #11–#20 right) matching the broadcast mockup.
   const paddedRows = useMemo(() => {
     const list = [];
     for (let i = 0; i < 20; i += 1) {
@@ -81,13 +99,14 @@ export default function OverallRankingAnimatedView({
   const eventLabel = (style.eventText || config?.eventTitle || 'SCRIMHUB TOURNAMENT')
     .trim()
     .toUpperCase()
-    .slice(0, 32);
-  const matchLabel = (style.matchTextOverride || standings?.matchLabel || 'MATCH 1')
+    .slice(0, 40);
+  const matchLabel = (
+    style.matchTextOverride || formatShortMatchLabel(standings?.matchLabel)
+  )
     .trim()
     .toUpperCase()
-    .slice(0, 20);
+    .slice(0, 24);
 
-  // Option C: Auto (Place / Elims / Total) OR Manual (Damage / Knocks / Avg. Survival)
   const heroStats = useMemo(() => {
     if (style.statsMode === 'manual') {
       return [
@@ -115,8 +134,150 @@ export default function OverallRankingAnimatedView({
     ];
   }, [style, top1]);
 
-  const rootRef = useRef(null);
-  const [obsTriggerCount, setObsTriggerCount] = useState(0);
+  // Resolve fonts (auto-loads Google Fonts via existing overlayEngine helper!)
+  const titleFontStack = useMemo(() => resolveFontFamilyByName(style.titleFont), [style.titleFont]);
+  const pillFontStack = useMemo(() => resolveFontFamilyByName(style.pillFont), [style.pillFont]);
+  const bannerFontStack = useMemo(() => resolveFontFamilyByName(style.bannerFont), [style.bannerFont]);
+  const tableFontStack = useMemo(() => resolveFontFamilyByName(style.tableFont), [style.tableFont]);
+
+  const getBlockPos = useCallback(
+    (id) => {
+      if (dragOverride && dragOverride.blockId === id) {
+        return {
+          x: dragOverride.x,
+          y: dragOverride.y,
+          scale: style.layout?.[id]?.scale ?? DEFAULT_OVERALL_LAYOUT[id].scale,
+        };
+      }
+      return style.layout?.[id] || DEFAULT_OVERALL_LAYOUT[id];
+    },
+    [dragOverride, style.layout]
+  );
+
+  // Measure a block's unscaled box size on the 1920x1080 canvas for accurate snapping
+  const measureBlockBox = useCallback((id) => {
+    const el = blockRefs.current[id];
+    const pos = style.layout?.[id] || DEFAULT_OVERALL_LAYOUT[id];
+    const w = el ? el.offsetWidth * (pos.scale || 1) : 200;
+    const h = el ? el.offsetHeight * (pos.scale || 1) : 60;
+    return { x: pos.x, y: pos.y, w, h, cx: pos.x + w / 2, cy: pos.y + h / 2, r: pos.x + w, b: pos.y + h };
+  }, [style.layout]);
+
+  // Pointer drag + magnetic snap guides (Stage edit mode only)
+  const handleBlockPointerDown = useCallback(
+    (e, blockId) => {
+      if (!interactiveEdit) return;
+      e.stopPropagation();
+      onSelectBlock?.(blockId);
+      const pos = style.layout?.[blockId] || DEFAULT_OVERALL_LAYOUT[blockId];
+      const rootRect = rootRef.current?.getBoundingClientRect();
+      const canvasScale = rootRect ? rootRect.width / CANVAS_W : 1;
+      dragRef.current = {
+        blockId,
+        startX: e.clientX,
+        startY: e.clientY,
+        origX: pos.x,
+        origY: pos.y,
+        canvasScale: Math.max(0.08, canvasScale),
+      };
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    },
+    [interactiveEdit, onSelectBlock, style.layout]
+  );
+
+  const handleCanvasPointerMove = useCallback(
+    (e) => {
+      const d = dragRef.current;
+      if (!d) return;
+      let nx = d.origX + (e.clientX - d.startX) / d.canvasScale;
+      let ny = d.origY + (e.clientY - d.startY) / d.canvasScale;
+      const guides = [];
+
+      if (style.snapEnabled) {
+        const el = blockRefs.current[d.blockId];
+        const bScale = style.layout?.[d.blockId]?.scale || 1;
+        const bw = (el?.offsetWidth || 200) * bScale;
+        const bh = (el?.offsetHeight || 60) * bScale;
+
+        const xTargets = [
+          { pos: 96, guide: 96 },
+          { pos: CANVAS_W / 2, guide: CANVAS_W / 2 },
+          { pos: CANVAS_W - 96, guide: CANVAS_W - 96 },
+        ];
+        const yTargets = [
+          { pos: 54, guide: 54 },
+          { pos: CANVAS_H / 2, guide: CANVAS_H / 2 },
+          { pos: CANVAS_H - 54, guide: CANVAS_H - 54 },
+        ];
+        for (const other of ['title', 'pill', 'banner', 'table']) {
+          if (other === d.blockId) continue;
+          const ob = measureBlockBox(other);
+          xTargets.push({ pos: ob.x, guide: ob.x }, { pos: ob.cx, guide: ob.cx }, { pos: ob.r, guide: ob.r });
+          yTargets.push({ pos: ob.y, guide: ob.y }, { pos: ob.cy, guide: ob.cy }, { pos: ob.b, guide: ob.b });
+        }
+
+        // Check left/center/right edges against X targets
+        let bestDx = SNAP_THRESHOLD + 1;
+        let snapXGuide = null;
+        for (const t of xTargets) {
+          for (const offset of [0, bw / 2, bw]) {
+            const diff = t.pos - (nx + offset);
+            if (Math.abs(diff) < Math.abs(bestDx)) {
+              bestDx = diff;
+              snapXGuide = t.guide;
+            }
+          }
+        }
+        if (Math.abs(bestDx) <= SNAP_THRESHOLD && snapXGuide !== null) {
+          nx += bestDx;
+          guides.push({ axis: 'x', pos: snapXGuide });
+        }
+
+        // Check top/center/bottom edges against Y targets
+        let bestDy = SNAP_THRESHOLD + 1;
+        let snapYGuide = null;
+        for (const t of yTargets) {
+          for (const offset of [0, bh / 2, bh]) {
+            const diff = t.pos - (ny + offset);
+            if (Math.abs(diff) < Math.abs(bestDy)) {
+              bestDy = diff;
+              snapYGuide = t.guide;
+            }
+          }
+        }
+        if (Math.abs(bestDy) <= SNAP_THRESHOLD && snapYGuide !== null) {
+          ny += bestDy;
+          guides.push({ axis: 'y', pos: snapYGuide });
+        }
+      }
+
+      nx = Math.round(Math.max(-400, Math.min(1850, nx)));
+      ny = Math.round(Math.max(-200, Math.min(1020, ny)));
+      setDragOverride({ blockId: d.blockId, x: nx, y: ny });
+      setSnapGuides(guides);
+    },
+    [style.snapEnabled, style.layout, measureBlockBox]
+  );
+
+  const handleCanvasPointerUp = useCallback(() => {
+    const d = dragRef.current;
+    if (!d) return;
+    dragRef.current = null;
+    setSnapGuides([]);
+    if (dragOverride && dragOverride.blockId === d.blockId) {
+      const nextLayout = {
+        ...DEFAULT_OVERALL_LAYOUT,
+        ...(style.layout || {}),
+        [d.blockId]: {
+          ...(style.layout?.[d.blockId] || DEFAULT_OVERALL_LAYOUT[d.blockId]),
+          x: dragOverride.x,
+          y: dragOverride.y,
+        },
+      };
+      onChangeOverallStyle?.({ layout: nextLayout });
+    }
+    setDragOverride(null);
+  }, [dragOverride, style.layout, onChangeOverallStyle]);
 
   // Native OBS CEF source-switch + browser visibilitychange triggers (Salad OBS)
   useEffect(() => {
@@ -162,7 +323,7 @@ export default function OverallRankingAnimatedView({
       if (titleEl) {
         tl.fromTo(
           titleEl,
-          { opacity: 0, y: -26, clipPath: 'inset(0 100% 0 0)' },
+          { opacity: 0, y: -24, clipPath: 'inset(0 100% 0 0)' },
           { opacity: 1, y: 0, clipPath: 'inset(0 0% 0 0)', duration: 0.42 * spd },
           0
         );
@@ -170,7 +331,7 @@ export default function OverallRankingAnimatedView({
       if (pillEl) {
         tl.fromTo(
           pillEl,
-          { opacity: 0, x: 34 },
+          { opacity: 0, x: 30 },
           { opacity: 1, x: 0, duration: 0.36 * spd },
           0.12 * spd
         );
@@ -200,7 +361,7 @@ export default function OverallRankingAnimatedView({
       if (heroInfoEls.length > 0) {
         tl.fromTo(
           heroInfoEls,
-          { opacity: 0, y: 18 },
+          { opacity: 0, y: 16 },
           { opacity: 1, y: 0, duration: 0.38 * spd, stagger: 0.06 * spd },
           0.36 * spd
         );
@@ -249,17 +410,74 @@ export default function OverallRankingAnimatedView({
     return () => ctx.revert();
   }, [replaySignal, obsTriggerCount, style.animDurationScale, style.rowStaggerMs, style.enablePlayerPop, style.enableSheen, style.bannerOpacity]);
 
-  const bannerGradient = `linear-gradient(${style.bannerGradAngle}deg, ${style.bannerColor1}, ${style.bannerColor2})`;
-  const rowBgRgba = hexToRgba(style.rowBgColor, style.rowOpacity);
-  const rank1BgRgba = hexToRgba(style.rowRank1Bg, Math.min(1, style.rowOpacity + 0.04));
+  // Surfaces (Solid or Gradient!)
+  const bannerBackground = buildSurfaceBg(
+    style.bannerMode,
+    style.bannerColor1,
+    style.bannerColor2,
+    style.bannerGradAngle,
+    1
+  );
+  const pillEventBackground = buildSurfaceBg(
+    style.pillEventMode,
+    style.pillBg,
+    style.pillBg2,
+    style.pillEventAngle,
+    1
+  );
+  const pillMatchBackground = buildSurfaceBg(
+    style.pillMatchMode,
+    style.pillAccentBg,
+    style.pillAccentBg2,
+    style.pillMatchAngle,
+    1
+  );
+  const rowBackground = buildSurfaceBg(
+    style.rowMode,
+    style.rowBgColor,
+    style.rowBgColor2,
+    style.rowGradAngle,
+    style.rowOpacity
+  );
+  const rank1Background = buildSurfaceBg(
+    style.rowRank1Mode,
+    style.rowRank1Bg,
+    style.rowRank1Bg2,
+    style.rowRank1Angle,
+    Math.min(1, style.rowOpacity + 0.04)
+  );
+
+  // Auto-shrink Top 1 team tag slightly if name is long (so "REDLINE 2K" never cuts to "RED...")
+  const top1TagText = top1?.teamTag || 'TEAM';
+  const top1TagFitPx =
+    top1TagText.length >= 10
+      ? Math.round(style.bannerTagSizePx * 0.62)
+      : top1TagText.length >= 7
+      ? Math.round(style.bannerTagSizePx * 0.78)
+      : style.bannerTagSizePx;
+
+  const titlePos = getBlockPos('title');
+  const pillPos = getBlockPos('pill');
+  const bannerPos = getBlockPos('banner');
+  const tablePos = getBlockPos('table');
+
+  const blockEditClass = (id) =>
+    interactiveEdit
+      ? `pointer-events-auto cursor-grab active:cursor-grabbing ${
+          selectedBlock === id
+            ? 'outline-2 outline-dashed outline-[#D7FF00] outline-offset-4'
+            : 'hover:outline-1 hover:outline-dashed hover:outline-sky-400/70 hover:outline-offset-4'
+        }`
+      : 'pointer-events-none';
 
   const renderColumnHeader = () => (
     <div
-      className="grid items-center h-[28px] px-3 text-[13px] font-bold uppercase tracking-[0.06em]"
+      className="grid items-center h-[28px] px-3 font-bold uppercase tracking-[0.06em]"
       style={{
-        gridTemplateColumns: '64px 44px 52px 1fr 112px 86px 116px',
+        gridTemplateColumns: '62px 42px 52px 1fr 112px 84px 116px',
         color: style.headerTextColor,
-        fontFamily: "'Oswald', sans-serif",
+        fontFamily: tableFontStack,
+        fontSize: `${style.tableHeaderSizePx}px`,
       }}
     >
       <span className="text-center">{style.colRankLabel}</span>
@@ -274,18 +492,22 @@ export default function OverallRankingAnimatedView({
 
   const renderRow = (row) => {
     const isRank1 = row.displayRank === 1 && !row.isEmpty;
+    const rowBorder = isRank1
+      ? `${Math.max(1, style.rowBorderPx || 1.5)}px solid ${style.rowRank1Border}`
+      : `${style.rowBorderPx}px solid ${hexToRgba(style.rowBorderColor, 0.55)}`;
     return (
       <div
         key={row.id}
         data-ov-row
-        className="relative grid items-center h-[42px] px-3 overflow-hidden"
+        className="relative grid items-center px-3 overflow-hidden"
         style={{
-          gridTemplateColumns: '64px 44px 52px 1fr 112px 86px 116px',
-          background: isRank1 ? rank1BgRgba : rowBgRgba,
-          border: isRank1 ? `1.5px solid ${style.rowRank1Border}` : '1px solid rgba(255,255,255,0.06)',
+          gridTemplateColumns: '62px 42px 52px 1fr 112px 84px 116px',
+          height: `${style.tableRowHeightPx}px`,
+          background: isRank1 ? rank1Background : rowBackground,
+          border: rowBorder,
+          borderRadius: `${style.rowRadiusPx}px`,
         }}
       >
-        {/* Left diamond accent */}
         {style.showRankDiamonds && (
           <span
             className="absolute left-0 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[9px] h-[9px] rotate-45"
@@ -293,18 +515,17 @@ export default function OverallRankingAnimatedView({
           />
         )}
 
-        {/* Rank */}
         <span
-          className="text-center text-[22px] font-black tabular-nums leading-none"
+          className="text-center font-black tabular-nums leading-none"
           style={{
             color: row.isEmpty ? style.rowMutedTextColor : style.rowTextColor,
-            fontFamily: "'Oswald', sans-serif",
+            fontFamily: tableFontStack,
+            fontSize: `${style.tableRowSizePx + 1}px`,
           }}
         >
           {row.displayRank}
         </span>
 
-        {/* Flag */}
         <div className="flex items-center justify-center">
           {row.flagUrl ? (
             <img
@@ -317,65 +538,65 @@ export default function OverallRankingAnimatedView({
           )}
         </div>
 
-        {/* Logo */}
         <div
-          className="flex items-center justify-center h-[36px] w-[42px] mx-auto"
+          className="flex items-center justify-center h-[34px] w-[40px] mx-auto"
           style={{
             background: isRank1
               ? style.rowLogo1Bg
               : row.logoUrl
               ? '#FFFFFF'
               : 'rgba(255,255,255,0.04)',
+            borderRadius: `${Math.min(6, style.rowRadiusPx)}px`,
           }}
         >
           {row.logoUrl ? (
-            <img src={row.logoUrl} alt="" className="w-[32px] h-[32px] object-contain" />
+            <img src={row.logoUrl} alt="" className="w-[30px] h-[30px] object-contain" />
           ) : null}
         </div>
 
-        {/* Team Tag / Name */}
         <span
-          className="pl-2.5 pr-2 text-[22px] font-black uppercase tracking-[0.02em] truncate leading-none"
+          className="pl-2.5 pr-2 font-black uppercase tracking-[0.02em] truncate leading-none"
           style={{
             color: row.isEmpty
               ? style.rowMutedTextColor
               : isRank1
               ? style.bannerTagColor
               : style.rowTextColor,
-            fontFamily: "'Oswald', sans-serif",
+            fontFamily: tableFontStack,
+            fontSize: `${style.tableRowSizePx}px`,
           }}
         >
           {row.teamTag}
         </span>
 
-        {/* Place Pts */}
         <span
-          className="text-center text-[21px] font-black tabular-nums leading-none"
+          className="text-center font-black tabular-nums leading-none"
           style={{
             color: row.isEmpty ? style.rowMutedTextColor : style.rowTextColor,
-            fontFamily: "'Oswald', sans-serif",
+            fontFamily: tableFontStack,
+            fontSize: `${style.tableRowSizePx}px`,
           }}
         >
           {row.placePts}
         </span>
 
-        {/* Elims */}
         <span
-          className="text-center text-[21px] font-black tabular-nums leading-none"
+          className="text-center font-black tabular-nums leading-none"
           style={{
             color: row.isEmpty ? style.rowMutedTextColor : style.rowTextColor,
-            fontFamily: "'Oswald', sans-serif",
+            fontFamily: tableFontStack,
+            fontSize: `${style.tableRowSizePx}px`,
           }}
         >
           {row.kills}
         </span>
 
-        {/* Total Pts */}
         <span
-          className="text-center text-[24px] font-black tabular-nums leading-none"
+          className="text-center font-black tabular-nums leading-none"
           style={{
             color: row.isEmpty ? style.rowMutedTextColor : style.rowTotalColor,
-            fontFamily: "'Oswald', sans-serif",
+            fontFamily: tableFontStack,
+            fontSize: `${style.tableRowSizePx + 3}px`,
           }}
         >
           {row.totalPts}
@@ -387,61 +608,162 @@ export default function OverallRankingAnimatedView({
   return (
     <div
       ref={rootRef}
-      className="pointer-events-none select-none w-[1920px] h-[1080px] relative overflow-hidden bg-transparent"
+      onPointerMove={interactiveEdit ? handleCanvasPointerMove : undefined}
+      onPointerUp={interactiveEdit ? handleCanvasPointerUp : undefined}
+      onPointerCancel={interactiveEdit ? handleCanvasPointerUp : undefined}
+      className={`${
+        interactiveEdit ? 'pointer-events-auto' : 'pointer-events-none'
+      } select-none w-[1920px] h-[1080px] relative overflow-hidden bg-transparent`}
       style={{
-        transform: `translate(${style.offsetX}px, ${style.offsetY}px) scale(${style.scale})`,
+        transform:
+          style.scale !== 1 || style.offsetX !== 0 || style.offsetY !== 0
+            ? `translate(${style.offsetX}px, ${style.offsetY}px) scale(${style.scale})`
+            : 'none',
         transformOrigin: 'center center',
       }}
     >
-      <div className="absolute inset-x-[96px] top-[34px] bottom-[34px] flex flex-col justify-between">
-        {/* Header: RANKING + Event/Match Pill */}
-        <div className="relative h-[130px] flex items-end justify-between">
-          <div className="w-[460px]" />
+      {/* Live snap guides (Stage edit mode only) */}
+      {interactiveEdit &&
+        snapGuides.map((g, i) =>
+          g.axis === 'x' ? (
+            <div
+              key={`gx-${i}`}
+              className="pointer-events-none absolute inset-y-0 w-[2px] bg-[#D7FF00] z-[90] opacity-85"
+              style={{ left: `${g.pos}px` }}
+            />
+          ) : (
+            <div
+              key={`gy-${i}`}
+              className="pointer-events-none absolute inset-x-0 h-[2px] bg-[#D7FF00] z-[90] opacity-85"
+              style={{ top: `${g.pos}px` }}
+            />
+          )
+        )}
+
+      {/* Block 1: Title (RANKING) */}
+      {style.showTitle && (
+        <div
+          ref={(el) => {
+            blockRefs.current.title = el;
+          }}
+          onPointerDown={(e) => handleBlockPointerDown(e, 'title')}
+          className={`absolute origin-top-left z-30 ${blockEditClass('title')}`}
+          style={{
+            left: `${titlePos.x}px`,
+            top: `${titlePos.y}px`,
+            transform: titlePos.scale === 1 ? 'none' : `scale(${titlePos.scale})`,
+          }}
+        >
           <div
             data-ov-title
-            className="text-[128px] font-black uppercase leading-[0.82] tracking-[-0.03em] text-center"
+            className="font-black uppercase leading-[0.86] whitespace-nowrap px-1"
             style={{
-              color: style.titleColor,
-              fontFamily: "'Oswald', sans-serif",
-              filter: 'drop-shadow(0 6px 24px rgba(0,0,0,0.35))',
+              fontFamily: titleFontStack,
+              fontSize: `${style.titleSizePx}px`,
+              letterSpacing: `${style.titleTrackingPx}px`,
+              fontStyle: style.titleItalic ? 'italic' : 'normal',
+              ...(style.titleColorMode === 'gradient'
+                ? {
+                    backgroundImage: `linear-gradient(${style.titleGradAngle}deg, ${style.titleColor}, ${style.titleColor2})`,
+                    WebkitBackgroundClip: 'text',
+                    backgroundClip: 'text',
+                    color: 'transparent',
+                  }
+                : { color: style.titleColor }),
+              filter: style.titleShadow ? 'drop-shadow(0 6px 24px rgba(0,0,0,0.42))' : 'none',
             }}
           >
             {style.titleText}
           </div>
+          {interactiveEdit && dragOverride?.blockId === 'title' && (
+            <span className="absolute -top-6 left-0 px-1.5 py-0.5 rounded bg-black/85 text-[#D7FF00] font-mono text-[14px] whitespace-nowrap">
+              Tajuk · {dragOverride.x}, {dragOverride.y}
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* Block 2: Event | Match Pill */}
+      {style.showPill && (
+        <div
+          ref={(el) => {
+            blockRefs.current.pill = el;
+          }}
+          onPointerDown={(e) => handleBlockPointerDown(e, 'pill')}
+          className={`absolute origin-top-left z-30 ${blockEditClass('pill')}`}
+          style={{
+            left: `${pillPos.x}px`,
+            top: `${pillPos.y}px`,
+            transform: pillPos.scale === 1 ? 'none' : `scale(${pillPos.scale})`,
+          }}
+        >
           <div
             data-ov-pill
-            className="mb-[26px] flex items-stretch overflow-hidden shadow-2xl border border-white/10"
-            style={{ height: '54px' }}
+            className="flex items-stretch overflow-hidden shadow-2xl border border-white/15 whitespace-nowrap"
+            style={{ borderRadius: `${style.pillRadiusPx}px` }}
           >
             <span
-              className="px-7 flex items-center text-[26px] font-black uppercase tracking-[0.04em] text-white whitespace-nowrap"
-              style={{ background: style.pillBg, fontFamily: "'Oswald', sans-serif" }}
+              className="px-6 py-2 flex items-center font-black uppercase tracking-[0.04em] truncate"
+              style={{
+                background: pillEventBackground,
+                color: style.pillEventTextColor,
+                fontFamily: pillFontStack,
+                fontSize: `${style.pillSizePx}px`,
+                maxWidth: `${style.pillEventMaxW}px`,
+                lineHeight: 1.15,
+              }}
             >
               {eventLabel}
             </span>
             <span
-              className="px-6 flex items-center text-[26px] font-black uppercase tracking-[0.04em] text-white whitespace-nowrap"
-              style={{ background: style.pillAccentBg, fontFamily: "'Oswald', sans-serif" }}
+              className="px-6 py-2 flex items-center font-black uppercase tracking-[0.04em] whitespace-nowrap"
+              style={{
+                background: pillMatchBackground,
+                color: style.pillMatchTextColor,
+                fontFamily: pillFontStack,
+                fontSize: `${style.pillSizePx}px`,
+                lineHeight: 1.15,
+              }}
             >
               {matchLabel}
             </span>
           </div>
+          {interactiveEdit && dragOverride?.blockId === 'pill' && (
+            <span className="absolute -top-6 left-0 px-1.5 py-0.5 rounded bg-black/85 text-[#D7FF00] font-mono text-[14px] whitespace-nowrap">
+              Pill · {dragOverride.x}, {dragOverride.y}
+            </span>
+          )}
         </div>
+      )}
 
-        {/* Hero Banner Top 1 with 4 overlapping player cutouts */}
-        <div className="relative h-[282px] mt-[6px]">
-          {/* Blue hero bar */}
+      {/* Block 3: Hero Banner Top 1 + 4 Player Cutouts */}
+      {style.showBanner && (
+        <div
+          ref={(el) => {
+            blockRefs.current.banner = el;
+          }}
+          onPointerDown={(e) => handleBlockPointerDown(e, 'banner')}
+          className={`absolute w-[1728px] h-[282px] origin-top-left z-20 ${blockEditClass('banner')}`}
+          style={{
+            left: `${bannerPos.x}px`,
+            top: `${bannerPos.y}px`,
+            transform: bannerPos.scale === 1 ? 'none' : `scale(${bannerPos.scale})`,
+          }}
+        >
           <div
             data-ov-banner
-            className="absolute inset-x-0 bottom-0 h-[196px] flex items-center justify-end pr-[36px] overflow-hidden"
+            className="absolute inset-x-0 bottom-0 h-[196px] flex items-center justify-end pr-[28px] overflow-hidden"
             style={{
-              background: bannerGradient,
-              borderTop: `2px solid ${style.bannerBorderColor}`,
-              borderBottom: `2px solid ${style.bannerBorderColor}`,
+              background: bannerBackground,
+              opacity: style.bannerOpacity,
+              borderTop: `${style.bannerBorderPx}px solid ${style.bannerBorderColor}`,
+              borderBottom: `${style.bannerBorderPx}px solid ${style.bannerBorderColor}`,
+              borderLeft: `${style.bannerBorderPx}px solid ${style.bannerBorderColor}`,
+              borderRight: `${style.bannerBorderPx}px solid ${style.bannerBorderColor}`,
+              borderRadius: `${style.bannerRadiusPx}px`,
               boxShadow: '0 18px 46px rgba(0,0,0,0.42)',
             }}
           >
-            {/* Subtle sheen sweep */}
             <div
               data-ov-sheen
               className="pointer-events-none absolute inset-y-0 w-[260px] -skew-x-12"
@@ -452,14 +774,13 @@ export default function OverallRankingAnimatedView({
               }}
             />
 
-            {/* Right-side team identity & 3 stats */}
-            <div className="relative z-10 flex items-center gap-[26px]">
+            <div className="relative z-10 flex items-center gap-[20px]">
               {style.showTop1Flag && top1?.flagUrl && (
                 <img
                   data-ov-hero-info
                   src={top1.flagUrl}
                   alt=""
-                  className="w-[54px] h-[34px] object-cover border border-white/25 shadow"
+                  className="w-[52px] h-[34px] object-cover border border-white/25 shadow shrink-0"
                 />
               )}
               {style.showTop1Logo && top1?.logoUrl && (
@@ -467,35 +788,53 @@ export default function OverallRankingAnimatedView({
                   data-ov-hero-info
                   src={top1.logoUrl}
                   alt=""
-                  className="w-[136px] h-[136px] object-contain drop-shadow-[0_6px_16px_rgba(0,0,0,0.35)]"
+                  className="w-[126px] h-[126px] object-contain drop-shadow-[0_6px_16px_rgba(0,0,0,0.35)] shrink-0"
                 />
               )}
 
               <div className="flex flex-col">
-                <div className="grid items-center mb-1" style={{ gridTemplateColumns: '170px 180px 136px 190px' }}>
+                <div
+                  className="grid items-center mb-1"
+                  style={{ gridTemplateColumns: '250px 168px 132px 190px' }}
+                >
                   <span
-                    className="text-center text-[17px] font-bold uppercase tracking-[0.08em]"
-                    style={{ color: hexToRgba(style.bannerTextColor, 0.72), fontFamily: "'Oswald', sans-serif" }}
+                    className="text-center font-bold uppercase tracking-[0.08em]"
+                    style={{
+                      color: style.bannerLabelColor,
+                      fontFamily: bannerFontStack,
+                      fontSize: `${style.bannerLabelSizePx}px`,
+                    }}
                   >
                     TEAM
                   </span>
                   {heroStats.map((st) => (
                     <span
                       key={st.label}
-                      className="text-center text-[17px] font-bold uppercase tracking-[0.08em]"
-                      style={{ color: hexToRgba(style.bannerTextColor, 0.72), fontFamily: "'Oswald', sans-serif" }}
+                      className="text-center font-bold uppercase tracking-[0.08em] whitespace-nowrap"
+                      style={{
+                        color: style.bannerLabelColor,
+                        fontFamily: bannerFontStack,
+                        fontSize: `${style.bannerLabelSizePx}px`,
+                      }}
                     >
                       {st.label}
                     </span>
                   ))}
                 </div>
-                <div className="grid items-center" style={{ gridTemplateColumns: '170px 180px 136px 190px' }}>
+                <div
+                  className="grid items-center"
+                  style={{ gridTemplateColumns: '250px 168px 132px 190px' }}
+                >
                   <span
                     data-ov-hero-info
-                    className="text-center text-[64px] font-black uppercase leading-none truncate px-2"
-                    style={{ color: style.bannerTagColor, fontFamily: "'Oswald', sans-serif" }}
+                    className="text-center font-black uppercase leading-none whitespace-nowrap px-2"
+                    style={{
+                      color: style.bannerTagColor,
+                      fontFamily: bannerFontStack,
+                      fontSize: `${top1TagFitPx}px`,
+                    }}
                   >
-                    {top1?.teamTag || 'TEAM'}
+                    {top1TagText}
                   </span>
                   {heroStats.map((st) => (
                     <div
@@ -506,8 +845,12 @@ export default function OverallRankingAnimatedView({
                       <span
                         data-ov-count={Number.isFinite(st.numeric) ? '1' : undefined}
                         data-target={Number.isFinite(st.numeric) ? String(st.numeric) : undefined}
-                        className="text-[64px] font-black tabular-nums leading-none"
-                        style={{ color: style.bannerTextColor, fontFamily: "'Oswald', sans-serif" }}
+                        className="font-black tabular-nums leading-none whitespace-nowrap"
+                        style={{
+                          color: style.bannerTextColor,
+                          fontFamily: bannerFontStack,
+                          fontSize: `${style.bannerStatSizePx}px`,
+                        }}
                       >
                         {st.value}
                       </span>
@@ -518,7 +861,6 @@ export default function OverallRankingAnimatedView({
             </div>
           </div>
 
-          {/* 4 overlapping Top 1 player cutouts (clipped strictly at bottom edge of banner) */}
           {style.showPlayerCutouts && top1?.playerPhotos?.length > 0 && (
             <div className="absolute left-[26px] top-[-36px] bottom-[2px] w-[620px] overflow-hidden pointer-events-none z-20">
               {top1.playerPhotos.map((p) => (
@@ -541,20 +883,45 @@ export default function OverallRankingAnimatedView({
               ))}
             </div>
           )}
+          {interactiveEdit && dragOverride?.blockId === 'banner' && (
+            <span className="absolute -top-6 left-0 px-1.5 py-0.5 rounded bg-black/85 text-[#D7FF00] font-mono text-[14px] whitespace-nowrap">
+              Banner · {dragOverride.x}, {dragOverride.y}
+            </span>
+          )}
         </div>
+      )}
 
-        {/* 2-Column Standings Table (#1-#10 left, #11-#20 right) */}
-        <div className="grid grid-cols-2 gap-x-[28px] mt-[8px]">
-          <div className="flex flex-col" style={{ gap: `${style.rowGapPx}px` }}>
-            {renderColumnHeader()}
-            {leftCol.map(renderRow)}
+      {/* Block 4: 2-Column Table (#1–#10 / #11–#20) */}
+      {style.showTable && (
+        <div
+          ref={(el) => {
+            blockRefs.current.table = el;
+          }}
+          onPointerDown={(e) => handleBlockPointerDown(e, 'table')}
+          className={`absolute w-[1728px] origin-top-left z-10 ${blockEditClass('table')}`}
+          style={{
+            left: `${tablePos.x}px`,
+            top: `${tablePos.y}px`,
+            transform: tablePos.scale === 1 ? 'none' : `scale(${tablePos.scale})`,
+          }}
+        >
+          <div className="grid grid-cols-2" style={{ columnGap: `${style.tableColGapPx}px` }}>
+            <div className="flex flex-col" style={{ gap: `${style.rowGapPx}px` }}>
+              {renderColumnHeader()}
+              {leftCol.map(renderRow)}
+            </div>
+            <div className="flex flex-col" style={{ gap: `${style.rowGapPx}px` }}>
+              {renderColumnHeader()}
+              {rightCol.map(renderRow)}
+            </div>
           </div>
-          <div className="flex flex-col" style={{ gap: `${style.rowGapPx}px` }}>
-            {renderColumnHeader()}
-            {rightCol.map(renderRow)}
-          </div>
+          {interactiveEdit && dragOverride?.blockId === 'table' && (
+            <span className="absolute -top-6 left-0 px-1.5 py-0.5 rounded bg-black/85 text-[#D7FF00] font-mono text-[14px] whitespace-nowrap">
+              Jadual · {dragOverride.x}, {dragOverride.y}
+            </span>
+          )}
         </div>
-      </div>
+      )}
     </div>
   );
 }

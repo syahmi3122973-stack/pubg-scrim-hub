@@ -82,9 +82,9 @@ import LiveCaptureRightMonitor from './LiveCaptureRightMonitor';
 import { recordGlobalForensicEvent } from './liveForensicRecorder';
 import PmgcWidgetsEditorPanel from './PmgcWidgetsEditorPanel';
 import PlayerCutoutModal from './PlayerCutoutModal';
+import OverallRankingEditorPanel from './OverallRankingEditorPanel';
 import {
   OVERALL_RANKING_SOURCE_TYPE,
-  OVERALL_THEME_PRESETS,
   mergeOverallRankingSource,
 } from './overallRankingConfig';
 import { PmgcWidgetPreviewLayer } from '../../broadcast/components/ObsOverlayCanvas';
@@ -1307,6 +1307,7 @@ export default function OverlayMotionStudioView({
   const [pmgcTestEvent, setPmgcTestEvent] = useState(null);
   const [wwcdBumperEvent, setWwcdBumperEvent] = useState(null);
   const [overallReplaySignal, setOverallReplaySignal] = useState(0);
+  const [selectedOverallBlock, setSelectedOverallBlock] = useState('banner');
   const [playerCutoutOpen, setPlayerCutoutOpen] = useState(false);
   const [playerCutoutRowId, setPlayerCutoutRowId] = useState(null);
   const [pmgcResetSignal, setPmgcResetSignal] = useState(0);
@@ -12566,6 +12567,18 @@ export default function OverlayMotionStudioView({
                       wwcdBumperEvent={wwcdBumperEvent}
                       onClearWwcdBumper={() => setWwcdBumperEvent(null)}
                       overallReplaySignal={overallReplaySignal}
+                      overallInteractiveEdit={
+                        inspectorFocus === 'source' &&
+                        !editingSponsorImgId &&
+                        selectedSourceObj?.type === OVERALL_RANKING_SOURCE_TYPE
+                      }
+                      selectedOverallBlock={selectedOverallBlock}
+                      onSelectOverallBlock={(blk) => {
+                        setSelectedOverallBlock(blk);
+                        const ovSrc = activeSources.find((s) => s?.type === OVERALL_RANKING_SOURCE_TYPE);
+                        if (ovSrc) focusSourceById(ovSrc.id, null);
+                      }}
+                      onChangeOverallStyle={handleUpdateOverallRankingSource}
                     />
                     <PmgcWidgetPreviewLayer
                       widgets={config.overlayWidgets}
@@ -14334,271 +14347,18 @@ export default function OverlayMotionStudioView({
                 </div>
               </div>
             ) : selectedSourceObj.type === OVERALL_RANKING_SOURCE_TYPE ? (
-              (() => {
-                const ov = mergeOverallRankingSource(config.overallRankingSource);
-                const sortedOv = computeStandingsSorted(config.standings);
-                const top1Ov = sortedOv[0] || null;
-                const top1Raw = top1Ov
-                  ? (config.standings?.rows || []).find((r) => r.id === top1Ov.id) || null
-                  : null;
-                const top1Manual = top1Raw?.manualStats || { damage: '', knocks: '', avgSurvival: '' };
-                return (
-                  <div className="rounded-xl bg-[#0A0A0C] border border-blue-400/25 p-3.5 space-y-3.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <span className="block text-xs font-black uppercase tracking-wider text-blue-300">
-                          Animasi Overall Ranking (Transparent)
-                        </span>
-                        <span className="block text-[11px] text-zinc-400 mt-0.5">
-                          Auto-main semula bila Salad tukar scene di OBS. Top 1 &amp; 4 foto player ikut data live.
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleUpdateSource(selectedSourceObj.id, {
-                            visible: selectedSourceObj.visible === false,
-                          })
-                        }
-                        className={`px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider border cursor-pointer shrink-0 ${
-                          selectedSourceObj.visible !== false
-                            ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-200'
-                            : 'bg-zinc-900 border-white/10 text-zinc-400'
-                        }`}
-                      >
-                        {selectedSourceObj.visible !== false ? 'Aktif' : 'Sembunyi'}
-                      </button>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={handleTriggerOverallReveal}
-                        className="h-8 px-3 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-black inline-flex items-center gap-1.5 cursor-pointer transition"
-                      >
-                        <Play className="w-3.5 h-3.5 fill-current" />
-                        <span>Replay Reveal (Stage + Salad)</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={openPlayerCutoutForTop1}
-                        className="h-8 px-3 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/35 border border-indigo-400/40 text-indigo-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
-                      >
-                        <ImagePlus className="w-3.5 h-3.5" />
-                        <span>Urus Foto Player Top 1</span>
-                      </button>
-                    </div>
-
-                    {/* Theme Presets */}
-                    <div className="space-y-1.5">
-                      <span className="block text-[10px] font-bold uppercase tracking-wider text-zinc-400">
-                        Preset Tema Warna
-                      </span>
-                      <div className="flex flex-wrap gap-1.5">
-                        {OVERALL_THEME_PRESETS.map((preset) => (
-                          <button
-                            key={preset.id}
-                            type="button"
-                            onClick={() => {
-                              const { id: _id, label: _lbl, ...colors } = preset;
-                              handleUpdateOverallRankingSource(colors);
-                            }}
-                            className="h-7 px-2.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] font-bold text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer"
-                          >
-                            <span
-                              className="w-2.5 h-2.5 rounded-full border border-white/20"
-                              style={{ background: preset.bannerColor1 }}
-                            />
-                            {preset.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    {/* Option C: Top 1 Stats Mode */}
-                    <div className="rounded-lg bg-white/[0.03] border border-white/10 p-2.5 space-y-2">
-                      <span className="block text-[10px] font-bold uppercase tracking-wider text-zinc-300">
-                        3 Kotak Stat Banner Top 1 (Opsyen C)
-                      </span>
-                      <div className="grid grid-cols-2 gap-1.5">
-                        {[
-                          ['auto', 'Auto (Place / Elims / Total)'],
-                          ['manual', 'Manual (Damage / Knocks / Avg)'],
-                        ].map(([mode, lbl]) => (
-                          <button
-                            key={mode}
-                            type="button"
-                            onClick={() => handleUpdateOverallRankingSource({ statsMode: mode })}
-                            className={`h-8 px-2 rounded-lg border text-[10px] font-bold cursor-pointer transition ${
-                              ov.statsMode === mode
-                                ? 'bg-blue-500/20 border-blue-400/50 text-blue-200'
-                                : 'bg-zinc-950 border-white/10 text-zinc-400 hover:text-zinc-200'
-                            }`}
-                          >
-                            {lbl}
-                          </button>
-                        ))}
-                      </div>
-                      {ov.statsMode === 'manual' && top1Raw && (
-                        <div className="grid grid-cols-3 gap-2 pt-1">
-                          {[
-                            ['damage', ov.manualStatLabel1 || 'DAMAGE', '1900'],
-                            ['knocks', ov.manualStatLabel2 || 'KNOCKS', '8'],
-                            ['avgSurvival', ov.manualStatLabel3 || 'AVG. SURVIVAL', '27:57'],
-                          ].map(([k, lbl, ph]) => (
-                            <label key={k} className="space-y-0.5">
-                              <span className="block text-[9px] font-bold uppercase text-zinc-400 truncate">
-                                {lbl} ({top1Raw.teamTag || top1Raw.teamName})
-                              </span>
-                              <input
-                                type="text"
-                                defaultValue={top1Manual[k] || ''}
-                                key={`${top1Raw.id}-${k}-${top1Manual[k] || ''}`}
-                                placeholder={ph}
-                                onBlur={(e) => {
-                                  const nextStats = {
-                                    ...top1Manual,
-                                    [k]: e.target.value.trim(),
-                                  };
-                                  updateStandingsRow(
-                                    top1Raw.id,
-                                    { manualStats: nextStats },
-                                    { immediateRemote: true, flushNow: true }
-                                  );
-                                }}
-                                className="w-full h-7 px-2 rounded bg-zinc-950 border border-white/15 text-[11px] font-mono font-bold text-white focus:outline-none focus:border-blue-400"
-                              />
-                            </label>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Titles & Labels */}
-                    <div className="grid grid-cols-3 gap-2">
-                      {[
-                        ['titleText', 'Tajuk Utama', 'RANKING'],
-                        ['eventText', 'Nama Event', config.eventTitle || 'GEMPUR V23'],
-                        ['matchTextOverride', 'Match Override', config.standings?.matchLabel || 'MATCH 1'],
-                      ].map(([key, lbl, ph]) => (
-                        <label key={key} className="space-y-0.5">
-                          <span className="block text-[9px] font-bold uppercase text-zinc-400">
-                            {lbl}
-                          </span>
-                          <input
-                            type="text"
-                            value={ov[key] || ''}
-                            placeholder={ph}
-                            onChange={(e) =>
-                              handleUpdateOverallRankingSource({ [key]: e.target.value })
-                            }
-                            className="w-full h-7 px-2 rounded bg-zinc-950 border border-white/15 text-[11px] font-semibold text-white focus:outline-none focus:border-blue-400"
-                          />
-                        </label>
-                      ))}
-                    </div>
-
-                    {/* Designer Colors */}
-                    <div className="grid grid-cols-4 sm:grid-cols-6 gap-2">
-                      {[
-                        ['titleColor', 'Tajuk'],
-                        ['bannerColor1', 'Banner 1'],
-                        ['bannerColor2', 'Banner 2'],
-                        ['bannerBorderColor', 'Border'],
-                        ['bannerTagColor', 'Tag #1'],
-                        ['rowBgColor', 'Baris'],
-                        ['rowRank1Bg', 'Baris #1'],
-                        ['rowRank1Border', 'Bdr #1'],
-                        ['rowTotalColor', 'Total Pts'],
-                        ['pillBg', 'Pill 1'],
-                        ['pillAccentBg', 'Pill 2'],
-                        ['diamondColor', 'Diamond'],
-                      ].map(([k, lbl]) => (
-                        <label key={k} className="space-y-0.5">
-                          <span className="block text-[9px] font-bold uppercase text-zinc-400 truncate">
-                            {lbl}
-                          </span>
-                          <input
-                            type="color"
-                            value={ov[k]}
-                            onChange={(e) =>
-                              handleUpdateOverallRankingSource({ [k]: e.target.value })
-                            }
-                            className="w-full h-7 rounded bg-zinc-950 border border-white/15 cursor-pointer"
-                          />
-                        </label>
-                      ))}
-                    </div>
-
-                    {/* Sliders */}
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                      {[
-                        ['scale', 'Saiz', 0.6, 1.25, 0.01, (v) => `${v.toFixed(2)}×`],
-                        ['offsetY', 'Posisi Y', -160, 160, 2, (v) => `${v}px`],
-                        ['rowOpacity', 'Opacity Baris', 0.35, 1, 0.02, (v) => `${Math.round(v * 100)}%`],
-                        ['animDurationScale', 'Tempoh Anim', 0.5, 2, 0.05, (v) => `${v.toFixed(2)}×`],
-                        ['bannerGradAngle', 'Sudut Grad', 0, 360, 5, (v) => `${v}°`],
-                        ['rowGapPx', 'Jarak Baris', 0, 14, 1, (v) => `${v}px`],
-                        ['rowStaggerMs', 'Stagger Baris', 15, 100, 1, (v) => `${v}ms`],
-                      ].map(([k, lbl, min, max, step, fmt]) => (
-                        <label key={k} className="space-y-1">
-                          <span className="flex justify-between text-[9px] font-bold uppercase text-zinc-400">
-                            <span>{lbl}</span>
-                            <span className="font-mono text-zinc-200">{fmt(ov[k])}</span>
-                          </span>
-                          <input
-                            type="range"
-                            min={min}
-                            max={max}
-                            step={step}
-                            value={ov[k]}
-                            onChange={(e) =>
-                              handleUpdateOverallRankingSource({ [k]: Number(e.target.value) })
-                            }
-                            className="w-full accent-blue-500"
-                          />
-                        </label>
-                      ))}
-                    </div>
-
-                    {/* Feature Toggles */}
-                    <div className="flex flex-wrap gap-1.5">
-                      {[
-                        ['showPlayerCutouts', 'Foto Player'],
-                        ['showTop1Flag', 'Flag #1'],
-                        ['showTop1Logo', 'Logo #1'],
-                        ['showRankDiamonds', 'Diamond'],
-                        ['enablePlayerPop', 'Pop Player'],
-                        ['enableSheen', 'Kilauan #1'],
-                      ].map(([k, lbl]) => (
-                        <button
-                          key={k}
-                          type="button"
-                          onClick={() => handleUpdateOverallRankingSource({ [k]: !ov[k] })}
-                          className={`h-7 px-2.5 rounded-lg border text-[10px] font-bold cursor-pointer ${
-                            ov[k]
-                              ? 'bg-blue-500/20 border-blue-400/40 text-blue-200'
-                              : 'bg-zinc-950 border-white/10 text-zinc-500'
-                          }`}
-                        >
-                          {lbl}: {ov[k] ? 'ON' : 'OFF'}
-                        </button>
-                      ))}
-                    </div>
-
-                    <div className="flex justify-end pt-1 border-t border-white/[0.06]">
-                      <button
-                        type="button"
-                        onClick={() => removeActiveSceneSource(selectedSourceObj.id)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-500/10 border border-rose-500/25 text-rose-300 text-xs font-semibold cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        Padam Layer
-                      </button>
-                    </div>
-                  </div>
-                );
-              })()
+              <OverallRankingEditorPanel
+                config={config}
+                sourceObj={selectedSourceObj}
+                selectedBlock={selectedOverallBlock}
+                onSelectBlock={setSelectedOverallBlock}
+                onUpdateSource={(patch) => handleUpdateSource(selectedSourceObj.id, patch)}
+                onRemoveSource={() => removeActiveSceneSource(selectedSourceObj.id)}
+                onUpdateStyle={handleUpdateOverallRankingSource}
+                onReplayReveal={handleTriggerOverallReveal}
+                onOpenPlayerCutout={openPlayerCutoutForTop1}
+                onUpdateStandingsRow={updateStandingsRow}
+              />
             ) : isPmgcWidgetSourceType(selectedSourceObj.type) ? (
               <div className="space-y-2.5">
                 <PmgcWidgetsEditorPanel

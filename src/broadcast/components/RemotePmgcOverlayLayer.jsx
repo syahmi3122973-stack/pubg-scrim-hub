@@ -142,6 +142,10 @@ export default function RemotePmgcOverlayLayer({
   wwcdBumperEvent = null,
   onClearWwcdBumper = null,
   overallReplaySignal = 0,
+  overallInteractiveEdit = false,
+  selectedOverallBlock = null,
+  onSelectOverallBlock = null,
+  onChangeOverallStyle = null,
 }) {
   const isStageMode = mode === 'stage';
   const stageHostRef = useRef(null);
@@ -185,6 +189,18 @@ export default function RemotePmgcOverlayLayer({
         (activeScene.sources || []).some((s) => s?.type === 'ingame-standings'))
   );
 
+  const wwcdSourceAllowed = useMemo(() => {
+    const wwcdSrc = (activeScene?.sources || []).find((s) => s?.type === 'pmgc-wwcd-bumper');
+    return !wwcdSrc || wwcdSrc.visible !== false;
+  }, [activeScene?.sources]);
+
+  const showOverallAnimated = useMemo(() => {
+    const ovSrc = (activeScene?.sources || []).find((s) => s?.type === OVERALL_RANKING_SOURCE_TYPE);
+    return Boolean(ovSrc && ovSrc.visible !== false);
+  }, [activeScene?.sources]);
+
+  const shouldRenderLayer = isIngameScene || showOverallAnimated || Boolean(wwcdBumperEvent && wwcdSourceAllowed);
+
   const snapshot = useMemo(
     () => standingsToLeaderboard(config?.standings),
     [config?.standings]
@@ -214,7 +230,7 @@ export default function RemotePmgcOverlayLayer({
     updateScale();
     window.addEventListener('resize', updateScale);
     return () => window.removeEventListener('resize', updateScale);
-  }, [isStageMode]);
+  }, [isStageMode, shouldRenderLayer]);
 
   // Trigger tracker reset when parent bumps resetSignal (Stage Reset Trackers button / remote sync)
   useEffect(() => {
@@ -439,21 +455,7 @@ export default function RemotePmgcOverlayLayer({
     return sanitizeRemoteAssetUrl(matched?.logoUrl || wwcdBumperEvent.logoUrl || '');
   }, [wwcdBumperEvent, config?.standings?.rows]);
 
-  const wwcdSourceAllowed = useMemo(() => {
-    const scenes = Array.isArray(config?.scenes) ? config.scenes : [];
-    const activeSc = scenes.find((s) => s?.id === activeSceneId) || scenes[0] || null;
-    const wwcdSrc = (activeSc?.sources || []).find((s) => s?.type === 'pmgc-wwcd-bumper');
-    return !wwcdSrc || wwcdSrc.visible !== false;
-  }, [config?.scenes, activeSceneId]);
-
-  const showOverallAnimated = useMemo(() => {
-    const scenes = Array.isArray(config?.scenes) ? config.scenes : [];
-    const activeSc = scenes.find((s) => s?.id === activeSceneId) || scenes[0] || null;
-    const ovSrc = (activeSc?.sources || []).find((s) => s?.type === OVERALL_RANKING_SOURCE_TYPE);
-    return Boolean(ovSrc && ovSrc.visible !== false);
-  }, [config?.scenes, activeSceneId]);
-
-  if (!isIngameScene && !showOverallAnimated && !(wwcdBumperEvent && wwcdSourceAllowed)) return null;
+  if (!shouldRenderLayer) return null;
   const showCrown = false; // Replaced by UNSTOPPABLE banner via activeEvent / pinnedWidgetKey
   const crownedTeam =
     snapshot.leaderboard.find((t) => t.slotNumber === confirmedThroneSlot) ||
@@ -561,6 +563,10 @@ export default function RemotePmgcOverlayLayer({
               sourceConfig={config?.overallRankingSource}
               replaySignal={overallReplaySignal}
               isStageMode={isStageMode}
+              interactiveEdit={isStageMode && overallInteractiveEdit}
+              selectedBlock={selectedOverallBlock}
+              onSelectBlock={onSelectOverallBlock}
+              onChangeOverallStyle={onChangeOverallStyle}
             />
           </div>
         )}
