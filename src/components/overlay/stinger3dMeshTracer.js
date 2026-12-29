@@ -228,12 +228,14 @@ function marchingSquaresContours(alphaGrid, w, h, threshold = 110) {
   }
 
   const loops = [];
-  for (let i = 0; i < segments.length; i += 1) {
+  const MAX_LOOPS = 64;
+  for (let i = 0; i < segments.length && loops.length < MAX_LOOPS; i += 1) {
     if (segments[i].used) continue;
     const loop = [];
     let cur = segments[i];
     let guard = 0;
-    while (cur && !cur.used && guard < segments.length + 2) {
+    const maxSteps = Math.min(segments.length + 2, 1800);
+    while (cur && !cur.used && guard < maxSteps) {
       cur.used = true;
       loop.push([cur.ax, cur.ay]);
       const nextList = adj.get(keyPt(cur.bx, cur.by));

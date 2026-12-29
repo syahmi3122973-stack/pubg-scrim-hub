@@ -200,6 +200,7 @@ export default function Stinger3dStudioSection({ config, onChangeOverlayWidgets 
   const logoRef = useRef(null);
   const playRef = useRef({ isPlaying: true, loop: true });
   const exportAbortRef = useRef(false);
+  const isExportingRef = useRef(false);
 
   const supportedMime = useMemo(() => getSupportedWebmMimeType(), []);
 
@@ -294,7 +295,7 @@ export default function Stinger3dStudioSection({ config, onChangeOverlayWidgets 
       const dt = Math.min(50, Math.max(0, now - lastTs));
       lastTs = now;
       const ps = playRef.current;
-      if (ps.isPlaying) {
+      if (ps.isPlaying && !isExportingRef.current) {
         const m = getStinger3dMetrics(cfgRef.current);
         let nextMs = currentMsRef.current + dt * (cfgRef.current.speed || 1);
         if (nextMs >= m.totalMs) {
@@ -437,11 +438,13 @@ export default function Stinger3dStudioSection({ config, onChangeOverlayWidgets 
   const handleExportWebm = async () => {
     if (exporting || !supportedMime) return;
     exportAbortRef.current = false;
+    isExportingRef.current = true;
     setExporting(true);
     setExportProgress(0);
     setExportNotice('');
 
-    let offRenderer = null;
+    let createdTempRenderer = false;
+    let exportRenderer = null;
     try {
       await document.fonts?.ready?.catch(() => {});
       await ensureStingerFontsLoaded(cfgRef.current.fontFamily);
@@ -450,7 +453,13 @@ export default function Stinger3dStudioSection({ config, onChangeOverlayWidgets 
       offCanvas.width = outW;
       offCanvas.height = outH;
       const offCtx = offCanvas.getContext('2d', { alpha: true });
-      offRenderer = createStinger3dRenderer(outW, outH);
+      // Reuse the live preview WebGL context so Chromium/WebView2 never drops context or runs out of GPU slots
+      if (rendererRef.current) {
+        exportRenderer = rendererRef.current;
+      } else {
+        exportRenderer = createStinger3dRenderer(STINGER3D_WIDTH, STINGER3D_HEIGHT);
+        createdTempRenderer = true;
+      }
       if (!offCtx) throw new Error('Gagal cipta kanvas export.');
       offCtx.imageSmoothingEnabled = true;
       offCtx.imageSmoothingQuality = 'high';
@@ -493,7 +502,7 @@ export default function Stinger3dStudioSection({ config, onChangeOverlayWidgets 
         if (outW !== STINGER3D_WIDTH || outH !== STINGER3D_HEIGHT) {
           offCtx.scale(outW / STINGER3D_WIDTH, outH / STINGER3D_HEIGHT);
         }
-        offRenderer.renderFrame(offCtx, tRealMs * speed, curCfg, logoRef.current);
+        exportRenderer.renderFrame(offCtx, tRealMs * speed, curCfg, logoRef.current);
         offCtx.restore();
       };
 
@@ -567,11 +576,15 @@ export default function Stinger3dStudioSection({ config, onChangeOverlayWidgets 
     } catch (err) {
       setExportNotice(`Export gagal: ${err?.message || 'Tidak diketahui'}`);
     } finally {
-      try {
-        offRenderer?.dispose?.();
-      } catch {
-        // noop
+      if (createdTempRenderer) {
+        try {
+          exportRenderer?.dispose?.();
+        } catch {
+          // noop
+        }
       }
+      isExportingRef.current = false;
+      drawNow(currentMsRef.current);
       setExporting(false);
     }
   };

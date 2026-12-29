@@ -211,9 +211,9 @@ export function createStinger3dRenderer(outWidth = STINGER3D_WIDTH, outHeight = 
       canvas: glCanvas,
       alpha: true,
       antialias: true,
-      premultipliedAlpha: false,
+      premultipliedAlpha: true,
       preserveDrawingBuffer: true,
-      powerPreference: 'high-performance',
+      powerPreference: 'default',
     });
     glRenderer.setSize(outWidth, outHeight, false);
     glRenderer.setPixelRatio(1);
@@ -304,16 +304,33 @@ export function createStinger3dRenderer(outWidth = STINGER3D_WIDTH, outHeight = 
 
     if (cachedGeomKey !== gKey && cachedTraced?.shapes?.length) {
       cachedGeomKey = gKey;
-      const geom = new THREE.ExtrudeGeometry(cachedTraced.shapes, {
-        depth,
-        bevelEnabled: bevel > 0.002,
-        bevelThickness: bevel,
-        bevelSize: bevel * 0.78,
-        bevelOffset: 0,
-        bevelSegments: bevel > 0.002 ? 3 : 0,
-        curveSegments: 10,
-        steps: 1,
-      });
+      let geom = null;
+      try {
+        geom = new THREE.ExtrudeGeometry(cachedTraced.shapes, {
+          depth,
+          bevelEnabled: bevel > 0.002,
+          bevelThickness: bevel,
+          bevelSize: bevel * 0.78,
+          bevelOffset: 0,
+          bevelSegments: bevel > 0.002 ? 3 : 0,
+          curveSegments: 10,
+          steps: 1,
+        });
+      } catch {
+        // Fallback to pure mathematical Bezier emblem if a custom PNG contour self-intersects
+        const fallback = buildDefaultEsportsEmblemShapes();
+        cachedTraced = fallback;
+        geom = new THREE.ExtrudeGeometry(fallback.shapes, {
+          depth,
+          bevelEnabled: bevel > 0.002,
+          bevelThickness: bevel,
+          bevelSize: bevel * 0.78,
+          bevelOffset: 0,
+          bevelSegments: bevel > 0.002 ? 3 : 0,
+          curveSegments: 10,
+          steps: 1,
+        });
+      }
       // Center exact Z thickness around 0 so Y-rotation pivots through logo's true core!
       geom.translate(0, 0, -depth * 0.5);
       geom.computeVertexNormals();
@@ -816,7 +833,8 @@ export function createStinger3dRenderer(outWidth = STINGER3D_WIDTH, outHeight = 
     }
 
     // 4. Render True WebGL PBR 3D Extruded Mesh and composite cleanly onto 2D output canvas
-    if (!webglFailed && glRenderer && scene && camera && logoGroup && logoAlpha > 0.01) {
+    const ctxLost = glRenderer?.getContext?.()?.isContextLost?.() === true;
+    if (!webglFailed && !ctxLost && glRenderer && scene && camera && logoGroup && logoAlpha > 0.01) {
       rebuildLogoGeometry(logoSource, cfg);
 
       // Map 1080p pixel dimensions exactly into Three.js camera frustum at Z=0
@@ -843,7 +861,11 @@ export function createStinger3dRenderer(outWidth = STINGER3D_WIDTH, outHeight = 
         sheenLight.position.set(offsetXPx * worldPerPxX + sheenX, 0.35, 3.0);
       }
 
+      glRenderer.setRenderTarget(null);
+      glRenderer.clear(true, true, true);
       glRenderer.render(scene, camera);
+      // Force synchronous GPU flush so offscreen frame-stepped WebM capture never reads an empty framebuffer
+      glRenderer.getContext()?.finish?.();
 
       ctx.save();
       ctx.globalAlpha = logoAlpha;
@@ -854,6 +876,21 @@ export function createStinger3dRenderer(outWidth = STINGER3D_WIDTH, outHeight = 
         ctx.shadowOffsetY = 10;
       }
       ctx.drawImage(glCanvas, 0, 0, W, H);
+      ctx.restore();
+    } else if (logoAlpha > 0.01 && logoSource) {
+      // Safe 2D fallback ONLY if WebGL context is unavailable or lost on legacy GPUs
+      const sw = logoSource.naturalWidth || logoSource.width || cfg.logoSize;
+      const sh = logoSource.naturalHeight || logoSource.height || cfg.logoSize;
+      const box = cfg.logoSize * scaleMul;
+      const fit = Math.min(box / Math.max(1, sw), box / Math.max(1, sh));
+      const cosY = Math.max(0.08, Math.abs(Math.cos((yawDeg * Math.PI) / 180)));
+      const dw = sw * fit;
+      const dh = sh * fit;
+      ctx.save();
+      ctx.globalAlpha = logoAlpha;
+      ctx.translate(logoCxPx, logoCyPx);
+      ctx.scale(cosY, 1);
+      ctx.drawImage(logoSource, -dw / 2, -dh / 2, dw, dh);
       ctx.restore();
     }
   }
