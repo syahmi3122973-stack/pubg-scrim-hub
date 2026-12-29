@@ -503,7 +503,11 @@ export default function LiveCaptureRightMonitor({
                           placeholder="-"
                           onChange={(e) => {
                             const v = e.target.value;
-                            onUpdateRow?.(row.id, { rank: v === '' ? '' : Math.max(1, Math.min(25, Number(v) || 1)) });
+                            onUpdateRow?.(
+                              row.id,
+                              { rank: v === '' ? '' : Math.max(1, Math.min(25, Number(v) || 1)) },
+                              { immediateRemote: true, flushNow: true }
+                            );
                           }}
                           className="w-9 h-7 rounded bg-transparent hover:bg-white/[0.05] focus:bg-[#D7FF00]/10 focus:outline-none focus:ring-1 focus:ring-[#D7FF00] text-center text-[11px] font-bold text-zinc-200 disabled:opacity-45 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                         />
@@ -541,7 +545,7 @@ export default function LiveCaptureRightMonitor({
                             value={kills}
                             onChange={(e) => {
                               const nextK = Math.max(0, Math.min(99, Number(e.target.value) || 0));
-                              onUpdateRow?.(row.id, { kills: nextK });
+                              onUpdateRow?.(row.id, { kills: nextK }, { immediateRemote: true, flushNow: true });
                             }}
                             className={`w-10 h-7 rounded bg-transparent hover:bg-white/[0.05] focus:bg-[#D7FF00]/10 focus:outline-none focus:ring-1 focus:ring-[#D7FF00] text-center text-[12px] font-black disabled:opacity-45 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none ${
                               killPop ? 'text-[#D7FF00]' : kills > 0 ? 'text-white' : 'text-zinc-500'
@@ -565,7 +569,13 @@ export default function LiveCaptureRightMonitor({
                         <button
                           type="button"
                           disabled={isLocked}
-                          onClick={() => onUpdateRow?.(row.id, { eliminated: !eliminated })}
+                          onClick={() =>
+                            onUpdateRow?.(
+                              row.id,
+                              { eliminated: !eliminated },
+                              { immediateRemote: true, flushNow: true }
+                            )
+                          }
                           title="Klik untuk tukar status IN / OUT"
                           className={`w-10 h-6 rounded text-[9px] font-sans font-black uppercase tracking-wider border transition cursor-pointer disabled:opacity-45 ${
                             eliminated
@@ -590,7 +600,14 @@ export default function LiveCaptureRightMonitor({
                           return (
                             <button
                               type="button"
-                              onClick={() =>
+                              onClick={() => {
+                                if (!isLocked && (Number(rawRank) !== 1 || eliminated)) {
+                                  onUpdateRow?.(
+                                    row.id,
+                                    { rank: 1, eliminated: false },
+                                    { immediateRemote: true, flushNow: true, forceTakeRank: true }
+                                  );
+                                }
                                 onTriggerWwcdBumper?.({
                                   teamId: row.id,
                                   slot: slotNum,
@@ -599,8 +616,8 @@ export default function LiveCaptureRightMonitor({
                                   kills,
                                   match: `MATCH ${activeMatchIdx + 1}`,
                                   logoUrl: row.logoUrl || '',
-                                })
-                              }
+                                });
+                              }}
                               aria-label={`Papar animasi WWCD untuk ${row.teamName || teamLabel}`}
                               title={`Klik untuk papar animasi WWCD (${row.teamName || teamLabel}) terus ke OBS & Stage`}
                               className={`h-6 px-1.5 rounded text-[9px] font-sans font-black uppercase tracking-wider border inline-flex items-center justify-center gap-0.5 transition cursor-pointer ${

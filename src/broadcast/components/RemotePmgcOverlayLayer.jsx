@@ -434,7 +434,14 @@ export default function RemotePmgcOverlayLayer({
     return sanitizeRemoteAssetUrl(matched?.logoUrl || wwcdBumperEvent.logoUrl || '');
   }, [wwcdBumperEvent, config?.standings?.rows]);
 
-  if (!isIngameScene && !wwcdBumperEvent) return null;
+  const wwcdSourceAllowed = useMemo(() => {
+    const scenes = Array.isArray(config?.scenes) ? config.scenes : [];
+    const activeSc = scenes.find((s) => s?.id === activeSceneId) || scenes[0] || null;
+    const wwcdSrc = (activeSc?.sources || []).find((s) => s?.type === 'pmgc-wwcd-bumper');
+    return !wwcdSrc || wwcdSrc.visible !== false;
+  }, [config?.scenes, activeSceneId]);
+
+  if (!isIngameScene && !(wwcdBumperEvent && wwcdSourceAllowed)) return null;
   const showCrown = false; // Replaced by UNSTOPPABLE banner via activeEvent / pinnedWidgetKey
   const crownedTeam =
     snapshot.leaderboard.find((t) => t.slotNumber === confirmedThroneSlot) ||
@@ -535,7 +542,7 @@ export default function RemotePmgcOverlayLayer({
           </section>
         )}
 
-        {wwcdBumperEvent && (
+        {wwcdBumperEvent && wwcdSourceAllowed && (
           <WwcdBumperOverlayPlayer
             event={wwcdBumperEvent}
             bumperConfig={widgets.wwcdBumper}

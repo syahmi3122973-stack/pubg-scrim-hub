@@ -2600,7 +2600,7 @@ export default function OverlayMotionStudioView({
             if (cancelled) return;
             if (!route.isObs && document.visibilityState === 'hidden') return;
             const wsActive = remoteChannelRef.current?.state === 'joined';
-            const wsSilent = route.isObs && Date.now() - lastRemoteBroadcastAtRef.current > 4000;
+            const wsSilent = (route.isObs || isCasterOnly) && Date.now() - lastRemoteBroadcastAtRef.current > 4000;
             const minPollGapMs = wsSilent ? 2500 : 12000;
             if (wsActive && Date.now() - lastHydrateAt < minPollGapMs) return;
             if (!hasPendingDbSaveRef.current) {
@@ -3803,12 +3803,14 @@ export default function OverlayMotionStudioView({
       standings: 'Jadual Standings Live',
       'ingame-standings': 'Teks Live · In-Game Standings',
       'standings-frame-hud': 'Teks Live · Standings Match',
+      'pmgc-wwcd-bumper': 'Animasi WWCD (Bumper)',
       ...Object.fromEntries(PMGC_NATIVE_LAYER_SPECS.map((s) => [s.type, s.label])),
     };
     const pmgcSpec = PMGC_LAYER_SPEC_BY_TYPE[type];
     const mappedWidgetKey = SOURCE_TYPE_TO_WIDGET_KEY[type];
     const isSingleWidget =
       Boolean(pmgcSpec) ||
+      type === 'pmgc-wwcd-bumper' ||
       type === 'match-label' ||
       type === 'elim-notification' ||
       type === 'logo-loop' ||
@@ -3825,7 +3827,7 @@ export default function OverlayMotionStudioView({
       return;
     }
     const newSrc = normalizeSceneSource({
-      id: pmgcSpec ? pmgcSpec.id : `src-${type}-${Date.now()}`,
+      id: pmgcSpec ? pmgcSpec.id : type === 'pmgc-wwcd-bumper' ? 'src-pmgc-wwcd-bumper' : `src-${type}-${Date.now()}`,
       type,
       name: widgetLabels[type] || 'Source',
       visible: true,
@@ -4435,6 +4437,32 @@ export default function OverlayMotionStudioView({
               }
               return { ...m, scores: nextScores };
             });
+            // Instant ~0.5 KB LIVE_SCORE_DELTA fast-path so manual edits in Live Capture Sheets / Standings
+            // sync straight to Stage + Salad's Remote OBS & Caster Deck in ~100-250ms.
+            if (immediateRemote) {
+              const deltaIds = new Set([rowId, ...clearedRowIds]);
+              const deltaRows = nextRows
+                .filter((r) => deltaIds.has(r.id))
+                .map((r) => ({
+                  id: r.id,
+                  rank: r.rank ?? '',
+                  kills: Math.max(0, Number(r.kills) || 0),
+                  aliveCount: Boolean(r.eliminated)
+                    ? 0
+                    : Math.max(0, Math.min(4, Math.round(Number(r.aliveCount ?? 4)))),
+                  eliminated: Boolean(r.eliminated),
+                }));
+              if (deltaRows.length > 0) {
+                const deltaMsg = {
+                  type: 'LIVE_SCORE_DELTA',
+                  roomId,
+                  payload: { activeIdx, rows: deltaRows },
+                  timestamp: Date.now(),
+                };
+                postSyncMessage(channelRef.current, deltaMsg);
+                sendRemoteSyncMessage(remoteChannelRef.current, deltaMsg);
+              }
+            }
           }
         }
 
@@ -7507,13 +7535,35 @@ export default function OverlayMotionStudioView({
       <button
         type="button"
         disabled={isLocked}
-        title={isLocked ? 'Baris dikunci' : 'Togol WWCD (#1)'}
-        onClick={() =>
-          updateStandingsRow(row.id, {
-            rank: isWWCD ? '' : 1,
-            ...(isWWCD ? {} : { eliminated: false }),
-          })
-        }
+        title={isLocked ? 'Baris dikunci' : 'Togol WWCD (#1) + Animasi WWCD ke Stage & OBS'}
+        onClick={() => {
+          const applied = updateStandingsRow(
+            row.id,
+            {
+              rank: isWWCD ? '' : 1,
+              ...(isWWCD ? {} : { eliminated: false }),
+            },
+            { immediateRemote: true, flushNow: true }
+          );
+          if (applied === false) return;
+          if (!isWWCD) {
+            const wwcdSrc = activeSources.find((s) => s?.type === 'pmgc-wwcd-bumper');
+            if (!wwcdSrc || wwcdSrc.visible !== false) {
+              const slotNum = Number(row.slot) || 1;
+              handleTriggerWwcdBumper({
+                teamId: row.id,
+                slot: slotNum,
+                tag: row.teamTag || row.teamName || `SLOT ${slotNum}`,
+                name: row.teamName || row.teamTag || `SLOT ${slotNum}`,
+                kills: Math.max(0, Number(row.kills) || 0),
+                match: `MATCH ${activeMatchIdx + 1}`,
+                logoUrl: row.logoUrl || '',
+              });
+            }
+          } else {
+            handleStopWwcdBumper();
+          }
+        }}
         className={`px-2 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider transition active:scale-95 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
           isWWCD
             ? 'bg-[#D7FF00] text-zinc-950 shadow-xs font-bold'
@@ -12464,6 +12514,15 @@ export default function OverlayMotionStudioView({
                           <span className="truncate">{spec.label}</span>
                         </button>
                       ))}
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => handleAddSourceType('pmgc-wwcd-bumper')}
+                        className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs text-amber-200 hover:bg-amber-500/15 cursor-pointer"
+                      >
+                        <Trophy className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                        <span className="truncate">Animasi WWCD (Bumper)</span>
+                      </button>
                       {!isDerhakaMaster && (
                         <>
                           <div className="my-1 border-t border-white/[0.08]" />
@@ -12658,6 +12717,8 @@ export default function OverlayMotionStudioView({
                               <Trophy className="w-3.5 h-3.5 text-[#D7FF00] shrink-0" />
                             ) : src.type === 'pmgc-status-pill' ? (
                               <Activity className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                            ) : src.type === 'pmgc-wwcd-bumper' ? (
+                              <Trophy className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                             ) : src.type === 'standings' ||
                               src.type === 'ingame-standings' ||
                               src.type === 'standings-frame-hud' ? (
@@ -13811,6 +13872,81 @@ export default function OverlayMotionStudioView({
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     Padam
+                  </button>
+                </div>
+              </div>
+            ) : selectedSourceObj.type === 'pmgc-wwcd-bumper' ? (
+              <div className="rounded-xl bg-[#0A0A0C] border border-amber-400/25 p-3.5 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <span className="block text-xs font-black uppercase tracking-wider text-amber-300">
+                      Animasi WWCD (Bumper)
+                    </span>
+                    <span className="block text-[11px] text-zinc-400 mt-0.5">
+                      Dipacu automatik ke Stage, OBS &amp; Salad apabila tekan WIN / WWCD di Sheets.
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleUpdateSource(selectedSourceObj.id, { visible: selectedSourceObj.visible === false })}
+                    className={`px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider border cursor-pointer shrink-0 ${
+                      selectedSourceObj.visible !== false
+                        ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-200'
+                        : 'bg-zinc-900 border-white/10 text-zinc-400'
+                    }`}
+                  >
+                    {selectedSourceObj.visible !== false ? 'Aktif' : 'Sembunyi'}
+                  </button>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const rows = Array.isArray(config.standings?.rows) ? config.standings.rows : [];
+                      const winner =
+                        rows.find((r) => !r.hidden && Number(r.rank) === 1) ||
+                        rows.find((r) => !r.hidden && (r.teamName || r.teamTag)) ||
+                        null;
+                      handleTriggerWwcdBumper({
+                        teamId: winner?.id || 'wwcd-test',
+                        slot: Number(winner?.slot) || 1,
+                        tag: winner?.teamTag || winner?.teamName || 'WWCD',
+                        name: winner?.teamName || winner?.teamTag || 'WINNER',
+                        kills: Math.max(0, Number(winner?.kills) || 12),
+                        match: `MATCH ${activeMatchIdx + 1}`,
+                        logoUrl: winner?.logoUrl || '',
+                      });
+                    }}
+                    className="h-8 px-3 rounded-lg bg-amber-400 hover:bg-amber-300 text-zinc-950 text-xs font-black uppercase tracking-wider inline-flex items-center gap-1.5 cursor-pointer transition"
+                  >
+                    <Trophy className="w-3.5 h-3.5" />
+                    <span>Uji Animasi WWCD</span>
+                  </button>
+                  {wwcdBumperEvent && (
+                    <button
+                      type="button"
+                      onClick={handleStopWwcdBumper}
+                      className="h-8 px-3 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/40 text-rose-200 text-xs font-bold cursor-pointer transition"
+                    >
+                      Henti
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('anim-studio')}
+                    className="h-8 px-3 rounded-lg bg-[#D7FF00]/15 hover:bg-[#D7FF00]/25 border border-[#D7FF00]/40 text-[#D7FF00] text-xs font-bold cursor-pointer transition"
+                  >
+                    Edit Gaya WWCD →
+                  </button>
+                </div>
+                <div className="flex justify-end pt-1 border-t border-white/[0.06]">
+                  <button
+                    type="button"
+                    onClick={() => removeActiveSceneSource(selectedSourceObj.id)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-500/10 border border-rose-500/25 text-rose-300 text-xs font-semibold cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Padam Layer
                   </button>
                 </div>
               </div>
