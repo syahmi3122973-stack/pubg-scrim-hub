@@ -192,14 +192,23 @@ export function applyBetaCardPostProcess(card, srcCtx, onnxMap = {}, emaStateMap
   let elimsVetoed = false;
   if (elimsRes) {
     const prevElims = Boolean(card.hasElimsBadge);
+    const cardMaxRowLuma = Array.isArray(card.rowMaxLumas) && card.rowMaxLumas.length > 0
+      ? Math.max(...card.rowMaxLumas.map((n) => Number(n) || 0))
+      : Number(card.p98IgnLuma ?? 255);
     if (prevElims && !elimsRes.detected && Number(card.p98IgnLuma ?? 0) >= 135) {
       card.hasElimsBadge = false;
       card.isEliminated = false;
       card.mlElimsConfirmed = false;
       elimsVetoed = true;
       notes.push(`elims_veto:${elimsRes.prob}`);
-    } else if (elimsRes.detected && elimsRes.prob >= 0.78) {
-      // Actual circular "ELIMINATED" badge confirmed by ML — flag OUT immediately (kills confirm separately)
+    } else if (
+      elimsRes.detected &&
+      elimsRes.prob >= 0.9 &&
+      Boolean(card.isDimmed) &&
+      Number(card.p98IgnLuma ?? 255) < 160 &&
+      cardMaxRowLuma < 175
+    ) {
+      // Actual circular "ELIMINATED" badge on a genuinely dimmed card (never bright alive rows p98~210-235)
       card.hasElimsBadge = true;
       card.isEliminated = true;
       card.mlElimsConfirmed = true;

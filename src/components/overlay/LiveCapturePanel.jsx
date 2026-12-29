@@ -2268,11 +2268,11 @@ export default function LiveCapturePanel({
           // for 60s+ when header OCR lags or misreads Team YY by 1-2 teams.
           const rowLumasNow = Array.isArray(card.rowMaxLumas) ? card.rowMaxLumas.map((n) => Number(n) || 0) : [];
           const maxRowLumaNow = rowLumasNow.length > 0 ? Math.max(...rowLumasNow) : 0;
-          const mlCircleElims = Boolean(card.mlElimsConfirmed);
-          const hasConfirmedElimsStamp = mlCircleElims || Boolean(card.hasElimsBadge && card.isDimmed && cardP98 < 162);
-          const hasStrongAliveRow = !card.hasElimsBadge && maxRowLumaNow >= 190;
-          // Push OUT immediately as soon as the circular ELIMINATED badge appears (kill count keeps double-confirming separately)
-          const instantElimProof = mlCircleElims || Boolean(hasConfirmedElimsStamp && maxRowLumaNow < 178);
+          const hasStrongAliveRow = maxRowLumaNow >= 180;
+          const mlCircleElims = Boolean(card.mlElimsConfirmed && card.isDimmed && cardP98 < 162 && !hasStrongAliveRow);
+          const hasConfirmedElimsStamp = mlCircleElims || Boolean(card.hasElimsBadge && card.isDimmed && cardP98 < 162 && !hasStrongAliveRow);
+          // 1-scan instant OUT whenever circular ELIMINATED badge appears on a dimmed card (kill count keeps double-confirming separately)
+          const instantElimProof = Boolean(hasConfirmedElimsStamp && maxRowLumaNow < 175);
           const hudAllowsAnotherOut =
             maxAllowedOutByHud === null ||
             curElimTotalNow < maxAllowedOutByHud ||
@@ -2280,7 +2280,7 @@ export default function LiveCapturePanel({
           const canAdvanceElim =
             !nextEliminated &&
             (card.isEliminated || instantElimProof) &&
-            (mlCircleElims || cardP98 < 162) &&
+            cardP98 < 162 &&
             !hasStrongAliveRow &&
             (hudAllowsAnotherOut || hasConfirmedElimsStamp);
           const effectiveNeededElimFrames = instantElimProof
