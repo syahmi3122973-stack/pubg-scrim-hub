@@ -408,6 +408,10 @@ export default function LiveCapturePanel({
   const [finalizingResultMsg, setFinalizingResultMsg] = useState('');
   const [resultDropActive, setResultDropActive] = useState(false);
   const [isSweepingResult, setIsSweepingResult] = useState(false);
+  const [resultTargetSrc, setResultTargetSrc] = useState('B');
+  const [manualResultRankCount, setManualResultRankCount] = useState(0);
+  const [isSnappingResult, setIsSnappingResult] = useState(false);
+  const manualResultBlocksRef = useRef({ matchIdx: -1, map: new Map() });
   const [endgameTurbo, setEndgameTurbo] = useState(false);
   const finalResultInputRef = useRef(null);
   const forensicStatsRef = useRef({ motionSkipped: 0, partialSkipped: 0, lastMotionPct: 0, lastScanMs: 0 });
@@ -1339,7 +1343,7 @@ export default function LiveCapturePanel({
   }, [ensureWorker, stopSourceStream]);
 
   const applyStabilityAndSync = useCallback(
-    (scanResults, targetMatchIdx = activeMatchIdxRef.current) => {
+    (scanResults, targetMatchIdx = activeMatchIdxRef.current, prefetchedOnnxBySource = null) => {
       if (targetMatchIdx !== activeMatchIdxRef.current) return;
       const validResults = scanResults.filter((r) => r && r.scan?.ok);
       if (validResults.length === 0) return;
@@ -1516,18 +1520,22 @@ export default function LiveCapturePanel({
         }
       }
 
-      // Ignore empty/placeholder slots when a roster is configured in Sheets so they never inflate totalSquads or absorb noise hits
+      // Ignore empty/placeholder & absent DNS slots so a 16-team room in a 20-team Sheet never inflates totalSquads
+      const absentDnsCount = Object.values(stabilityRef.current || {}).filter((s) => s?.absentDns).length;
+      const nonDnsActiveRows = Math.max(4, activeRows.length - absentDnsCount);
       const observedActiveSlots = Object.keys(stabilityRef.current).filter(
-        (s) => !hasConfiguredRoster || rowBySlot.has(Number(s))
+        (s) => (!hasConfiguredRoster || rowBySlot.has(Number(s))) && !stabilityRef.current[s]?.absentDns
       ).length;
       const totalSquads =
         lobbyTeamsRef.current && lobbyTeamsRef.current >= 4 && lobbyTeamsRef.current <= activeRows.length
           ? lobbyTeamsRef.current
           : hasConfiguredRoster
-          ? Math.max(activeRows.length, observedActiveSlots)
+          ? Math.max(nonDnsActiveRows, observedActiveSlots)
           : Math.max(rowBySlot.size || 20, Object.keys(stabilityRef.current).length);
 
-      const curElimSquadCount = Object.values(stabilityRef.current || {}).filter((s) => s?.eliminated).length;
+      const curElimSquadCount = Object.values(stabilityRef.current || {}).filter(
+        (s) => s?.eliminated && !s?.absentDns
+      ).length;
       const maxRealisticRem = Math.max(1, totalSquads - Math.max(0, curElimSquadCount - 2));
       // PUBG Physics floor: header "Team Y" cannot be lower than unique bright alive cards across ALL active screens (A+B+C)
       const visibleAliveSlotSet = new Set();
@@ -1588,12 +1596,12 @@ export default function LiveCapturePanel({
         } else {
           rawRem = sortedRem[0];
         }
-        // Lock true match lobby size early so absent/AFK Sheet teams (e.g. #21 on Miramar) never inflate placement math
+        // Lock true match lobby size early so absent/AFK Sheet teams (e.g. 16 teams in a 20-team Sheet) never inflate placement math
         if (
           !lobbyTeamsRef.current &&
           curElimSquadCount <= 1 &&
           hasConfiguredRoster &&
-          rawRem >= Math.max(4, activeRows.length - 4) &&
+          rawRem >= Math.max(4, activeRows.length - 8) &&
           rawRem <= activeRows.length
         ) {
           lobbyTeamsRef.current = rawRem;
@@ -1769,12 +1777,14 @@ export default function LiveCapturePanel({
       const batchUpdates = [];
       let didUpdate = false;
 
-      // Engine Testing Beta (Phase 4): isolated hybrid router per source canvas (A & B safe in dual mode!)
+      // Engine Testing Beta (Phase 4): isolated hybrid router per source canvas using SAME-FRAME ONNX (never 1-frame stale!)
       if (engineSourceRef.current === BETA_ENGINE_KEY && validResults.length > 0) {
         const onnxFreshBySource =
-          Date.now() - latestBetaOnnxRef.current.ts <= 3500
-            ? latestBetaOnnxRef.current.bySource || {}
-            : {};
+          prefetchedOnnxBySource && Object.keys(prefetchedOnnxBySource).length > 0
+            ? prefetchedOnnxBySource
+            : Date.now() - latestBetaOnnxRef.current.ts <= 3500
+              ? latestBetaOnnxRef.current.bySource || {}
+              : {};
         for (const { slotKey: betaSlotKey, scan: betaScan } of validResults) {
           const onnxFresh = onnxFreshBySource[betaSlotKey] || {};
           const wCanvasBeta = workCanvasRefs.current[betaSlotKey] || workCanvasRefs.current.A;
@@ -2226,7 +2236,7 @@ export default function LiveCapturePanel({
           let newlyElimCommit = false;
           let reviveAliveCommit = false;
 
-          const preLoopElimCount = Object.values(nextStability).filter((s) => s?.eliminated).length;
+          const preLoopElimCount = Object.values(nextStability).filter((s) => s?.eliminated && !s?.absentDns).length;
           const estRemainingSquads = Math.max(0, totalSquads - preLoopElimCount);
           const neededElimFrames =
             isRunningRef.current && syncModeRef.current === 'live'
@@ -2317,7 +2327,7 @@ export default function LiveCapturePanel({
             }
           }
           // Physics invariant: never allow more OUT teams than (totalSquads - Team YY HUD)
-          const curElimTotalNow = Object.values(nextStability).filter((s) => s?.eliminated).length;
+          const curElimTotalNow = Object.values(nextStability).filter((s) => s?.eliminated && !s?.absentDns).length;
           const maxAllowedOutByHud =
             Number.isFinite(stableRemainingTeams) && stableRemainingTeams >= 1 && totalSquads >= stableRemainingTeams
               ? Math.max(0, totalSquads - stableRemainingTeams)
@@ -2383,10 +2393,16 @@ export default function LiveCapturePanel({
                 });
               } else {
                 const visibleAliveCount = scan.cards.filter((c) => c.isOccupied && !c.isEliminated).length;
-                const saneFloor =
-                  usedRanks.size < totalSquads - 5
-                    ? Math.max(2, totalSquads - usedRanks.size - 4, visibleAliveCount + 1)
-                    : Math.max(2, visibleAliveCount + 1);
+                const isEndgameHud =
+                  Number.isFinite(stableRemainingTeams) &&
+                  stableRemainingTeams >= 1 &&
+                  stableRemainingTeams <= 5 &&
+                  visibleAliveCards <= 5;
+                const saneFloor = isEndgameHud
+                  ? Math.max(2, visibleAliveCount + 1)
+                  : usedRanks.size < totalSquads - 5
+                  ? Math.max(2, totalSquads - usedRanks.size - 4, visibleAliveCount + 1)
+                  : Math.max(2, visibleAliveCount + 1);
                 const saneCeil =
                   usedRanks.size >= 4 && totalSquads >= 6
                     ? Math.min(totalSquads, Math.max(2, estRemainingSquads + 2))
@@ -2999,10 +3015,16 @@ export default function LiveCapturePanel({
         if (baseCards.length > 0 || validResults.length > 1 || stableRemainingPlayers !== null || stableRemainingTeams !== null) {
           const sendObserve = async () => {
             let onnxMap = {};
-            const onnxBySource = {};
+            const onnxBySource = prefetchedOnnxBySource ? { ...prefetchedOnnxBySource } : {};
+            if (prefetchedOnnxBySource) {
+              for (const part of Object.values(prefetchedOnnxBySource)) {
+                if (part && typeof part === 'object') onnxMap = { ...onnxMap, ...part };
+              }
+            }
             try {
-              // Run batched ONNX on EVERY active screen (A, B, C) and scope Beta cache per sourceKey
+              // Run batched ONNX on EVERY active screen (A, B, C) not already prefetched for Beta same-frame fusion
               for (const vr of validResults) {
+                if (onnxBySource[vr.slotKey]) continue;
                 const vc = workCanvasRefs.current[vr.slotKey];
                 const vctx = vc?.getContext?.('2d', { willReadFrequently: true });
                 const vCards = (vr.scan?.cards || []).filter((c) => c.isOccupied && c.slot && !c.skippedOverlap);
@@ -3023,7 +3045,7 @@ export default function LiveCapturePanel({
                 latestBetaOnnxRef.current = { ts: Date.now(), map: onnxMap, bySource: onnxBySource };
               }
             } catch {
-              onnxMap = {};
+              if (!prefetchedOnnxBySource) onnxMap = {};
             }
             // Log TESS_ONNX_DISAGREE across ALL active screens (A/B/C) with each screen's own canvas & ONNX slice
             for (const vr of validResults) {
@@ -3275,7 +3297,50 @@ export default function LiveCapturePanel({
       if (captureMode === 'triple' && streamsRef.current.C) tasks.push(processOneSource('C'));
       if (tasks.length === 0) return;
       const results = await Promise.all(tasks);
-      applyStabilityAndSync(results, cycleMatchIdx);
+      // Same-frame ONNX pre-fetch for Engine Testing Beta (~25-35ms Rust batch) so Beta NEVER fuses 1-cycle-stale kills
+      let prefetchedOnnxBySource = null;
+      if (engineSourceRef.current === BETA_ENGINE_KEY) {
+        const okRes = results.filter((r) => r && r.scan?.ok && !r.scan?.isPostMatchResult);
+        if (okRes.length > 0) {
+          const mapBySrc = {};
+          let mergedMap = {};
+          await Promise.all(
+            okRes.map(async (vr) => {
+              try {
+                const vc = workCanvasRefs.current[vr.slotKey];
+                const vctx = vc?.getContext?.('2d', { willReadFrequently: true });
+                const vCards = (vr.scan?.cards || []).filter((c) => c.isOccupied && c.slot && !c.skippedOverlap);
+                const bin = vctx && vCards.length > 0 ? packKillBatchBinary(vctx, vCards) : null;
+                if (!bin) return;
+                const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
+                const tid = ac ? window.setTimeout(() => ac.abort(), 350) : null;
+                try {
+                  const kr = await fetch('http://127.0.0.1:3030/api/engine/infer-kill-batch', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/octet-stream' },
+                    body: bin,
+                    signal: ac?.signal,
+                  });
+                  if (kr.ok) {
+                    const part = (await kr.json()) || {};
+                    mapBySrc[vr.slotKey] = part;
+                    mergedMap = { ...mergedMap, ...part };
+                  }
+                } finally {
+                  if (tid !== null) window.clearTimeout(tid);
+                }
+              } catch {
+                // Local :3030 optional; Beta gracefully falls back to Tesseract
+              }
+            })
+          );
+          if (Object.keys(mapBySrc).length > 0) {
+            prefetchedOnnxBySource = mapBySrc;
+            latestBetaOnnxRef.current = { ts: Date.now(), map: mergedMap, bySource: mapBySrc };
+          }
+        }
+      }
+      applyStabilityAndSync(results, cycleMatchIdx, prefetchedOnnxBySource);
 
       // Step ADB Auto-Scroll skipping dead OUT pages and tightening hold in Endgame Turbo
       // Single: scrolls Emulator A | Dual: scrolls ONLY Emulator B (#12–#20 <-> #21–#22) | Triple (A+B+C): NO ADB needed!
@@ -4562,12 +4627,14 @@ export default function LiveCapturePanel({
   );
 
   const runPostMatchFullResultSweep = useCallback(
-    async (autoTriggered = false) => {
+    async (autoTriggered = false, preferredSrcKey = null) => {
       if (postResultSweepRef.current.active) return false;
+      const pickOrder = [preferredSrcKey || resultTargetSrc, 'B', 'A', 'C'].filter(Boolean);
       const targetSrcKey =
-        captureModeRef.current !== 'single' && streamsRef.current.B && videoRefs.current.B?.videoWidth
-          ? 'B'
-          : 'A';
+        pickOrder.find((k) => streamsRef.current[k] && videoRefs.current[k]?.videoWidth) ||
+        preferredSrcKey ||
+        resultTargetSrc ||
+        'B';
       const video = videoRefs.current[targetSrcKey];
       const stream = streamsRef.current[targetSrcKey];
       if (!video || !stream || video.readyState < 2 || !video.videoWidth) {
@@ -5020,8 +5087,136 @@ export default function LiveCapturePanel({
         setFinalizingResultMsg('');
       }
     },
-    [buildEffectiveResultRoster, ensureWorker, commitFinalMatchResults, appendLog]
+    [buildEffectiveResultRoster, ensureWorker, commitFinalMatchResults, appendLog, resultTargetSrc]
   );
+
+  // Manual Screen Result OCR (zero ADB): snap the currently visible Black-Yellow Result page on chosen screen A/B/C
+  // using the exact same high-accuracy pubgOcrEngine.js pipeline as OCR Scanner (Upload Akhir), accumulating ranks across scrolls.
+  const handleSnapResultFromScreen = useCallback(async () => {
+    if (isSnappingResult || isSweepingResult) return;
+    const srcKey =
+      streamsRef.current[resultTargetSrc] && videoRefs.current[resultTargetSrc]?.videoWidth
+        ? resultTargetSrc
+        : ['A', 'B', 'C'].find((k) => streamsRef.current[k] && videoRefs.current[k]?.videoWidth);
+    if (!srcKey) {
+      const msg = `Sumber ${resultTargetSrc} belum disambung — sambung skrin yang memaparkan Result Hitam Kuning dahulu.`;
+      setSensorAlertBanner(msg);
+      appendLog('warn', msg);
+      return;
+    }
+    const video = videoRefs.current[srcKey];
+    if (!video || video.readyState < 2 || !video.videoWidth) {
+      const msg = `Video Sumber ${srcKey} belum sedia — pastikan tetingkap tidak diminimumkan.`;
+      setSensorAlertBanner(msg);
+      appendLog('warn', msg);
+      return;
+    }
+
+    const matchTargetIdx = activeMatchIdxRef.current;
+    if (manualResultBlocksRef.current.matchIdx !== matchTargetIdx) {
+      manualResultBlocksRef.current = { matchIdx: matchTargetIdx, map: new Map() };
+      setManualResultRankCount(0);
+    }
+
+    setIsSnappingResult(true);
+    setSensorAlertBanner('');
+    setFinalizingResultMsg(`Imbas OCR Result Sumber ${srcKey}…`);
+    try {
+      const canvas = document.createElement('canvas');
+      // Match OCR Scanner (1080p) clarity so thin digits & gold right cards read identically to uploaded screenshots
+      const scale = video.videoHeight > 1080 ? 1080 / video.videoHeight : 1;
+      canvas.width = Math.round(video.videoWidth * scale);
+      canvas.height = Math.round(video.videoHeight * scale);
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+      const geo = detectPostMatchResultScreen(ctx, canvas.width, canvas.height);
+      if (!geo) {
+        const msg = `Skrin Result Hitam Kuning (#1/#2 & kolum emas) tidak dikesan di Sumber ${srcKey}. Pilih skrin yang betul (A/B/C).`;
+        setSensorAlertBanner(msg);
+        appendLog('warn', msg);
+        return;
+      }
+
+      const workerPool = await ensureWorker();
+      const blocksMap = manualResultBlocksRef.current.map;
+      const page = await extractPostMatchPageBlocksFromCanvas(canvas, ctx, workerPool, geo, {
+        includeTopTwo: !blocksMap.has(1) || !blocksMap.has(2),
+        includeRight: true,
+        skipClipped: false,
+      });
+
+      const grabbedRanks = [];
+      for (const cand of [...(page.blocks || []), ...(page.rightBlocks || [])]) {
+        if (!cand || !cand.rank || cand.rank < 1 || cand.rank > 25) continue;
+        const prev = blocksMap.get(cand.rank);
+        if (
+          !prev ||
+          (cand.players?.length || 0) > (prev.players?.length || 0) ||
+          ((cand.players?.length || 0) === (prev.players?.length || 0) && (cand.totalKills || 0) > (prev.totalKills || 0))
+        ) {
+          blocksMap.set(cand.rank, cand);
+        }
+        if (!grabbedRanks.includes(cand.rank)) grabbedRanks.push(cand.rank);
+      }
+      grabbedRanks.sort((a, b) => a - b);
+      setManualResultRankCount(blocksMap.size);
+
+      const oCanvas = overlayRefs.current[srcKey];
+      if (oCanvas) {
+        oCanvas.width = canvas.width;
+        oCanvas.height = canvas.height;
+        const b1 = blocksMap.get(1);
+        const b2 = blocksMap.get(2);
+        drawCalibrationOverlay(oCanvas, cropsRef.current[srcKey], {
+          isPostMatchResult: true,
+          postGeo: geo,
+          postMatch: {
+            wwcd: b1 ? { totalKills: b1.totalKills } : null,
+            second: b2 ? { totalKills: b2.totalKills } : null,
+            rightBlocks: page.rightBlocks,
+            rightOverlayMeta: page.rightOverlayMeta,
+          },
+        });
+      }
+
+      if (grabbedRanks.length === 0) {
+        appendLog('warn', `OCR Skrin ${srcKey}: tiada rank jelas ditemui pada paparan ini — cuba laraskan scroll sedikit.`);
+      } else {
+        appendLog(
+          'info',
+          `OCR Skrin ${srcKey}: berjaya baca ${grabbedRanks.map((r) => `#${r}`).join(', ')} (terkumpul ${blocksMap.size} rank — scroll & klik lagi, atau tekan Simpan).`
+        );
+      }
+    } catch (err) {
+      const msg = `Gagal OCR Skrin ${srcKey}: ${err?.message || 'Ralat tidak diketahui'}`;
+      setSensorAlertBanner(msg);
+      appendLog('error', msg);
+    } finally {
+      setIsSnappingResult(false);
+      setFinalizingResultMsg('');
+    }
+  }, [isSnappingResult, isSweepingResult, resultTargetSrc, ensureWorker, appendLog]);
+
+  const handleCommitManualResultSnaps = useCallback(() => {
+    const blocksMap = manualResultBlocksRef.current.map;
+    if (!blocksMap || blocksMap.size === 0) return;
+    const matchTargetIdx = activeMatchIdxRef.current;
+    const effectiveRoster = buildEffectiveResultRoster();
+    const scanOut = finalizeMatchResultBlocks(blocksMap, effectiveRoster);
+    commitFinalMatchResults(scanOut, matchTargetIdx, {
+      labelPrefix: `OCR SKRIN ${resultTargetSrc} (${blocksMap.size} RANK)`,
+      stopAfter: false,
+    });
+    manualResultBlocksRef.current = { matchIdx: matchTargetIdx, map: new Map() };
+    setManualResultRankCount(0);
+  }, [buildEffectiveResultRoster, commitFinalMatchResults, resultTargetSrc]);
+
+  const handleClearManualResultSnaps = useCallback(() => {
+    manualResultBlocksRef.current = { matchIdx: activeMatchIdxRef.current, map: new Map() };
+    setManualResultRankCount(0);
+    appendLog('info', 'Tangkapan OCR Skrin Result dikosongkan.');
+  }, [appendLog]);
 
   useEffect(() => {
     runPostMatchFullResultSweepRef.current = runPostMatchFullResultSweep;
@@ -6213,29 +6408,100 @@ export default function LiveCapturePanel({
             className="hidden"
           />
           {engineSource !== 'rust_onnx' && (
-            <button
-              type="button"
-              onClick={() => {
-                if (isSweepingResult) {
-                  postResultSweepRef.current.cancel = true;
-                  return;
-                }
-                runPostMatchFullResultSweep(false);
-              }}
-              className="h-8 px-2.5 rounded-full hover:bg-white/[0.06] text-[11px] font-medium text-zinc-300 hover:text-white inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
-              title="Scroll & imbas page Result Akhir PUBG (#1 WWCD → #22) secara automatik melalui ADB"
-            >
-              {isSweepingResult ? (
-                <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-400" />
-              ) : (
-                <Camera className="w-3.5 h-3.5 text-emerald-400" />
+            <div className="inline-flex items-center gap-0.5 rounded-full bg-white/[0.04] p-0.5 border border-white/[0.08]">
+              <div
+                className="inline-flex items-center rounded-full bg-black/40 p-0.5"
+                title="Pilih sumber skrin (A / B / C) yang memaparkan skrin Result Hitam Kuning PUBG"
+              >
+                {(['A', 'B', 'C']).map((sk) => {
+                  const isConnected = Boolean(sourceMeta?.[sk]?.streamActive);
+                  const active = resultTargetSrc === sk;
+                  return (
+                    <button
+                      key={sk}
+                      type="button"
+                      onClick={() => setResultTargetSrc(sk)}
+                      className={`h-6 px-2 rounded-full text-[10px] font-bold transition cursor-pointer inline-flex items-center gap-1 ${
+                        active
+                          ? 'bg-emerald-500/25 text-emerald-300 ring-1 ring-emerald-400/40'
+                          : isConnected
+                          ? 'text-zinc-300 hover:text-white'
+                          : 'text-zinc-600 hover:text-zinc-400'
+                      }`}
+                      title={`Pilih Sumber ${sk} untuk OCR Result${isConnected ? ' (Aktif)' : ' (Belum sambung)'}`}
+                    >
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          isConnected ? 'bg-emerald-400' : 'bg-zinc-600'
+                        }`}
+                      />
+                      <span>{sk}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <button
+                type="button"
+                disabled={isSnappingResult || isSweepingResult}
+                onClick={handleSnapResultFromScreen}
+                className="h-7 px-2.5 rounded-full hover:bg-white/[0.08] disabled:opacity-45 text-[11px] font-medium text-emerald-300 hover:text-white inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
+                title={`Imbas OCR terus dari Sumber ${resultTargetSrc} tanpa ADB (scroll manual di emulator, klik setiap halaman Result, kemudian tekan Simpan)`}
+              >
+                {isSnappingResult ? (
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-400" />
+                ) : (
+                  <Camera className="w-3.5 h-3.5 text-emerald-400" />
+                )}
+                <span>
+                  {isSnappingResult
+                    ? `OCR ${resultTargetSrc}…`
+                    : manualResultRankCount > 0
+                    ? `+Imbas ${resultTargetSrc} (${manualResultRankCount})`
+                    : `OCR Skrin ${resultTargetSrc}`}
+                </span>
+              </button>
+              {manualResultRankCount > 0 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleCommitManualResultSnaps}
+                    className="h-7 px-2.5 rounded-full bg-emerald-500/20 hover:bg-emerald-500/30 text-[11px] font-semibold text-emerald-200 inline-flex items-center gap-1 transition cursor-pointer whitespace-nowrap ring-1 ring-emerald-400/40"
+                    title={`Simpan ${manualResultRankCount} rank terkumpul terus ke Standings Sheets & OBS`}
+                  >
+                    <span>Simpan ({manualResultRankCount})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleClearManualResultSnaps}
+                    className="h-7 w-7 rounded-full hover:bg-white/[0.08] text-[11px] font-bold text-zinc-400 hover:text-rose-300 inline-flex items-center justify-center transition cursor-pointer"
+                    title="Kosongkan tangkapan OCR Skrin Result"
+                  >
+                    ×
+                  </button>
+                </>
               )}
-              <span>
-                {isSweepingResult
-                  ? `${finalizingResultMsg || 'Mengimbas…'} (Batal)`
-                  : 'Result ADB'}
-              </span>
-            </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (isSweepingResult) {
+                    postResultSweepRef.current.cancel = true;
+                    return;
+                  }
+                  runPostMatchFullResultSweep(false, resultTargetSrc);
+                }}
+                className="h-7 px-2 rounded-full hover:bg-white/[0.06] text-[10px] font-medium text-zinc-400 hover:text-white inline-flex items-center gap-1 transition cursor-pointer whitespace-nowrap"
+                title={`Auto-scroll & imbas Result 1–22 di Sumber ${resultTargetSrc} melalui ADB`}
+              >
+                {isSweepingResult ? (
+                  <RefreshCw className="w-3 h-3 animate-spin text-emerald-400" />
+                ) : null}
+                <span>
+                  {isSweepingResult
+                    ? `${finalizingResultMsg || 'Mengimbas…'} (Batal)`
+                    : 'ADB'}
+                </span>
+              </button>
+            </div>
           )}
           {engineSource !== 'rust_onnx' && (
             <button

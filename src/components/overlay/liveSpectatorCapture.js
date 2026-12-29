@@ -2332,6 +2332,10 @@ export async function scanSpectatorCanvas(
             for (const sr of sheetRows) {
               const sNum = Number(sr?.slot);
               if (!sNum || sNum === resolvedSlot) continue;
+              // On stationary screens (not mid-ADB-scroll), a dead-neighbor OCR misread is always +/-1..2 slots away
+              // (e.g. dead #05 -> #04, #14 -> #15, #19 -> #18). Never let a distant DNS slot (e.g. #10/#11 -> #06)
+              // block a squad that legitimately swapped lobby slots and died.
+              if (!isScrollingSource && Math.abs(sNum - resolvedSlot) > 2) continue;
               const hits = countRosterHits(sr, 0.58);
               const strongHits = isNewlyElimSuspect ? countRosterHits(sr, 0.72) : 0;
               // Reject as cross-slot shift when another slot strictly outmatches resolvedSlot's own roster,
