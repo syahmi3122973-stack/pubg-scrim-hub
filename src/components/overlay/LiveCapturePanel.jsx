@@ -1057,6 +1057,13 @@ export default function LiveCapturePanel({
       const sNum = Number(sKey);
       if (sNum && !stVal?.eliminated) aliveSlotsSet.add(sNum);
     }
+    const adbScrollTarget =
+      captureModeRef.current === 'dual' ? 'B' : captureModeRef.current === 'single' ? 'A' : null;
+    const isScrollingSource = Boolean(
+      adbConfigRef.current?.enabled &&
+        adbScrollTarget === slotKey &&
+        Date.now() - (adbLastScrollAtRef.current || 0) < 3500
+    );
     const scan = await scanSpectatorCanvas(wCanvas, crop, worker, {
       slotCacheByCell: isSingleMode ? null : slotCacheRefs.current[slotKey],
       skipSlotOcrIfCached: hasCachedAll,
@@ -1067,6 +1074,7 @@ export default function LiveCapturePanel({
       settledOutMap,
       skipSlotsSet,
       aliveSlotsSet,
+      isScrollingSource,
     });
     const scanMs = Math.round(performance.now() - scanT0);
     forensicStatsRef.current.lastScanMs = scanMs;

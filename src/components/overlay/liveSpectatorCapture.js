@@ -2019,6 +2019,7 @@ export async function scanSpectatorCanvas(
     settledOutMap = null,
     skipSlotsSet = null,
     aliveSlotsSet = null,
+    isScrollingSource = false,
   } = options;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   const { width, height } = canvas;
@@ -2164,9 +2165,33 @@ export async function scanSpectatorCanvas(
     // PHASE 2: Repair ascending order across the grid BEFORE caching IGNs or reading kills
     repairGridAscendingSlots(pixelCards);
 
-    // Rescue any remaining null outlier slot via Sheet IGN lookup (or card IGN matching on OUT/high cards)
+    // Rescue any remaining null outlier slot:
+    // 1) On stationary screens, prefer cached cell slot if it fits strictly in ascending order between neighbors.
+    // 2) Only use Sheet IGN lookup on dimmed/OUT cards (never guess a phantom DNS slot like #09 on a bright living card
+    //    when Sheets IGNs may be stale/swapped; a bright living card's real slot digit will be read on the next frame).
+    const fitsGridNeighbors = (targetCard, candidateSlot) => {
+      if (!candidateSlot || candidateSlot < 1 || candidateSlot > 25) return false;
+      if (pixelCards.some((c) => c !== targetCard && c.slot === candidateSlot)) return false;
+      let prevSlot = 0;
+      let nextSlot = 26;
+      for (const c of pixelCards) {
+        if (!c.isOccupied || !c.slot || c === targetCard) continue;
+        if (c.index < targetCard.index && c.slot > prevSlot) prevSlot = c.slot;
+        if (c.index > targetCard.index && c.slot < nextSlot) nextSlot = c.slot;
+      }
+      return candidateSlot > prevSlot && candidateSlot < nextSlot;
+    };
+    if (!isScrollingSource && slotCacheByCell) {
+      for (const c of pixelCards) {
+        if (!c.isOccupied || c.slot) continue;
+        const cachedSlot = slotCacheByCell.get(c.index);
+        if (cachedSlot && fitsGridNeighbors(c, cachedSlot)) {
+          c.slot = cachedSlot;
+        }
+      }
+    }
     if (sheetRows && sheetRows.length > 0) {
-      const rescueCards = pixelCards.filter((c) => c.isOccupied && !c.slot);
+      const rescueCards = pixelCards.filter((c) => c.isOccupied && !c.slot && (c.isDimmed || c.isEliminated));
       if (rescueCards.length > 0) {
         await Promise.all(
           rescueCards.map(async (card) => {
@@ -2186,7 +2211,7 @@ export async function scanSpectatorCanvas(
             );
             ignPrefetchByIndex.set(card.index, igns);
             const matched = matchSlotByRosterIgns(igns, sheetRows);
-            if (matched) card.slot = matched;
+            if (matched && fitsGridNeighbors(card, matched)) card.slot = matched;
           })
         );
         repairGridAscendingSlots(pixelCards);
@@ -2264,10 +2289,9 @@ export async function scanSpectatorCanvas(
           const cachedIgns = ignCacheBySlot && resolvedSlot ? ignCacheBySlot.get(resolvedSlot) || null : null;
           const prefetchedIgns = ignPrefetchByIndex.get(card.index) || null;
           const ignList = prefetchedIgns || ignsRead || cachedIgns;
-          if (!resolvedSlot && sheetRows && sheetRows.length > 0 && Array.isArray(ignList)) {
+          if (!resolvedSlot && (card.isDimmed || card.isEliminated) && sheetRows && sheetRows.length > 0 && Array.isArray(ignList)) {
             const rosterSlot = matchSlotByRosterIgns(ignList, sheetRows);
-            const alreadyUsedOnScreen = rosterSlot && pixelCards.some((c) => c !== card && c.slot === rosterSlot);
-            if (rosterSlot && !alreadyUsedOnScreen) resolvedSlot = rosterSlot;
+            if (rosterSlot && fitsGridNeighbors(card, rosterSlot)) resolvedSlot = rosterSlot;
           }
           const isPlausibleIgn = (s) => {
             const t = String(s || '').trim();
@@ -2277,8 +2301,14 @@ export async function scanSpectatorCanvas(
           // For newly-eliminated suspect cards, NEVER mask a misread dead neighbor with stale cached IGNs of the living slot
           const verifyIgns = isNewlyElimSuspect ? prefetchedIgns || ignsRead || [] : ignList;
           const plausibleIgns = Array.isArray(verifyIgns) ? verifyIgns.filter(isPlausibleIgn) : [];
+          // Cross-Slot Shift Guard only rejects during active ADB scroll or on dimmed/eliminated cards (prevents stale/swapped
+          // Sheets IGNs from blocking stationary bright living squads like #02, #06, #11 when teams swap lobby slots).
+          const enforceCrossSlotGuard = Boolean(
+            isScrollingSource || isNewlyElimSuspect || card.isEliminated || card.isDimmed
+          );
           let belongsToOtherSlot = false;
           if (
+            enforceCrossSlotGuard &&
             resolvedSlot &&
             sheetRows &&
             sheetRows.length > 0 &&
