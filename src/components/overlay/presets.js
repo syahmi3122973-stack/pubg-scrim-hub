@@ -3,6 +3,12 @@ import {
   PMGC_NATIVE_LAYER_SPECS,
   mergeOverlayWidgets,
 } from '../../broadcast/components/overlayWidgetsConfig';
+import {
+  OVERALL_RANKING_SOURCE_TYPE,
+  mergeOverallRankingSource,
+  normalizeManualStats,
+  normalizePlayerPhotos,
+} from './overallRankingConfig';
 
 const rykhorMediaLogo = '/overlay/rykhor-media.png';
 const bbcCltvLogo = '/overlay/bbc-cltv.png';
@@ -194,6 +200,12 @@ export function normalizeSceneSource(src, idx = 0) {
       yPct: clampNum(src?.yPct, -60, 160, 50),
       scale: clampNum(src?.scale, 0.25, 2.5, 1),
       opacity: clampNum(src?.opacity, 0.1, 1, 1),
+    };
+  }
+  if (type === OVERALL_RANKING_SOURCE_TYPE) {
+    return {
+      ...base,
+      name: String(src?.name || 'Animasi Overall Ranking').slice(0, 40),
     };
   }
   if (PMGC_LAYER_SPEC_BY_TYPE[type]) {
@@ -689,6 +701,14 @@ export function normalizeOverlayConfig(raw) {
         ...(r?.logoUrl ? { logoUrl: String(r.logoUrl) } : {}),
         ...(r?.countryFlag ? { countryFlag: String(r.countryFlag).trim().slice(0, 12) } : {}),
         ...(r?.countryCode ? { countryCode: String(r.countryCode).trim().toUpperCase().slice(0, 4) } : {}),
+        ...(() => {
+          const pp = normalizePlayerPhotos(r?.playerPhotos);
+          return pp.length > 0 ? { playerPhotos: pp } : {};
+        })(),
+        ...(() => {
+          const ms = normalizeManualStats(r?.manualStats);
+          return ms ? { manualStats: ms } : {};
+        })(),
         ...normalizeMatchScore(r),
       };
     });
@@ -1050,6 +1070,7 @@ export function normalizeOverlayConfig(raw) {
     activeSceneId,
     standings,
     overlayWidgets: mergeOverlayWidgets(raw.overlayWidgets),
+    overallRankingSource: mergeOverallRankingSource(raw.overallRankingSource),
     loop: mergedLoop,
     stinger: {
       ...base.stinger,

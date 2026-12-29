@@ -988,6 +988,29 @@ export async function uploadTeamLogoToStorage(fileOrBlob, roomId = 'shared') {
   throw new Error('Logo terlalu besar (>350KB) untuk dimuat naik tanpa log masuk.');
 }
 
+/** Upload a player portrait cutout (WebP/PNG) to R2/Storage (`player-cutouts` folder) so DB/WS only stores a tiny URL. */
+export async function uploadPlayerCutoutToStorage(fileOrBlob, roomId = 'shared') {
+  if (!fileOrBlob) throw new Error('Tiada fail gambar player dipilih.');
+  const contentType = fileOrBlob.type || 'image/webp';
+  const ext = contentType.includes('png') ? 'png' : contentType.includes('jpeg') || contentType.includes('jpg') ? 'jpg' : 'webp';
+  const url = await uploadAssetToStorage('player-cutouts', fileOrBlob, ext, contentType, roomId, false);
+  if (url) return url;
+  const safeRoom = String(roomId || 'shared').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'shared';
+  const fileKey = await hashBlobKey(fileOrBlob);
+  const keyName = `${safeRoom}/${fileKey}`;
+  const guestUrl = await uploadHybridMedia({
+    fileOrBlob,
+    folder: 'player-cutouts',
+    ext,
+    contentType,
+    keyName,
+    accessToken: null,
+    supabasePath: `player-cutouts/${keyName}.${ext}`,
+  });
+  if (guestUrl) return guestUrl;
+  throw new Error('Gagal muat naik cutout ke storan awan (R2/Supabase).');
+}
+
 const TEAM_DIR_STORAGE_KEY = 'scrimhub:team-directory:v1';
 
 export function normalizeTeamDirName(rawName) {

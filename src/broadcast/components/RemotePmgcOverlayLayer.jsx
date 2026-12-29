@@ -23,6 +23,8 @@ import {
   mergeOverlayWidgets,
 } from './overlayWidgetsConfig';
 import WwcdBumperOverlayPlayer from './WwcdBumperOverlayPlayer';
+import OverallRankingAnimatedView from '../../components/overlay/OverallRankingAnimatedView';
+import { OVERALL_RANKING_SOURCE_TYPE } from '../../components/overlay/overallRankingConfig';
 
 function isOffLocalhost() {
   if (typeof window === 'undefined') return false;
@@ -139,6 +141,7 @@ export default function RemotePmgcOverlayLayer({
   onClearTestEvent = null,
   wwcdBumperEvent = null,
   onClearWwcdBumper = null,
+  overallReplaySignal = 0,
 }) {
   const isStageMode = mode === 'stage';
   const stageHostRef = useRef(null);
@@ -443,7 +446,14 @@ export default function RemotePmgcOverlayLayer({
     return !wwcdSrc || wwcdSrc.visible !== false;
   }, [config?.scenes, activeSceneId]);
 
-  if (!isIngameScene && !(wwcdBumperEvent && wwcdSourceAllowed)) return null;
+  const showOverallAnimated = useMemo(() => {
+    const scenes = Array.isArray(config?.scenes) ? config.scenes : [];
+    const activeSc = scenes.find((s) => s?.id === activeSceneId) || scenes[0] || null;
+    const ovSrc = (activeSc?.sources || []).find((s) => s?.type === OVERALL_RANKING_SOURCE_TYPE);
+    return Boolean(ovSrc && ovSrc.visible !== false);
+  }, [config?.scenes, activeSceneId]);
+
+  if (!isIngameScene && !showOverallAnimated && !(wwcdBumperEvent && wwcdSourceAllowed)) return null;
   const showCrown = false; // Replaced by UNSTOPPABLE banner via activeEvent / pinnedWidgetKey
   const crownedTeam =
     snapshot.leaderboard.find((t) => t.slotNumber === confirmedThroneSlot) ||
@@ -542,6 +552,17 @@ export default function RemotePmgcOverlayLayer({
               widgetStyle={widgets.top4Endgame}
             />
           </section>
+        )}
+
+        {showOverallAnimated && (
+          <div className="absolute inset-0 z-20 pointer-events-none">
+            <OverallRankingAnimatedView
+              config={config}
+              sourceConfig={config?.overallRankingSource}
+              replaySignal={overallReplaySignal}
+              isStageMode={isStageMode}
+            />
+          </div>
         )}
 
         {wwcdBumperEvent && wwcdSourceAllowed && (
