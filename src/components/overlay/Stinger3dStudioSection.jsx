@@ -83,6 +83,7 @@ const FX_TOGGLES = [
   { key: 'fxFaceSheen', label: 'Kilauan Muka Logo' },
   { key: 'fxWallSpecular', label: 'Specular Dinding 3D' },
   { key: 'fxDropShadow', label: 'Bayang Kedalaman' },
+  { key: 'fxDepthBlur', label: 'Depth Blur (Dekat Skrin)' },
 ];
 
 function ColorSwatchField({ label, value, onChange }) {
@@ -1255,6 +1256,17 @@ export default function Stinger3dStudioSection({ config, onChangeOverlayWidgets 
                     );
                   })}
                 </div>
+                {cfg.fxDepthBlur && (
+                  <UmSlider
+                    label="Kekuatan Depth Blur"
+                    valueText={`${cfg.depthBlurPx}px`}
+                    min={0}
+                    max={48}
+                    step={1}
+                    value={cfg.depthBlurPx}
+                    onChange={(e) => patchCfg({ depthBlurPx: Number(e.target.value) })}
+                  />
+                )}
                 <UmSlider
                   label="Kelegapan Jalur Serong"
                   valueText={`${cfg.stripeOpacity}%`}

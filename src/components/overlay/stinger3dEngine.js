@@ -68,6 +68,8 @@ export const DEFAULT_STINGER3D = {
   fxFaceSheen: true,
   fxWallSpecular: true,
   fxDropShadow: true,
+  fxDepthBlur: true,
+  depthBlurPx: 22, // Optical DoF blur strength (0..48px) when logo flies close to camera
 
   // Producer Timings (ms)
   inMs: 230, // Phase 1: fly-in & seal wipe (exact OBS cut point)
@@ -300,6 +302,8 @@ export function mergeStinger3d(raw) {
     fxFaceSheen: r.fxFaceSheen !== false,
     fxWallSpecular: r.fxWallSpecular !== false,
     fxDropShadow: r.fxDropShadow !== false,
+    fxDepthBlur: r.fxDepthBlur !== false,
+    depthBlurPx: Math.round(clampNum(r.depthBlurPx, 0, 48, d.depthBlurPx)),
 
     inMs: Math.round(clampNum(r.inMs, 100, 900, d.inMs)),
     spinMs: Math.round(clampNum(r.spinMs, 140, 1100, d.spinMs)),
@@ -424,6 +428,7 @@ export function createStinger3dRenderer() {
   const wallTintCanvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
   const sheenCanvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
   const silhouetteCanvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
+  const logoPassCanvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
 
   [frontCanvas, bevelCanvas, wallTintCanvas, sheenCanvas, silhouetteCanvas].forEach((c) => {
     if (c) {
@@ -431,12 +436,17 @@ export function createStinger3dRenderer() {
       c.height = MASK_SIZE;
     }
   });
+  if (logoPassCanvas) {
+    logoPassCanvas.width = STINGER3D_WIDTH;
+    logoPassCanvas.height = STINGER3D_HEIGHT;
+  }
 
   const fCtx = frontCanvas?.getContext('2d') || null;
   const bCtx = bevelCanvas?.getContext('2d') || null;
   const wCtx = wallTintCanvas?.getContext('2d') || null;
   const sCtx = sheenCanvas?.getContext('2d') || null;
   const silCtx = silhouetteCanvas?.getContext('2d') || null;
+  const logoPassCtx = logoPassCanvas?.getContext('2d') || null;
 
   let cachedLogoRef = null;
   let cachedBakeKey = '';
@@ -1025,21 +1035,56 @@ export function createStinger3dRenderer() {
       ctx.restore();
     }
 
-    // 4. Draw true 3D extruded emblem on top
+    // 4. Draw true 3D extruded emblem on top with optical camera Depth-of-Field blur:
+    // heavily blurred when close to camera (logoScale >> 1.0), racking smoothly to crisp 0px at destination (1.0x).
     if (logoAlpha > 0.01) {
-      ctx.save();
-      ctx.globalAlpha = logoAlpha;
-      draw3dExtrudedLogo(
-        ctx,
-        logoSource,
-        cfg,
-        logoCx,
-        logoCy,
-        cfg.logoSize * logoScale,
-        angleDeg,
-        sheenP
-      );
-      ctx.restore();
+      const depthRatio = clamp01((logoScale - 1.05) / 2.25);
+      const depthBlurPx =
+        cfg.fxDepthBlur && cfg.depthBlurPx > 0
+          ? Math.pow(depthRatio, 1.3) * cfg.depthBlurPx
+          : 0;
+      const useBlurPass = depthBlurPx >= 0.4 && logoPassCanvas && logoPassCtx && 'filter' in ctx;
+
+      if (useBlurPass) {
+        if (logoPassCanvas.width !== W || logoPassCanvas.height !== H) {
+          logoPassCanvas.width = W;
+          logoPassCanvas.height = H;
+        }
+        logoPassCtx.clearRect(0, 0, W, H);
+        draw3dExtrudedLogo(
+          logoPassCtx,
+          logoSource,
+          cfg,
+          logoCx,
+          logoCy,
+          cfg.logoSize * logoScale,
+          angleDeg,
+          sheenP
+        );
+        ctx.save();
+        ctx.globalAlpha = logoAlpha;
+        ctx.filter = `blur(${depthBlurPx.toFixed(1)}px)`;
+        try {
+          ctx.drawImage(logoPassCanvas, 0, 0);
+        } finally {
+          ctx.filter = 'none';
+          ctx.restore();
+        }
+      } else {
+        ctx.save();
+        ctx.globalAlpha = logoAlpha;
+        draw3dExtrudedLogo(
+          ctx,
+          logoSource,
+          cfg,
+          logoCx,
+          logoCy,
+          cfg.logoSize * logoScale,
+          angleDeg,
+          sheenP
+        );
+        ctx.restore();
+      }
     }
   }
 
