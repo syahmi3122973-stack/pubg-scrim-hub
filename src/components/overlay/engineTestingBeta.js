@@ -140,10 +140,14 @@ export function fuseBetaKillDecision({
   // Never let a single ONNX read silently wipe a real Tesseract kill down to 0 (e.g. 11->0, 3->0, 1->0)
   // unless Tesseract is genuinely unreadable (< 40%) AND ONNX is overwhelmingly confident (>= 96%).
   const blocksZeroWipe = hasTess && tessKills >= 1 && onnxKills === 0 && !(tessConf < 40 && onnxConf >= 0.96);
+  // High-confidence ONNX (>=90%) on a non-zero digit overrides Tesseract heuristics both up and down (e.g. struct:6 vs ONNX 1 @ 98%)
+  if (hasOnnx && !blocksZeroWipe && onnxKills >= 1 && onnxConf >= 0.9) {
+    return { kills: onnxKills, source: 'onnx_primary', agreed: false, held: false };
+  }
   if (hasOnnx && onnxConf >= BETA_ENGINE_META.onnxRescueConf && (!hasTess || (tessConf < 60 && !blocksZeroWipe))) {
     return { kills: onnxKills, source: 'onnx_rescue', agreed: false, held: false };
   }
-  if (hasOnnx && onnxConf >= BETA_ENGINE_META.onnxPrimaryConf && hasTess && tessConf < 75 && !blocksZeroWipe && onnxKills >= tessKills) {
+  if (hasOnnx && onnxConf >= BETA_ENGINE_META.onnxPrimaryConf && hasTess && tessConf < 75 && !blocksZeroWipe) {
     return { kills: onnxKills, source: 'onnx_primary', agreed: false, held: false };
   }
   if (blocksZeroWipe) {
@@ -242,6 +246,10 @@ export function applyBetaCardPostProcess(card, srcCtx, onnxMap = {}, emaStateMap
       p.kills = dec.kills;
       anyRowUpdated = true;
       notes.push(`r${i}:${dec.source}:${tessK}->${dec.kills}(${Math.round(onnxC * 100)}%)`);
+    } else if (dec.source === 'hybrid_conflict_hold') {
+      // Genuine high-confidence disagreement where ONNX < 90%: hold this card's kill vote instead of letting a wrong jump commit
+      card.hasFailedKillRow = true;
+      notes.push(`r${i}:conflict_hold:t${tessK}/o${onnxK}(${Math.round(onnxC * 100)}%)`);
     }
     sumKills += Number.isFinite(Number(p?.kills)) ? Number(p.kills) : 0;
   }

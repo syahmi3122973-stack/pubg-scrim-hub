@@ -1636,6 +1636,7 @@ export async function readSpectatorCardKills(
         /^[|!lI]+$/.test(rawLeadToken) ||
         /^[§?{}[\]()]/.test(rawLeadToken) ||
         /[§?{}[\]]/.test(rawLeadToken));
+    const rawLooksLikeOneToken = kills === 1 || /^[|!lI1L][,.;:'`]*$/.test(rawLeadToken);
     if (suspiciousDigit) {
       const iso = isolateKillDigitCrop(crop);
       let resolvedDigit = null;
@@ -1649,7 +1650,7 @@ export async function readSpectatorCardKills(
         } else if (iso.looksLikeNine && (kills === null || kills === 6 || kills === 9 || kills === 8)) {
           resolvedDigit = 9;
           digitRaw = 'struct:9';
-        } else if (iso.looksLikeSix && (kills !== 9 || iso.sixStrict)) {
+        } else if (iso.looksLikeSix && !rawLooksLikeOneToken && (kills !== 9 || iso.sixStrict)) {
           resolvedDigit = 6;
           digitRaw = 'struct:6';
         } else {
@@ -1707,7 +1708,7 @@ export async function readSpectatorCardKills(
           } else if (softIso.looksLikeNine && (kills === null || kills === 6 || kills === 9 || kills === 8)) {
             resolvedDigit = 9;
             digitRaw = digitRaw ? `${digitRaw}/struct:9` : 'struct:9';
-          } else if (softIso.looksLikeSix && (kills !== 9 || softIso.sixStrict)) {
+          } else if (softIso.looksLikeSix && !rawLooksLikeOneToken && (kills !== 9 || softIso.sixStrict)) {
             resolvedDigit = 6;
             digitRaw = digitRaw ? `${digitRaw}/struct:6` : 'struct:6';
           } else {
