@@ -270,7 +270,7 @@ export function createStinger3dRenderer(outWidth = STINGER3D_WIDTH, outHeight = 
     webglFailed = true;
   }
 
-  let cachedLogoRef = null;
+  let cachedLogoRef = undefined;
   let cachedTraced = null;
   let cachedGeomKey = '';
   let cachedMatKey = '';
@@ -278,7 +278,7 @@ export function createStinger3dRenderer(outWidth = STINGER3D_WIDTH, outHeight = 
   function rebuildLogoGeometry(logoSource, cfg) {
     if (!logoGroup || webglFailed) return;
 
-    if (cachedLogoRef !== logoSource) {
+    if (cachedLogoRef !== logoSource || !cachedTraced) {
       cachedLogoRef = logoSource;
       cachedTraced = logoSource
         ? traceLogoToShapes(logoSource, 240) || buildDefaultEsportsEmblemShapes()
@@ -864,8 +864,6 @@ export function createStinger3dRenderer(outWidth = STINGER3D_WIDTH, outHeight = 
       glRenderer.setRenderTarget(null);
       glRenderer.clear(true, true, true);
       glRenderer.render(scene, camera);
-      // Force synchronous GPU flush so offscreen frame-stepped WebM capture never reads an empty framebuffer
-      glRenderer.getContext()?.finish?.();
 
       ctx.save();
       ctx.globalAlpha = logoAlpha;
