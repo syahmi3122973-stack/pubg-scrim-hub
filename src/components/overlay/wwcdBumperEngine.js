@@ -6,7 +6,14 @@
 
 export const WWCD_BUMPER_WIDTH = 1280;
 export const WWCD_BUMPER_HEIGHT = 720;
+export const WWCD_BUMPER_FINAL_START_MS = 3660;
 export const WWCD_BUMPER_DURATION_MS = 6060;
+
+export function getWwcdBumperTotalDurationMs(cfg) {
+  const sec = Number(cfg?.finalHoldSec);
+  const safeSec = Number.isFinite(sec) ? Math.max(1.0, Math.min(20.0, sec)) : 2.4;
+  return WWCD_BUMPER_FINAL_START_MS + Math.round(safeSec * 1000);
+}
 
 export const DEFAULT_WWCD_BUMPER = {
   // Colors (19 granular designer points)
@@ -69,6 +76,7 @@ export const DEFAULT_WWCD_BUMPER = {
   fxHazardBand: true,
   separatorIcon: 'burst', // 'burst' | 'crown' | 'diamond' | 'slash'
   speed: 1.0,
+  finalHoldSec: 2.4,
   flagWaveSpeed: 3.2,
   flagWaveAmp: 100,
   flagStripes: 2.85,
@@ -273,6 +281,7 @@ export function mergeWwcdBumper(raw) {
       ? r.separatorIcon
       : d.separatorIcon,
     speed: Number(clampNum(r.speed, 0.5, 1.6, d.speed).toFixed(2)),
+    finalHoldSec: Number(clampNum(r.finalHoldSec, 1.0, 20.0, d.finalHoldSec).toFixed(1)),
     flagWaveSpeed: Number(clampNum(r.flagWaveSpeed, 0.8, 6.5, d.flagWaveSpeed).toFixed(2)),
     flagWaveAmp: Math.round(clampNum(r.flagWaveAmp, 20, 160, d.flagWaveAmp)),
     flagStripes: Number(clampNum(r.flagStripes, 1.4, 5.0, d.flagStripes).toFixed(2)),
@@ -1743,8 +1752,9 @@ export function createWwcdBumperRenderer() {
       drawDustOverlay(ctx, t, cfg, 0.45);
       drawVignette(ctx, cfg);
 
-      if (fadeOutAtEnd && t >= 5720) {
-        const outP = easeInOutQuart(clamp01((t - 5720) / 340));
+      const totalMs = getWwcdBumperTotalDurationMs(cfg);
+      if (fadeOutAtEnd && t >= totalMs - 340) {
+        const outP = easeInOutQuart(clamp01((t - (totalMs - 340)) / 340));
         ctx.fillStyle = `rgba(0,0,0,${outP.toFixed(3)})`;
         ctx.fillRect(0, 0, W, H);
       }

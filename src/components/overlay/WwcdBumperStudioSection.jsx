@@ -19,11 +19,12 @@ import {
 import UmSlider from './UmSlider';
 import {
   DEFAULT_WWCD_BUMPER,
-  WWCD_BUMPER_DURATION_MS,
+  WWCD_BUMPER_FINAL_START_MS,
   WWCD_BUMPER_HEIGHT,
   WWCD_BUMPER_WIDTH,
   WWCD_DESIGNER_PALETTES,
   createWwcdBumperRenderer,
+  getWwcdBumperTotalDurationMs,
   makeFallbackCrestCanvas,
   mergeWwcdBumper,
 } from './wwcdBumperEngine';
@@ -167,6 +168,7 @@ export default function WwcdBumperStudioSection({
 }) {
   const widgets = useMemo(() => mergeOverlayWidgets(config?.overlayWidgets), [config?.overlayWidgets]);
   const cfg = useMemo(() => mergeWwcdBumper(widgets.wwcdBumper), [widgets.wwcdBumper]);
+  const totalDurationMs = useMemo(() => getWwcdBumperTotalDurationMs(cfg), [cfg]);
 
   const [inspectorTab, setInspectorTab] = useState('logo');
   const [isPlaying, setIsPlaying] = useState(true);
@@ -321,14 +323,15 @@ export default function WwcdBumperStudioSection({
       const ps = playStateRef.current;
 
       if (ps.isPlaying) {
+        const dynTotalMs = getWwcdBumperTotalDurationMs(cfgRef.current);
         let nextMs = currentMsRef.current + dt * (cfgRef.current.speed || 1);
-        if (ps.holdFinal && nextMs >= 5400) {
+        if (ps.holdFinal && nextMs >= WWCD_BUMPER_FINAL_START_MS + 1740) {
           nextMs = 4500 + ((nextMs - 4500) % 900);
-        } else if (nextMs >= WWCD_BUMPER_DURATION_MS) {
+        } else if (nextMs >= dynTotalMs) {
           if (ps.loop) {
             nextMs = 0;
           } else {
-            nextMs = WWCD_BUMPER_DURATION_MS;
+            nextMs = dynTotalMs;
             playStateRef.current.isPlaying = false;
             setIsPlaying(false);
           }
@@ -379,7 +382,8 @@ export default function WwcdBumperStudioSection({
 
   const jumpToMs = useCallback(
     (ms, autoPlay = true) => {
-      const clamped = Math.max(0, Math.min(WWCD_BUMPER_DURATION_MS, ms));
+      const dynTotalMs = getWwcdBumperTotalDurationMs(cfgRef.current);
+      const clamped = Math.max(0, Math.min(dynTotalMs, ms));
       currentMsRef.current = clamped;
       setScrubMs(Math.round(clamped));
       setIsPlaying(autoPlay);
@@ -494,7 +498,7 @@ export default function WwcdBumperStudioSection({
               <button
                 type="button"
                 onClick={() => {
-                  if (currentMsRef.current >= WWCD_BUMPER_DURATION_MS) {
+                  if (currentMsRef.current >= totalDurationMs) {
                     playFromStart();
                     return;
                   }
@@ -574,7 +578,7 @@ export default function WwcdBumperStudioSection({
               <span className="text-[11px] font-bold text-zinc-300">
                 Timeline Bumper:{' '}
                 <span className="font-mono text-[#D7FF00] tabular-nums">
-                  {(scrubMs / 1000).toFixed(2)}s / {(WWCD_BUMPER_DURATION_MS / 1000).toFixed(2)}s
+                  {(scrubMs / 1000).toFixed(2)}s / {(totalDurationMs / 1000).toFixed(2)}s
                 </span>
               </span>
               <div className="flex items-center gap-3 flex-wrap">
@@ -603,10 +607,20 @@ export default function WwcdBumperStudioSection({
               label="Timeline WWCD Bumper"
               valueText={`${(scrubMs / 1000).toFixed(2)}s`}
               min={0}
-              max={WWCD_BUMPER_DURATION_MS}
+              max={totalDurationMs}
               step={20}
-              value={scrubMs}
+              value={Math.min(totalDurationMs, scrubMs)}
               onChange={(e) => jumpToMs(Number(e.target.value), false)}
+            />
+
+            <UmSlider
+              label="Tempoh Logo & Nama Berkibar (Fasa Akhir)"
+              valueText={`${cfg.finalHoldSec.toFixed(1)}s`}
+              min={1.0}
+              max={20.0}
+              step={0.5}
+              value={cfg.finalHoldSec}
+              onChange={(e) => patchCfg({ finalHoldSec: Number(e.target.value) })}
             />
 
             <div className="flex flex-wrap gap-1.5">
@@ -1269,6 +1283,15 @@ export default function WwcdBumperStudioSection({
                 <span className="block text-[10px] font-bold uppercase tracking-wider text-zinc-400">
                   Pergerakan &amp; Bendera 3D
                 </span>
+                <UmSlider
+                  label="Tempoh Logo & Nama Berkibar (Fasa Akhir)"
+                  valueText={`${cfg.finalHoldSec.toFixed(1)}s`}
+                  min={1.0}
+                  max={20.0}
+                  step={0.5}
+                  value={cfg.finalHoldSec}
+                  onChange={(e) => patchCfg({ finalHoldSec: Number(e.target.value) })}
+                />
                 <UmSlider
                   label="Kelajuan Master"
                   valueText={`${cfg.speed.toFixed(2)}×`}

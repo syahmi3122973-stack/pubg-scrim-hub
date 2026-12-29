@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  WWCD_BUMPER_DURATION_MS,
   WWCD_BUMPER_HEIGHT,
   WWCD_BUMPER_WIDTH,
   createWwcdBumperRenderer,
+  getWwcdBumperTotalDurationMs,
   makeFallbackCrestCanvas,
   mergeWwcdBumper,
 } from '../../components/overlay/wwcdBumperEngine';
@@ -143,14 +143,15 @@ export default function WwcdBumperOverlayPlayer({
       if (!curEv) return;
 
       elapsedMs += dt * (curCfg.speed || 1);
-      const t = Math.min(WWCD_BUMPER_DURATION_MS, elapsedMs);
+      const totalMs = getWwcdBumperTotalDurationMs(curCfg);
+      const t = Math.min(totalMs, elapsedMs);
 
-      // Smooth broadcast dissolve in (0..90ms) and dissolve out (5660..6060ms) — zero black flash on OBS
+      // Smooth broadcast dissolve in (0..90ms) and dissolve out (final 400ms) — zero black flash on OBS
       let alpha = 1;
       if (t < 90) {
         alpha = t / 90;
-      } else if (t >= 5660) {
-        alpha = 1 - easeInOutQuart(Math.min(1, (t - 5660) / 400));
+      } else if (t >= totalMs - 400) {
+        alpha = 1 - easeInOutQuart(Math.min(1, (t - (totalMs - 400)) / 400));
       }
       canvas.style.opacity = alpha.toFixed(3);
 
@@ -169,7 +170,7 @@ export default function WwcdBumperOverlayPlayer({
         { fadeOutAtEnd: false }
       );
 
-      if (elapsedMs >= WWCD_BUMPER_DURATION_MS) {
+      if (elapsedMs >= totalMs) {
         if (!finished) {
           finished = true;
           canvas.style.opacity = '0';

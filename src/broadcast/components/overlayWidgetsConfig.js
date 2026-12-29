@@ -1,4 +1,5 @@
 import { mergeWwcdBumper } from '../../components/overlay/wwcdBumperEngine';
+import { mergeStinger3d } from '../../components/overlay/stinger3dEngine';
 
 /**
  * Unified Canva-style & Animation Studio configuration schema, deep-merge defaults,
@@ -504,8 +505,9 @@ export function mergeOverlayWidgets(raw) {
     }
   }
 
-  // Persisted Animation Studio-only config (not mounted on Stage/OBS yet)
+  // Persisted Animation Studio configs (wwcdBumper live-triggered from Sheets; stinger3d exported as WebM Alpha)
   out.wwcdBumper = mergeWwcdBumper(src.wwcdBumper);
+  out.stinger3d = mergeStinger3d(src.stinger3d);
 
   return out;
 }
@@ -661,6 +663,7 @@ export function buildThemeFromSideRanking(standings = {}, currentWidgets = null)
       fontFamily: displayFont,
     },
     wwcdBumper: cur.wwcdBumper,
+    stinger3d: cur.stinger3d,
   });
 }
 

@@ -18,6 +18,7 @@ import {
 import OverlayStage from './OverlayStage';
 import PmgcAnimStudioSection from './PmgcAnimStudioSection';
 import WwcdBumperStudioSection from './WwcdBumperStudioSection';
+import Stinger3dStudioSection from './Stinger3dStudioSection';
 import { OVERLAY_FONT_PRESETS } from './overlayEngine';
 import { ELIM_ANIM_PRESETS, normalizeSceneSource } from './presets';
 
@@ -258,10 +259,17 @@ export default function ElimAnimationStudioPanel({
               <h1 className="text-lg sm:text-xl font-bold tracking-tight text-white">
                 Animation Studio
               </h1>
-              <span className="inline-flex items-center gap-1.5 text-[10px] font-medium text-rose-400">
-                <span className="w-1.5 h-1.5 rounded-full bg-rose-400" />
-                Live Sync OBS
-              </span>
+              {selectedAnimLayer === 'stinger3d' ? (
+                <span className="inline-flex items-center gap-1.5 text-[10px] font-medium text-cyan-300">
+                  <span className="w-1.5 h-1.5 rounded-full bg-cyan-400" />
+                  Studio &amp; Export WebM Alpha
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 text-[10px] font-medium text-rose-400">
+                  <span className="w-1.5 h-1.5 rounded-full bg-rose-400" />
+                  Live Sync OBS
+                </span>
+              )}
             </div>
             <p className="text-[11px] text-zinc-500">
               Susunan tab: Bentuk → Warna → Timing → Teks &amp; Posisi
@@ -320,6 +328,7 @@ export default function ElimAnimationStudioPanel({
             { id: 'statusPill', label: 'Status Bar' },
             { id: 'throneCrown', label: 'UNSTOPPABLE' },
             { id: 'wwcdBumper', label: 'WWCD Bumper' },
+            { id: 'stinger3d', label: 'Stinger 3D' },
           ].map((item) => (
             <button
               key={item.id}
@@ -336,7 +345,12 @@ export default function ElimAnimationStudioPanel({
           ))}
         </div>
 
-        {selectedAnimLayer === 'wwcdBumper' ? (
+        {selectedAnimLayer === 'stinger3d' ? (
+          <Stinger3dStudioSection
+            config={config}
+            onChangeOverlayWidgets={onChangeOverlayWidgets}
+          />
+        ) : selectedAnimLayer === 'wwcdBumper' ? (
           <WwcdBumperStudioSection
             config={config}
             onChangeOverlayWidgets={onChangeOverlayWidgets}
