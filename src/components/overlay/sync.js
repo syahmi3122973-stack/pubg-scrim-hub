@@ -583,7 +583,7 @@ function createWebSocketSyncChannel(
         return;
       }
       channel.state = 'closed';
-      const delayMs = Math.min(isLocal ? 3000 : 8000, 1000 * Math.pow(2, retryAttempt));
+      const delayMs = Math.min(isLocal ? 2000 : 3000, 500 * Math.pow(2, retryAttempt));
       retryAttempt = Math.min(4, retryAttempt + 1);
       retryTimer = setTimeout(connect, delayMs);
     };
@@ -602,7 +602,10 @@ function createWebSocketSyncChannel(
       const body =
         packet?.event === 'overlay-sync' && packet?.payload ? packet.payload : packet;
       const serialized = JSON.stringify(body);
-      if (serialized.length > 512000) return false;
+      // Cloudflare Durable Object worker ceiling is 262,144 bytes; return false above 240 KiB so caller
+      // immediately falls back to slim STANDINGS_SYNC_PATCH instead of Cloudflare silently dropping the packet.
+      const maxBytes = isCloudflare ? 240000 : 512000;
+      if (serialized.length > maxBytes) return false;
       ws.send(serialized);
       return true;
     },
@@ -648,8 +651,12 @@ function createHybridSyncChannel(roomId, onMessage, onSubscribed) {
     send(packet) {
       const okLocal = localCh ? localCh.send(packet) : false;
       const okCf = cfCh ? cfCh.send(packet) : false;
+      if (cfCh && !okCf && cfCh.state !== 'connecting') {
+        cfCh.subscribe();
+      }
       syncState();
-      return okLocal || okCf;
+      // In Remote/Hybrid mode, report Cloudflare delivery truth (not localhost alone) so DB fast-fallback & reconnect trigger immediately for remote OBS/Caster (Salad).
+      return cfCh ? okCf : okLocal;
     },
     unsubscribe() {
       localCh?.unsubscribe();
