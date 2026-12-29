@@ -1829,7 +1829,8 @@ function repairGridAscendingSlots(pixelCards) {
     const diff = i - bestIdx;
     const expected = anchorSlot + diff;
     const extremeJump = bestScore >= 3 && Math.abs(cur - expected) >= 4;
-    const impossibleLow = bestScore >= 3 && anchorSlot >= 5 && cur <= 2;
+    // Only treat cur<=2 as impossible on Page 2/3 (anchorSlot >= 11), never on Page 1 where Slot #02 sits beside #04-#08
+    const impossibleLow = bestScore >= 3 && anchorSlot >= 11 && cur <= 2;
     let breaksChainNeighbor = false;
     if (diff > 0 && i !== bestIdx) {
       for (let j = i + 1; j < occ.length; j += 1) {
@@ -1846,6 +1847,7 @@ function repairGridAscendingSlots(pixelCards) {
     }
   }
   // Fill missing slots strictly sandwiched between two valid anchors matching exact step count (e.g. 16, ?, ?, 19 -> 17, 18)
+  // Never blindly propagate prev+1 / next-1 onto unbracketed edge cards, which invents phantom DNS slots (e.g. [?, 04] -> 03 when 03 is absent!).
   for (let i = 0; i < occ.length; i += 1) {
     const prev = Number(occ[i].slot) || 0;
     if (prev < 1) continue;
@@ -1863,21 +1865,6 @@ function repairGridAscendingSlots(pixelCards) {
         for (let k = 1; k < gapCards; k += 1) {
           occ[i + k].slot = prev + k;
         }
-      }
-    }
-  }
-  // When a contiguous ascending chain (>= 3 +1 cards) anchors the page, propagate +-1 across remaining null edge cards
-  if (bestScore >= 3) {
-    for (let i = 1; i < occ.length; i += 1) {
-      if (!occ[i].slot && occ[i - 1].slot) {
-        const prev = Number(occ[i - 1].slot);
-        if (prev + 1 <= 25) occ[i].slot = prev + 1;
-      }
-    }
-    for (let i = occ.length - 2; i >= 0; i -= 1) {
-      if (!occ[i].slot && occ[i + 1].slot) {
-        const next = Number(occ[i + 1].slot);
-        if (next - 1 >= 1) occ[i].slot = next - 1;
       }
     }
   }
