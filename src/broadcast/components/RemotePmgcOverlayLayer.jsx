@@ -22,6 +22,7 @@ import {
   WIDGET_SAMPLE_EVENTS,
   mergeOverlayWidgets,
 } from './overlayWidgetsConfig';
+import WwcdBumperOverlayPlayer from './WwcdBumperOverlayPlayer';
 
 function isOffLocalhost() {
   if (typeof window === 'undefined') return false;
@@ -134,6 +135,8 @@ export default function RemotePmgcOverlayLayer({
   resetSignal = 0,
   onClearPin = null,
   onClearTestEvent = null,
+  wwcdBumperEvent = null,
+  onClearWwcdBumper = null,
 }) {
   const isStageMode = mode === 'stage';
   const stageHostRef = useRef(null);
@@ -422,7 +425,16 @@ export default function RemotePmgcOverlayLayer({
     top4Probs,
   ]);
 
-  if (!isIngameScene) return null;
+  const wwcdTeamLogoUrl = useMemo(() => {
+    if (!wwcdBumperEvent) return '';
+    const rows = Array.isArray(config?.standings?.rows) ? config.standings.rows : [];
+    const matched =
+      rows.find((r) => wwcdBumperEvent.teamId && String(r?.id) === String(wwcdBumperEvent.teamId)) ||
+      rows.find((r) => Number(r?.slot) === Number(wwcdBumperEvent.slot));
+    return sanitizeRemoteAssetUrl(matched?.logoUrl || wwcdBumperEvent.logoUrl || '');
+  }, [wwcdBumperEvent, config?.standings?.rows]);
+
+  if (!isIngameScene && !wwcdBumperEvent) return null;
   const showCrown = false; // Replaced by UNSTOPPABLE banner via activeEvent / pinnedWidgetKey
   const crownedTeam =
     snapshot.leaderboard.find((t) => t.slotNumber === confirmedThroneSlot) ||
@@ -449,7 +461,7 @@ export default function RemotePmgcOverlayLayer({
           transformOrigin: isStageMode ? 'top left' : 'center center',
         }}
       >
-        {showStatusPill && (
+        {isIngameScene && showStatusPill && (
           <div
             className="absolute top-6 left-1/2"
             style={{ zIndex: widgets.statusPill.zIndex ?? 25 }}
@@ -463,7 +475,7 @@ export default function RemotePmgcOverlayLayer({
           </div>
         )}
 
-        {showCrown && crownedTeam && (
+        {isIngameScene && showCrown && crownedTeam && (
           <div
             className="absolute top-7 right-[340px] flex items-center gap-1.5 px-2.5 py-1 rounded-sm bg-[#0A0A0A]/85 border border-white/15 shadow-xl"
             style={{ zIndex: widgets.throneCrown.zIndex ?? 35 }}
@@ -484,7 +496,7 @@ export default function RemotePmgcOverlayLayer({
           </div>
         )}
 
-        {displayedEvent && (
+        {isIngameScene && displayedEvent && (
           <div
             className="absolute bottom-44 left-1/2"
             style={{
@@ -507,7 +519,7 @@ export default function RemotePmgcOverlayLayer({
           </div>
         )}
 
-        {showTop4 && (
+        {isIngameScene && showTop4 && (
           <section
             ref={top4Ref}
             className="absolute bottom-7 left-1/2 w-[1260px]"
@@ -521,6 +533,15 @@ export default function RemotePmgcOverlayLayer({
               widgetStyle={widgets.top4Endgame}
             />
           </section>
+        )}
+
+        {wwcdBumperEvent && (
+          <WwcdBumperOverlayPlayer
+            event={wwcdBumperEvent}
+            bumperConfig={widgets.wwcdBumper}
+            teamLogoUrl={wwcdTeamLogoUrl}
+            onComplete={onClearWwcdBumper}
+          />
         )}
       </div>
     </div>

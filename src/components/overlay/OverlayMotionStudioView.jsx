@@ -1298,6 +1298,7 @@ export default function OverlayMotionStudioView({
   const [presetSavedFlash, setPresetSavedFlash] = useState(false);
   const [pmgcPinnedWidgetKey, setPmgcPinnedWidgetKey] = useState(null);
   const [pmgcTestEvent, setPmgcTestEvent] = useState(null);
+  const [wwcdBumperEvent, setWwcdBumperEvent] = useState(null);
   const [pmgcResetSignal, setPmgcResetSignal] = useState(0);
   const [newPresetName, setNewPresetName] = useState('');
   const [newProfileGateName, setNewProfileGateName] = useState('');
@@ -2283,6 +2284,14 @@ export default function OverlayMotionStudioView({
         setPmgcPinnedWidgetKey(msg.widgetKey || null);
       } else if (msg.type === 'PMGC_WIDGET_TEST' && msg.event) {
         setPmgcTestEvent({ ...msg.event, _ts: Date.now() });
+      } else if (msg.type === 'TRIGGER_WWCD_BUMPER' && msg.event) {
+        setWwcdBumperEvent({
+          ...msg.event,
+          _overrideConfig: msg.wwcdBumper || null,
+          _ts: Date.now(),
+        });
+      } else if (msg.type === 'STOP_WWCD_BUMPER') {
+        setWwcdBumperEvent(null);
       } else if (msg.type === 'PMGC_RESET_TRACKERS') {
         setPmgcResetSignal((n) => n + 1);
       } else if (
@@ -3032,6 +3041,69 @@ export default function OverlayMotionStudioView({
       event: ev,
     });
   }, []);
+
+  const handleTriggerWwcdBumper = useCallback(
+    (payload) => {
+      if (!payload) return;
+      const rawLogo = String(payload.logoUrl || '').trim();
+      // Keep remote WS trigger payload compact (<1KB) when logo is a large base64 DataURL already in config.standings.rows
+      const wireLogo = rawLogo.length <= 2048 ? rawLogo : '';
+      const bumperCfg = latestConfigRef.current?.overlayWidgets?.wwcdBumper || null;
+      const ev = {
+        eventType: 'WWCD_BUMPER',
+        teamId: String(payload.teamId || payload.id || ''),
+        slot: String(payload.slot ?? '01').padStart(2, '0'),
+        tag: String(payload.tag || payload.teamTag || 'WWCD')
+          .trim()
+          .toUpperCase()
+          .slice(0, 8),
+        name: String(payload.name || payload.teamName || 'WINNER').trim().slice(0, 36),
+        kills: Math.max(0, Number(payload.kills) || 0),
+        match: String(payload.match || 'MATCH 1').trim().toUpperCase().slice(0, 24),
+        logoUrl: wireLogo,
+        _ts: Date.now(),
+      };
+      setWwcdBumperEvent({ ...ev, logoUrl: rawLogo, _overrideConfig: bumperCfg });
+      broadcastOverlayWidgetsMsg(
+        'OVERLAY_WWCD_BUMPER',
+        { event: ev, wwcdBumper: bumperCfg },
+        { immediate: true }
+      );
+      const syncMsg = {
+        type: 'TRIGGER_WWCD_BUMPER',
+        roomId,
+        event: ev,
+        wwcdBumper: bumperCfg,
+        timestamp: Date.now(),
+      };
+      postSyncMessage(channelRef.current, syncMsg);
+      sendRemoteSyncMessage(remoteChannelRef.current, syncMsg);
+    },
+    [roomId]
+  );
+
+  const handleStopWwcdBumper = useCallback(() => {
+    setWwcdBumperEvent(null);
+    broadcastOverlayWidgetsMsg('OVERLAY_WWCD_BUMPER_STOP', {}, { immediate: true });
+    const stopMsg = { type: 'STOP_WWCD_BUMPER', roomId, timestamp: Date.now() };
+    postSyncMessage(channelRef.current, stopMsg);
+    sendRemoteSyncMessage(remoteChannelRef.current, stopMsg);
+  }, [roomId]);
+
+  // Safety auto-clear so the Sheets LIVE badge always resets even if Mini Stage is collapsed
+  useEffect(() => {
+    if (!wwcdBumperEvent?._ts) return undefined;
+    const speed = Math.max(
+      0.5,
+      Number(wwcdBumperEvent._overrideConfig?.speed ?? config?.overlayWidgets?.wwcdBumper?.speed) || 1
+    );
+    const timeoutMs = Math.ceil(6060 / speed) + 450;
+    const ts = wwcdBumperEvent._ts;
+    const timer = setTimeout(() => {
+      setWwcdBumperEvent((cur) => (cur?._ts === ts ? null : cur));
+    }, timeoutMs);
+    return () => clearTimeout(timer);
+  }, [wwcdBumperEvent, config?.overlayWidgets?.wwcdBumper?.speed]);
   const supportedMime = useMemo(() => getSupportedWebmMimeType(), []);
   const activeSceneConfig = useMemo(
     () => resolveConfigForScene(config, config.activeSceneId),
@@ -3246,6 +3318,8 @@ export default function OverlayMotionStudioView({
           resetSignal={pmgcResetSignal}
           onClearPin={() => setPmgcPinnedWidgetKey(null)}
           onClearTestEvent={() => setPmgcTestEvent(null)}
+          wwcdBumperEvent={wwcdBumperEvent}
+          onClearWwcdBumper={() => setWwcdBumperEvent(null)}
         />
       </>
     );
@@ -12068,6 +12142,8 @@ export default function OverlayMotionStudioView({
                       suppressBanner={suppressLiveBanner}
                       resetSignal={pmgcResetSignal}
                       onClearPin={() => handleTogglePinPmgcWidget(null)}
+                      wwcdBumperEvent={wwcdBumperEvent}
+                      onClearWwcdBumper={() => setWwcdBumperEvent(null)}
                     />
                     <PmgcWidgetPreviewLayer
                       widgets={config.overlayWidgets}
@@ -15269,6 +15345,10 @@ export default function OverlayMotionStudioView({
                         pmgcPinnedWidgetKey={pmgcPinnedWidgetKey}
                         pmgcTestEvent={pmgcTestEvent}
                         pmgcResetSignal={pmgcResetSignal}
+                        wwcdBumperEvent={wwcdBumperEvent}
+                        onClearWwcdBumper={() => setWwcdBumperEvent(null)}
+                        onTriggerWwcdBumper={handleTriggerWwcdBumper}
+                        onStopWwcdBumper={handleStopWwcdBumper}
                         onUpdateRow={updateStandingsRow}
                       />
                     </PanelErrorBoundary>
@@ -15801,6 +15881,9 @@ export default function OverlayMotionStudioView({
                     onChangeOverlayWidgets={handleChangePmgcWidgets}
                     onTogglePinWidget={handleTogglePinPmgcWidget}
                     onTestTriggerWidget={handleTestTriggerPmgcWidget}
+                    onTriggerWwcdBumper={handleTriggerWwcdBumper}
+                    onStopWwcdBumper={handleStopWwcdBumper}
+                    wwcdBumperEvent={wwcdBumperEvent}
                     onTriggerRealNotice={(sample) => {
                       const rowObj = {
                         id: sample?.id || 'anim-studio-test',

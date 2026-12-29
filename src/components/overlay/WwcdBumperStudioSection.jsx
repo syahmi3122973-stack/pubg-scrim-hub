@@ -11,6 +11,7 @@ import {
   RotateCcw,
   Sliders,
   Sparkles,
+  Square,
   Trophy,
   Type,
   Upload,
@@ -155,9 +156,15 @@ function loadImageSmart(url) {
 
 /**
  * Pro Designer Animation Studio editor for the WWCD Bumper.
- * Lives exclusively inside Animation Studio for now (not mounted on live Stage/OBS).
+ * Live-synced across Stage, Local OBS (/overlay), and Remote OBS (?obs=1).
  */
-export default function WwcdBumperStudioSection({ config, onChangeOverlayWidgets }) {
+export default function WwcdBumperStudioSection({
+  config,
+  onChangeOverlayWidgets,
+  onTriggerWwcdBumper = null,
+  onStopWwcdBumper = null,
+  wwcdBumperEvent = null,
+}) {
   const widgets = useMemo(() => mergeOverlayWidgets(config?.overlayWidgets), [config?.overlayWidgets]);
   const cfg = useMemo(() => mergeWwcdBumper(widgets.wwcdBumper), [widgets.wwcdBumper]);
 
@@ -468,9 +475,9 @@ export default function WwcdBumperStudioSection({ config, onChangeOverlayWidgets
           {/* Stage Toolbar */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-500/15 border border-amber-400/25 text-[10px] font-bold uppercase tracking-wider text-amber-300">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/25 text-[10px] font-bold uppercase tracking-wider text-emerald-300">
                 <Trophy className="w-3 h-3" />
-                <span>Studio Only · Belum Aktif di Stage</span>
+                <span>Live OBS Ready</span>
               </span>
               <span className="text-[11px] font-mono text-zinc-400">1280×720 · 60fps</span>
             </div>
@@ -498,6 +505,39 @@ export default function WwcdBumperStudioSection({ config, onChangeOverlayWidgets
                 {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
                 <span>{isPlaying ? 'Jeda' : 'Sambung'}</span>
               </button>
+              {onTriggerWwcdBumper && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onTriggerWwcdBumper({
+                      teamId: activeTeamMeta.id,
+                      slot: activeTeamMeta.slot,
+                      tag: activeTeamMeta.tag,
+                      name: activeTeamMeta.name,
+                      kills: activeTeamMeta.kills,
+                      match: activeTeamMeta.match,
+                      logoUrl:
+                        customLogos[activeTeamMeta.id]?.dataUrl || activeTeamMeta.logoUrl || '',
+                    })
+                  }
+                  className="min-h-[34px] px-3 rounded-lg bg-rose-500 hover:bg-rose-400 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
+                  title="Hantar animasi WWCD ke semua skrin Stage & OBS live sekarang"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Uji Ke OBS</span>
+                </button>
+              )}
+              {wwcdBumperEvent && onStopWwcdBumper && (
+                <button
+                  type="button"
+                  onClick={onStopWwcdBumper}
+                  className="min-h-[34px] px-2.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/40 text-xs font-bold text-amber-200 inline-flex items-center gap-1 cursor-pointer transition"
+                  title="Hentikan animasi WWCD yang sedang berjalan di OBS"
+                >
+                  <Square className="w-3 h-3 fill-current" />
+                  <span>Henti OBS</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={resetToDefault}

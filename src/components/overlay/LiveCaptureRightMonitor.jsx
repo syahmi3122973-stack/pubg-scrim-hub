@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Eye, EyeOff, Monitor, Trophy, Zap } from 'lucide-react';
+import { Eye, EyeOff, Monitor, Square, Trophy, Zap } from 'lucide-react';
 import OverlayStage from './OverlayStage';
 import RemotePmgcOverlayLayer from '../../broadcast/components/RemotePmgcOverlayLayer';
 import { computeStandingsSorted } from './overlayEngine';
@@ -43,6 +43,10 @@ export default function LiveCaptureRightMonitor({
   pmgcPinnedWidgetKey = null,
   pmgcTestEvent = null,
   pmgcResetSignal = 0,
+  wwcdBumperEvent = null,
+  onClearWwcdBumper = null,
+  onTriggerWwcdBumper = null,
+  onStopWwcdBumper = null,
   onUpdateRow,
 }) {
   const [showMiniStage, setShowMiniStage] = useState(readInitialMiniStage);
@@ -285,6 +289,8 @@ export default function LiveCaptureRightMonitor({
               pinnedWidgetKey={pmgcPinnedWidgetKey}
               testEvent={pmgcTestEvent}
               resetSignal={pmgcResetSignal}
+              wwcdBumperEvent={wwcdBumperEvent}
+              onClearWwcdBumper={onClearWwcdBumper}
             />
           </div>
         )}
@@ -335,6 +341,26 @@ export default function LiveCaptureRightMonitor({
           </div>
         </div>
 
+        {wwcdBumperEvent && (
+          <div className="px-3 py-1.5 border-b border-amber-400/25 bg-amber-500/12 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse shrink-0" />
+              <span className="text-[10px] font-black uppercase tracking-wider text-amber-200 truncate">
+                WWCD Live · {wwcdBumperEvent.name || wwcdBumperEvent.tag}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => onStopWwcdBumper?.()}
+              className="px-2 py-0.5 rounded bg-rose-500/25 hover:bg-rose-500/40 border border-rose-400/40 text-[10px] font-bold text-rose-100 inline-flex items-center gap-1 shrink-0 cursor-pointer transition"
+              title="Hentikan animasi WWCD di OBS & Stage"
+            >
+              <Square className="w-2.5 h-2.5 fill-current" />
+              <span>Henti</span>
+            </button>
+          </div>
+        )}
+
         <div
           className={`overflow-y-auto overflow-x-hidden ${
             showMiniStage ? 'max-h-[calc(100vh-370px)] min-h-[300px]' : 'max-h-[calc(100vh-155px)] min-h-[420px]'
@@ -343,18 +369,19 @@ export default function LiveCaptureRightMonitor({
           <table className="w-full border-collapse text-[11px] font-mono tabular-nums">
             <thead className="sticky top-0 z-10 bg-[#15151C] text-[9px] font-sans font-black uppercase tracking-wider text-zinc-400 border-b border-white/[0.08]">
               <tr>
-                <th className="py-1.5 px-1.5 w-8 text-center">#</th>
+                <th className="py-1.5 px-1 w-7 text-center">#</th>
                 <th className="py-1.5 px-1.5 text-left">Team · Alive</th>
-                <th className="py-1.5 px-1 w-11 text-center">Rank</th>
-                <th className="py-1.5 px-1 w-12 text-center text-[#D7FF00]">Kill</th>
-                <th className="py-1.5 px-1 w-11 text-center">Pts</th>
-                <th className="py-1.5 px-1.5 w-12 text-center">Status</th>
+                <th className="py-1.5 px-0.5 w-10 text-center">Rank</th>
+                <th className="py-1.5 px-0.5 w-11 text-center text-[#D7FF00]">Kill</th>
+                <th className="py-1.5 px-0.5 w-10 text-center">Pts</th>
+                <th className="py-1.5 px-1 w-11 text-center">Status</th>
+                <th className="py-1.5 px-1 w-12 text-center text-amber-300">WWCD</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/[0.06]">
               {displayRows.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-8 text-center font-sans text-xs text-zinc-500">
+                  <td colSpan={7} className="py-8 text-center font-sans text-xs text-zinc-500">
                     Tiada senarai pasukan dalam Sheets lagi.
                   </td>
                 </tr>
@@ -534,7 +561,7 @@ export default function LiveCaptureRightMonitor({
                       </td>
 
                       {/* Clickable IN / OUT Status Pill */}
-                      <td className="py-1 px-1 text-center">
+                      <td className="py-1 px-1 text-center border-r border-white/[0.05]">
                         <button
                           type="button"
                           disabled={isLocked}
@@ -550,6 +577,43 @@ export default function LiveCaptureRightMonitor({
                         >
                           {eliminated ? 'OUT' : 'IN'}
                         </button>
+                      </td>
+
+                      {/* 1-Click WWCD Bumper Trigger Button */}
+                      <td className="py-1 px-1 text-center">
+                        {(() => {
+                          const isPlayingThisTeam = Boolean(
+                            wwcdBumperEvent &&
+                              (String(wwcdBumperEvent.teamId) === String(row.id) ||
+                                Number(wwcdBumperEvent.slot) === slotNum)
+                          );
+                          return (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onTriggerWwcdBumper?.({
+                                  teamId: row.id,
+                                  slot: slotNum,
+                                  tag: row.teamTag || teamLabel,
+                                  name: row.teamName || teamLabel,
+                                  kills,
+                                  match: `MATCH ${activeMatchIdx + 1}`,
+                                  logoUrl: row.logoUrl || '',
+                                })
+                              }
+                              aria-label={`Papar animasi WWCD untuk ${row.teamName || teamLabel}`}
+                              title={`Klik untuk papar animasi WWCD (${row.teamName || teamLabel}) terus ke OBS & Stage`}
+                              className={`h-6 px-1.5 rounded text-[9px] font-sans font-black uppercase tracking-wider border inline-flex items-center justify-center gap-0.5 transition cursor-pointer ${
+                                isPlayingThisTeam
+                                  ? 'bg-amber-400 text-zinc-950 border-amber-200 shadow-[0_0_12px_rgba(251,191,36,0.75)] animate-pulse'
+                                  : 'bg-amber-500/15 hover:bg-amber-400 hover:text-zinc-950 border-amber-400/40 text-amber-300'
+                              }`}
+                            >
+                              <Trophy className="w-2.5 h-2.5 shrink-0" />
+                              <span>{isPlayingThisTeam ? 'LIVE' : 'WIN'}</span>
+                            </button>
+                          );
+                        })()}
                       </td>
                     </tr>
                   );

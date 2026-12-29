@@ -10,6 +10,7 @@ import {
 } from './overlayBroadcastMath';
 import { usePmgcBroadcastController } from '../hooks/usePmgcBroadcastController';
 import UnstoppableBanner from '../../components/overlay/UnstoppableBanner';
+import WwcdBumperOverlayPlayer from './WwcdBumperOverlayPlayer';
 import {
   EVENT_TYPE_TO_WIDGET_KEY,
   OVERLAY_WIDGET_META,
@@ -1769,6 +1770,7 @@ export default function ObsOverlayCanvas() {
   const [viewportScale, setViewportScale] = useState(1);
   const [overlayWidgets, setOverlayWidgets] = useState(() => loadOverlayWidgetsLocal());
   const [pinnedWidgetKey, setPinnedWidgetKey] = useState(null);
+  const [wwcdBumperEvent, setWwcdBumperEvent] = useState(null);
 
   const stageRef = useRef(null);
   const sidebarListRef = useRef(null);
@@ -1865,6 +1867,14 @@ export default function ObsOverlayCanvas() {
       setPinnedWidgetKey(msg.widgetKey || null);
     } else if (msg.type === 'OVERLAY_WIDGETS_TEST' && msg.event) {
       enqueueEvents([msg.event], { bypassEnabledCheck: true });
+    } else if (msg.type === 'OVERLAY_WWCD_BUMPER' && msg.event) {
+      setWwcdBumperEvent({
+        ...msg.event,
+        _overrideConfig: msg.wwcdBumper || null,
+        _ts: Date.now(),
+      });
+    } else if (msg.type === 'OVERLAY_WWCD_BUMPER_STOP') {
+      setWwcdBumperEvent(null);
     } else if (msg.type === 'OVERLAY_RESET_TRACKERS') {
       resetMatchTrackers(latestTickRef.current?.matchId || '');
     }
@@ -1943,6 +1953,8 @@ export default function ObsOverlayCanvas() {
           (msg.command === 'OVERLAY_WIDGETS_SYNC' ||
             msg.command === 'OVERLAY_WIDGETS_PIN' ||
             msg.command === 'OVERLAY_WIDGETS_TEST' ||
+            msg.command === 'OVERLAY_WWCD_BUMPER' ||
+            msg.command === 'OVERLAY_WWCD_BUMPER_STOP' ||
             msg.command === 'OVERLAY_RESET_TRACKERS')
         ) {
           handleWidgetControlMsg(msg.payload);
@@ -2274,6 +2286,23 @@ export default function ObsOverlayCanvas() {
             baseOrigin={httpBaseOrigin}
           />
         </section>
+
+        {/* Fullscreen 16:9 WWCD End-of-Match Bumper */}
+        {wwcdBumperEvent && (
+          <WwcdBumperOverlayPlayer
+            event={wwcdBumperEvent}
+            bumperConfig={overlayWidgets.wwcdBumper}
+            teamLogoUrl={
+              wwcdBumperEvent.logoUrl ||
+              sortedLeaderboard.find(
+                (t) => Number(t.slotNumber) === Number(wwcdBumperEvent.slot)
+              )?.teamLogoPath ||
+              ''
+            }
+            baseOrigin={httpBaseOrigin}
+            onComplete={() => setWwcdBumperEvent(null)}
+          />
+        )}
       </div>
     </div>
   );

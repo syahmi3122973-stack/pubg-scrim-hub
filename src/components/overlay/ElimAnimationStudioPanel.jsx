@@ -86,6 +86,9 @@ export default function ElimAnimationStudioPanel({
   onChangeOverlayWidgets = null,
   onTogglePinWidget = null,
   onTestTriggerWidget = null,
+  onTriggerWwcdBumper = null,
+  onStopWwcdBumper = null,
+  wwcdBumperEvent = null,
 }) {
   const scenes = useMemo(
     () => (Array.isArray(config?.scenes) ? config.scenes : []),
@@ -255,17 +258,10 @@ export default function ElimAnimationStudioPanel({
               <h1 className="text-lg sm:text-xl font-bold tracking-tight text-white">
                 Animation Studio
               </h1>
-              {selectedAnimLayer === 'wwcdBumper' ? (
-                <span className="inline-flex items-center gap-1.5 text-[10px] font-medium text-amber-300">
-                  <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-                  Studio Sahaja (Belum Aktif di Stage)
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1.5 text-[10px] font-medium text-rose-400">
-                  <span className="w-1.5 h-1.5 rounded-full bg-rose-400" />
-                  Live Sync OBS
-                </span>
-              )}
+              <span className="inline-flex items-center gap-1.5 text-[10px] font-medium text-rose-400">
+                <span className="w-1.5 h-1.5 rounded-full bg-rose-400" />
+                Live Sync OBS
+              </span>
             </div>
             <p className="text-[11px] text-zinc-500">
               Susunan tab: Bentuk → Warna → Timing → Teks &amp; Posisi
@@ -344,6 +340,9 @@ export default function ElimAnimationStudioPanel({
           <WwcdBumperStudioSection
             config={config}
             onChangeOverlayWidgets={onChangeOverlayWidgets}
+            onTriggerWwcdBumper={onTriggerWwcdBumper}
+            onStopWwcdBumper={onStopWwcdBumper}
+            wwcdBumperEvent={wwcdBumperEvent}
           />
         ) : selectedAnimLayer !== 'elim' ? (
           <PmgcAnimStudioSection
