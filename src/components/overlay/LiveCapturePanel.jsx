@@ -1047,6 +1047,16 @@ export default function LiveCapturePanel({
       }
       if (covered.size > 0) skipSlotsSet = covered;
     }
+    const aliveSlotsSet = new Set();
+    for (const r of rowsRef.current || []) {
+      const sNum = Number(r?.slot);
+      if (!sNum) continue;
+      if (!stabilityRef.current?.[sNum]?.eliminated) aliveSlotsSet.add(sNum);
+    }
+    for (const [sKey, stVal] of Object.entries(stabilityRef.current || {})) {
+      const sNum = Number(sKey);
+      if (sNum && !stVal?.eliminated) aliveSlotsSet.add(sNum);
+    }
     const scan = await scanSpectatorCanvas(wCanvas, crop, worker, {
       slotCacheByCell: isSingleMode ? null : slotCacheRefs.current[slotKey],
       skipSlotOcrIfCached: hasCachedAll,
@@ -1056,6 +1066,7 @@ export default function LiveCapturePanel({
       extractIgns: !isRunningRef.current,
       settledOutMap,
       skipSlotsSet,
+      aliveSlotsSet,
     });
     const scanMs = Math.round(performance.now() - scanT0);
     forensicStatsRef.current.lastScanMs = scanMs;
@@ -1251,7 +1262,9 @@ export default function LiveCapturePanel({
             details: { matchNo: curMatchIdx + 1, validCount: evalBefore.validCount, expectedTeams: gate.expectedTeams, reason: evalBefore.reason },
             captureSnapshot: false,
           });
-          reconcileAbsentDnsSlotsRef.current?.(gate);
+          if (evalBefore.reason !== 'TIME_SAFETY_TIMEOUT') {
+            reconcileAbsentDnsSlotsRef.current?.(gate);
+          }
         } else {
           runPhase1BootstrapRef.current?.(wCanvas, scan.cards, { silent: true });
         }
@@ -1508,28 +1521,65 @@ export default function LiveCapturePanel({
 
       const curElimSquadCount = Object.values(stabilityRef.current || {}).filter((s) => s?.eliminated).length;
       const maxRealisticRem = Math.max(1, totalSquads - Math.max(0, curElimSquadCount - 2));
-      // PUBG Physics floor: header "Team Y" cannot be lower than visible glowing alive cards on screen
-      const visibleAliveCards = validResults.reduce(
-        (maxC, r) =>
-          Math.max(
-            maxC,
-            (r.scan?.cards || []).filter(
-              (c) => c.isOccupied && c.slot && !c.isEliminated && !c.isDimmed && !c.hasElimsBadge
-            ).length
-          ),
-        0
-      );
+      // PUBG Physics floor: header "Team Y" cannot be lower than unique bright alive cards across ALL active screens (A+B+C)
+      const visibleAliveSlotSet = new Set();
+      const collectAliveSlots = (cardsList) => {
+        for (const c of cardsList || []) {
+          if (
+            c?.isOccupied &&
+            c.slot &&
+            !c.shiftedFrameSuspect &&
+            !c.isEliminated &&
+            !c.isDimmed &&
+            !c.hasElimsBadge &&
+            Number(c.p98IgnLuma ?? 200) >= 165
+          ) {
+            visibleAliveSlotSet.add(Number(c.slot));
+          }
+        }
+      };
+      for (const r of validResults) collectAliveSlots(r.scan?.cards);
+      for (const sk of ['A', 'B', 'C']) {
+        if (!streamsRef.current[sk]) continue;
+        const prev = lastScanRefs.current[sk];
+        if (prev?.ok && Array.isArray(prev.cards)) collectAliveSlots(prev.cards);
+      }
+      const visibleAliveCards = visibleAliveSlotSet.size;
 
       // Compute consensus remainingTeams: reject impossible spikes > maxRealisticRem, < visibleAliveCards, and upward jumps
-      let stableRemainingTeams = null;
-      const rawRemList = validResults.map((r) => r.scan?.remainingTeams).filter((n) => Number.isFinite(n) && n >= 1);
+      const rc = remConsensusRef.current;
+      let stableRemainingTeams = rc.committed;
+      const rawRemList = validResults
+        .map((r) => r.scan?.remainingTeams)
+        .filter((n) => {
+          if (!Number.isFinite(n) || n < 1) return false;
+          if (visibleAliveCards >= 2 && n < visibleAliveCards) return false;
+          if (curElimSquadCount >= 4 && n > maxRealisticRem + 2) return false;
+          return true;
+        });
+      // Auto-heal poisoned committed remT (e.g. stuck at 2 while 10+ bright cards are visibly alive on A+B)
+      if (rc.committed !== null && visibleAliveCards >= 2 && rc.committed < visibleAliveCards) {
+        const healedRem = rawRemList.length > 0 ? Math.max(...rawRemList) : visibleAliveCards;
+        rc.committed = Math.max(visibleAliveCards, healedRem);
+        rc.candidate = rc.committed;
+        rc.count = 0;
+      }
       if (rawRemList.length > 0) {
-        // In Multi-Screen mode (A+B+C), use median to prevent one misread header (e.g. 18 -> 13) from corrupting Team YY
+        // In Multi-Screen mode (A+B+C), use median; in Dual (2 screens) if they split sharply (e.g. 2 vs 15),
+        // prefer the reading closer to committed/realistic count instead of blindly picking the smaller corrupted digit.
         const sortedRem = [...rawRemList].sort((a, b) => a - b);
-        const rawRem =
-          sortedRem.length >= 3
-            ? sortedRem[Math.floor(sortedRem.length / 2)]
-            : sortedRem[0];
+        let rawRem;
+        if (sortedRem.length >= 3) {
+          rawRem = sortedRem[Math.floor(sortedRem.length / 2)];
+        } else if (sortedRem.length === 2 && sortedRem[1] - sortedRem[0] >= 3) {
+          const anchor = rc.committed ?? maxRealisticRem;
+          rawRem =
+            Math.abs(sortedRem[1] - anchor) <= Math.abs(sortedRem[0] - anchor)
+              ? sortedRem[1]
+              : sortedRem[0];
+        } else {
+          rawRem = sortedRem[0];
+        }
         // Lock true match lobby size early so absent/AFK Sheet teams (e.g. #21 on Miramar) never inflate placement math
         if (
           !lobbyTeamsRef.current &&
@@ -1540,40 +1590,36 @@ export default function LiveCapturePanel({
         ) {
           lobbyTeamsRef.current = rawRem;
         }
-        const rc = remConsensusRef.current;
-        const plausibleRem =
-          (curElimSquadCount >= 4 && rawRem > maxRealisticRem + 2) ||
-          (visibleAliveCards >= 2 && rawRem < visibleAliveCards)
-            ? null
-            : rawRem;
-        if (plausibleRem !== null) {
-          if (rc.committed === null) {
-            rc.committed = plausibleRem;
-            rc.candidate = plausibleRem;
-            rc.count = 1;
-          } else if (plausibleRem > rc.committed + 1 && rc.committed <= totalSquads - 3) {
-            // Remaining teams in a match cannot climb back up (e.g. 2 -> 12/17 glitch)
-            rc.candidate = rc.committed;
-            rc.count = 0;
-          } else if (Math.abs(plausibleRem - rc.committed) >= 4) {
-            if (rc.candidate !== null && Math.abs(plausibleRem - rc.candidate) <= 1) {
-              rc.count += 1;
-              if (rc.count >= 2) {
-                rc.committed = plausibleRem;
-                rc.count = 0;
-              }
-            } else {
-              rc.candidate = plausibleRem;
-              rc.count = 1;
+        const plausibleRem = rawRem;
+        if (rc.committed === null) {
+          rc.committed = plausibleRem;
+          rc.candidate = plausibleRem;
+          rc.count = 1;
+        } else if (plausibleRem > rc.committed + 1 && rc.committed <= totalSquads - 3) {
+          // Remaining teams in a match cannot climb back up (e.g. 2 -> 12/17 glitch)
+          rc.candidate = rc.committed;
+          rc.count = 0;
+        } else if (Math.abs(plausibleRem - rc.committed) >= 4) {
+          if (rc.candidate !== null && Math.abs(plausibleRem - rc.candidate) <= 1) {
+            rc.count += 1;
+            if (rc.count >= 2) {
+              rc.committed = plausibleRem;
+              rc.count = 0;
             }
           } else {
-            rc.committed = plausibleRem;
             rc.candidate = plausibleRem;
-            rc.count = 0;
+            rc.count = 1;
           }
+        } else {
+          rc.committed = plausibleRem;
+          rc.candidate = plausibleRem;
+          rc.count = 0;
         }
-        stableRemainingTeams = rc.committed;
       }
+      stableRemainingTeams =
+        rc.committed !== null && visibleAliveCards >= 2
+          ? Math.max(rc.committed, visibleAliveCards)
+          : rc.committed;
 
       // Track Remaining Players (header "Remaining XX") for soft global kill ceiling
       let stableRemainingPlayers = remPlayersConsensusRef.current.committed;
@@ -1915,7 +1961,7 @@ export default function LiveCapturePanel({
           const strongLowerConsensus = lowerDrop >= 1 && lowerDrop <= 3 && !card.isEliminated;
           const neededLowerFrames = lowerDrop >= 4 ? 3 : strongLowerConsensus ? 4 : isSubSecond ? 4 : 3;
           const voteWeight = readConf >= 82 ? 1.25 : readConf >= 65 ? 1 : 0.75;
-          const allowKillVote = readConf >= 55 || nextKills === 0;
+          const allowKillVote = readConf >= 55;
           const isCompleteElimCard =
             Boolean(card.isEliminated && card.hasElimsBadge && card.allRowsHaveElimWord) &&
             !card.hasFailedKillRow &&
@@ -2185,6 +2231,7 @@ export default function LiveCapturePanel({
           const brightAliveRowCount = Array.isArray(card.rowMaxLumas)
             ? card.rowMaxLumas.filter((v) => Number(v) >= 185).length
             : 0;
+          const cardHasBrightAliveSignal = cardP98 >= 155 || brightAliveRowCount >= 1;
           const wasAbsentDns = Boolean(prevSt.absentDns);
           const isRanklessGhostOut = Boolean(prevSt.eliminated && !prevSt.elimRank);
           const gainedKillWhileOut = Boolean(
@@ -2193,10 +2240,14 @@ export default function LiveCapturePanel({
               nextKills > (Number(prevSt.kills) || 0) &&
               !card.isEliminated &&
               !card.hasElimsBadge &&
-              (cardP98 >= 155 || brightAliveRowCount >= 1)
+              cardHasBrightAliveSignal
           );
           const dnsVisibleAliveOnScreen =
-            (wasAbsentDns || isRanklessGhostOut || gainedKillWhileOut) && !card.isEliminated && !card.hasElimsBadge;
+            (wasAbsentDns || isRanklessGhostOut || gainedKillWhileOut) &&
+            !card.isEliminated &&
+            !card.isDimmed &&
+            !card.hasElimsBadge &&
+            cardHasBrightAliveSignal;
           // Clearly alive bright-white players (handles partial alive squads like 2/4 alive and shifted slot digits)
           const clearlyAliveOnScreen =
             !card.isEliminated && !card.isDimmed && !card.hasElimsBadge && cardP98 >= 175;
@@ -3864,7 +3915,9 @@ export default function LiveCapturePanel({
             'info',
             `MATCH ${activeMatchIdxRef.current + 1} PHASE 1 TAMAT (${evalRes.reason}): ${evalRes.validCount}/${bootstrapGateRef.current.expectedTeams} slot dikunci — beralih ke PHASE 2 LIVE (RapidOCR dihentikan).`
           );
-          reconcileAbsentDnsSlotsRef.current?.(bootstrapGateRef.current);
+          if (evalRes.reason !== 'TIME_SAFETY_TIMEOUT') {
+            reconcileAbsentDnsSlotsRef.current?.(bootstrapGateRef.current);
+          }
         }
       }
     } catch (err) {

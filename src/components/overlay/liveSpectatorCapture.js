@@ -925,6 +925,8 @@ export function parseKillLineString(raw) {
     .replace(/^[/?\\+]+/, '')
     .trim();
   if (!cleaned) return null;
+  // Reject PUBG orange Playzone countdown banners ("Playzone in!", "Plégzone in!", "Restricting...")
+  if (/play\s*zone|pl[eéa]g?\s*zone|restricting|safe\s*zone/i.test(cleaned)) return null;
 
   // Match "[prefixToken] <Eliminations-like word (4+ letters)>" cleanly even when OCR garbles "Eliminations" -> "Himinstion"
   const mPair = cleaned.match(/^([^\s]+)\s+[A-Za-z]{4,}/);
@@ -1600,9 +1602,11 @@ export async function readSpectatorCardKills(
     const res = await worker.recognize(crop);
     let rowConf = Number(res?.data?.confidence) || 0;
     const rawLine = String(res?.data?.text || '').trim();
+    const isZoneBanner = /play\s*zone|pl[eéa]g?\s*zone|restricting|safe\s*zone/i.test(rawLine);
     const rawLeadToken = rawLine.replace(/^[/?\\+\s]+/, '').split(/\s+/)[0] || '';
-    const hasElimWord = /[A-Za-z}]{4,}/.test(rawLine) || /elim|imin|minat|natio|mos|mtr/i.test(rawLine);
-    let kills = parseKillLineString(rawLine);
+    const hasElimWord =
+      !isZoneBanner && (/[A-Za-z}]{4,}/.test(rawLine) || /elim|imin|minat|natio|mos|mtr/i.test(rawLine));
+    let kills = isZoneBanner ? null : parseKillLineString(rawLine);
     // Prefer Tesseract's confidence on the leading digit token itself so a slightly clipped "Eliminations"
     // suffix does not falsely drag a crisp "0" or "2" below LOW_CONFIDENCE.
     const firstWord = Array.isArray(res?.data?.words) ? res.data.words[0] : null;
@@ -1621,6 +1625,7 @@ export async function readSpectatorCardKills(
     // Isolate the digit token strictly before "Eliminations" when OCR missed it, read ambiguous 5/9/6/3/1-slash, or hit brackets
     // Guard dimmed OUT cards: always re-verify kills === 1 on dimmed cards so a faint '/0' never slips in as '1'
     const suspiciousDigit =
+      !isZoneBanner &&
       (hasElimWord || !isDimmedCard) &&
       (kills === null ||
         kills === 9 ||
@@ -1755,7 +1760,7 @@ export async function readSpectatorCardKills(
     }
     const isBareElimWord = /^[A-Za-z]{4,}$/.test(rawLine);
     let rowFailed = false;
-    if (kills === null || isBareElimWord || (kills >= 15 && !hasElimWord)) {
+    if (isZoneBanner || kills === null || isBareElimWord || (kills >= 15 && !hasElimWord)) {
       kills = 0;
       rowFailed = true;
       hasFailedKillRow = true;
@@ -2013,6 +2018,7 @@ export async function scanSpectatorCanvas(
     extractIgns = false,
     settledOutMap = null,
     skipSlotsSet = null,
+    aliveSlotsSet = null,
   } = options;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   const { width, height } = canvas;
@@ -2213,7 +2219,7 @@ export async function scanSpectatorCanvas(
             return;
           }
 
-          const { killInfo, ignsRead } = await exec.withWorker(async (w) => {
+          const { killInfo, ignsRead, isNewlyElimSuspect } = await exec.withWorker(async (w) => {
             const slotVisualIds =
               visualIdentitiesBySlot && detected ? visualIdentitiesBySlot.get(detected) || null : null;
             const kInfo = await readSpectatorCardKills(
@@ -2230,11 +2236,16 @@ export async function scanSpectatorCanvas(
             const hasGoodCachedIgn =
               Array.isArray(cachedIgns) && cachedIgns.filter((s) => String(s || '').trim().length >= 2).length >= 2;
             const prefetchedIgns = ignPrefetchByIndex.get(card.index) || null;
-            const needIgnRead = !prefetchedIgns && (extractIgns || !detected || !hasGoodCachedIgn);
+            // 1-shot IGN roster verification on any dimmed/eliminated card whose slot is still ALIVE:
+            // prevents dead neighbor +/-1 slot misreads (e.g. dead #05 -> living #04) from wiping living squads.
+            const isNewlyElimSuspect = Boolean(
+              detected && (card.isEliminated || card.isDimmed) && aliveSlotsSet && aliveSlotsSet.has(detected)
+            );
+            const needIgnRead = !prefetchedIgns && (extractIgns || !detected || !hasGoodCachedIgn || isNewlyElimSuspect);
             const readList = needIgnRead
               ? await readSpectatorCardIgnsByBands(w, canvas, ctx, card, kInfo.bands, card.isDimmed)
               : null;
-            return { killInfo: kInfo, ignsRead: readList };
+            return { killInfo: kInfo, ignsRead: readList, isNewlyElimSuspect };
           });
 
           bandsByCard.set(card.index, killInfo.bands);
@@ -2263,25 +2274,41 @@ export async function scanSpectatorCanvas(
             // Unicode-safe: keep Mandarin/Japanese/Korean/symbol IGNs while rejecting pure digits ("38","8","37") & 1-char noise
             return t.length >= 2 && /\p{L}/u.test(t) && !/^player\s*\d+$/i.test(t);
           };
-          const plausibleIgns = Array.isArray(ignList) ? ignList.filter(isPlausibleIgn) : [];
+          // For newly-eliminated suspect cards, NEVER mask a misread dead neighbor with stale cached IGNs of the living slot
+          const verifyIgns = isNewlyElimSuspect ? prefetchedIgns || ignsRead || [] : ignList;
+          const plausibleIgns = Array.isArray(verifyIgns) ? verifyIgns.filter(isPlausibleIgn) : [];
           let belongsToOtherSlot = false;
-          if (resolvedSlot && sheetRows && sheetRows.length > 0 && plausibleIgns.length >= 2) {
-            const countRosterHits = (sr) => {
+          if (
+            resolvedSlot &&
+            sheetRows &&
+            sheetRows.length > 0 &&
+            (plausibleIgns.length >= 2 || (isNewlyElimSuspect && plausibleIgns.length >= 1))
+          ) {
+            const countRosterHits = (sr, minSim = 0.58) => {
               const srIgns = String(sr?.players || '')
                 .split(',')
                 .map((p) => p.trim())
                 .filter(isPlausibleIgn);
               if (srIgns.length < 2) return 0;
-              return plausibleIgns.filter((pi) => srIgns.some((si) => ignSimilarity(pi, si) >= 0.58)).length;
+              return plausibleIgns.filter((pi) => srIgns.some((si) => ignSimilarity(pi, si) >= minSim)).length;
             };
             const ownRow = sheetRows.find((sr) => Number(sr?.slot) === resolvedSlot);
-            const ownHits = ownRow ? countRosterHits(ownRow) : 0;
+            const ownConfiguredCount = String(ownRow?.players || '')
+              .split(',')
+              .map((p) => p.trim())
+              .filter(isPlausibleIgn).length;
+            const ownHits = ownRow ? countRosterHits(ownRow, 0.58) : 0;
             for (const sr of sheetRows) {
               const sNum = Number(sr?.slot);
               if (!sNum || sNum === resolvedSlot) continue;
-              const hits = countRosterHits(sr);
-              // Only reject as cross-slot shift when another slot strictly outmatches resolvedSlot's own roster
-              if (hits >= 2 && hits > ownHits) {
+              const hits = countRosterHits(sr, 0.58);
+              const strongHits = isNewlyElimSuspect ? countRosterHits(sr, 0.72) : 0;
+              // Reject as cross-slot shift when another slot strictly outmatches resolvedSlot's own roster,
+              // OR on a newly-eliminated card where own roster got 0 hits and another slot has a crisp >=0.72 IGN match.
+              if (
+                (hits >= 2 && hits > ownHits) ||
+                (isNewlyElimSuspect && ownHits === 0 && ownConfiguredCount >= 2 && strongHits >= 1)
+              ) {
                 belongsToOtherSlot = true;
                 break;
               }
