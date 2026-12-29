@@ -6126,6 +6126,35 @@ export default function OverlayMotionStudioView({
     const showTotalElm = st.ingameShowTotalElm !== false;
     const showMatchElm = Boolean(st.ingameShowMatchElm);
     const showLegend = st.ingameShowLegend !== false;
+    const showLiveBox = Boolean(st.ingameShowLiveBox);
+    const liveBoxMode = st.ingameLiveBoxColorMode === 'solid' ? 'solid' : 'gradient';
+    const liveBoxHVal = Number(st.ingameLiveBoxH) >= 16 ? Math.round(Number(st.ingameLiveBoxH)) : 84;
+    const liveBoxWVal = Number(st.ingameLiveBoxW) >= 120 ? Math.round(Number(st.ingameLiveBoxW)) : 0;
+    const liveBoxGapVal =
+      st.ingameLiveBoxGap !== null && st.ingameLiveBoxGap !== undefined && st.ingameLiveBoxGap !== ''
+        ? Math.max(0, Math.min(36, Math.round(Number(st.ingameLiveBoxGap) || 0)))
+        : 0;
+    const liveBoxRadiusVal =
+      st.ingameLiveBoxRadius !== null && st.ingameLiveBoxRadius !== undefined && st.ingameLiveBoxRadius !== ''
+        ? Math.max(0, Math.min(40, Math.round(Number(st.ingameLiveBoxRadius) || 0)))
+        : 0;
+    const liveBoxAngleVal =
+      st.ingameLiveBoxGradAngle !== null && st.ingameLiveBoxGradAngle !== undefined && st.ingameLiveBoxGradAngle !== ''
+        ? Math.max(0, Math.min(360, Math.round(Number(st.ingameLiveBoxGradAngle) || 0)))
+        : 180;
+    const liveBoxBorderPxVal =
+      st.ingameLiveBoxBorderPx !== null && st.ingameLiveBoxBorderPx !== undefined && st.ingameLiveBoxBorderPx !== ''
+        ? Math.max(0, Math.min(6, Number(st.ingameLiveBoxBorderPx) || 0))
+        : 0;
+    const liveBoxColor1 = /^#[0-9a-f]{6}$/i.test(String(st.ingameLiveBoxBgColor || ''))
+      ? String(st.ingameLiveBoxBgColor)
+      : '#112A52';
+    const liveBoxColor2 = /^#[0-9a-f]{6}$/i.test(String(st.ingameLiveBoxBgColor2 || ''))
+      ? String(st.ingameLiveBoxBgColor2)
+      : '#09172E';
+    const liveBoxBorderColor = /^#[0-9a-f]{6}$/i.test(String(st.ingameLiveBoxBorderColor || ''))
+      ? String(st.ingameLiveBoxBorderColor)
+      : '#38BDF8';
     const rawOp = st.ingameBgOpacity;
     const bgOpacity =
       rawOp !== null && rawOp !== undefined && rawOp !== '' && Number.isFinite(Number(rawOp))
@@ -6148,6 +6177,7 @@ export default function OverlayMotionStudioView({
       bgOpacity > 0.04 ? Math.min(1, bgOpacity + 0.14) : bgOpacity
     );
     const legOpVal = resolveColOp('ingameLegendBgOpacity', Math.max(0.75, hdrOpVal));
+    const liveBoxOpVal = resolveColOp('ingameLiveBoxOpacity', 0.95);
     const activeFontFamily = st.ingameFontFamily || 'default';
     const customFontUrl = st.ingameCustomFontUrl || '';
     const customFontName = st.ingameCustomFontName || 'Custom Font';
@@ -6280,6 +6310,11 @@ export default function OverlayMotionStudioView({
                 key: 'ingameShowLegend',
                 value: showLegend,
                 disabled: !showAlive,
+              },
+              {
+                label: 'LIVE BOX (Banner Atas Ranking)',
+                key: 'ingameShowLiveBox',
+                value: showLiveBox,
               },
             ].map((item) => (
               <div
@@ -6868,6 +6903,228 @@ export default function OverlayMotionStudioView({
             </div>
           </div>
         </section>
+
+        {/* 3B. LIVE BOX (Banner Atas Live Rank — Designer Studio) */}
+        {showLiveBox && (
+          <section className="pt-3 border-t border-white/[0.06] space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-sky-300">
+                LIVE BOX · Banner Atas Ranking
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  patchStandings({
+                    ingameLiveBoxH: 84,
+                    ingameLiveBoxW: 0,
+                    ingameLiveBoxGap: 0,
+                    ingameLiveBoxRadius: 0,
+                    ingameLiveBoxColorMode: 'gradient',
+                    ingameLiveBoxBgColor: '#112A52',
+                    ingameLiveBoxBgColor2: '#09172E',
+                    ingameLiveBoxGradAngle: 180,
+                    ingameLiveBoxOpacity: 0.95,
+                    ingameLiveBoxBorderPx: 0,
+                    ingameLiveBoxBorderColor: '#38BDF8',
+                  })
+                }
+                className="px-2 py-0.5 rounded-full hover:bg-white/[0.08] text-[10px] font-medium text-zinc-400 hover:text-white cursor-pointer"
+                title="Reset gaya LIVE BOX ke asal"
+              >
+                Reset
+              </button>
+            </div>
+
+            {/* Live Mini Preview Bar */}
+            <div
+              className="h-7 rounded-md border border-white/10"
+              style={{
+                background:
+                  liveBoxMode === 'gradient'
+                    ? `linear-gradient(${liveBoxAngleVal}deg, ${liveBoxColor1}, ${liveBoxColor2})`
+                    : liveBoxColor1,
+                opacity: liveBoxOpVal,
+                borderColor: liveBoxBorderPxVal > 0 ? liveBoxBorderColor : 'rgba(255,255,255,0.1)',
+                borderWidth: liveBoxBorderPxVal > 0 ? `${Math.min(3, liveBoxBorderPxVal)}px` : '1px',
+                borderTopLeftRadius: `${Math.min(14, liveBoxRadiusVal)}px`,
+                borderTopRightRadius: `${Math.min(14, liveBoxRadiusVal)}px`,
+              }}
+            />
+
+            {/* Quick Designer Presets */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[
+                { label: 'Navy', mode: 'gradient', c1: '#112A52', c2: '#09172E' },
+                { label: 'Obsidian', mode: 'gradient', c1: '#18181B', c2: '#09090B' },
+                { label: 'Crimson', mode: 'gradient', c1: '#991B1B', c2: '#450A0A' },
+                { label: 'Cyan', mode: 'gradient', c1: '#0E7490', c2: '#082F49' },
+                { label: 'Gold', mode: 'gradient', c1: '#B45309', c2: '#451A03' },
+                { label: 'Volt', mode: 'gradient', c1: '#84CC16', c2: '#365314' },
+              ].map((p) => (
+                <button
+                  key={p.label}
+                  type="button"
+                  onClick={() =>
+                    patchStandings(
+                      {
+                        ingameLiveBoxColorMode: p.mode,
+                        ingameLiveBoxBgColor: p.c1,
+                        ingameLiveBoxBgColor2: p.c2,
+                      },
+                      true
+                    )
+                  }
+                  className="h-6 px-2 rounded-full border border-white/15 hover:border-white/50 text-[10px] font-semibold text-white inline-flex items-center gap-1 cursor-pointer transition"
+                  style={{ background: `linear-gradient(135deg, ${p.c1}, ${p.c2})` }}
+                >
+                  <span>{p.label}</span>
+                </button>
+              ))}
+            </div>
+
+            {/* Solid vs Gradient Toggle */}
+            <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-black/50 border border-white/[0.08]">
+              {[
+                { id: 'solid', label: 'Solid' },
+                { id: 'gradient', label: 'Gradient' },
+              ].map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => patchStandings({ ingameLiveBoxColorMode: m.id }, true)}
+                  className={`h-6 rounded-md text-[10px] font-bold uppercase tracking-wider transition cursor-pointer ${
+                    liveBoxMode === m.id
+                      ? 'bg-[#D7FF00] text-zinc-950'
+                      : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Color Pickers */}
+            <div className="grid grid-cols-2 gap-2">
+              <label className="flex items-center justify-between gap-2 text-[11px] text-zinc-300">
+                <span>{liveBoxMode === 'gradient' ? 'Warna 1' : 'Warna'}</span>
+                <span className="inline-flex items-center gap-1">
+                  <input
+                    type="color"
+                    aria-label="Warna utama LIVE BOX"
+                    value={liveBoxColor1}
+                    onChange={(e) => patchStandings({ ingameLiveBoxBgColor: e.target.value }, false)}
+                    className="w-6 h-5 cursor-pointer"
+                  />
+                  <span className="font-mono text-[9px] uppercase text-zinc-500">{liveBoxColor1}</span>
+                </span>
+              </label>
+              {liveBoxMode === 'gradient' && (
+                <label className="flex items-center justify-between gap-2 text-[11px] text-zinc-300">
+                  <span>Warna 2</span>
+                  <span className="inline-flex items-center gap-1">
+                    <input
+                      type="color"
+                      aria-label="Warna kedua gradient LIVE BOX"
+                      value={liveBoxColor2}
+                      onChange={(e) => patchStandings({ ingameLiveBoxBgColor2: e.target.value }, false)}
+                      className="w-6 h-5 cursor-pointer"
+                    />
+                    <span className="font-mono text-[9px] uppercase text-zinc-500">{liveBoxColor2}</span>
+                  </span>
+                </label>
+              )}
+            </div>
+
+            {liveBoxMode === 'gradient' && (
+              <UmSlider
+                label="Sudut Gradient"
+                valueText={`${liveBoxAngleVal}°`}
+                min={0}
+                max={360}
+                step={5}
+                value={liveBoxAngleVal}
+                onChange={(e) => patchStandings({ ingameLiveBoxGradAngle: Number(e.target.value) }, false)}
+              />
+            )}
+
+            {/* Sizing & Spacing */}
+            <div className="grid grid-cols-2 gap-x-2.5 gap-y-2">
+              <UmSlider
+                label="Tinggi"
+                valueText={`${liveBoxHVal}px`}
+                min={16}
+                max={260}
+                step={2}
+                value={liveBoxHVal}
+                onChange={(e) => patchStandings({ ingameLiveBoxH: Number(e.target.value) }, false)}
+              />
+              <UmSlider
+                label="Lebar"
+                valueText={liveBoxWVal >= 120 ? `${liveBoxWVal}px` : 'Auto'}
+                min={118}
+                max={720}
+                step={2}
+                value={liveBoxWVal >= 120 ? liveBoxWVal : 118}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  patchStandings({ ingameLiveBoxW: v <= 118 ? 0 : v }, false);
+                }}
+              />
+              <UmSlider
+                label="Jarak Bawah"
+                valueText={`${liveBoxGapVal}px`}
+                min={0}
+                max={36}
+                step={1}
+                value={liveBoxGapVal}
+                onChange={(e) => patchStandings({ ingameLiveBoxGap: Number(e.target.value) }, false)}
+              />
+              <UmSlider
+                label="Bucu Atas"
+                valueText={`${liveBoxRadiusVal}px`}
+                min={0}
+                max={40}
+                step={1}
+                value={liveBoxRadiusVal}
+                onChange={(e) => patchStandings({ ingameLiveBoxRadius: Number(e.target.value) }, false)}
+              />
+              <UmSlider
+                label="Opacity"
+                valueText={`${Math.round(liveBoxOpVal * 100)}%`}
+                min={0}
+                max={1}
+                step={0.05}
+                value={liveBoxOpVal}
+                onChange={(e) => patchStandings({ ingameLiveBoxOpacity: Number(e.target.value) }, false)}
+              />
+              <UmSlider
+                label="Border"
+                valueText={liveBoxBorderPxVal > 0 ? `${liveBoxBorderPxVal}px` : 'Tiada'}
+                min={0}
+                max={6}
+                step={1}
+                value={liveBoxBorderPxVal}
+                onChange={(e) => patchStandings({ ingameLiveBoxBorderPx: Number(e.target.value) }, false)}
+              />
+            </div>
+
+            {liveBoxBorderPxVal > 0 && (
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] text-zinc-300">Warna Border</span>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="color"
+                    aria-label="Warna border LIVE BOX"
+                    value={liveBoxBorderColor}
+                    onChange={(e) => patchStandings({ ingameLiveBoxBorderColor: e.target.value }, false)}
+                    className="w-6 h-5 cursor-pointer"
+                  />
+                  <span className="font-mono text-[10px] uppercase text-zinc-500">{liveBoxBorderColor}</span>
+                </div>
+              </div>
+            )}
+          </section>
+        )}
 
         {/* 4. TEKS & FONT */}
         <section className="pt-3 border-t border-white/[0.06] space-y-3">

@@ -2306,6 +2306,7 @@ function getMaster1HudLayout(st, rowCount) {
   const showTotalElm = st?.ingameShowTotalElm !== false;
   const showMatchElm = Boolean(st?.ingameShowMatchElm);
   const showLegend = st?.ingameShowLegend !== false && showAlive;
+  const showLiveBox = Boolean(st?.ingameShowLiveBox);
 
   const rawTeamW = clamp(Math.round(Number(st?.ingameTeamW) || 170), 90, 360);
   const logoSlotW = showLogo ? Math.max(22, Math.min(42, Math.round(rowH * 0.96), Math.round(rawTeamW * 0.3))) : 0;
@@ -2355,10 +2356,36 @@ function getMaster1HudLayout(st, rowCount) {
       ? clamp(Math.round(rawLegendH), 16, 44)
       : Math.max(18, Math.min(24, Math.round(rowH * 0.58)))
     : 0;
-  const hdrTop = Math.min(244, Math.max(12, STAGE_HEIGHT - hdrH - count * rowH - legendH));
+  const rawLiveBoxH = Number(st?.ingameLiveBoxH);
+  const liveBoxH = showLiveBox
+    ? Number.isFinite(rawLiveBoxH) && rawLiveBoxH >= 16
+      ? clamp(Math.round(rawLiveBoxH), 16, 260)
+      : 84
+    : 0;
+  const rawLiveBoxGap = st?.ingameLiveBoxGap;
+  const liveBoxGap =
+    showLiveBox &&
+    rawLiveBoxGap !== null &&
+    rawLiveBoxGap !== undefined &&
+    rawLiveBoxGap !== '' &&
+    Number.isFinite(Number(rawLiveBoxGap))
+      ? clamp(Math.round(Number(rawLiveBoxGap)), 0, 36)
+      : 0;
+  const rawLiveBoxW = Number(st?.ingameLiveBoxW);
+  const liveBoxW = showLiveBox
+    ? Number.isFinite(rawLiveBoxW) && rawLiveBoxW >= 120
+      ? clamp(Math.round(rawLiveBoxW), 120, 720)
+      : tblW
+    : 0;
+  const liveBoxTotal = showLiveBox ? liveBoxH + liveBoxGap : 0;
+  const hdrTop = Math.min(
+    244,
+    Math.max(12 + liveBoxTotal, STAGE_HEIGHT - hdrH - count * rowH - legendH)
+  );
+  const liveBoxTop = hdrTop - liveBoxGap - liveBoxH;
   const rowsTop = hdrTop + hdrH;
   const rowsBot = rowsTop + count * rowH;
-  const totalH = hdrH + count * rowH + legendH;
+  const totalH = liveBoxTotal + hdrH + count * rowH + legendH;
   return {
     count,
     rankW,
@@ -2379,6 +2406,7 @@ function getMaster1HudLayout(st, rowCount) {
     showTotalElm,
     showMatchElm,
     showLegend,
+    showLiveBox,
     matchElmW,
     totalElmW,
     elmW,
@@ -2387,6 +2415,10 @@ function getMaster1HudLayout(st, rowCount) {
     rowH,
     hdrH,
     legendH,
+    liveBoxW,
+    liveBoxH,
+    liveBoxGap,
+    liveBoxTop,
     hdrTop,
     rowsTop,
     rowsBot,
@@ -2731,6 +2763,7 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
     showTotalElm,
     showMatchElm,
     showLegend,
+    showLiveBox,
     matchElmW,
     totalElmW,
     tblW,
@@ -2738,6 +2771,9 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
     rowH,
     hdrH,
     legendH,
+    liveBoxW,
+    liveBoxH,
+    liveBoxTop,
     hdrTop,
     rowsTop,
     rowsBot,
@@ -2818,6 +2854,97 @@ function renderMaster1InGameStandingsHud(ctx, config, src = {}) {
     ctx.fillRect(dx, dy, dx2 - dx, dh);
     ctx.restore();
   };
+
+  // LIVE BOX banner attached flush above the RANK | TEAM | ALIVE | ELIMS | PTS header bar
+  if (showLiveBox && liveBoxH > 0 && liveBoxW > 0) {
+    const lbX = tblLeft + tblW - liveBoxW;
+    const lbY = liveBoxTop;
+    const lbMode = st?.ingameLiveBoxColorMode === 'solid' ? 'solid' : 'gradient';
+    const lbColor1 = resolveHexColor(st?.ingameLiveBoxBgColor, '#112A52');
+    const lbColor2 = resolveHexColor(st?.ingameLiveBoxBgColor2, '#09172E');
+    const [lbR1, lbG1, lbB1] = parseMasterAccentRgb(lbColor1);
+    const [lbR2, lbG2, lbB2] = parseMasterAccentRgb(lbColor2);
+    const lbAlpha = resolveOpacityVal(st?.ingameLiveBoxOpacity, 0.95);
+    const lbAngleDeg = clamp(
+      Number.isFinite(Number(st?.ingameLiveBoxGradAngle)) ? Number(st.ingameLiveBoxGradAngle) : 180,
+      0,
+      360
+    );
+    const lbRadius = clamp(
+      Number.isFinite(Number(st?.ingameLiveBoxRadius)) ? Math.round(Number(st.ingameLiveBoxRadius)) : 0,
+      0,
+      Math.min(40, Math.floor(liveBoxH / 2), Math.floor(liveBoxW / 2))
+    );
+    const lbBorderPx = clamp(
+      Number.isFinite(Number(st?.ingameLiveBoxBorderPx)) ? Number(st.ingameLiveBoxBorderPx) : 0,
+      0,
+      6
+    );
+    const lbBorderHex = resolveHexColor(st?.ingameLiveBoxBorderColor, '#38BDF8');
+
+    const drawLbPath = (x, y, w, h, r) => {
+      ctx.beginPath();
+      if (r > 0) {
+        ctx.moveTo(x + r, y);
+        ctx.lineTo(x + w - r, y);
+        ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+        ctx.lineTo(x + w, y + h);
+        ctx.lineTo(x, y + h);
+        ctx.lineTo(x, y + r);
+        ctx.quadraticCurveTo(x, y, x + r, y);
+      } else {
+        ctx.rect(x, y, w, h);
+      }
+      ctx.closePath();
+    };
+
+    const paintLiveBox = (x, y, w, h, r, strokeW) => {
+      if (lbAlpha > 0.01) {
+        if (lbMode === 'gradient') {
+          const rad = ((lbAngleDeg - 90) * Math.PI) / 180;
+          const cxB = x + w / 2;
+          const cyB = y + h / 2;
+          const halfLen = (Math.abs(Math.cos(rad)) * w + Math.abs(Math.sin(rad)) * h) / 2;
+          const gx0 = cxB - Math.cos(rad) * halfLen;
+          const gy0 = cyB - Math.sin(rad) * halfLen;
+          const gx1 = cxB + Math.cos(rad) * halfLen;
+          const gy1 = cyB + Math.sin(rad) * halfLen;
+          const grad = ctx.createLinearGradient(gx0, gy0, gx1, gy1);
+          grad.addColorStop(0, `rgba(${lbR1}, ${lbG1}, ${lbB1}, ${lbAlpha})`);
+          grad.addColorStop(1, `rgba(${lbR2}, ${lbG2}, ${lbB2}, ${lbAlpha})`);
+          ctx.fillStyle = grad;
+        } else {
+          ctx.fillStyle = `rgba(${lbR1}, ${lbG1}, ${lbB1}, ${lbAlpha})`;
+        }
+        drawLbPath(x, y, w, h, r);
+        ctx.fill();
+      }
+      if (strokeW > 0.05) {
+        const [brR, brG, brB] = parseMasterAccentRgb(lbBorderHex);
+        ctx.strokeStyle = `rgba(${brR}, ${brG}, ${brB}, ${Math.min(1, Math.max(0.25, lbAlpha))})`;
+        ctx.lineWidth = strokeW;
+        drawLbPath(x + strokeW / 2, y + strokeW / 2, Math.max(0, w - strokeW), Math.max(0, h - strokeW), Math.max(0, r - strokeW / 2));
+        ctx.stroke();
+      }
+    };
+
+    if (canSnapDev) {
+      const dx1 = Math.round(lbX * mat.a + mat.e);
+      const dy1 = Math.round(lbY * mat.d + mat.f);
+      const dx2 = Math.round((lbX + liveBoxW) * mat.a + mat.e);
+      const dy2 = Math.round((lbY + liveBoxH) * mat.d + mat.f);
+      const dw = Math.max(0, dx2 - dx1);
+      const dh = Math.max(0, dy2 - dy1);
+      if (dw > 0 && dh > 0) {
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        paintLiveBox(dx1, dy1, dw, dh, lbRadius * mat.a, lbBorderPx * mat.a);
+        ctx.restore();
+      }
+    } else {
+      paintLiveBox(lbX, lbY, liveBoxW, liveBoxH, lbRadius, lbBorderPx);
+    }
+  }
 
   // Header bar (RANK | TEAM | ALIVE | [M.ELM] | [T.ELM] | PTS)
   if (hdrAlpha > 0.01) {

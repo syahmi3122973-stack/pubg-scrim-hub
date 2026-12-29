@@ -741,6 +741,9 @@ export function normalizeOverlayConfig(raw) {
         'ingameHeaderTextColor',
         'ingameAliveBarColor',
         'ingameLegendBgColor',
+        'ingameLiveBoxBgColor',
+        'ingameLiveBoxBgColor2',
+        'ingameLiveBoxBorderColor',
       ].reduce((acc, key) => {
         if (raw.standings[key]) acc[key] = String(raw.standings[key]).slice(0, 16);
         return acc;
@@ -757,6 +760,8 @@ export function normalizeOverlayConfig(raw) {
         ['ingameRowH', 0, 54, 0],
         ['ingameHeaderH', 0, 56, 0],
         ['ingameLegendH', 0, 44, 0],
+        ['ingameLiveBoxH', 16, 260, 84],
+        ['ingameLiveBoxW', 0, 720, 0],
         ['ingameLegendFontPx', 0, 20, 0],
         ['ingameRankFontPx', 0, 28, 0],
         ['ingameTeamFontPx', 0, 28, 0],
@@ -773,6 +778,10 @@ export function normalizeOverlayConfig(raw) {
       ...[
         ['ingameRankTeamGap', 0, 36, 10],
         ['ingameTeamAliveGap', 0, 36, 12],
+        ['ingameLiveBoxGap', 0, 36, 0],
+        ['ingameLiveBoxRadius', 0, 40, 0],
+        ['ingameLiveBoxGradAngle', 0, 360, 180],
+        ['ingameLiveBoxBorderPx', 0, 6, 0],
       ].reduce((acc, [key, min, max, fallback]) => {
         const rv = raw.standings[key];
         if (rv !== null && rv !== undefined && rv !== '') {
@@ -819,6 +828,13 @@ export function normalizeOverlayConfig(raw) {
       ...(typeof raw.standings.ingameShowLegend === 'boolean'
         ? { ingameShowLegend: raw.standings.ingameShowLegend }
         : {}),
+      ...(typeof raw.standings.ingameShowLiveBox === 'boolean'
+        ? { ingameShowLiveBox: raw.standings.ingameShowLiveBox }
+        : {}),
+      ...(raw.standings.ingameLiveBoxColorMode === 'solid' ||
+      raw.standings.ingameLiveBoxColorMode === 'gradient'
+        ? { ingameLiveBoxColorMode: raw.standings.ingameLiveBoxColorMode }
+        : {}),
       ...(typeof raw.standings.allowAdminLogoEdit === 'boolean'
         ? { allowAdminLogoEdit: raw.standings.allowAdminLogoEdit }
         : {}),
@@ -855,6 +871,7 @@ export function normalizeOverlayConfig(raw) {
         'ingamePtsBgOpacity',
         'ingameHeaderBgOpacity',
         'ingameLegendBgOpacity',
+        'ingameLiveBoxOpacity',
         'ingameDividerOpacity',
       ].reduce((acc, key) => {
         const rv = raw.standings[key];
