@@ -2310,8 +2310,13 @@ export default function OverlayMotionStudioView({
       );
 
     let lastHydrateAt = 0;
+    let lastDbUpdatedAt = null;
     let hydrateRetryTimer = null;
-    const hydrateFromDb = async ({ pushLocalIfEmpty = false, allowRetry = true } = {}) => {
+    const hydrateFromDb = async ({
+      pushLocalIfEmpty = false,
+      allowRetry = true,
+      checkTimestampFirst = false,
+    } = {}) => {
       if (route.roomId && !route.isObs && !isExternalRoomMode) {
         persistSyncRoomId(route.roomId);
       }
@@ -2321,15 +2326,29 @@ export default function OverlayMotionStudioView({
       const includeRoomPresets = !route.isObs && !isExternalRoomMode && !hasHydratedRef.current;
       const includeCloudProfiles = includeRoomPresets && Boolean(accountProfilesRoomId);
       const [row, cloudState] = await Promise.all([
-        fetchOverlayRoomFromDb(roomId, { includePresets: includeRoomPresets }),
+        fetchOverlayRoomFromDb(roomId, {
+          includePresets: includeRoomPresets,
+          ifChangedSince:
+            checkTimestampFirst && hasHydratedRef.current && !includeRoomPresets
+              ? lastDbUpdatedAt
+              : null,
+        }),
         includeCloudProfiles
           ? fetchCloudProfilesStateFromDb(ownerUserId, ownerEmail)
           : Promise.resolve(null),
       ]);
       if (cancelled) return;
 
+      if (row?._unchanged) {
+        setDbSyncState({ status: 'synced', error: null });
+        return;
+      }
+
       const fetchError = row?._fetchError || null;
       const validRow = fetchError ? null : row;
+      if (validRow?.updated_at) {
+        lastDbUpdatedAt = validRow.updated_at;
+      }
 
       if (route.isObs || isCasterOnly) {
         if (validRow?.config?.sponsors && lastRemoteBroadcastAtRef.current < hydrateStartedAt) {
@@ -2604,7 +2623,11 @@ export default function OverlayMotionStudioView({
             const minPollGapMs = wsSilent ? 2500 : 12000;
             if (wsActive && Date.now() - lastHydrateAt < minPollGapMs) return;
             if (!hasPendingDbSaveRef.current) {
-              hydrateFromDb({ pushLocalIfEmpty: false, allowRetry: false });
+              hydrateFromDb({
+                pushLocalIfEmpty: false,
+                allowRetry: false,
+                checkTimestampFirst: true,
+              });
             }
           }, 1200)
         : null;

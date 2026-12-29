@@ -322,8 +322,30 @@ export function saveOverlayRoomKeepalive(roomId, config) {
 /**
  * Fetch persisted overlay room config (and optionally presets) from Supabase Postgres.
  */
-export async function fetchOverlayRoomFromDb(roomId, { includePresets = true } = {}) {
+export async function fetchOverlayRoomFromDb(
+  roomId,
+  { includePresets = true, ifChangedSince = null } = {}
+) {
   if (!supabase || !roomId) return null;
+  if (ifChangedSince) {
+    try {
+      const { data: head, error: headErr } = await supabase
+        .from('overlay_rooms')
+        .select('updated_at')
+        .eq('room_id', roomId)
+        .maybeSingle();
+      let latestTs = !headErr && head ? head.updated_at : null;
+      if (!latestTs && headErr) {
+        const restHead = await fetchOverlayRoomAnonRest(roomId, 'updated_at');
+        latestTs = restHead.data?.updated_at || null;
+      }
+      if (latestTs && latestTs === ifChangedSince) {
+        return { _unchanged: true, updated_at: latestTs };
+      }
+    } catch {
+      // Fall through to full fetch on transient head-check error
+    }
+  }
   const cols = includePresets ? 'config,presets,updated_at' : 'config,updated_at';
   try {
     const { data, error } = await supabase
