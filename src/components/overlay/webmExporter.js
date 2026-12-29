@@ -112,7 +112,7 @@ function writeUintBE(view, pos, len, val) {
  * Rescale paced-capture WebM Cluster/Block timestamps back to target 60fps
  * timing in-place so MediaRecorder CPU pressure cannot drop or truncate frames.
  */
-function normalizeWebmTimestamps(arrayBuffer, frameTimesMs, totalDurationMs) {
+export function normalizeWebmTimestamps(arrayBuffer, frameTimesMs, totalDurationMs) {
   const view = new DataView(arrayBuffer);
   const len = view.byteLength;
   let pos = 0;

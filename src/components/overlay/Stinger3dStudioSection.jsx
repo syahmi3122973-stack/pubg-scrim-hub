@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import UmSlider from './UmSlider';
 import { OVERLAY_FONT_PRESETS } from './overlayEngine';
-import { getSupportedWebmMimeType } from './webmExporter';
+import { getSupportedWebmMimeType, normalizeWebmTimestamps } from './webmExporter';
 import {
   DEFAULT_STINGER3D,
   STINGER3D_HEIGHT,
@@ -415,6 +415,7 @@ export default function Stinger3dStudioSection({ config, onChangeOverlayWidgets 
     setExportNotice('');
 
     try {
+      await document.fonts?.ready?.catch(() => {});
       const [outW, outH] = exportRes === '1920x1080' ? [1920, 1080] : [1280, 720];
       const offCanvas = document.createElement('canvas');
       offCanvas.width = outW;
@@ -422,18 +423,28 @@ export default function Stinger3dStudioSection({ config, onChangeOverlayWidgets 
       const offCtx = offCanvas.getContext('2d', { alpha: true });
       const offRenderer = createStinger3dRenderer();
       if (!offCtx) throw new Error('Gagal cipta kanvas export.');
+      offCtx.imageSmoothingEnabled = true;
+      offCtx.imageSmoothingQuality = 'high';
 
       const fps = 60;
       const curCfg = cfgRef.current;
       const curMetrics = getStinger3dMetrics(curCfg);
       const speed = Math.max(0.5, Number(curCfg.speed) || 1);
       const realDurationMs = Math.max(400, Math.round(curMetrics.totalMs / speed));
-      const totalFrames = Math.ceil((realDurationMs / 1000) * fps);
+      const totalFrames = Math.max(24, Math.ceil((realDurationMs / 1000) * fps));
 
-      const stream = offCanvas.captureStream(fps);
+      // Prefer deterministic frame-stepped captureStream(0) + requestFrame() + timestamp normalization
+      // (same proven path as webmExporter.js) so slow CPU frames NEVER turn into a choppy 4-5s slow-motion video.
+      const dummyProbe = typeof offCanvas.captureStream === 'function' ? offCanvas.captureStream(0) : null;
+      const probeTrack = dummyProbe?.getVideoTracks?.()[0];
+      const canStepFrame = typeof probeTrack?.requestFrame === 'function';
+      probeTrack?.stop?.();
+
+      const stream = offCanvas.captureStream(canStepFrame ? 0 : fps);
+      const videoTrack = stream.getVideoTracks()[0];
       const recorder = new MediaRecorder(stream, {
         mimeType: supportedMime,
-        videoBitsPerSecond: outW === 1920 ? 12_000_000 : 7_000_000,
+        videoBitsPerSecond: outW === 1920 ? 28_000_000 : 18_000_000,
       });
 
       const chunks = [];
@@ -446,28 +457,50 @@ export default function Stinger3dStudioSection({ config, onChangeOverlayWidgets 
         recorder.onerror = (err) => reject(err?.error || new Error('Ralat MediaRecorder.'));
       });
 
-      recorder.start();
-      const frameIntervalMs = 1000 / fps;
-      const startWall = performance.now();
-
-      for (let i = 0; i <= totalFrames; i += 1) {
-        if (exportAbortRef.current) break;
-        const tReal = Math.min(realDurationMs, i * frameIntervalMs);
-        const tEngine = tReal * speed;
-
+      const renderAt = (tRealMs) => {
         offCtx.save();
         offCtx.setTransform(1, 0, 0, 1, 0, 0);
         offCtx.clearRect(0, 0, outW, outH);
         if (outW !== STINGER3D_WIDTH || outH !== STINGER3D_HEIGHT) {
           offCtx.scale(outW / STINGER3D_WIDTH, outH / STINGER3D_HEIGHT);
         }
-        offRenderer.renderFrame(offCtx, tEngine, curCfg, logoRef.current);
+        offRenderer.renderFrame(offCtx, tRealMs * speed, curCfg, logoRef.current);
         offCtx.restore();
+      };
 
-        setExportProgress(Math.min(99, Math.round((i / Math.max(1, totalFrames)) * 100)));
-        const targetTime = startWall + (i + 1) * frameIntervalMs;
-        const waitMs = Math.max(4, targetTime - performance.now());
-        await new Promise((r) => setTimeout(r, waitMs));
+      const frameTimes = [];
+      if (canStepFrame) {
+        const stepDelayMs = outW >= 1920 ? 38 : 26;
+        renderAt(0);
+        recorder.start();
+        videoTrack.requestFrame();
+        frameTimes.push(0);
+        setExportProgress(1);
+        await new Promise((r) => setTimeout(r, stepDelayMs));
+
+        for (let i = 1; i <= totalFrames + 2; i += 1) {
+          if (exportAbortRef.current) break;
+          const clampedIdx = Math.min(i, totalFrames);
+          const tReal = (clampedIdx / totalFrames) * realDurationMs;
+          renderAt(tReal);
+          videoTrack.requestFrame();
+          frameTimes.push(i <= totalFrames ? Math.round(tReal) : realDurationMs + (i - totalFrames));
+          setExportProgress(Math.min(99, Math.round((clampedIdx / totalFrames) * 100)));
+          await new Promise((r) => setTimeout(r, stepDelayMs));
+        }
+      } else {
+        recorder.start();
+        const frameIntervalMs = 1000 / fps;
+        const startWall = performance.now();
+        for (let i = 0; i <= totalFrames; i += 1) {
+          if (exportAbortRef.current) break;
+          const tReal = Math.min(realDurationMs, i * frameIntervalMs);
+          renderAt(tReal);
+          setExportProgress(Math.min(99, Math.round((i / Math.max(1, totalFrames)) * 100)));
+          const targetTime = startWall + (i + 1) * frameIntervalMs;
+          const waitMs = Math.max(4, targetTime - performance.now());
+          await new Promise((r) => setTimeout(r, waitMs));
+        }
       }
 
       if (recorder.state !== 'inactive') {
@@ -481,7 +514,14 @@ export default function Stinger3dStudioSection({ config, onChangeOverlayWidgets 
         return;
       }
 
-      const blob = new Blob(chunks, { type: supportedMime });
+      const rawBlob = new Blob(chunks, { type: supportedMime });
+      const blob =
+        canStepFrame && frameTimes.length > 0
+          ? new Blob(
+              [normalizeWebmTimestamps(await rawBlob.arrayBuffer(), frameTimes, realDurationMs)],
+              { type: supportedMime }
+            )
+          : rawBlob;
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;

@@ -422,7 +422,8 @@ function resolveFontFamily(name) {
  * Isolated per-canvas 3D logo stinger renderer with pre-baked logo slice buffers.
  */
 export function createStinger3dRenderer() {
-  const MASK_SIZE = 320;
+  const MASK_SIZE = 640;
+  const BLUR_SCALE = 0.5;
   const frontCanvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
   const bevelCanvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
   const wallTintCanvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
@@ -437,8 +438,8 @@ export function createStinger3dRenderer() {
     }
   });
   if (logoPassCanvas) {
-    logoPassCanvas.width = STINGER3D_WIDTH;
-    logoPassCanvas.height = STINGER3D_HEIGHT;
+    logoPassCanvas.width = Math.round(STINGER3D_WIDTH * BLUR_SCALE);
+    logoPassCanvas.height = Math.round(STINGER3D_HEIGHT * BLUR_SCALE);
   }
 
   const fCtx = frontCanvas?.getContext('2d') || null;
@@ -447,6 +448,12 @@ export function createStinger3dRenderer() {
   const sCtx = sheenCanvas?.getContext('2d') || null;
   const silCtx = silhouetteCanvas?.getContext('2d') || null;
   const logoPassCtx = logoPassCanvas?.getContext('2d') || null;
+  [fCtx, bCtx, wCtx, sCtx, silCtx, logoPassCtx].forEach((c) => {
+    if (c) {
+      c.imageSmoothingEnabled = true;
+      c.imageSmoothingQuality = 'high';
+    }
+  });
 
   let cachedLogoRef = null;
   let cachedBakeKey = '';
@@ -746,9 +753,10 @@ export function createStinger3dRenderer() {
     const sinA = Math.sin(rad);
     const absCos = Math.max(0.035, Math.abs(cosA));
 
-    // Extrusion depth scaled proportionally to hero size
+    // Extrusion depth scaled proportionally to hero size; adapt slice count to projected depth so close-ups never stair-step
     const depthPx = cfg.extrusionDepth * (displaySize / 280);
-    const slices = Math.max(14, Math.min(34, Math.round(16 + Math.abs(sinA) * 18)));
+    const projectedThickness = depthPx * Math.abs(sinA) * 1.45;
+    const slices = Math.max(18, Math.min(72, Math.round(Math.max(18, projectedThickness * 0.72))));
     const bevelCount = Math.max(0, Math.min(5, cfg.bevelThickness));
 
     const w1 = hexToRgb(cfg.wallColor1);
@@ -1046,11 +1054,18 @@ export function createStinger3dRenderer() {
       const useBlurPass = depthBlurPx >= 0.4 && logoPassCanvas && logoPassCtx && 'filter' in ctx;
 
       if (useBlurPass) {
-        if (logoPassCanvas.width !== W || logoPassCanvas.height !== H) {
-          logoPassCanvas.width = W;
-          logoPassCanvas.height = H;
+        const bw = Math.round(W * BLUR_SCALE);
+        const bh = Math.round(H * BLUR_SCALE);
+        if (logoPassCanvas.width !== bw || logoPassCanvas.height !== bh) {
+          logoPassCanvas.width = bw;
+          logoPassCanvas.height = bh;
         }
-        logoPassCtx.clearRect(0, 0, W, H);
+        logoPassCtx.save();
+        logoPassCtx.setTransform(1, 0, 0, 1, 0, 0);
+        logoPassCtx.clearRect(0, 0, bw, bh);
+        logoPassCtx.scale(BLUR_SCALE, BLUR_SCALE);
+        logoPassCtx.imageSmoothingEnabled = true;
+        logoPassCtx.imageSmoothingQuality = 'high';
         draw3dExtrudedLogo(
           logoPassCtx,
           logoSource,
@@ -1061,11 +1076,14 @@ export function createStinger3dRenderer() {
           angleDeg,
           sheenP
         );
+        logoPassCtx.restore();
         ctx.save();
         ctx.globalAlpha = logoAlpha;
-        ctx.filter = `blur(${depthBlurPx.toFixed(1)}px)`;
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.filter = `blur(${(depthBlurPx * BLUR_SCALE).toFixed(1)}px)`;
         try {
-          ctx.drawImage(logoPassCanvas, 0, 0);
+          ctx.drawImage(logoPassCanvas, 0, 0, bw, bh, 0, 0, W, H);
         } finally {
           ctx.filter = 'none';
           ctx.restore();
