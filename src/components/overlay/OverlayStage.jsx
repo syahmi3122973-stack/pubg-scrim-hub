@@ -832,7 +832,7 @@ export default function OverlayStage({
       ref={stageRef}
       className={
         isObs
-          ? 'w-screen h-screen bg-transparent overflow-hidden'
+          ? 'fixed inset-0 w-full h-full bg-transparent overflow-hidden'
           : 'relative isolate z-0 w-full aspect-video rounded-xl select-none'
       }
       style={isObs ? stageStyle : undefined}

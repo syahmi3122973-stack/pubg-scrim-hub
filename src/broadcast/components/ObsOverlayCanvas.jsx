@@ -1833,8 +1833,16 @@ export default function ObsOverlayCanvas() {
         background: transparent !important;
         background-color: transparent !important;
         overflow: hidden !important;
+        scrollbar-gutter: auto !important;
         margin: 0 !important;
         padding: 0 !important;
+        width: 100% !important;
+        height: 100% !important;
+      }
+      html::-webkit-scrollbar, body::-webkit-scrollbar {
+        display: none !important;
+        width: 0 !important;
+        height: 0 !important;
       }
     `;
     document.head.appendChild(styleEl);

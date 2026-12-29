@@ -1934,16 +1934,43 @@ export default function OverlayMotionStudioView({
 
   useEffect(() => {
     if (!route.isObs) return undefined;
+    const styleEl = document.createElement('style');
+    styleEl.setAttribute('data-obs-transparent', 'true');
+    styleEl.textContent = `
+      html, body, #root {
+        background: transparent !important;
+        background-color: transparent !important;
+        overflow: hidden !important;
+        scrollbar-gutter: auto !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        width: 100% !important;
+        height: 100% !important;
+      }
+      html::-webkit-scrollbar, body::-webkit-scrollbar {
+        display: none !important;
+        width: 0 !important;
+        height: 0 !important;
+      }
+    `;
+    document.head.appendChild(styleEl);
     const prevHtmlBg = document.documentElement.style.background;
     const prevBodyBg = document.body.style.background;
+    const prevHtmlOverflow = document.documentElement.style.overflow;
     const prevBodyOverflow = document.body.style.overflow;
+    const prevHtmlGutter = document.documentElement.style.scrollbarGutter;
     document.documentElement.style.background = 'transparent';
     document.body.style.background = 'transparent';
+    document.documentElement.style.overflow = 'hidden';
     document.body.style.overflow = 'hidden';
+    document.documentElement.style.scrollbarGutter = 'auto';
     return () => {
+      styleEl.remove();
       document.documentElement.style.background = prevHtmlBg;
       document.body.style.background = prevBodyBg;
+      document.documentElement.style.overflow = prevHtmlOverflow;
       document.body.style.overflow = prevBodyOverflow;
+      document.documentElement.style.scrollbarGutter = prevHtmlGutter;
     };
   }, [route.isObs]);
 
