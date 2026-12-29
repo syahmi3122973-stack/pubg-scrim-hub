@@ -89,6 +89,8 @@ function standingsToLeaderboard(standings) {
       slotNumber: Number(r.slot) || i + 1,
       teamTag: teamTag || `SLOT ${Number(r.slot) || i + 1}`,
       teamLogoPath: r.logoUrl ? sanitizeRemoteAssetUrl(String(r.logoUrl)) : '',
+      countryFlag: String(r.countryFlag || '').trim(),
+      countryCode: String(r.countryCode || '').trim().toUpperCase(),
       teamKills: Math.max(0, Number(score.kills) || 0),
       overallPoints: ov ? ov.totalPts : Math.max(0, Number(score.kills) || 0),
       overallRank: overallRankById.get(id) ?? 999,

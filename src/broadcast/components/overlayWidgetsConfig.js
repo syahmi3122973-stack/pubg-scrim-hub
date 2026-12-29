@@ -241,6 +241,7 @@ export const DEFAULT_OVERLAY_WIDGETS = {
     gradTarget: 'left',
     gradStops: [],
     fontWeightStyle: 'normal',
+    layoutPreset: 'preset1', // 'preset1' (horizontal asal) | 'preset2' (WWCD bar bawah)
     padX: 16,
     padY: 12,
     headerBgColor: '#090B10',
@@ -485,6 +486,7 @@ export function mergeOverlayWidgets(raw) {
     if (key === 'top4Endgame') {
       out[key] = {
         ...common,
+        layoutPreset: r.layoutPreset === 'preset2' ? 'preset2' : 'preset1',
         headerBgColor: normHex(r.headerBgColor, def.headerBgColor),
         leaderBarColor: normHex(r.leaderBarColor, def.leaderBarColor),
         lastManColor: normHex(r.lastManColor, def.lastManColor),

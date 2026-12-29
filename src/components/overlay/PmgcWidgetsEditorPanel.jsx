@@ -770,6 +770,60 @@ export default function PmgcWidgetsEditorPanel({
             Reset Posisi
           </button>
         </div>
+
+        {isTop4 && (
+          <div className="pt-2 border-t border-white/[0.06] space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-medium text-zinc-200">Preset Susun Atur</span>
+              <button
+                type="button"
+                onClick={() =>
+                  patchWidget(
+                    {
+                      layoutPreset: 'preset2',
+                      bgColor: '#162F35',
+                      accentColor: '#2EE5CE',
+                      bgColor2: '#1BC4B0',
+                      leaderBarColor: '#5CE65C',
+                      badgeTextColor: '#0A0A0C',
+                      winTextColor: '#0A0A0C',
+                      surfaceStyle: 'solid',
+                      borderRadius: 0,
+                      bgOpacity: 0.96,
+                    },
+                    true
+                  )
+                }
+                className="px-2 py-0.5 rounded-full bg-teal-400/15 hover:bg-teal-400/25 border border-teal-400/35 text-[9px] font-bold text-teal-200 cursor-pointer"
+                title="Guna gaya warna teal & hijau asal untuk Preset 2"
+              >
+                Warna PMGC
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-black/50 border border-white/[0.08]">
+              {[
+                { id: 'preset1', label: 'Preset 1 (Asal)' },
+                { id: 'preset2', label: 'Preset 2 (WWCD Bawah)' },
+              ].map((p) => {
+                const active = (style.layoutPreset || 'preset1') === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => patchWidget({ layoutPreset: p.id }, true)}
+                    className={`h-7 rounded-md text-[10px] font-bold transition cursor-pointer ${
+                      active
+                        ? 'bg-[#D7FF00] text-zinc-950'
+                        : 'text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* 2. Warna & Gradient (flat Ultramock sections, no nested heavy cards) */}

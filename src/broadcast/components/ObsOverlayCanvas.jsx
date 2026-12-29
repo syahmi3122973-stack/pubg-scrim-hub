@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { getCountryFlagDataUrl } from '../../components/overlay/countryFlags';
 import gsap from 'gsap';
 import { Flip } from 'gsap/Flip';
 import { Crown } from 'lucide-react';
@@ -1000,9 +1001,32 @@ export function Top4EndgameHudView({
   const winPx = Number(w.subFontSize) > 0 ? Math.min(20, Number(w.subFontSize)) : 9;
   const rankWinGap = Number.isFinite(Number(w.rankWinGap)) ? Math.max(0, Math.min(12, Number(w.rankWinGap))) : 2;
   const showLogo = w.showLogo !== false;
+  const isPreset2 = w.layoutPreset === 'preset2';
   const aliveHelmetCol =
-    w.leaderBarColor && w.leaderBarColor !== '#FFFFFF' ? w.leaderBarColor : '#2DD4A0';
+    w.leaderBarColor && w.leaderBarColor !== '#FFFFFF'
+      ? w.leaderBarColor
+      : isPreset2
+      ? '#5CE65C'
+      : '#2DD4A0';
   const teamFontSize = Math.max(14, Math.min(34, w.fontSize + 2));
+  const wwcdLabelText = String(w.stage2Text || '').trim() || 'WWCD';
+  const p2TopBg =
+    gradTarget === 'right' || gradTarget === 'both'
+      ? customGrad
+      : hexToRgba(w.bgColor || '#162F35', Math.min(1, w.bgOpacity + 0.06));
+  const p2BotBg =
+    gradTarget === 'left' || gradTarget === 'both'
+      ? customGrad
+      : resolveSurfaceCss(
+          w.accentColor || '#2EE5CE',
+          w.bgColor2 || shadeHex(w.accentColor || '#2EE5CE', 0.72),
+          w.bgOpacity,
+          w.surfaceStyle || 'solid'
+        );
+  const p2BotTxt = w.badgeTextColor || getContrastTextColor(w.accentColor || '#2EE5CE');
+  const p2LogoPx = Number(w.logoSize) > 0 ? Math.max(24, Math.min(54, Number(w.logoSize))) : 42;
+  const p2WwcdPx = Number(w.subFontSize) > 0 ? Math.max(12, Math.min(28, Number(w.subFontSize))) : 21;
+  const p2PctPx = Number(w.numberFontSize) > 0 ? Math.max(12, Math.min(30, Number(w.numberFontSize))) : 22;
 
   useEffect(() => {
     if (previewElapsedMs === null || previewElapsedMs === undefined) return undefined;
@@ -1036,6 +1060,116 @@ export function Top4EndgameHudView({
           const aliveArr = normalizeAliveMask(team.aliveMask, eliminated ? 0 : (team.aliveCount ?? 0));
           const winProb = top4Probs.get(team.slotNumber) ?? 0;
           const isProbLeader = !eliminated && winProb > 0 && winProb === top4LeaderPct;
+          const flagSvgUrl = isPreset2
+            ? getCountryFlagDataUrl(team.countryCode || '', team.countryFlag || '')
+            : '';
+
+          if (isPreset2) {
+            return (
+              <div
+                key={team.slotNumber}
+                className="relative w-[248px] shrink-0 overflow-hidden shadow-2xl flex flex-col"
+                style={{
+                  opacity: eliminated ? 0.48 : 1,
+                  border: isProbLeader
+                    ? `1px solid ${hexToRgba(w.lastManColor || '#FFFFFF', 0.7)}`
+                    : lineCss,
+                  borderRadius: `${w.borderRadius}px`,
+                }}
+              >
+                {/* Top Dark Row: [Flag] [Logo] | [4 Vertical Alive Bars] */}
+                <div
+                  className="flex items-center justify-between gap-2 px-3 h-[64px]"
+                  style={{ background: p2TopBg }}
+                >
+                  <div className="flex items-center gap-2 min-w-0 flex-1">
+                    {flagSvgUrl ? (
+                      <img
+                        src={flagSvgUrl}
+                        alt={team.countryCode || ''}
+                        className="w-[28px] h-[18px] object-cover shrink-0 border border-white/20"
+                      />
+                    ) : team.countryFlag ? (
+                      <span className="text-[18px] leading-none shrink-0">{team.countryFlag}</span>
+                    ) : null}
+                    {showLogo && (
+                      <TeamBadge
+                        tag={team.teamTag}
+                        logoPath={team.teamLogoPath}
+                        baseOrigin={baseOrigin}
+                        sizePx={p2LogoPx}
+                        plain
+                        eliminated={eliminated}
+                        fontFamily={displayFont}
+                      />
+                    )}
+                    {!showLogo && (
+                      <span
+                        className="font-extrabold tracking-[0.05em] uppercase leading-none truncate"
+                        style={{
+                          fontFamily: displayFont,
+                          fontSize: `${teamFontSize}px`,
+                          color: w.textColor,
+                        }}
+                      >
+                        {team.teamTag}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-[5px] shrink-0">
+                    {aliveArr.map((isAlive, idx) => (
+                      <span
+                        key={idx}
+                        className="block w-[11px] h-[36px] rounded-[1px] transition-colors duration-200"
+                        style={{
+                          backgroundColor: isAlive
+                            ? aliveHelmetCol
+                            : 'rgba(148, 163, 184, 0.44)',
+                        }}
+                      />
+                    ))}
+                  </div>
+                </div>
+
+                {/* Bottom Full-Width WWCD + Percentage Strip */}
+                <div
+                  className="flex items-center justify-between px-3.5 h-[34px] leading-none"
+                  style={{ background: p2BotBg }}
+                >
+                  <span
+                    className="font-black uppercase tracking-[0.04em]"
+                    style={{
+                      fontFamily: displayFont,
+                      fontSize: `${p2WwcdPx}px`,
+                      color: p2BotTxt,
+                    }}
+                  >
+                    {wwcdLabelText}
+                  </span>
+                  <span
+                    className="font-black tabular-nums tracking-[0.02em]"
+                    style={{
+                      fontFamily: numberFont,
+                      fontSize: `${p2PctPx}px`,
+                      color: w.winTextColor || p2BotTxt,
+                    }}
+                  >
+                    {winProb}%
+                  </span>
+                </div>
+
+                <div
+                  data-top4-sheen
+                  className="pointer-events-none absolute inset-y-0 left-0 w-[34%] opacity-0"
+                  style={{
+                    background:
+                      'linear-gradient(115deg, rgba(255,255,255,0) 0%, rgba(255,255,245,0.34) 50%, rgba(255,255,255,0) 100%)',
+                  }}
+                />
+              </div>
+            );
+          }
 
           return (
             <div
