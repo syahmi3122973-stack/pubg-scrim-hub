@@ -869,7 +869,11 @@ export default function OverallRankingAnimatedView({
         >
           <div
             data-ov-banner
-            className="absolute inset-x-0 bottom-0 h-[196px] flex items-center justify-end pr-[28px] overflow-hidden"
+            className={`absolute inset-x-0 bottom-0 h-[196px] flex items-center overflow-hidden ${
+              style.showPlayerCutouts && top1?.playerPhotos?.length > 0
+                ? 'justify-end pr-[28px]'
+                : 'justify-center px-[48px]'
+            }`}
             style={{
               background: bannerBackground,
               opacity: style.bannerOpacity,
@@ -891,13 +895,23 @@ export default function OverallRankingAnimatedView({
               }}
             />
 
-            <div className="relative z-10 flex items-center gap-[20px]">
+            {(() => {
+              const hasHeroPhotos = Boolean(style.showPlayerCutouts && top1?.playerPhotos?.length > 0);
+              const heroCols = hasHeroPhotos
+                ? '250px 168px 132px 190px'
+                : '340px 230px 190px 250px';
+              return (
+            <div className={`relative z-10 flex items-center ${hasHeroPhotos ? 'gap-[20px]' : 'gap-[36px]'}`}>
               {style.showTop1Flag && top1?.flagUrl && (
                 <img
                   data-ov-hero-info
                   src={top1.flagUrl}
                   alt=""
-                  className="w-[52px] h-[34px] object-cover border border-white/25 shadow shrink-0"
+                  className={
+                    hasHeroPhotos
+                      ? 'w-[52px] h-[34px] object-cover border border-white/25 shadow shrink-0'
+                      : 'w-[68px] h-[44px] object-cover border border-white/25 shadow shrink-0'
+                  }
                 />
               )}
               {style.showTop1Logo && top1?.logoUrl && (
@@ -905,14 +919,18 @@ export default function OverallRankingAnimatedView({
                   data-ov-hero-info
                   src={top1.logoUrl}
                   alt=""
-                  className="w-[126px] h-[126px] object-contain drop-shadow-[0_6px_16px_rgba(0,0,0,0.35)] shrink-0"
+                  className={
+                    hasHeroPhotos
+                      ? 'w-[126px] h-[126px] object-contain drop-shadow-[0_6px_16px_rgba(0,0,0,0.35)] shrink-0'
+                      : 'w-[152px] h-[152px] object-contain drop-shadow-[0_6px_16px_rgba(0,0,0,0.35)] shrink-0'
+                  }
                 />
               )}
 
               <div className="flex flex-col">
                 <div
                   className="grid items-center mb-1"
-                  style={{ gridTemplateColumns: '250px 168px 132px 190px' }}
+                  style={{ gridTemplateColumns: heroCols }}
                 >
                   <span
                     className="text-center font-bold uppercase tracking-[0.08em]"
@@ -940,7 +958,7 @@ export default function OverallRankingAnimatedView({
                 </div>
                 <div
                   className="grid items-center"
-                  style={{ gridTemplateColumns: '250px 168px 132px 190px' }}
+                  style={{ gridTemplateColumns: heroCols }}
                 >
                   <span
                     data-ov-hero-info
@@ -976,6 +994,8 @@ export default function OverallRankingAnimatedView({
                 </div>
               </div>
             </div>
+              );
+            })()}
           </div>
 
           {style.showPlayerCutouts && top1?.playerPhotos?.length > 0 && (

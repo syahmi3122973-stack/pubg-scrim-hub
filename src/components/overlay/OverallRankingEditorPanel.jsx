@@ -261,6 +261,18 @@ export default function OverallRankingEditorPanel({
         </button>
         <button
           type="button"
+          onClick={() => onUpdateStyle({ showPlayerCutouts: !ov.showPlayerCutouts })}
+          title="ON: papar 4 gambar player di kiri banner • OFF: susunan Hero dicenterkan kemas tanpa gambar"
+          className={`h-8 px-2.5 rounded-lg border text-[11px] font-black cursor-pointer transition ${
+            ov.showPlayerCutouts
+              ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200'
+              : 'bg-zinc-950 border-white/15 text-zinc-300'
+          }`}
+        >
+          Gambar Player: {ov.showPlayerCutouts ? 'ON' : 'OFF'}
+        </button>
+        <button
+          type="button"
           onClick={handleFitToStage}
           title="Fit semula seluruh poster kemas ke tengah Stage 1920x1080"
           className="h-8 px-2.5 rounded-lg bg-[#D7FF00]/15 hover:bg-[#D7FF00]/25 border border-[#D7FF00]/45 text-[#D7FF00] text-[11px] font-black inline-flex items-center gap-1 cursor-pointer transition"
