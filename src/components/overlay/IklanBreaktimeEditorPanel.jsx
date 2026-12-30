@@ -410,11 +410,12 @@ export default function IklanBreaktimeEditorPanel({
           } />
 
           <SurfaceCard title="Header Kad Match" mode={ib.cardHeaderBgMode} onMode={(m) => onUpdateStyle({ cardHeaderBgMode: m })} c1={ib.cardHeaderBg1} onC1={(v) => onUpdateStyle({ cardHeaderBg1: v })} c2={ib.cardHeaderBg2} onC2={(v) => onUpdateStyle({ cardHeaderBg2: v })} angle={ib.cardHeaderBgAngle} onAngle={(v) => onUpdateStyle({ cardHeaderBgAngle: v })} extra={
-            <div className="grid grid-cols-4 gap-2">
+            <div className="grid grid-cols-3 gap-2">
               <MiniColor label="M1..M5" value={ib.badgeColor} onChange={(v) => onUpdateStyle({ badgeColor: v })} />
               <MiniColor label="Nama Map" value={ib.cardHeaderTextColor} onChange={(v) => onUpdateStyle({ cardHeaderTextColor: v })} />
               <MiniColor label="Border Kad" value={ib.cardBorderColor} onChange={(v) => onUpdateStyle({ cardBorderColor: v })} />
-              <MiniColor label="WWCD" value={ib.wwcdBorderColor} onChange={(v) => onUpdateStyle({ wwcdBorderColor: v })} />
+              <MiniColor label="Border Aktif" value={ib.cardActiveBorderColor} onChange={(v) => onUpdateStyle({ cardActiveBorderColor: v })} />
+              <MiniColor label="Outline WWCD" value={ib.wwcdBorderColor} onChange={(v) => onUpdateStyle({ wwcdBorderColor: v })} />
             </div>
           } />
 

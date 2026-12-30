@@ -401,10 +401,11 @@ export default function TodaysMatchesEditorPanel({
             angle={tm.mapTextAngle}
             onAngle={(v) => onUpdateStyle({ mapTextAngle: v })}
             extra={
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-4 gap-2">
                 <MiniColor label="Garis Dash" value={tm.dashColor} onChange={(v) => onUpdateStyle({ dashColor: v })} />
                 <MiniColor label="Border Kad" value={tm.cardBorderColor} onChange={(v) => onUpdateStyle({ cardBorderColor: v })} />
                 <MiniColor label="Border Aktif" value={tm.cardActiveBorderColor} onChange={(v) => onUpdateStyle({ cardActiveBorderColor: v })} />
+                <MiniColor label="Outline WWCD" value={tm.wwcdBorderColor} onChange={(v) => onUpdateStyle({ wwcdBorderColor: v })} />
               </div>
             }
           />
