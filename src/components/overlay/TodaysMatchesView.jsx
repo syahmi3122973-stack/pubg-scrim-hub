@@ -77,7 +77,7 @@ export default function TodaysMatchesView({
   const badgeFont = useMemo(() => resolveFontFamilyByName(style.badgeFont), [style.badgeFont]);
   const mapFont = useMemo(() => resolveFontFamilyByName(style.mapFont), [style.mapFont]);
 
-  // OBS CEF scene-switch + visibilitychange auto-replay
+  // OBS CEF scene-switch + browser visibility/pageshow auto-replay triggers
   useEffect(() => {
     if (isStageMode || typeof window === 'undefined') return undefined;
     const trigger = () => setObsTriggerCount((n) => n + 1);
@@ -90,73 +90,150 @@ export default function TodaysMatchesView({
     const onDocVis = () => {
       if (document.visibilityState === 'visible') trigger();
     };
+    const onPageShow = () => trigger();
     window.addEventListener('obsSourceActiveChanged', onActive);
     window.addEventListener('obsSourceVisibleChanged', onVisible);
+    window.addEventListener('pageshow', onPageShow);
     document.addEventListener('visibilitychange', onDocVis);
     return () => {
       window.removeEventListener('obsSourceActiveChanged', onActive);
       window.removeEventListener('obsSourceVisibleChanged', onVisible);
+      window.removeEventListener('pageshow', onPageShow);
       document.removeEventListener('visibilitychange', onDocVis);
     };
   }, [isStageMode]);
 
-  // GSAP reveal animation
+  // Full cinematic GSAP reveal choreography (fires on mount, OBS scene switch, & Replay button)
   useEffect(() => {
     const root = rootRef.current;
     if (!root) return undefined;
     const spd = Math.max(0.4, Math.min(2.2, style.animDurationScale || 1));
-    const stagger = Math.max(0.02, Math.min(0.2, (style.cardStaggerMs || 85) / 1000));
+    const stagger = Math.max(0.025, Math.min(0.22, (style.cardStaggerMs || 85) / 1000));
 
     const ctx = gsap.context(() => {
       const tl = gsap.timeline({ defaults: { ease: 'power3.out' } });
       const titleEls = root.querySelectorAll('[data-tm-title]');
       const divEl = root.querySelector('[data-tm-divider]');
       const cardEls = root.querySelectorAll('[data-tm-card]');
+      const artEls = root.querySelectorAll('[data-tm-art]');
+      const badgeEls = root.querySelectorAll('[data-tm-badge]');
+      const labelEls = root.querySelectorAll('[data-tm-label]');
+      const sheenEl = root.querySelector('[data-tm-active-sheen]');
       const ribbonEl = root.querySelector('[data-tm-ribbon]');
 
       if (titleEls.length > 0) {
         tl.fromTo(
           titleEls,
-          { opacity: 0, y: -26 },
-          { opacity: 1, y: 0, duration: 0.42 * spd, stagger: 0.08 * spd },
+          { opacity: 0, y: -24, clipPath: 'inset(0% 100% 0% 0%)' },
+          {
+            opacity: 1,
+            y: 0,
+            clipPath: 'inset(0% 0% 0% 0%)',
+            duration: 0.46 * spd,
+            stagger: 0.1 * spd,
+            ease: 'power3.out',
+          },
           0
         );
       }
       if (divEl) {
         tl.fromTo(
           divEl,
-          { scaleX: 0, transformOrigin: 'left center' },
-          { scaleX: 1, duration: 0.48 * spd },
-          0.14 * spd
+          { scaleX: 0, transformOrigin: 'left center', opacity: 0 },
+          { scaleX: 1, opacity: 1, duration: 0.5 * spd, ease: 'power2.out' },
+          0.16 * spd
         );
       }
       if (cardEls.length > 0) {
         tl.fromTo(
           cardEls,
-          { opacity: 0, y: 48, clipPath: 'inset(100% 0% 0% 0%)' },
+          { opacity: 0, y: 64, clipPath: 'inset(100% 0% 0% 0%)' },
           {
             opacity: 1,
             y: 0,
             clipPath: 'inset(0% 0% 0% 0%)',
-            duration: 0.56 * spd,
+            duration: 0.62 * spd,
             stagger: { each: stagger * spd, from: 'start' },
-            ease: 'power3.out',
-            clearProps: 'opacity,transform',
+            ease: 'power4.out',
           },
           0.22 * spd
+        );
+      }
+      if (artEls.length > 0) {
+        tl.fromTo(
+          artEls,
+          { scale: 1.18 },
+          {
+            scale: 1,
+            duration: 0.9 * spd,
+            stagger: { each: stagger * spd, from: 'start' },
+            ease: 'power2.out',
+          },
+          0.24 * spd
+        );
+      }
+      if (badgeEls.length > 0) {
+        tl.fromTo(
+          badgeEls,
+          { opacity: 0, scale: 0.6, y: -12 },
+          {
+            opacity: 1,
+            scale: 1,
+            y: 0,
+            duration: 0.36 * spd,
+            stagger: { each: stagger * spd, from: 'start' },
+            ease: 'back.out(1.7)',
+          },
+          0.42 * spd
+        );
+      }
+      if (labelEls.length > 0) {
+        tl.fromTo(
+          labelEls,
+          { opacity: 0, y: 22 },
+          {
+            opacity: 1,
+            y: 0,
+            duration: 0.4 * spd,
+            stagger: { each: stagger * spd, from: 'start' },
+            ease: 'power3.out',
+          },
+          0.48 * spd
+        );
+      }
+      if (sheenEl) {
+        tl.fromTo(
+          sheenEl,
+          { xPercent: -160, opacity: 0.9 },
+          { xPercent: 260, opacity: 0, duration: 0.78 * spd, ease: 'power2.inOut' },
+          (0.62 + cards.length * stagger) * spd
         );
       }
       if (ribbonEl) {
         tl.fromTo(
           ribbonEl,
-          { y: 60, opacity: 0 },
-          { y: 0, opacity: 1, duration: 0.45 * spd },
-          0.42 * spd
+          { y: 92, opacity: 0 },
+          { y: 0, opacity: 1, duration: 0.48 * spd, ease: 'power3.out' },
+          0.36 * spd
         );
       }
     }, root);
     return () => ctx.revert();
   }, [replaySignal, obsTriggerCount, style.animDurationScale, style.cardStaggerMs, cards.length]);
+
+  // Subtle sheen sweep when active match switches (e.g. M1 -> M2 in Sheets)
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root || activeMatchIdx < 0) return undefined;
+    const sheenEl = root.querySelector('[data-tm-active-sheen]');
+    if (!sheenEl) return undefined;
+    const tween = gsap.fromTo(
+      sheenEl,
+      { xPercent: -160, opacity: 0.85 },
+      { xPercent: 260, opacity: 0, duration: 0.72, ease: 'power2.inOut' }
+    );
+    return () => tween.kill();
+  }, [activeMatchIdx]);
 
   const handleGroupDragStart = useCallback(
     (e, mode = 'move', corner = 'se') => {
@@ -401,88 +478,108 @@ export default function TodaysMatchesView({
               const isDimmed = activeMatchIdx >= 0 && !isActive && style.dimInactiveCards;
               const borderColor = isActive ? style.cardActiveBorderColor : style.cardBorderColor;
               return (
-                <div
-                  key={card.idx}
-                  data-tm-card
-                  className="relative overflow-hidden transition-[opacity,transform,box-shadow] duration-300"
-                  style={{
-                    height: `${style.cardHeightPx}px`,
-                    border: `${style.cardBorderPx}px solid ${borderColor}`,
-                    borderRadius: `${style.cardRadiusPx}px`,
-                    opacity: isDimmed ? style.inactiveOpacity : 1,
-                    transform: isActive ? 'translateY(-10px)' : 'none',
-                    boxShadow:
-                      isActive && style.cardActiveGlow
-                        ? `0 18px 46px ${hexToRgba(style.cardActiveBorderColor, 0.42)}`
-                        : '0 14px 36px rgba(0,0,0,0.42)',
-                  }}
-                >
-                  {/* Map Artwork */}
-                  <img
-                    src={card.artUrl}
-                    alt={card.mapLabel}
-                    className="absolute inset-0 w-full h-full object-cover"
-                  />
-
-                  {/* Bottom dark gradient scrim for crisp legibility */}
+                <div key={card.idx} data-tm-card className="relative">
                   <div
-                    className="absolute inset-x-0 bottom-0 h-[44%] pointer-events-none"
+                    className="relative overflow-hidden transition-[opacity,transform,box-shadow,border-color] duration-300"
                     style={{
-                      background: `linear-gradient(180deg, rgba(6,8,14,0) 0%, rgba(6,8,14,${style.scrimOpacity}) 100%)`,
+                      height: `${style.cardHeightPx}px`,
+                      border: `${style.cardBorderPx}px solid ${borderColor}`,
+                      borderRadius: `${style.cardRadiusPx}px`,
+                      opacity: isDimmed ? style.inactiveOpacity : 1,
+                      transform: isActive ? 'translateY(-10px)' : 'none',
+                      boxShadow:
+                        isActive && style.cardActiveGlow
+                          ? `0 18px 46px ${hexToRgba(style.cardActiveBorderColor, 0.42)}`
+                          : '0 14px 36px rgba(0,0,0,0.42)',
                     }}
-                  />
+                  >
+                    {/* Map Artwork (zoom settle animation) */}
+                    <img
+                      data-tm-art
+                      src={card.artUrl}
+                      alt={card.mapLabel}
+                      className="absolute inset-0 w-full h-full object-cover"
+                    />
 
-                  {/* Top-left Match Badge (M1..MN) + optional LIVE pill */}
-                  <div className="absolute top-[16px] left-[16px] flex items-center gap-2 z-10">
-                    <span
-                      className="px-3 py-1 font-black uppercase leading-none shadow-lg"
-                      style={{
-                        background: badgeBg,
-                        color: style.badgeTextColor,
-                        border: `1.5px solid ${style.badgeBorderColor}`,
-                        fontFamily: badgeFont,
-                        fontSize: `${style.badgeSizePx}px`,
-                      }}
-                    >
-                      {card.badge}
-                    </span>
-                    {isActive && style.showActiveBadgeTag && style.activeBadgeTagText && (
-                      <span
-                        className="px-2.5 py-1 font-black uppercase leading-none shadow-lg"
+                    {/* Active card diagonal light sheen sweep */}
+                    {isActive && (
+                      <div
+                        data-tm-active-sheen
+                        className="pointer-events-none absolute inset-y-0 w-[180px] -skew-x-12 z-20"
                         style={{
-                          background: style.cardActiveBorderColor,
-                          color: '#0A0D14',
+                          background:
+                            'linear-gradient(90deg, rgba(255,255,255,0) 0%, rgba(255,255,255,0.34) 50%, rgba(255,255,255,0) 100%)',
+                          opacity: 0,
+                        }}
+                      />
+                    )}
+
+                    {/* Bottom dark gradient scrim for crisp legibility */}
+                    <div
+                      className="absolute inset-x-0 bottom-0 h-[44%] pointer-events-none"
+                      style={{
+                        background: `linear-gradient(180deg, rgba(6,8,14,0) 0%, rgba(6,8,14,${style.scrimOpacity}) 100%)`,
+                      }}
+                    />
+
+                    {/* Top-left Match Badge (M1..MN) + optional LIVE pill */}
+                    <div
+                      data-tm-badge
+                      className="absolute top-[16px] left-[16px] flex items-center gap-2 z-10"
+                    >
+                      <span
+                        className="px-3 py-1 font-black uppercase leading-none shadow-lg"
+                        style={{
+                          background: badgeBg,
+                          color: style.badgeTextColor,
+                          border: `1.5px solid ${style.badgeBorderColor}`,
                           fontFamily: badgeFont,
-                          fontSize: `${Math.max(13, style.badgeSizePx - 6)}px`,
+                          fontSize: `${style.badgeSizePx}px`,
                         }}
                       >
-                        {style.activeBadgeTagText}
+                        {card.badge}
                       </span>
-                    )}
-                  </div>
+                      {isActive && style.showActiveBadgeTag && style.activeBadgeTagText && (
+                        <span
+                          className="px-2.5 py-1 font-black uppercase leading-none shadow-lg"
+                          style={{
+                            background: style.cardActiveBorderColor,
+                            color: '#0A0D14',
+                            fontFamily: badgeFont,
+                            fontSize: `${Math.max(13, style.badgeSizePx - 6)}px`,
+                          }}
+                        >
+                          {style.activeBadgeTagText}
+                        </span>
+                      )}
+                    </div>
 
-                  {/* Bottom dash + map name */}
-                  <div className="absolute inset-x-0 bottom-[22px] flex flex-col items-center gap-[10px] px-2 z-10">
-                    <span
-                      className="w-[46px] h-[3px]"
-                      style={{ background: isActive ? style.cardActiveBorderColor : style.dashColor }}
-                    />
-                    <span
-                      className="font-black uppercase tracking-[0.04em] leading-none text-center whitespace-nowrap"
-                      style={{
-                        fontFamily: mapFont,
-                        fontSize: `${mapFontAutoPx}px`,
-                        filter: 'drop-shadow(0 4px 12px rgba(0,0,0,0.7))',
-                        ...textStyleFor(
-                          style.mapTextMode,
-                          style.mapTextColor,
-                          style.mapTextColor2,
-                          style.mapTextAngle
-                        ),
-                      }}
+                    {/* Bottom dash + map name */}
+                    <div
+                      data-tm-label
+                      className="absolute inset-x-0 bottom-[22px] flex flex-col items-center gap-[10px] px-2 z-10"
                     >
-                      {card.mapLabel}
-                    </span>
+                      <span
+                        className="w-[46px] h-[3px]"
+                        style={{ background: isActive ? style.cardActiveBorderColor : style.dashColor }}
+                      />
+                      <span
+                        className="font-black uppercase tracking-[0.04em] leading-none text-center whitespace-nowrap"
+                        style={{
+                          fontFamily: mapFont,
+                          fontSize: `${mapFontAutoPx}px`,
+                          filter: 'drop-shadow(0 4px 12px rgba(0,0,0,0.7))',
+                          ...textStyleFor(
+                            style.mapTextMode,
+                            style.mapTextColor,
+                            style.mapTextColor2,
+                            style.mapTextAngle
+                          ),
+                        }}
+                      >
+                        {card.mapLabel}
+                      </span>
+                    </div>
                   </div>
                 </div>
               );
