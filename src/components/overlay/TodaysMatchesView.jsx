@@ -119,7 +119,6 @@ export default function TodaysMatchesView({
       const badgeEls = root.querySelectorAll('[data-tm-badge]');
       const labelEls = root.querySelectorAll('[data-tm-label]');
       const sheenEl = root.querySelector('[data-tm-active-sheen]');
-      const ribbonEl = root.querySelector('[data-tm-ribbon]');
 
       if (titleEls.length > 0) {
         tl.fromTo(
@@ -207,14 +206,6 @@ export default function TodaysMatchesView({
           { xPercent: -160, opacity: 0.9 },
           { xPercent: 260, opacity: 0, duration: 0.78 * spd, ease: 'power2.inOut' },
           (0.62 + cards.length * stagger) * spd
-        );
-      }
-      if (ribbonEl) {
-        tl.fromTo(
-          ribbonEl,
-          { y: 92, opacity: 0 },
-          { y: 0, opacity: 1, duration: 0.48 * spd, ease: 'power3.out' },
-          0.36 * spd
         );
       }
     }, root);
@@ -328,13 +319,6 @@ export default function TodaysMatchesView({
     style.badgeBgColor2,
     style.badgeBgAngle,
     0.94
-  );
-  const ribbonBg = buildSurfaceBg(
-    style.ribbonMode,
-    style.ribbonColor1,
-    style.ribbonColor2,
-    style.ribbonAngle,
-    1
   );
 
   // Scale map label cleanly when many cards (>5)
@@ -586,25 +570,6 @@ export default function TodaysMatchesView({
             })}
           </div>
         </div>
-
-        {/* Bottom angled ribbon matching the mockup */}
-        {style.showBottomRibbon && (
-          <div
-            data-tm-ribbon
-            className="absolute inset-x-0 bottom-0 h-[92px] overflow-hidden"
-            style={{ background: ribbonBg }}
-          >
-            {/* Diagonal gold accent stripes */}
-            <div
-              className="absolute top-[-10px] bottom-[-10px] w-[18px] -skew-x-[22deg]"
-              style={{ left: '24.5%', background: style.ribbonStripeColor }}
-            />
-            <div
-              className="absolute top-[-10px] bottom-[-10px] w-[18px] skew-x-[22deg]"
-              style={{ right: '24.5%', background: style.ribbonStripeColor }}
-            />
-          </div>
-        )}
       </div>
     </div>
   );

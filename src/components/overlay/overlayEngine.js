@@ -280,50 +280,141 @@ export async function preloadOverlayImages(urls) {
 }
 
 const videoCache = new Map();
+const videoPairCache = new Map();
+const videoLastFrameCache = new Map();
 const failedVideos = new Set();
 
-export function getCachedVideo(videoUrl, opts = {}) {
-  if (!videoUrl || failedVideos.has(videoUrl)) return null;
-  let video = videoCache.get(videoUrl);
-  if (!video) {
-    video = document.createElement('video');
-    video.playsInline = true;
-    video.preload = 'auto';
-    video.loop = opts.loop !== false;
-    video.muted = opts.muted !== false;
-    if (!/^data:|^blob:/i.test(videoUrl)) {
-      video.crossOrigin = 'anonymous';
+function createVideoElement(videoUrl, muted, onFatal) {
+  const video = document.createElement('video');
+  video.playsInline = true;
+  video.preload = 'auto';
+  video.loop = false; // Handled manually via seamless dual-buffer crossfade when looping
+  video.muted = muted;
+  if (!/^data:|^blob:/i.test(videoUrl)) {
+    video.crossOrigin = 'anonymous';
+  }
+  video.onerror = () => {
+    if (video.crossOrigin) {
+      video.removeAttribute('crossorigin');
+      video.crossOrigin = null;
+      video.src = videoUrl;
+      video.load();
+      return;
     }
-    video.addEventListener('canplay', () => {
-      if (!opts.paused) {
-        video.play().catch(() => {});
-      }
-    });
-    video.onerror = () => {
-      // Retry once without CORS header for third-party hosts lacking Access-Control-Allow-Origin
-      if (video.crossOrigin) {
-        video.removeAttribute('crossorigin');
-        video.crossOrigin = null;
-        video.src = videoUrl;
-        video.load();
-        return;
-      }
+    onFatal?.();
+  };
+  video.src = videoUrl;
+  return video;
+}
+
+const LOOP_CROSSFADE_SEC = 0.42;
+
+function getVideoLoopState(videoUrl, opts = {}) {
+  if (!videoUrl || failedVideos.has(videoUrl)) return null;
+  const muted = opts.muted !== false;
+  const wantLoop = opts.loop !== false;
+  const paused = Boolean(opts.paused);
+
+  let entry = videoPairCache.get(videoUrl);
+  if (!entry) {
+    const onFatal = () => {
       failedVideos.add(videoUrl);
+      videoPairCache.delete(videoUrl);
       videoCache.delete(videoUrl);
+      videoLastFrameCache.delete(videoUrl);
     };
-    video.src = videoUrl;
-    videoCache.set(videoUrl, video);
+    const primary = createVideoElement(videoUrl, muted, onFatal);
+    const standby = createVideoElement(videoUrl, muted, () => {});
+    primary.addEventListener('canplay', () => {
+      if (!paused && entry?.active === 0) primary.play().catch(() => {});
+    });
+    entry = {
+      videos: [primary, standby],
+      active: 0,
+      standbyArmed: false,
+      fading: false,
+      fadeAlpha: 0,
+      paused,
+    };
+    videoPairCache.set(videoUrl, entry);
+    videoCache.set(videoUrl, primary);
   }
 
-  video.loop = opts.loop !== false;
-  video.muted = opts.muted !== false;
-  if (opts.paused) {
-    if (!video.paused) video.pause();
-  } else if (video.readyState >= 2 && video.paused) {
-    video.play().catch(() => {});
+  entry.paused = paused;
+  const [a, b] = entry.videos;
+  const activeV = entry.videos[entry.active];
+  const standbyV = entry.videos[1 - entry.active];
+  a.muted = muted;
+  b.muted = muted;
+  a.loop = !wantLoop;
+  b.loop = false;
+
+  if (paused) {
+    if (!a.paused) a.pause();
+    if (!b.paused) b.pause();
+    return { primary: activeV, standby: null, fadeAlpha: 0, entry };
   }
 
-  return video.readyState >= 2 && video.videoWidth > 0 ? video : null;
+  if (activeV.readyState >= 2 && activeV.paused && !activeV.ended) {
+    activeV.play().catch(() => {});
+  }
+
+  if (wantLoop) {
+    const dur = Number(activeV.duration);
+    if (Number.isFinite(dur) && dur > LOOP_CROSSFADE_SEC * 2.2) {
+      const rem = dur - activeV.currentTime;
+      const fadeDur = Math.min(LOOP_CROSSFADE_SEC, dur * 0.12);
+      // Pre-warm standby right before the loop tail so frame 0 is already decoded & rolling
+      if (!entry.standbyArmed && rem <= fadeDur + 0.18 && standbyV.readyState >= 2) {
+        entry.standbyArmed = true;
+        standbyV.currentTime = 0;
+        standbyV.play().catch(() => {});
+      }
+      if (entry.standbyArmed && rem <= fadeDur && standbyV.readyState >= 2 && !standbyV.seeking) {
+        entry.fading = true;
+        const progress = Math.max(0, Math.min(1, 1 - rem / Math.max(0.05, fadeDur)));
+        // Swap seamlessly once crossfade completes or active video hits end
+        if (progress >= 0.985 || activeV.ended) {
+          activeV.pause();
+          activeV.currentTime = 0;
+          entry.active = 1 - entry.active;
+          entry.standbyArmed = false;
+          entry.fading = false;
+          entry.fadeAlpha = 0;
+          videoCache.set(videoUrl, standbyV);
+          return { primary: standbyV, standby: null, fadeAlpha: 0, entry };
+        }
+        entry.fadeAlpha = progress;
+        return { primary: activeV, standby: standbyV, fadeAlpha: progress, entry };
+      }
+      // Fallback: if browser hit ended before standby finished priming, swap safely without blank gap
+      if (activeV.ended && standbyV.readyState >= 2) {
+        activeV.currentTime = 0;
+        standbyV.currentTime = 0;
+        standbyV.play().catch(() => {});
+        entry.active = 1 - entry.active;
+        entry.standbyArmed = false;
+        entry.fading = false;
+        entry.fadeAlpha = 0;
+        videoCache.set(videoUrl, standbyV);
+        return { primary: standbyV, standby: null, fadeAlpha: 0, entry };
+      }
+    } else if (activeV.ended) {
+      // Very short clips: native loop fallback
+      activeV.currentTime = 0;
+      activeV.play().catch(() => {});
+    }
+  } else {
+    activeV.loop = false;
+  }
+
+  return { primary: activeV, standby: null, fadeAlpha: 0, entry };
+}
+
+export function getCachedVideo(videoUrl, opts = {}) {
+  const st = getVideoLoopState(videoUrl, opts);
+  const v = st?.primary;
+  return v && v.readyState >= 2 && v.videoWidth > 0 ? v : null;
 }
 
 export function syncVideoPlayback(sources = [], loopPaused = false) {
@@ -331,15 +422,17 @@ export function syncVideoPlayback(sources = [], loopPaused = false) {
   for (const src of sources) {
     if (src?.type !== 'video' || !src.videoUrl || src.visible === false) continue;
     activeUrls.add(src.videoUrl);
-    getCachedVideo(src.videoUrl, {
+    getVideoLoopState(src.videoUrl, {
       loop: src.loop !== false,
       muted: src.muted !== false,
       paused: loopPaused,
     });
   }
-  for (const [url, video] of videoCache.entries()) {
-    if (!activeUrls.has(url) && !video.paused) {
-      video.pause();
+  for (const [url, entry] of videoPairCache.entries()) {
+    if (!activeUrls.has(url)) {
+      entry.videos.forEach((v) => {
+        if (!v.paused) v.pause();
+      });
     }
   }
 }
@@ -610,23 +703,60 @@ export function renderSourceLayer(ctx, config, src, timeMs, previewSponsorId = n
     }
 
     case 'video': {
-      const video = getCachedVideo(src.videoUrl || src.dataUrl, {
+      const videoUrl = src.videoUrl || src.dataUrl;
+      const st = getVideoLoopState(videoUrl, {
         loop: src.loop !== false,
         muted: src.muted !== false,
       });
-      if (!video) return;
+      const primary = st?.primary;
+      const primaryReady = Boolean(primary && primary.readyState >= 2 && primary.videoWidth > 0 && !primary.seeking);
+      const lastFrame = videoLastFrameCache.get(videoUrl) || null;
+      const drawTarget = primaryReady ? primary : lastFrame;
+      if (!drawTarget) return;
+
       const rect = getImageSourceRect(src);
+      const drawMedia = (media, alpha) => {
+        const mw = media.videoWidth || media.width || 1;
+        const mh = media.videoHeight || media.height || 1;
+        ctx.globalAlpha = rect.opacity * alpha;
+        if (src.isFrame !== false) {
+          ctx.drawImage(media, rect.cx - rect.halfW, rect.cy - rect.halfH, rect.w, rect.h);
+        } else {
+          const ratio = Math.min(rect.w / mw, rect.h / mh);
+          const dw = mw * ratio;
+          const dh = mh * ratio;
+          ctx.drawImage(media, rect.cx - dw / 2, rect.cy - dh / 2, dw, dh);
+        }
+      };
+
       ctx.save();
-      ctx.globalAlpha = rect.opacity;
-      if (src.isFrame !== false) {
-        ctx.drawImage(video, rect.cx - rect.halfW, rect.cy - rect.halfH, rect.w, rect.h);
-      } else {
-        const ratio = Math.min(rect.w / (video.videoWidth || 1), rect.h / (video.videoHeight || 1));
-        const dw = video.videoWidth * ratio;
-        const dh = video.videoHeight * ratio;
-        ctx.drawImage(video, rect.cx - dw / 2, rect.cy - dh / 2, dw, dh);
+      drawMedia(drawTarget, 1);
+      // Seamless dual-buffer crossfade into pre-warmed frame 0 (eliminates seek flicker)
+      if (st?.standby && st.fadeAlpha > 0 && st.standby.readyState >= 2 && st.standby.videoWidth > 0) {
+        drawMedia(st.standby, st.fadeAlpha);
       }
       ctx.restore();
+
+      // Keep a tiny last-good decoded snapshot so even a mid-seek stall never flashes black
+      if (primaryReady && typeof document !== 'undefined') {
+        let snap = lastFrame;
+        const maxSnapW = Math.min(primary.videoWidth, 1280);
+        const maxSnapH = Math.round(maxSnapW * (primary.videoHeight / primary.videoWidth));
+        if (!snap) {
+          snap = document.createElement('canvas');
+          snap.width = maxSnapW;
+          snap.height = maxSnapH;
+          videoLastFrameCache.set(videoUrl, snap);
+        } else if (snap.width !== maxSnapW || snap.height !== maxSnapH) {
+          snap.width = maxSnapW;
+          snap.height = maxSnapH;
+        }
+        try {
+          snap.getContext('2d')?.drawImage(primary, 0, 0, maxSnapW, maxSnapH);
+        } catch {
+          // Cross-origin tainted video without CORS headers — skip snapshot
+        }
+      }
       return;
     }
 

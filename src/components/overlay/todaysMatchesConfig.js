@@ -136,7 +136,7 @@ export const DEFAULT_TODAYS_MATCHES_SOURCE = {
   showTitleLeft: true,
   showTitleRight: true,
   showDivider: true,
-  showBottomRibbon: true,
+  showBottomRibbon: false,
   showActiveBadgeTag: true,
   activeBadgeTagText: 'LIVE',
 

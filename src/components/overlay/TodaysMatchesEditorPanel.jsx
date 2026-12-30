@@ -425,24 +425,13 @@ export default function TodaysMatchesEditorPanel({
               </div>
             }
           />
-          <SurfaceCard
-            title="Ribbon Bawah"
-            mode={tm.ribbonMode}
-            onMode={(m) => onUpdateStyle({ ribbonMode: m })}
-            c1={tm.ribbonColor1}
-            onC1={(v) => onUpdateStyle({ ribbonColor1: v })}
-            c2={tm.ribbonColor2}
-            onC2={(v) => onUpdateStyle({ ribbonColor2: v })}
-            angle={tm.ribbonAngle}
-            onAngle={(v) => onUpdateStyle({ ribbonAngle: v })}
-            extra={
-              <div className="grid grid-cols-3 gap-2">
-                <MiniColor label="Jalur Ribbon" value={tm.ribbonStripeColor} onChange={(v) => onUpdateStyle({ ribbonStripeColor: v })} />
-                <MiniColor label="Garis Kiri" value={tm.dividerLeftColor} onChange={(v) => onUpdateStyle({ dividerLeftColor: v })} />
-                <MiniColor label="Garis Kanan" value={tm.dividerRightColor} onChange={(v) => onUpdateStyle({ dividerRightColor: v })} />
-              </div>
-            }
-          />
+          <div className="rounded-lg bg-white/[0.03] border border-white/[0.08] p-2.5 space-y-2">
+            <span className="text-[10px] font-black uppercase tracking-wider text-zinc-200 block">Garis Divider</span>
+            <div className="grid grid-cols-2 gap-2">
+              <MiniColor label="Garis Kiri" value={tm.dividerLeftColor} onChange={(v) => onUpdateStyle({ dividerLeftColor: v })} />
+              <MiniColor label="Garis Kanan" value={tm.dividerRightColor} onChange={(v) => onUpdateStyle({ dividerRightColor: v })} />
+            </div>
+          </div>
         </div>
       )}
 
@@ -518,7 +507,6 @@ export default function TodaysMatchesEditorPanel({
               ['showTitleLeft', "TODAY'S"],
               ['showTitleRight', 'MATCHES'],
               ['showDivider', 'Divider'],
-              ['showBottomRibbon', 'Ribbon'],
               ['dimInactiveCards', 'Malap Lain'],
               ['cardActiveGlow', 'Glow Aktif'],
               ['showActiveBadgeTag', 'Tag LIVE'],
