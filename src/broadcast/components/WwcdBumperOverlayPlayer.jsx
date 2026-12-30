@@ -46,10 +46,12 @@ export default function WwcdBumperOverlayPlayer({
   event = null,
   bumperConfig = null,
   teamLogoUrl = '',
+  playerPhotos = [],
   baseOrigin = '',
   onComplete = null,
 }) {
   const canvasRef = useRef(null);
+  const cutoutsRef = useRef(null);
   const rendererRef = useRef(null);
   const onCompleteRef = useRef(onComplete);
   const [loadedLogoImg, setLoadedLogoImg] = useState(null);
@@ -154,6 +156,15 @@ export default function WwcdBumperOverlayPlayer({
         alpha = 1 - easeInOutQuart(Math.min(1, (t - (totalMs - 400)) / 400));
       }
       canvas.style.opacity = alpha.toFixed(3);
+      if (cutoutsRef.current) {
+        // Reveal pre-uploaded WWCD team player cutouts during the hero crest hold window
+        const inCutout = t >= 950 ? Math.min(1, (t - 950) / 380) : 0;
+        const outCutout = t >= totalMs - 450 ? Math.max(0, 1 - (t - (totalMs - 450)) / 420) : 1;
+        const cAlpha = Math.min(inCutout, outCutout);
+        cutoutsRef.current.style.opacity = cAlpha.toFixed(3);
+        const risePx = Math.round((1 - inCutout) * 70);
+        cutoutsRef.current.style.transform = `translate3d(0, ${risePx}px, 0)`;
+      }
 
       renderer.renderFrame(
         ctx,
@@ -187,6 +198,11 @@ export default function WwcdBumperOverlayPlayer({
     return () => cancelAnimationFrame(rafId);
   }, [runKey]);
 
+  const validPhotos = useMemo(
+    () => (Array.isArray(playerPhotos) ? playerPhotos.filter((p) => p && p.url).slice(0, 4) : []),
+    [playerPhotos]
+  );
+
   if (!event) return null;
 
   return (
@@ -200,6 +216,45 @@ export default function WwcdBumperOverlayPlayer({
         height={WWCD_BUMPER_HEIGHT}
         className="w-full h-full block"
       />
+      {validPhotos.length > 0 && (
+        <div
+          ref={cutoutsRef}
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-[44%] flex items-end justify-center overflow-hidden"
+          style={{ opacity: 0 }}
+        >
+          <div className="relative h-full w-[980px] flex items-end justify-center">
+            {validPhotos
+              .slice()
+              .sort((a, b) => (a.zIndex || 1) - (b.zIndex || 1))
+              .map((p, idx) => {
+                const count = validPhotos.length;
+                const spreadPx = count === 4 ? 175 : count === 3 ? 210 : 240;
+                const centerOffset = (idx - (count - 1) / 2) * spreadPx;
+                return (
+                  <img
+                    key={p.id || p.slotIdx || idx}
+                    src={p.url}
+                    alt=""
+                    className="absolute bottom-0 origin-bottom object-contain drop-shadow-[0_14px_34px_rgba(0,0,0,0.85)]"
+                    style={{
+                      left: '50%',
+                      height: `${Math.round(92 * Math.min(1.15, Math.max(0.75, p.scale || 1)))}%`,
+                      width: 'auto',
+                      maxWidth: 'none',
+                      zIndex: 10 + (p.zIndex || idx),
+                      transform: `translateX(calc(-50% + ${Math.round(centerOffset)}px)) ${p.flipX ? 'scaleX(-1)' : ''}`,
+                    }}
+                  />
+                );
+              })}
+          </div>
+          {/* Soft bottom vignette so player torsos melt naturally into the WWCD stage */}
+          <div
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-[28%]"
+            style={{ background: 'linear-gradient(180deg, rgba(0,0,0,0) 0%, rgba(0,0,0,0.72) 100%)' }}
+          />
+        </div>
+      )}
     </div>
   );
 }

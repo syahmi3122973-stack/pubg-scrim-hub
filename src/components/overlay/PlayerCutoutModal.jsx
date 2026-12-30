@@ -1,5 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Eraser,
   FlipHorizontal2,
   Layers,
@@ -59,6 +62,7 @@ export default function PlayerCutoutModal({
   const [brushMode, setBrushMode] = useState(null); // null | { slotIdx, tool: 'erase'|'restore', size: 22 }
   const [rawSlots, setRawSlots] = useState({});
   const [heroPreviewScale, setHeroPreviewScale] = useState(0.4);
+  const [rosterFilter, setRosterFilter] = useState('all'); // 'all' | 'missing' | 'ready'
 
   const rawFilesRef = useRef(new Map()); // slotIdx -> original File for re-cutting with new tolerance
   const previewRef = useRef(null);
@@ -365,6 +369,35 @@ export default function PlayerCutoutModal({
     commitPhotos(photos);
   };
 
+  const visibleRows = useMemo(
+    () => rows.filter((r) => r && !r.hidden),
+    [rows]
+  );
+  const rosterStats = useMemo(() => {
+    let fullTeams = 0;
+    let totalPhotos = 0;
+    for (const r of visibleRows) {
+      const cnt = Array.isArray(r.playerPhotos) ? r.playerPhotos.filter((p) => p?.url).length : 0;
+      totalPhotos += cnt;
+      if (cnt >= 4) fullTeams += 1;
+    }
+    return {
+      totalTeams: visibleRows.length,
+      fullTeams,
+      totalPhotos,
+      maxPhotos: visibleRows.length * 4,
+    };
+  }, [visibleRows]);
+
+  const filteredRoster = useMemo(() => {
+    return visibleRows.filter((r) => {
+      const cnt = Array.isArray(r.playerPhotos) ? r.playerPhotos.filter((p) => p?.url).length : 0;
+      if (rosterFilter === 'ready') return cnt >= 4;
+      if (rosterFilter === 'missing') return cnt < 4;
+      return true;
+    });
+  }, [visibleRows, rosterFilter]);
+
   if (!open) return null;
 
   const selectedPhoto = photos.find((p) => p.slotIdx === selectedSlot) || null;
@@ -397,14 +430,26 @@ export default function PlayerCutoutModal({
           { label: style.autoStatLabel3 || 'TOTAL PTS.', value: String(activeRow?.totalPts ?? 0) },
         ];
 
+  const activeIdxInVisible = visibleRows.findIndex((r) => r.id === activeRow?.id);
+  const goPrevTeam = () => {
+    if (visibleRows.length === 0) return;
+    const prevIdx = activeIdxInVisible <= 0 ? visibleRows.length - 1 : activeIdxInVisible - 1;
+    setActiveRowId(visibleRows[prevIdx].id);
+  };
+  const goNextTeam = () => {
+    if (visibleRows.length === 0) return;
+    const nextIdx = activeIdxInVisible >= visibleRows.length - 1 ? 0 : activeIdxInVisible + 1;
+    setActiveRowId(visibleRows[nextIdx].id);
+  };
+
   return (
     <div
       className="fixed inset-0 z-[120] flex items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-5"
       role="dialog"
       aria-modal="true"
-      aria-label="Pengurus Foto Player Top 1"
+      aria-label="Database Foto Player 20 Pasukan"
     >
-      <div className="relative w-full max-w-[1280px] max-h-[92vh] overflow-hidden flex flex-col rounded-2xl bg-[#0D0F14] border border-white/15 shadow-2xl">
+      <div className="relative w-full max-w-[1440px] max-h-[92vh] overflow-hidden flex flex-col rounded-2xl bg-[#0D0F14] border border-white/15 shadow-2xl">
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-white/10 bg-[#11141C]">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -413,35 +458,51 @@ export default function PlayerCutoutModal({
             </div>
             <div className="min-w-0">
               <h2 className="text-sm font-black uppercase tracking-wide text-white truncate">
-                Foto Player Top 1 · Auto Cut &amp; Susunan Rapat
+                Database Foto Player ({rosterStats.fullTeams}/{rosterStats.totalTeams} Team Sedia · {rosterStats.totalPhotos}/{rosterStats.maxPhotos} Foto)
               </h2>
               <p className="text-[11px] text-zinc-400 truncate">
-                Potong latar pantas → fallback AI automatik → simpan ke Cloudflare R2 (0 egress).
+                Isi sekali sebelum match → auto simpan ke DB &amp; muncul automatik bila team Top 1 / WWCD.
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={goPrevTeam}
+              title="Pasukan sebelumnya"
+              className="w-8 h-8 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 flex items-center justify-center text-zinc-200 cursor-pointer"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
             <select
               aria-label="Pilih pasukan"
               value={activeRow?.id || ''}
               onChange={(e) => setActiveRowId(e.target.value)}
-              className="h-9 px-2.5 rounded-lg bg-[#0A0C10] border border-white/15 text-xs font-bold text-white uppercase focus:outline-none focus:border-blue-400"
+              className="h-8 px-2.5 rounded-lg bg-[#0A0C10] border border-white/15 text-xs font-bold text-white uppercase focus:outline-none focus:border-blue-400"
             >
-              {rows.map((r, i) => (
-                <option key={r.id} value={r.id} className="bg-zinc-950">
-                  #{r.slot || i + 1} · {r.teamTag || r.teamName || `Team ${i + 1}`}
-                  {Array.isArray(r.playerPhotos) && r.playerPhotos.length > 0
-                    ? ` (${r.playerPhotos.length} foto)`
-                    : ''}
-                </option>
-              ))}
+              {visibleRows.map((r, i) => {
+                const cnt = Array.isArray(r.playerPhotos) ? r.playerPhotos.filter((p) => p?.url).length : 0;
+                return (
+                  <option key={r.id} value={r.id} className="bg-zinc-950">
+                    #{r.slot || i + 1} · {r.teamTag || r.teamName || `Team ${i + 1}`} ({cnt}/4)
+                  </option>
+                );
+              })}
             </select>
+            <button
+              type="button"
+              onClick={goNextTeam}
+              title="Pasukan seterusnya"
+              className="w-8 h-8 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 flex items-center justify-center text-zinc-200 cursor-pointer"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
             <button
               type="button"
               onClick={onClose}
               aria-label="Tutup"
-              className="w-9 h-9 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 flex items-center justify-center text-zinc-300 cursor-pointer"
+              className="w-8 h-8 ml-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 flex items-center justify-center text-zinc-300 cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -449,8 +510,85 @@ export default function PlayerCutoutModal({
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto p-4 grid grid-cols-1 lg:grid-cols-[360px_1fr] gap-4">
-          {/* Left: 4 player upload slots */}
+        <div className="flex-1 overflow-y-auto p-4 grid grid-cols-1 lg:grid-cols-[228px_332px_1fr] gap-4">
+          {/* Far Left: 20-Team Pre-Match Readiness Checklist */}
+          <div className="flex flex-col rounded-xl bg-[#0A0C11] border border-white/10 overflow-hidden max-h-[680px]">
+            <div className="p-2 border-b border-white/10 space-y-1.5">
+              <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
+                <div
+                  className="h-full bg-emerald-400 transition-all"
+                  style={{
+                    width: `${rosterStats.maxPhotos > 0 ? Math.round((rosterStats.totalPhotos / rosterStats.maxPhotos) * 100) : 0}%`,
+                  }}
+                />
+              </div>
+              <div className="grid grid-cols-3 gap-1">
+                {[
+                  ['all', 'Semua'],
+                  ['missing', 'Belum'],
+                  ['ready', '4/4'],
+                ].map(([f, lbl]) => (
+                  <button
+                    key={f}
+                    type="button"
+                    onClick={() => setRosterFilter(f)}
+                    className={`h-6 rounded text-[9px] font-bold uppercase cursor-pointer ${
+                      rosterFilter === f
+                        ? 'bg-blue-500/25 text-blue-200 border border-blue-400/40'
+                        : 'bg-white/5 text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="flex-1 overflow-y-auto p-1.5 space-y-1">
+              {filteredRoster.map((r, i) => {
+                const cnt = Array.isArray(r.playerPhotos) ? r.playerPhotos.filter((p) => p?.url).length : 0;
+                const isCur = r.id === activeRow?.id;
+                const isFull = cnt >= 4;
+                return (
+                  <button
+                    key={r.id}
+                    type="button"
+                    onClick={() => setActiveRowId(r.id)}
+                    className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-left border transition cursor-pointer ${
+                      isCur
+                        ? 'bg-blue-500/20 border-blue-400/60 text-white'
+                        : 'bg-transparent border-transparent hover:bg-white/[0.06] text-zinc-300'
+                    }`}
+                  >
+                    <span className="text-[10px] font-mono text-zinc-500 w-5 shrink-0">
+                      #{r.slot || i + 1}
+                    </span>
+                    {r.logoUrl ? (
+                      <img src={r.logoUrl} alt="" className="w-5 h-5 object-contain shrink-0 rounded-[2px]" />
+                    ) : (
+                      <span className="w-5 h-5 rounded-[2px] bg-white/5 shrink-0" />
+                    )}
+                    <span className="text-[11px] font-bold uppercase truncate flex-1">
+                      {r.teamTag || r.teamName || `SLOT ${r.slot || i + 1}`}
+                    </span>
+                    <span
+                      className={`inline-flex items-center gap-0.5 text-[9px] font-mono font-black px-1.5 py-0.5 rounded shrink-0 ${
+                        isFull
+                          ? 'bg-emerald-500/20 text-emerald-300'
+                          : cnt > 0
+                          ? 'bg-amber-500/20 text-amber-300'
+                          : 'bg-white/5 text-zinc-500'
+                      }`}
+                    >
+                      {isFull && <CheckCircle2 className="w-2.5 h-2.5" />}
+                      {cnt}/4
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Middle: 4 player upload slots */}
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-2 px-1">
               <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">

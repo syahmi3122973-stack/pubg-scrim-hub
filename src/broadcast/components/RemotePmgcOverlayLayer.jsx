@@ -471,14 +471,29 @@ export default function RemotePmgcOverlayLayer({
     top4Probs,
   ]);
 
-  const wwcdTeamLogoUrl = useMemo(() => {
-    if (!wwcdBumperEvent) return '';
+  const wwcdMatchedRow = useMemo(() => {
+    if (!wwcdBumperEvent) return null;
     const rows = Array.isArray(config?.standings?.rows) ? config.standings.rows : [];
-    const matched =
+    const evTag = String(wwcdBumperEvent.tag || '').trim().toUpperCase();
+    return (
       rows.find((r) => wwcdBumperEvent.teamId && String(r?.id) === String(wwcdBumperEvent.teamId)) ||
-      rows.find((r) => Number(r?.slot) === Number(wwcdBumperEvent.slot));
-    return sanitizeRemoteAssetUrl(matched?.logoUrl || wwcdBumperEvent.logoUrl || '');
+      rows.find((r) => Number(r?.slot) === Number(wwcdBumperEvent.slot)) ||
+      (evTag ? rows.find((r) => String(r?.teamTag || '').trim().toUpperCase() === evTag) : null) ||
+      null
+    );
   }, [wwcdBumperEvent, config?.standings?.rows]);
+
+  const wwcdTeamLogoUrl = useMemo(
+    () => sanitizeRemoteAssetUrl(wwcdMatchedRow?.logoUrl || wwcdBumperEvent?.logoUrl || ''),
+    [wwcdMatchedRow, wwcdBumperEvent]
+  );
+
+  const wwcdPlayerPhotos = useMemo(() => {
+    const raw = Array.isArray(wwcdMatchedRow?.playerPhotos) ? wwcdMatchedRow.playerPhotos : [];
+    return raw
+      .map((p) => (p && p.url ? { ...p, url: sanitizeRemoteAssetUrl(p.url) } : null))
+      .filter((p) => p && p.url);
+  }, [wwcdMatchedRow]);
 
   if (!shouldRenderLayer) return null;
   const showCrown = false; // Replaced by UNSTOPPABLE banner via activeEvent / pinnedWidgetKey
@@ -627,6 +642,7 @@ export default function RemotePmgcOverlayLayer({
             event={wwcdBumperEvent}
             bumperConfig={widgets.wwcdBumper}
             teamLogoUrl={wwcdTeamLogoUrl}
+            playerPhotos={wwcdPlayerPhotos}
             onComplete={onClearWwcdBumper}
           />
         )}

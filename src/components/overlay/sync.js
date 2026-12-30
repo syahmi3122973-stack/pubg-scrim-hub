@@ -1,5 +1,6 @@
 import { supabase, supabaseAnonKey, supabaseUrl } from '../../supabaseClient';
 import { uploadHybridMedia } from '../../utils/mediaStorage';
+import { normalizePlayerPhotos } from './overallRankingConfig';
 import {
   mergeCloudPresetLists,
   normalizeOverlayConfig,
@@ -1051,6 +1052,7 @@ export function sanitizeTeamDirectoryList(list) {
       .slice(0, 12);
     const logoUrl = String(item.logoUrl || item.logo_url || '').trim();
     const players = String(item.players || '').trim().slice(0, 160);
+    const playerPhotos = normalizePlayerPhotos(item.playerPhotos);
     const updatedAt = Number(item.updatedAt) || Date.now();
     const prev = byKey.get(compactKey);
     if (!prev || updatedAt >= prev.updatedAt) {
@@ -1060,6 +1062,11 @@ export function sanitizeTeamDirectoryList(list) {
         teamTag: teamTag || prev?.teamTag || '',
         logoUrl: logoUrl || prev?.logoUrl || '',
         players: players || prev?.players || '',
+        ...(playerPhotos.length > 0
+          ? { playerPhotos }
+          : prev?.playerPhotos?.length
+          ? { playerPhotos: prev.playerPhotos }
+          : {}),
         updatedAt,
       });
     }
@@ -1113,22 +1120,34 @@ export function mergeTeamDirectoryEntries(existingList, incomingRows, { overwrit
     const nextPlayers = Array.isArray(row?.players)
       ? row.players.map((p) => String(p || '').trim()).filter(Boolean).join(', ').slice(0, 160)
       : String(row?.players || '').trim().slice(0, 160);
-    if (!nextTag && !nextLogo && !nextPlayers && !overwriteEmpty) continue;
+    const nextPhotos = normalizePlayerPhotos(row?.playerPhotos);
+    const hasExplicitPhotosKey = row && typeof row === 'object' && 'playerPhotos' in row;
+    if (!nextTag && !nextLogo && !nextPlayers && nextPhotos.length === 0 && !overwriteEmpty) continue;
     const prev = byKey.get(key);
+    const finalPhotos =
+      nextPhotos.length > 0
+        ? nextPhotos
+        : hasExplicitPhotosKey && overwriteEmpty
+        ? []
+        : prev?.playerPhotos || [];
     const merged = {
       key,
       teamName,
       teamTag: nextTag || (overwriteEmpty ? '' : prev?.teamTag || ''),
       logoUrl: nextLogo || (overwriteEmpty ? '' : prev?.logoUrl || ''),
       players: nextPlayers || (overwriteEmpty ? '' : prev?.players || ''),
+      ...(finalPhotos.length > 0 ? { playerPhotos: finalPhotos } : {}),
       updatedAt: Date.now(),
     };
+    const prevPhotosJson = JSON.stringify(prev?.playerPhotos || []);
+    const nextPhotosJson = JSON.stringify(finalPhotos);
     if (
       !prev ||
       prev.teamName !== merged.teamName ||
       prev.teamTag !== merged.teamTag ||
       prev.logoUrl !== merged.logoUrl ||
-      prev.players !== merged.players
+      prev.players !== merged.players ||
+      prevPhotosJson !== nextPhotosJson
     ) {
       byKey.set(key, merged);
       changed = true;

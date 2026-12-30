@@ -4559,6 +4559,14 @@ export default function OverlayMotionStudioView({
               if (!('players' in rowPatch) && !String(row.players || '').trim() && matchEntry.players) {
                 rowPatch.players = matchEntry.players;
               }
+              if (
+                !('playerPhotos' in rowPatch) &&
+                (!Array.isArray(row.playerPhotos) || row.playerPhotos.length === 0) &&
+                Array.isArray(matchEntry.playerPhotos) &&
+                matchEntry.playerPhotos.length > 0
+              ) {
+                rowPatch.playerPhotos = matchEntry.playerPhotos;
+              }
             }
           }
           if ('kills' in rowPatch) {
@@ -4576,9 +4584,16 @@ export default function OverlayMotionStudioView({
           }
           const updated = { ...row, ...rowPatch };
           if (
-            ('teamName' in rowPatch || 'teamTag' in rowPatch || 'logoUrl' in rowPatch || 'players' in rowPatch) &&
+            ('teamName' in rowPatch ||
+              'teamTag' in rowPatch ||
+              'logoUrl' in rowPatch ||
+              'players' in rowPatch ||
+              'playerPhotos' in rowPatch) &&
             String(updated.teamName || '').trim() &&
-            (updated.logoUrl || String(updated.teamTag || '').trim() || String(updated.players || '').trim())
+            (updated.logoUrl ||
+              String(updated.teamTag || '').trim() ||
+              String(updated.players || '').trim() ||
+              (Array.isArray(updated.playerPhotos) && updated.playerPhotos.length > 0))
           ) {
             recalledDirRow = updated;
           }
