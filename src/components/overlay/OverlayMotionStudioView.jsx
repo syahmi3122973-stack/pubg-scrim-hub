@@ -1321,6 +1321,8 @@ export default function OverlayMotionStudioView({
   const [iklanBreaktimeReplaySignal, setIklanBreaktimeReplaySignal] = useState(0);
   const [craftSyncBusy, setCraftSyncBusy] = useState(false);
   const [craftSyncMsg, setCraftSyncMsg] = useState('');
+  const [craftSyncKind, setCraftSyncKind] = useState('info'); // 'info' | 'ok' | 'warn' | 'error'
+  const [craftHealth, setCraftHealth] = useState('idle'); // 'idle' | 'ready' | 'no-pc' | 'no-bridge'
   const [selectedOverallBlock, setSelectedOverallBlock] = useState('all');
   const [playerCutoutOpen, setPlayerCutoutOpen] = useState(false);
   const [playerCutoutRowId, setPlayerCutoutRowId] = useState(null);
@@ -3245,6 +3247,50 @@ export default function OverlayMotionStudioView({
     lastSyncedAt: 0,
   };
 
+  // Gentle health probe (only when Craft Sync is ON on this profile) with clear disconnect notifications
+  useEffect(() => {
+    if (!craftSyncCfg.enabled) {
+      setCraftHealth('idle');
+      return undefined;
+    }
+    let cancelled = false;
+    let prevState = 'idle';
+    const checkHealth = async () => {
+      try {
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(), 1600);
+        const res = await fetch('http://127.0.0.1:4179/health', { signal: ctrl.signal });
+        clearTimeout(t);
+        if (!res.ok) throw new Error('bad status');
+        const json = await res.json();
+        const next = json?.photocraftOnline ? 'ready' : 'no-pc';
+        if (cancelled) return;
+        setCraftHealth(next);
+        if (prevState === 'ready' && next === 'no-pc') {
+          setCraftSyncKind('warn');
+          setCraftSyncMsg('PhotoCraft Live MCP terputus — buka semula shortcut di Desktop.');
+          setTimeout(() => setCraftSyncMsg(''), 5500);
+        }
+        prevState = next;
+      } catch {
+        if (cancelled) return;
+        setCraftHealth('no-bridge');
+        if (prevState === 'ready' || prevState === 'no-pc') {
+          setCraftSyncKind('error');
+          setCraftSyncMsg('Craft Bridge terputus — klik "ScrimHub Craft Bridge" di Desktop.');
+          setTimeout(() => setCraftSyncMsg(''), 6000);
+        }
+        prevState = 'no-bridge';
+      }
+    };
+    checkHealth();
+    const timer = setInterval(checkHealth, 15000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [craftSyncCfg.enabled]);
+
   const handleToggleCraftSync = useCallback(() => {
     updateConfig(
       (cur) => {
@@ -3269,12 +3315,14 @@ export default function OverlayMotionStudioView({
     const curCfgSnap = latestConfigRef.current || config;
     const curCraft = curCfgSnap?.craftSync || {};
     if (!curCraft.enabled) {
+      setCraftSyncKind('warn');
       setCraftSyncMsg('Craft Sync OFF untuk profile ini — hidupkan suis dahulu.');
       setTimeout(() => setCraftSyncMsg(''), 4000);
       return;
     }
     const targetArtboard = curCraft.artboard || 'Artboard 4 - Broadcast Overlay';
     setCraftSyncBusy(true);
+    setCraftSyncKind('info');
     setCraftSyncMsg(`Menarik "${targetArtboard}" dari PhotoCraft...`);
     try {
       const res = await fetch('http://127.0.0.1:4179/export', {
@@ -3326,16 +3374,22 @@ export default function OverlayMotionStudioView({
         },
         { immediateRemote: true, flushNow: true }
       );
+      setCraftSyncKind('ok');
+      setCraftHealth('ready');
       setCraftSyncMsg(`Siap! "${abName}" → Iklan Breaktime (Cloud + OBS Salad).`);
       setTimeout(() => setCraftSyncMsg(''), 4500);
     } catch (err) {
       const msg = String(err?.message || '');
+      const isOffline = /failed to fetch|network|abort/i.test(msg);
+      if (isOffline) setCraftHealth('no-bridge');
+      else if (/offline|7878/i.test(msg)) setCraftHealth('no-pc');
+      setCraftSyncKind('error');
       setCraftSyncMsg(
-        /failed to fetch|network/i.test(msg)
+        isOffline
           ? 'Bridge belum jalan — klik "ScrimHub Craft Bridge" di Desktop.'
           : msg
       );
-      setTimeout(() => setCraftSyncMsg(''), 6000);
+      setTimeout(() => setCraftSyncMsg(''), 6500);
     } finally {
       setCraftSyncBusy(false);
     }
@@ -12974,13 +13028,42 @@ export default function OverlayMotionStudioView({
                   <button
                     type="button"
                     onClick={handleToggleCraftSync}
-                    title="ON/OFF PhotoCraft Sync khusus untuk profile ini (lindungi design profile Salad)"
-                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-bold transition cursor-pointer ${
+                    title={
+                      !craftSyncCfg.enabled
+                        ? 'ON/OFF PhotoCraft Sync khusus untuk profile ini (lindungi design profile Salad)'
+                        : craftHealth === 'ready'
+                        ? 'PhotoCraft & Bridge bersambung — sedia Update Craft'
+                        : craftHealth === 'no-pc'
+                        ? 'Bridge aktif tetapi PhotoCraft Live MCP belum dibuka'
+                        : craftHealth === 'no-bridge'
+                        ? 'Craft Bridge terputus — klik "ScrimHub Craft Bridge" di Desktop'
+                        : 'Menyemak sambungan PhotoCraft...'
+                    }
+                    className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border text-[10px] font-bold transition cursor-pointer ${
                       craftSyncCfg.enabled
-                        ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200'
+                        ? craftHealth === 'ready'
+                          ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200'
+                          : craftHealth === 'no-pc'
+                          ? 'bg-amber-500/20 border-amber-400/45 text-amber-200'
+                          : craftHealth === 'no-bridge'
+                          ? 'bg-rose-500/20 border-rose-400/45 text-rose-200'
+                          : 'bg-zinc-800 border-white/15 text-zinc-200'
                         : 'bg-zinc-900 border-white/10 text-zinc-500 hover:text-zinc-300'
                     }`}
                   >
+                    {craftSyncCfg.enabled && (
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          craftHealth === 'ready'
+                            ? 'bg-emerald-400'
+                            : craftHealth === 'no-pc'
+                            ? 'bg-amber-400'
+                            : craftHealth === 'no-bridge'
+                            ? 'bg-rose-400'
+                            : 'bg-zinc-400 animate-pulse'
+                        }`}
+                      />
+                    )}
                     Craft: {craftSyncCfg.enabled ? 'ON' : 'OFF'}
                   </button>
                   {craftSyncCfg.enabled && (
@@ -13006,9 +13089,20 @@ export default function OverlayMotionStudioView({
                     Source
                   </button>
                   {craftSyncMsg && (
-                    <span className="absolute right-0 -bottom-7 z-50 px-2 py-0.5 rounded bg-zinc-950/95 border border-sky-400/40 text-[10px] font-semibold text-sky-200 whitespace-nowrap shadow-xl pointer-events-none">
+                    <div
+                      role="status"
+                      className={`absolute right-0 -bottom-8 z-50 px-2.5 py-1 rounded-lg border text-[10px] font-bold whitespace-nowrap shadow-2xl pointer-events-none ${
+                        craftSyncKind === 'error'
+                          ? 'bg-rose-950/95 border-rose-400/60 text-rose-200'
+                          : craftSyncKind === 'warn'
+                          ? 'bg-amber-950/95 border-amber-400/60 text-amber-200'
+                          : craftSyncKind === 'ok'
+                          ? 'bg-emerald-950/95 border-emerald-400/60 text-emerald-200'
+                          : 'bg-zinc-950/95 border-sky-400/50 text-sky-200'
+                      }`}
+                    >
                       {craftSyncMsg}
-                    </span>
+                    </div>
                   )}
 
                   <input
