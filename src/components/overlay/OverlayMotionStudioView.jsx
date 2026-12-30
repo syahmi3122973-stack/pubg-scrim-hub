@@ -1319,6 +1319,8 @@ export default function OverlayMotionStudioView({
   const [overallReplaySignal, setOverallReplaySignal] = useState(0);
   const [todaysMatchesReplaySignal, setTodaysMatchesReplaySignal] = useState(0);
   const [iklanBreaktimeReplaySignal, setIklanBreaktimeReplaySignal] = useState(0);
+  const [craftSyncBusy, setCraftSyncBusy] = useState(false);
+  const [craftSyncMsg, setCraftSyncMsg] = useState('');
   const [selectedOverallBlock, setSelectedOverallBlock] = useState('all');
   const [playerCutoutOpen, setPlayerCutoutOpen] = useState(false);
   const [playerCutoutRowId, setPlayerCutoutRowId] = useState(null);
@@ -3232,6 +3234,106 @@ export default function OverlayMotionStudioView({
     },
     [config, updateConfig]
   );
+
+  // One-click pull from local PhotoCraft Live MCP bridge (127.0.0.1:4179) -> upload R2 -> save DB -> broadcast OBS Salad
+  const handleUpdateFromCraft = useCallback(async () => {
+    if (craftSyncBusy) return;
+    setCraftSyncBusy(true);
+    setCraftSyncMsg('Menarik artboard dari PhotoCraft...');
+    try {
+      const res = await fetch('http://127.0.0.1:4179/export', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}));
+        throw new Error(
+          errJson?.error || 'PhotoCraft bridge offline. Jalankan "npm run craft-bridge" & buka PhotoCraft Live MCP.'
+        );
+      }
+      const docName = decodeURIComponent(res.headers.get('X-Craft-Doc-Name') || 'PhotoCraft');
+      const pngBlob = await res.blob();
+      setCraftSyncMsg('Memuat naik ke Cloud (R2)...');
+      const { uploadPlayerCutoutToStorage } = await import('./sync');
+      const cloudUrl = await uploadPlayerCutoutToStorage(
+        new File([pngBlob], `${docName.replace(/[^a-z0-9_-]/gi, '_')}.png`, { type: 'image/png' }),
+        roomId
+      );
+
+      // Update selected image/breaktime layer in place, OR add as a crisp full-frame image source
+      const curCfgSnap = latestConfigRef.current || config;
+      const curScSnap = (curCfgSnap?.scenes || []).find((s) => s.id === curCfgSnap?.activeSceneId) || curCfgSnap?.scenes?.[0];
+      const selIsBreaktime = Boolean(
+        (curScSnap?.sources || []).find((s) => s.id === selectedSourceId)?.type === IKLAN_BREAKTIME_SOURCE_TYPE
+      );
+      const newCraftId = `src-craft-${Date.now()}`;
+      let addedNewId = null;
+      updateConfig(
+        (cur) => {
+          const base = cur || config;
+          const scenes = Array.isArray(base?.scenes) ? base.scenes : [];
+          const targetSceneId = base?.activeSceneId || scenes[0]?.id;
+          return {
+            ...base,
+            scenes: scenes.map((sc) => {
+              if (sc.id !== targetSceneId) return sc;
+              const sources = Array.isArray(sc.sources) ? sc.sources : [];
+              const sel = sources.find((s) => s.id === selectedSourceId);
+              if (sel?.type === 'image') {
+                return {
+                  ...sc,
+                  sources: sources.map((s) => (s.id === sel.id ? { ...s, dataUrl: cloudUrl } : s)),
+                };
+              }
+              if (sel?.type === IKLAN_BREAKTIME_SOURCE_TYPE) {
+                return sc;
+              }
+              addedNewId = newCraftId;
+              const newSrc = normalizeSceneSource({
+                id: newCraftId,
+                type: 'image',
+                name: `Craft · ${docName}`.slice(0, 28),
+                dataUrl: cloudUrl,
+                isFrame: true,
+                xPct: 50,
+                yPct: 50,
+                scale: 1,
+                opacity: 1,
+                visible: true,
+              });
+              return { ...sc, sources: [newSrc, ...sources] };
+            }),
+            ...(selIsBreaktime
+              ? {
+                  iklanBreaktimeSource: mergeIklanBreaktimeSource({
+                    ...(base.iklanBreaktimeSource || {}),
+                    sidebarArtUrl: cloudUrl,
+                  }),
+                }
+              : {}),
+          };
+        },
+        { immediateRemote: true, flushNow: true }
+      );
+      if (addedNewId) {
+        setSelectedSourceId(addedNewId);
+        setEditingSponsorImgId(null);
+      }
+      setCraftSyncMsg(`Siap! "${docName}" masuk ke Cloud & OBS Salad.`);
+      setTimeout(() => setCraftSyncMsg(''), 4200);
+    } catch (err) {
+      const msg = String(err?.message || '');
+      setCraftSyncMsg(
+        /failed to fetch|network/i.test(msg)
+          ? 'Bridge belum jalan — jalankan "npm run craft-bridge" & buka PhotoCraft Live MCP.'
+          : msg
+      );
+      setTimeout(() => setCraftSyncMsg(''), 6000);
+    } finally {
+      setCraftSyncBusy(false);
+    }
+  }, [craftSyncBusy, config, roomId, selectedSourceId, updateConfig]);
 
   const handleUpdateOverallRankingSource = useCallback(
     (patch) => {
@@ -12862,7 +12964,17 @@ export default function OverlayMotionStudioView({
                   </span>
                 </div>
 
-                <div ref={addSourceMenuRef} className="relative shrink-0">
+                <div ref={addSourceMenuRef} className="relative flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    disabled={craftSyncBusy}
+                    onClick={handleUpdateFromCraft}
+                    title="Tarik artboard terkini dari PhotoCraft Live MCP -> upload terus ke Cloud (R2) & OBS Salad"
+                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/45 text-[11px] font-bold text-sky-200 transition cursor-pointer disabled:opacity-50"
+                  >
+                    <RotateCcw className={`w-3 h-3 ${craftSyncBusy ? 'animate-spin' : ''}`} />
+                    {craftSyncBusy ? 'Sync...' : 'Update Craft'}
+                  </button>
                   <button
                     type="button"
                     aria-expanded={addSourceMenuOpen}
@@ -12873,6 +12985,11 @@ export default function OverlayMotionStudioView({
                     <Plus className="w-3 h-3" />
                     Source
                   </button>
+                  {craftSyncMsg && (
+                    <span className="absolute right-0 -bottom-7 z-50 px-2 py-0.5 rounded bg-zinc-950/95 border border-sky-400/40 text-[10px] font-semibold text-sky-200 whitespace-nowrap shadow-xl pointer-events-none">
+                      {craftSyncMsg}
+                    </span>
+                  )}
 
                   <input
                     ref={frameUploadInputRef}
