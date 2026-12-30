@@ -346,49 +346,45 @@ export default function IklanBreaktimeView({
           >
             {style.showSidebarArt && style.sidebarArtUrl && (
               <div
-                className="relative w-full overflow-hidden shrink-0"
+                className="absolute inset-x-0 top-0 overflow-hidden"
                 style={{ height: `${style.sidebarArtHeightPct}%` }}
               >
                 <img
                   src={style.sidebarArtUrl}
                   alt=""
-                  className="w-full h-full object-contain object-bottom"
+                  className="w-full h-full object-fill"
                 />
               </div>
             )}
 
-            {/* Lower-left optional logo & custom text area (transparent over scene unless bg opacity > 0) */}
-            <div className="flex-1 flex flex-col items-center justify-center gap-3 px-6 text-center">
-              {style.showSidebarLogo && style.sidebarLogoUrl && (
-                <img
-                  src={style.sidebarLogoUrl}
-                  alt=""
-                  className="max-w-[180px] max-h-[120px] object-contain drop-shadow-[0_6px_18px_rgba(0,0,0,0.65)]"
-                />
-              )}
-              {style.sidebarTextTop && (
-                <span
-                  className="text-[28px] font-black uppercase tracking-[0.08em] leading-tight drop-shadow"
-                  style={{ color: style.sidebarTextColor, fontFamily: cardFont }}
-                >
-                  {style.sidebarTextTop}
-                </span>
-              )}
-              {style.showDividerLines && (
-                <span
-                  className="w-[75%] h-[2px]"
-                  style={{ background: style.sidebarLineColor }}
-                />
-              )}
-              {style.sidebarTextBottom && (
-                <span
-                  className="text-[18px] font-bold uppercase tracking-[0.1em] opacity-85 drop-shadow"
-                  style={{ color: style.sidebarTextColor, fontFamily: cardFont }}
-                >
-                  {style.sidebarTextBottom}
-                </span>
-              )}
-            </div>
+            {/* Optional logo & custom text aligned cleanly inside the transparent gap (76%..88%) */}
+            {(style.showSidebarLogo && style.sidebarLogoUrl) || style.sidebarTextTop || style.sidebarTextBottom ? (
+              <div className="relative z-10 mt-auto mb-[130px] flex flex-col items-center justify-center gap-2 px-5 text-center">
+                {style.showSidebarLogo && style.sidebarLogoUrl && (
+                  <img
+                    src={style.sidebarLogoUrl}
+                    alt=""
+                    className="max-w-[170px] max-h-[96px] object-contain drop-shadow-[0_6px_18px_rgba(0,0,0,0.65)]"
+                  />
+                )}
+                {style.sidebarTextTop && (
+                  <span
+                    className="text-[26px] font-black uppercase tracking-[0.08em] leading-tight drop-shadow"
+                    style={{ color: style.sidebarTextColor, fontFamily: cardFont }}
+                  >
+                    {style.sidebarTextTop}
+                  </span>
+                )}
+                {style.sidebarTextBottom && (
+                  <span
+                    className="text-[16px] font-bold uppercase tracking-[0.1em] opacity-85 drop-shadow"
+                    style={{ color: style.sidebarTextColor, fontFamily: cardFont }}
+                  >
+                    {style.sidebarTextBottom}
+                  </span>
+                )}
+              </div>
+            ) : null}
           </div>
         )}
 

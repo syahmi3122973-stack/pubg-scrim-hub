@@ -2,7 +2,7 @@
 
 export const IKLAN_BREAKTIME_SOURCE_TYPE = 'iklan-breaktime';
 
-export const DEFAULT_SIDEBAR_ART = '/overlay/breaktime-sidebar.webp?v=2';
+export const DEFAULT_SIDEBAR_ART = '/overlay/breaktime-sidebar.webp?v=3';
 
 export const IKLAN_BREAKTIME_PRESETS = [
   {
@@ -16,7 +16,7 @@ export const IKLAN_BREAKTIME_PRESETS = [
     sidebarBgMode: 'solid',
     sidebarBgColor1: '#0A0E1C',
     sidebarBgColor2: '#131C3A',
-    sidebarLineColor: '#2544FF',
+    sidebarLineColor: '#3346FF',
     sidebarAccentLineColor: '#D9C584',
     sidebarTextColor: '#FFFFFF',
     cardHeaderBgMode: 'solid',
@@ -28,7 +28,7 @@ export const IKLAN_BREAKTIME_PRESETS = [
     timeBoxColor1: '#1836FF',
     timeBoxColor2: '#0B21C2',
     timeBoxTextColor: '#FFFFFF',
-    cardBorderColor: '#2544FF',
+    cardBorderColor: '#3346FF',
     cardActiveBorderColor: '#D9C584',
     wwcdBorderColor: '#F5C451',
   },
@@ -161,9 +161,9 @@ export const DEFAULT_IKLAN_BREAKTIME_SOURCE = {
   timeBoxAngle: 90,
 
   // Sizing & Typography
-  sidebarWidthPx: 360,
-  sidebarArtHeightPct: 79,
-  stripHeightPx: 214,
+  sidebarWidthPx: 359,
+  sidebarArtHeightPct: 100,
+  stripHeightPx: 205,
   cardHeaderH: 44,
   cardGapPx: 6,
   cardBorderPx: 2,
@@ -269,7 +269,13 @@ export function mergeIklanBreaktimeSource(raw) {
 
     sidebarArtUrl: (() => {
       const u = String(src.sidebarArtUrl || '').trim();
-      if (!u || u === '/overlay/breaktime-sidebar.webp') return d.sidebarArtUrl;
+      if (
+        !u ||
+        u === '/overlay/breaktime-sidebar.webp' ||
+        u === '/overlay/breaktime-sidebar.webp?v=2'
+      ) {
+        return d.sidebarArtUrl;
+      }
       return u.slice(0, 2000);
     })(),
     sidebarLogoUrl: String(src.sidebarLogoUrl || '').trim().slice(0, 2000),
