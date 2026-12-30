@@ -3312,6 +3312,7 @@ export default function OverlayMotionStudioView({
             iklanBreaktimeSource: mergeIklanBreaktimeSource({
               ...prevIb,
               sidebarArtUrl: cloudUrl,
+              sidebarArtHeightPct: 100,
               sidebarWidthPx,
               ...(dividerHex ? { sidebarLineColor: dividerHex } : {}),
             }),
