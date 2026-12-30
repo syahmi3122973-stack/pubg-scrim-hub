@@ -282,18 +282,18 @@ if mode == 'art+text':
     txt_box = art_meta.get("tabBounds")
     if bg_box:
         bx0, by0, bx1, by1 = bg_box
-        # Sample median badge fill from inner band away from borders
-        ix0 = bx0 + max(4, int((bx1 - bx0) * 0.12))
-        ix1 = bx1 - max(4, int((bx1 - bx0) * 0.28))
-        iy0 = by0 + max(4, int((by1 - by0) * 0.2))
-        iy1 = by1 - max(4, int((by1 - by0) * 0.2))
-        patch = arr[iy0:iy1, ix0:ix1, :]
-        opaque = patch[patch[:, :, 3] > 200][:, :3]
+        bw, bh = max(1, bx1 - bx0), max(1, by1 - by0)
+        # Sample badge fill from clean outer margin strips (left + top/bottom bands), never hitting centered text
+        s_left = arr[by0 + int(bh * 0.12):by1 - int(bh * 0.12), bx0 + 6:bx0 + max(10, int(bw * 0.09)), :]
+        s_top = arr[by0 + 6:by0 + max(10, int(bh * 0.14)), bx0 + int(bw * 0.08):bx1 - int(bw * 0.25), :]
+        s_bot = arr[by1 - max(10, int(bh * 0.14)):by1 - 6, bx0 + int(bw * 0.08):bx1 - int(bw * 0.25), :]
+        samples = np.concatenate([s_left.reshape(-1, 4), s_top.reshape(-1, 4), s_bot.reshape(-1, 4)], axis=0)
+        opaque = samples[samples[:, 3] > 200][:, :3]
         if len(opaque) > 0:
             med = np.median(opaque, axis=0)
             meta["tabColor1"] = f"#{int(round(med[0])):02X}{int(round(med[1])):02X}{int(round(med[2])):02X}"
             # Verify RECAP text is ACTUALLY rendered (guards against stale PhotoCraft visible metadata)
-            tbox = txt_box or [ix0, iy0, ix1, iy1]
+            tbox = txt_box or [bx0 + int(bw * 0.12), by0 + int(bh * 0.18), bx1 - int(bw * 0.28), by1 - int(bh * 0.18)]
             tx0, ty0, tx1, ty1 = tbox
             tpatch = arr[ty0:ty1, tx0:tx1, :]
             topaque = tpatch[tpatch[:, :, 3] > 180][:, :3].astype(np.float32)
