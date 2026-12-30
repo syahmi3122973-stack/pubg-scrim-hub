@@ -619,7 +619,8 @@ function extractKillCount(ev) {
   const direct = ev?.killCount ?? ev?.kills;
   if (Number.isFinite(Number(direct)) && Number(direct) >= 0) return String(Math.round(Number(direct)));
   const m = String(ev?.label || '').match(/(\d+)\s*ELIM/i);
-  return m ? m[1] : '5';
+  if (m) return m[1];
+  return ev?.eventType === 'FIRST_BLOOD' ? '1' : '5';
 }
 
 function extractIgnFromEvent(ev) {

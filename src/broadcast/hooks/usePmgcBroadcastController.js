@@ -345,6 +345,7 @@ export function usePmgcBroadcastController({
         derivedEvents.push({
           eventType: 'FIRST_BLOOD',
           slotNumber: actor?.slotNumber ?? 0,
+          killCount: 1,
           teamTag: actor?.teamTag || '',
           teamLogoPath: actor?.teamLogoPath || '',
           label:

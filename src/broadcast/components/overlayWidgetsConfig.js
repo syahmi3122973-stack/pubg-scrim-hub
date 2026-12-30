@@ -320,6 +320,7 @@ export const WIDGET_SAMPLE_EVENTS = {
   firstBlood: {
     eventType: 'FIRST_BLOOD',
     slotNumber: 7,
+    killCount: 1,
     teamTag: 'MBDK',
     teamLogoPath: '',
     label: 'MBDK · MBDK | jinbei',
