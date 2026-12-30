@@ -586,10 +586,48 @@ export default function OverallRankingEditorPanel({
             angle={ov.rowRank1Angle}
             onAngle={(v) => onUpdateStyle({ rowRank1Angle: v })}
             extra={
-              <div className="grid grid-cols-3 gap-2">
-                <MiniColor label="Border #1" value={ov.rowRank1Border} onChange={(v) => onUpdateStyle({ rowRank1Border: v })} />
-                <MiniColor label="BG Logo #1" value={ov.rowLogo1Bg} onChange={(v) => onUpdateStyle({ rowLogo1Bg: v })} />
-                <MiniSlider label="Radius" value={ov.rowRadiusPx} min={0} max={18} fmt={(v) => `${v}px`} onChange={(v) => onUpdateStyle({ rowRadiusPx: v })} />
+              <div className="space-y-2">
+                <div className="grid grid-cols-4 gap-2">
+                  <MiniColor label="Border #1" value={ov.rowRank1Border} onChange={(v) => onUpdateStyle({ rowRank1Border: v })} />
+                  <MiniColor label="BG Logo #1" value={ov.rowLogo1Bg} onChange={(v) => onUpdateStyle({ rowLogo1Bg: v })} />
+                  <MiniColor label="BG Logo" value={ov.rowLogoBgColor} onChange={(v) => onUpdateStyle({ rowLogoBgColor: v })} />
+                  <MiniSlider label="Radius" value={ov.rowRadiusPx} min={0} max={18} fmt={(v) => `${v}px`} onChange={(v) => onUpdateStyle({ rowRadiusPx: v })} />
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => onUpdateStyle({ showRowLogoBg: !ov.showRowLogoBg })}
+                    className={`h-7 px-2.5 rounded-lg border text-[10px] font-bold cursor-pointer ${
+                      ov.showRowLogoBg
+                        ? 'bg-blue-500/20 border-blue-400/40 text-blue-200'
+                        : 'bg-zinc-950 border-white/10 text-zinc-500'
+                    }`}
+                  >
+                    Background Logo: {ov.showRowLogoBg ? 'ON' : 'OFF'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onUpdateStyle({ showTableLogo: !ov.showTableLogo })}
+                    className={`h-7 px-2.5 rounded-lg border text-[10px] font-bold cursor-pointer ${
+                      ov.showTableLogo
+                        ? 'bg-blue-500/20 border-blue-400/40 text-blue-200'
+                        : 'bg-zinc-950 border-white/10 text-zinc-500'
+                    }`}
+                  >
+                    Logo Jadual: {ov.showTableLogo ? 'ON' : 'OFF'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onUpdateStyle({ showTableFlag: !ov.showTableFlag })}
+                    className={`h-7 px-2.5 rounded-lg border text-[10px] font-bold cursor-pointer ${
+                      ov.showTableFlag
+                        ? 'bg-blue-500/20 border-blue-400/40 text-blue-200'
+                        : 'bg-zinc-950 border-white/10 text-zinc-500'
+                    }`}
+                  >
+                    Flag Jadual: {ov.showTableFlag ? 'ON' : 'OFF'}
+                  </button>
+                </div>
               </div>
             }
           />
@@ -810,6 +848,9 @@ export default function OverallRankingEditorPanel({
               ['showPlayerCutouts', 'Foto Player'],
               ['showTop1Flag', 'Flag #1'],
               ['showTop1Logo', 'Logo #1'],
+              ['showTableFlag', 'Flag Jadual'],
+              ['showTableLogo', 'Logo Jadual'],
+              ['showRowLogoBg', 'BG Logo'],
               ['showRankDiamonds', 'Diamond'],
               ['enablePlayerPop', 'Pop Player'],
               ['enableSheen', 'Kilauan #1'],

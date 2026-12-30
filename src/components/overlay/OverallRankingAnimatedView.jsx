@@ -561,19 +561,31 @@ export default function OverallRankingAnimatedView({
           }`
       : 'pointer-events-none';
 
+  const tableGridCols = [
+    '62px',
+    style.showTableFlag ? '42px' : null,
+    style.showTableLogo ? '52px' : null,
+    '1fr',
+    '112px',
+    '84px',
+    '116px',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
   const renderColumnHeader = () => (
     <div
       className="grid items-center h-[28px] px-3 font-bold uppercase tracking-[0.06em]"
       style={{
-        gridTemplateColumns: '62px 42px 52px 1fr 112px 84px 116px',
+        gridTemplateColumns: tableGridCols,
         color: style.headerTextColor,
         fontFamily: tableFontStack,
         fontSize: `${style.tableHeaderSizePx}px`,
       }}
     >
       <span className="text-center">{style.colRankLabel}</span>
-      <span />
-      <span />
+      {style.showTableFlag && <span />}
+      {style.showTableLogo && <span />}
       <span className="pl-2">{style.colTeamLabel}</span>
       <span className="text-center">{style.colPlaceLabel}</span>
       <span className="text-center">{style.colElimsLabel}</span>
@@ -586,13 +598,20 @@ export default function OverallRankingAnimatedView({
     const rowBorder = isRank1
       ? `${Math.max(1, style.rowBorderPx || 1.5)}px solid ${style.rowRank1Border}`
       : `${style.rowBorderPx}px solid ${hexToRgba(style.rowBorderColor, 0.55)}`;
+    const logoBoxBg = !style.showRowLogoBg
+      ? 'transparent'
+      : isRank1
+      ? style.rowLogo1Bg
+      : row.logoUrl
+      ? style.rowLogoBgColor || '#FFFFFF'
+      : 'rgba(255,255,255,0.04)';
     return (
       <div
         key={row.id}
         data-ov-row
         className="relative grid items-center px-3 overflow-hidden"
         style={{
-          gridTemplateColumns: '62px 42px 52px 1fr 112px 84px 116px',
+          gridTemplateColumns: tableGridCols,
           height: `${style.tableRowHeightPx}px`,
           background: isRank1 ? rank1Background : rowBackground,
           border: rowBorder,
@@ -617,33 +636,33 @@ export default function OverallRankingAnimatedView({
           {row.displayRank}
         </span>
 
-        <div className="flex items-center justify-center">
-          {row.flagUrl ? (
-            <img
-              src={row.flagUrl}
-              alt=""
-              className="w-[26px] h-[17px] object-cover border border-white/20"
-            />
-          ) : (
-            <span className="w-[26px] h-[17px] border border-white/10 bg-white/[0.03]" />
-          )}
-        </div>
+        {style.showTableFlag && (
+          <div className="flex items-center justify-center">
+            {row.flagUrl ? (
+              <img
+                src={row.flagUrl}
+                alt=""
+                className="w-[26px] h-[17px] object-cover border border-white/20"
+              />
+            ) : (
+              <span className="w-[26px] h-[17px] border border-white/10 bg-white/[0.03]" />
+            )}
+          </div>
+        )}
 
-        <div
-          className="flex items-center justify-center h-[34px] w-[40px] mx-auto"
-          style={{
-            background: isRank1
-              ? style.rowLogo1Bg
-              : row.logoUrl
-              ? '#FFFFFF'
-              : 'rgba(255,255,255,0.04)',
-            borderRadius: `${Math.min(6, style.rowRadiusPx)}px`,
-          }}
-        >
-          {row.logoUrl ? (
-            <img src={row.logoUrl} alt="" className="w-[30px] h-[30px] object-contain" />
-          ) : null}
-        </div>
+        {style.showTableLogo && (
+          <div
+            className="flex items-center justify-center h-[34px] w-[40px] mx-auto"
+            style={{
+              background: logoBoxBg,
+              borderRadius: `${Math.min(6, style.rowRadiusPx)}px`,
+            }}
+          >
+            {row.logoUrl ? (
+              <img src={row.logoUrl} alt="" className="w-[30px] h-[30px] object-contain" />
+            ) : null}
+          </div>
+        )}
 
         <span
           className="pl-2.5 pr-2 font-black uppercase tracking-[0.02em] truncate leading-none"
