@@ -85,27 +85,44 @@ function callPhotoCraftRpc(method, params = {}, timeoutMs = 15000) {
       finish(new Error(`Tidak dapat sambung ke PhotoCraft Live MCP (${CRAFT_HOST}:${CRAFT_PORT}): ${err.message}`));
     });
     sock.once('connect', () => {
-      // JSON-lines control protocol (token stays strictly on localhost!)
-      const payload = { id, method, params };
-      if (token) payload.token = token;
-      sock.write(`${JSON.stringify(payload)}\n`);
+      // PhotoCraft JSON-lines control protocol requires an initial `auth` frame on each connection
+      if (token) {
+        sock.write(`${JSON.stringify({ id: 0, method: 'auth', params: { token } })}\n`);
+      } else {
+        sock.write(`${JSON.stringify({ id, method, params })}\n`);
+      }
     });
+    let authed = !token;
     sock.on('data', (chunk) => {
       buffer += chunk.toString('utf8');
-      const nlIdx = buffer.indexOf('\n');
-      if (nlIdx === -1) return;
-      const line = buffer.slice(0, nlIdx).trim();
-      if (!line) return;
-      try {
-        const parsed = JSON.parse(line);
-        if (parsed.error) {
-          const msg = typeof parsed.error === 'string' ? parsed.error : parsed.error.message || JSON.stringify(parsed.error);
-          finish(new Error(`PhotoCraft: ${msg}`));
+      let nlIdx;
+      while ((nlIdx = buffer.indexOf('\n')) !== -1) {
+        const line = buffer.slice(0, nlIdx).trim();
+        buffer = buffer.slice(nlIdx + 1);
+        if (!line) continue;
+        try {
+          const parsed = JSON.parse(line);
+          if (parsed.error || parsed.ok === false) {
+            const msg =
+              typeof parsed.error === 'string'
+                ? parsed.error
+                : parsed.error?.message || JSON.stringify(parsed.error || parsed);
+            finish(new Error(`PhotoCraft: ${msg}`));
+            return;
+          }
+          if (!authed && parsed.id === 0) {
+            authed = true;
+            sock.write(`${JSON.stringify({ id, method, params })}\n`);
+            continue;
+          }
+          if (parsed.id === id) {
+            finish(null, parsed.result ?? parsed);
+            return;
+          }
+        } catch (err) {
+          finish(new Error(`Jawapan PhotoCraft tidak sah: ${err.message}`));
           return;
         }
-        finish(null, parsed.result ?? parsed);
-      } catch (err) {
-        finish(new Error(`Jawapan PhotoCraft tidak sah: ${err.message}`));
       }
     });
   });
