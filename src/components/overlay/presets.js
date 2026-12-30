@@ -1093,6 +1093,12 @@ export function normalizeOverlayConfig(raw) {
     overallRankingSource: mergeOverallRankingSource(raw.overallRankingSource),
     todaysMatchesSource: mergeTodaysMatchesSource(raw.todaysMatchesSource),
     iklanBreaktimeSource: mergeIklanBreaktimeSource(raw.iklanBreaktimeSource),
+    craftSync: {
+      enabled: Boolean(raw.craftSync?.enabled),
+      artboard: String(raw.craftSync?.artboard || 'Artboard 4 - Broadcast Overlay').slice(0, 80),
+      target: 'iklan-breaktime',
+      lastSyncedAt: Number(raw.craftSync?.lastSyncedAt) || 0,
+    },
     loop: mergedLoop,
     stinger: {
       ...base.stinger,

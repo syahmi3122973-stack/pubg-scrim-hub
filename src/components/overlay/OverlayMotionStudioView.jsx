@@ -3235,105 +3235,110 @@ export default function OverlayMotionStudioView({
     [config, updateConfig]
   );
 
-  // One-click pull from local PhotoCraft Live MCP bridge (127.0.0.1:4179) -> upload R2 -> save DB -> broadcast OBS Salad
+  // Per-profile PhotoCraft sync (OFF by default so Salad's or other profiles' edits are never overwritten!).
+  // Routes `Iklan Breaktime` -> `Artboard 4 - Broadcast Overlay` sidebar art + divider ONLY, keeping ALL
+  // ScrimHub editing tools (RECAP tab, fonts, colors, gradients, Kotak Masa, times, WWCD dim) live & editable.
+  const craftSyncCfg = config?.craftSync || {
+    enabled: false,
+    artboard: 'Artboard 4 - Broadcast Overlay',
+    target: 'iklan-breaktime',
+    lastSyncedAt: 0,
+  };
+
+  const handleToggleCraftSync = useCallback(() => {
+    updateConfig(
+      (cur) => {
+        const base = cur || config;
+        const prev = base?.craftSync || {};
+        return {
+          ...base,
+          craftSync: {
+            enabled: !prev.enabled,
+            artboard: prev.artboard || 'Artboard 4 - Broadcast Overlay',
+            target: 'iklan-breaktime',
+            lastSyncedAt: Number(prev.lastSyncedAt) || 0,
+          },
+        };
+      },
+      { immediateRemote: true }
+    );
+  }, [config, updateConfig]);
+
   const handleUpdateFromCraft = useCallback(async () => {
     if (craftSyncBusy) return;
+    const curCfgSnap = latestConfigRef.current || config;
+    const curCraft = curCfgSnap?.craftSync || {};
+    if (!curCraft.enabled) {
+      setCraftSyncMsg('Craft Sync OFF untuk profile ini — hidupkan suis dahulu.');
+      setTimeout(() => setCraftSyncMsg(''), 4000);
+      return;
+    }
+    const targetArtboard = curCraft.artboard || 'Artboard 4 - Broadcast Overlay';
     setCraftSyncBusy(true);
-    setCraftSyncMsg('Menarik artboard dari PhotoCraft...');
+    setCraftSyncMsg(`Menarik "${targetArtboard}" dari PhotoCraft...`);
     try {
       const res = await fetch('http://127.0.0.1:4179/export', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({}),
+        body: JSON.stringify({ artboard: targetArtboard, mode: 'sidebar' }),
       });
       if (!res.ok) {
         const errJson = await res.json().catch(() => ({}));
         throw new Error(
-          errJson?.error || 'PhotoCraft bridge offline. Jalankan "npm run craft-bridge" & buka PhotoCraft Live MCP.'
+          errJson?.error || 'PhotoCraft bridge offline. Klik shortcut "ScrimHub Craft Bridge" di Desktop.'
         );
       }
-      const docName = decodeURIComponent(res.headers.get('X-Craft-Doc-Name') || 'PhotoCraft');
-      const pngBlob = await res.blob();
-      setCraftSyncMsg('Memuat naik ke Cloud (R2)...');
+      const abName = decodeURIComponent(res.headers.get('X-Craft-Artboard-Name') || targetArtboard);
+      const sidebarWidthPx = Math.max(180, Math.min(560, Number(res.headers.get('X-Craft-Sidebar-Width-Px')) || 359));
+      const rawDividerHex = String(res.headers.get('X-Craft-Divider-Hex') || '').trim();
+      const dividerHex = /^#[0-9a-f]{6}$/i.test(rawDividerHex) ? rawDividerHex : null;
+      const blob = await res.blob();
+      const ext = blob.type.includes('webp') ? 'webp' : 'png';
+      setCraftSyncMsg('Memuat naik sidebar ke Cloud (R2)...');
       const { uploadPlayerCutoutToStorage } = await import('./sync');
       const cloudUrl = await uploadPlayerCutoutToStorage(
-        new File([pngBlob], `${docName.replace(/[^a-z0-9_-]/gi, '_')}.png`, { type: 'image/png' }),
+        new File([blob], `artboard4-sidebar-${Date.now()}.${ext}`, { type: blob.type || 'image/webp' }),
         roomId
       );
 
-      // Update selected image/breaktime layer in place, OR add as a crisp full-frame image source
-      const curCfgSnap = latestConfigRef.current || config;
-      const curScSnap = (curCfgSnap?.scenes || []).find((s) => s.id === curCfgSnap?.activeSceneId) || curCfgSnap?.scenes?.[0];
-      const selIsBreaktime = Boolean(
-        (curScSnap?.sources || []).find((s) => s.id === selectedSourceId)?.type === IKLAN_BREAKTIME_SOURCE_TYPE
-      );
-      const newCraftId = `src-craft-${Date.now()}`;
-      let addedNewId = null;
+      // Preserve ALL ScrimHub editing settings (RECAP, fonts, colors, gradients, Kotak Masa, times, WWCD)!
+      // Only update the sidebar artwork URL + divider color/width on this active profile only.
       updateConfig(
         (cur) => {
           const base = cur || config;
-          const scenes = Array.isArray(base?.scenes) ? base.scenes : [];
-          const targetSceneId = base?.activeSceneId || scenes[0]?.id;
+          const prevIb = mergeIklanBreaktimeSource(base?.iklanBreaktimeSource);
           return {
             ...base,
-            scenes: scenes.map((sc) => {
-              if (sc.id !== targetSceneId) return sc;
-              const sources = Array.isArray(sc.sources) ? sc.sources : [];
-              const sel = sources.find((s) => s.id === selectedSourceId);
-              if (sel?.type === 'image') {
-                return {
-                  ...sc,
-                  sources: sources.map((s) => (s.id === sel.id ? { ...s, dataUrl: cloudUrl } : s)),
-                };
-              }
-              if (sel?.type === IKLAN_BREAKTIME_SOURCE_TYPE) {
-                return sc;
-              }
-              addedNewId = newCraftId;
-              const newSrc = normalizeSceneSource({
-                id: newCraftId,
-                type: 'image',
-                name: `Craft · ${docName}`.slice(0, 28),
-                dataUrl: cloudUrl,
-                isFrame: true,
-                xPct: 50,
-                yPct: 50,
-                scale: 1,
-                opacity: 1,
-                visible: true,
-              });
-              return { ...sc, sources: [newSrc, ...sources] };
+            iklanBreaktimeSource: mergeIklanBreaktimeSource({
+              ...prevIb,
+              sidebarArtUrl: cloudUrl,
+              sidebarWidthPx,
+              ...(dividerHex ? { sidebarLineColor: dividerHex } : {}),
             }),
-            ...(selIsBreaktime
-              ? {
-                  iklanBreaktimeSource: mergeIklanBreaktimeSource({
-                    ...(base.iklanBreaktimeSource || {}),
-                    sidebarArtUrl: cloudUrl,
-                  }),
-                }
-              : {}),
+            craftSync: {
+              enabled: true,
+              artboard: abName,
+              target: 'iklan-breaktime',
+              lastSyncedAt: Date.now(),
+            },
           };
         },
         { immediateRemote: true, flushNow: true }
       );
-      if (addedNewId) {
-        setSelectedSourceId(addedNewId);
-        setEditingSponsorImgId(null);
-      }
-      setCraftSyncMsg(`Siap! "${docName}" masuk ke Cloud & OBS Salad.`);
-      setTimeout(() => setCraftSyncMsg(''), 4200);
+      setCraftSyncMsg(`Siap! "${abName}" → Iklan Breaktime (Cloud + OBS Salad).`);
+      setTimeout(() => setCraftSyncMsg(''), 4500);
     } catch (err) {
       const msg = String(err?.message || '');
       setCraftSyncMsg(
         /failed to fetch|network/i.test(msg)
-          ? 'Bridge belum jalan — jalankan "npm run craft-bridge" & buka PhotoCraft Live MCP.'
+          ? 'Bridge belum jalan — klik "ScrimHub Craft Bridge" di Desktop.'
           : msg
       );
       setTimeout(() => setCraftSyncMsg(''), 6000);
     } finally {
       setCraftSyncBusy(false);
     }
-  }, [craftSyncBusy, config, roomId, selectedSourceId, updateConfig]);
+  }, [craftSyncBusy, config, roomId, updateConfig]);
 
   const handleUpdateOverallRankingSource = useCallback(
     (patch) => {
@@ -12967,14 +12972,28 @@ export default function OverlayMotionStudioView({
                 <div ref={addSourceMenuRef} className="relative flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
-                    disabled={craftSyncBusy}
-                    onClick={handleUpdateFromCraft}
-                    title="Tarik artboard terkini dari PhotoCraft Live MCP -> upload terus ke Cloud (R2) & OBS Salad"
-                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/45 text-[11px] font-bold text-sky-200 transition cursor-pointer disabled:opacity-50"
+                    onClick={handleToggleCraftSync}
+                    title="ON/OFF PhotoCraft Sync khusus untuk profile ini (lindungi design profile Salad)"
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-bold transition cursor-pointer ${
+                      craftSyncCfg.enabled
+                        ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200'
+                        : 'bg-zinc-900 border-white/10 text-zinc-500 hover:text-zinc-300'
+                    }`}
                   >
-                    <RotateCcw className={`w-3 h-3 ${craftSyncBusy ? 'animate-spin' : ''}`} />
-                    {craftSyncBusy ? 'Sync...' : 'Update Craft'}
+                    Craft: {craftSyncCfg.enabled ? 'ON' : 'OFF'}
                   </button>
+                  {craftSyncCfg.enabled && (
+                    <button
+                      type="button"
+                      disabled={craftSyncBusy}
+                      onClick={handleUpdateFromCraft}
+                      title="Tarik Artboard 4 (Broadcast Overlay) -> Iklan Breaktime sahaja (kekal semua tetapan edit ScrimHub)"
+                      className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/45 text-[11px] font-bold text-sky-200 transition cursor-pointer disabled:opacity-50"
+                    >
+                      <RotateCcw className={`w-3 h-3 ${craftSyncBusy ? 'animate-spin' : ''}`} />
+                      {craftSyncBusy ? 'Sync...' : 'Update Craft'}
+                    </button>
+                  )}
                   <button
                     type="button"
                     aria-expanded={addSourceMenuOpen}
