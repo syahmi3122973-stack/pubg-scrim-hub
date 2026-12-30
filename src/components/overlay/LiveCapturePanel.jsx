@@ -1714,8 +1714,10 @@ export default function LiveCapturePanel({
         }
         stableRemainingPlayers = rpc.committed;
       }
+      // Map Rondo Recall lets players respawn repeatedly (real lobby kills can reach 90-120+),
+      // so disable the static (initial - remaining + 4) ceiling while Rondo Recall is ON.
       const globalKillCeiling =
-        initialPlayersRef.current && stableRemainingPlayers !== null
+        !rondoRecallModeRef.current && initialPlayersRef.current && stableRemainingPlayers !== null
           ? Math.max(0, initialPlayersRef.current - stableRemainingPlayers + 4)
           : null;
 
@@ -4551,12 +4553,18 @@ export default function LiveCapturePanel({
       const nextTracked = { ...(trackedSlotsRef.current || {}) };
       const nextStability = { ...(stabilityRef.current || {}) };
       const claimedRanks = new Map();
+      const suspectDrops = [];
       let matchedCount = 0;
       for (const res of scanOut.results || []) {
         if (!res.slot) continue;
         matchedCount += 1;
         const slotNum = Number(res.slot);
         const rankNum = Number(res.rank) || null;
+        const prevEngKills = Number(nextStability[slotNum]?.kills ?? nextTracked[slotNum]?.kills) || 0;
+        const newKills = Number(res.totalKills) || 0;
+        if (prevEngKills >= 4 && newKills <= 1 && prevEngKills - newKills >= 3) {
+          suspectDrops.push(`#${String(slotNum).padStart(2, '0')} (${prevEngKills}→${newKills}K)`);
+        }
         if (rankNum) claimedRanks.set(rankNum, slotNum);
         nextTracked[slotNum] = {
           ...(nextTracked[slotNum] || {}),
@@ -4615,7 +4623,11 @@ export default function LiveCapturePanel({
         matchedCount > 0 ? 'elim' : 'warn',
         `${labelPrefix} MATCH ${matchTargetIdx + 1}: ${matchedCount}/${totalFound} Rank disahkan & disync ke Sheets${mvpLabel}`
       );
-      if (matchedCount < totalFound) {
+      if (suspectDrops.length > 0) {
+        const warnMsg = `AMARAN OCR RESULT: kill turun mendadak (${suspectDrops.join(', ')}) — semak screenshot sebelum guna untuk poster!`;
+        setSensorAlertBanner(warnMsg);
+        appendLog('warn', warnMsg);
+      } else if (matchedCount < totalFound) {
         setSensorAlertBanner(
           `${matchedCount}/${totalFound} pasukan dipadankan dari Result Akhir. Semak IGN di Sheets/OCR Scanner untuk baki slot yang belum penuh.`
         );

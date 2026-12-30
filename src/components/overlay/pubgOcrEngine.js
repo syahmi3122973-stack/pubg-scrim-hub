@@ -883,8 +883,35 @@ function detectResultTableGeometry(ctx, width, height) {
   const leftPanelX = Math.max(hudLeft, Math.round(bestSplitX - hudW * 0.435));
   const leftPanelW = Math.max(80, bestSplitX - leftPanelX - 4);
   const rightPanelX = bestSplitX + 2;
-  // Widen right edge so "eliminations" never clips on 16:9 / 1368x812 GameLoop captures
-  const rightPanelW = Math.min(width - rightPanelX - 4, Math.round(hudW * 0.445));
+  // Detect actual right edge of gold cards so wide phones (Infinix 20:9) never overshoot rightPanelW & chop off kill digits!
+  const fallbackRightW = Math.min(width - rightPanelX - 4, Math.round(hudW * 0.445));
+  const minRightW = Math.round(hudW * 0.34);
+  const maxRightW = Math.min(width - rightPanelX - 4, Math.round(hudW * 0.48));
+  let detectedRightEnd = 0;
+  const edgeY0 = Math.max(0, splitTop + 12);
+  const edgeY1 = Math.min(height, splitBottom - 12);
+  for (let x = maxRightW; x >= minRightW; x -= 2) {
+    let warmHits = 0;
+    let total = 0;
+    const absX = rightPanelX + x;
+    if (absX >= width) continue;
+    for (let y = edgeY0; y < edgeY1; y += 6) {
+      const idx = (y * width + absX) * 4;
+      const r = imgData[idx];
+      const g = imgData[idx + 1];
+      const b = imgData[idx + 2];
+      if (r - b > 14 && (r + g + b) / 3 > 22) warmHits += 1;
+      total += 1;
+    }
+    if (total > 0 && warmHits / total >= 0.45) {
+      detectedRightEnd = x + 2;
+      break;
+    }
+  }
+  const rightPanelW =
+    detectedRightEnd >= minRightW && detectedRightEnd <= maxRightW
+      ? detectedRightEnd
+      : fallbackRightW;
 
   const rightTop = Math.max(0, splitTop - 4);
   const rightBottom = Math.min(height, splitBottom + 4);
@@ -1288,9 +1315,9 @@ async function readIsolatedDigitCandidate(worker, lineCanvas, lineHint = null) {
  * and PUBG Mobile singular/plural grammar checks ("1 elimination" vs "X eliminations").
  */
 async function recognizeKillsInRow(worker, canvas, band, x, w, isGoldBg) {
-  // Start past the floating supply-crate button (right edge ~0.719 of right card width)
-  const kx = x + w * 0.735;
-  const kw = w * 0.245;
+  // Clears emulator floating supply-crate button (~0.719) while keeping wide margin before kill digits on Infinix 20:9 (~0.812)
+  const kx = x + w * 0.72;
+  const kw = w * 0.275;
   const padY = Math.max(1, Math.round(band.h * 0.085));
   const cropH = Math.max(8, band.h + padY * 2);
   // Keep upscaled digit height in Tesseract LSTM's optimal ~56-70px range at any screenshot resolution
@@ -1410,7 +1437,7 @@ async function readRankBlockFromRegion(
   // Stop IGN scan before the floating supply-crate button (~0.664 of right card width) so it never merges row 3 & 4
   const ignBands = detectActiveRowBands(ctx, x + w * 0.2, y + h * 0.04, w * 0.44, h * 0.92, 4, isGoldBg);
   // Also scan the right "X eliminations" column so players with blank/invisible IGNs (e.g. Rank 18 row 4: "2 eliminations") are never skipped
-  const killBands = detectActiveRowBands(ctx, x + w * 0.735, y + h * 0.04, w * 0.24, h * 0.92, 4, isGoldBg);
+  const killBands = detectActiveRowBands(ctx, x + w * 0.72, y + h * 0.04, w * 0.275, h * 0.92, 4, isGoldBg);
   const bands = [...ignBands];
   for (const kb of killBands) {
     const kMid = kb.y + kb.h / 2;
