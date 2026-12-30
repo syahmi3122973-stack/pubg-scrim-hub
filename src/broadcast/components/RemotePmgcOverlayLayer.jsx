@@ -25,6 +25,8 @@ import {
 import WwcdBumperOverlayPlayer from './WwcdBumperOverlayPlayer';
 import OverallRankingAnimatedView from '../../components/overlay/OverallRankingAnimatedView';
 import { OVERALL_RANKING_SOURCE_TYPE } from '../../components/overlay/overallRankingConfig';
+import TodaysMatchesView from '../../components/overlay/TodaysMatchesView';
+import { TODAYS_MATCHES_SOURCE_TYPE } from '../../components/overlay/todaysMatchesConfig';
 
 function isOffLocalhost() {
   if (typeof window === 'undefined') return false;
@@ -146,6 +148,9 @@ export default function RemotePmgcOverlayLayer({
   selectedOverallBlock = null,
   onSelectOverallBlock = null,
   onChangeOverallStyle = null,
+  todaysMatchesReplaySignal = 0,
+  todaysMatchesInteractiveEdit = false,
+  onChangeTodaysMatchesStyle = null,
 }) {
   const isStageMode = mode === 'stage';
   const stageHostRef = useRef(null);
@@ -199,7 +204,16 @@ export default function RemotePmgcOverlayLayer({
     return Boolean(ovSrc && ovSrc.visible !== false);
   }, [activeScene?.sources]);
 
-  const shouldRenderLayer = isIngameScene || showOverallAnimated || Boolean(wwcdBumperEvent && wwcdSourceAllowed);
+  const showTodaysMatches = useMemo(() => {
+    const tmSrc = (activeScene?.sources || []).find((s) => s?.type === TODAYS_MATCHES_SOURCE_TYPE);
+    return Boolean(tmSrc && tmSrc.visible !== false);
+  }, [activeScene?.sources]);
+
+  const shouldRenderLayer =
+    isIngameScene ||
+    showOverallAnimated ||
+    showTodaysMatches ||
+    Boolean(wwcdBumperEvent && wwcdSourceAllowed);
 
   const snapshot = useMemo(
     () => standingsToLeaderboard(config?.standings),
@@ -554,6 +568,19 @@ export default function RemotePmgcOverlayLayer({
               widgetStyle={widgets.top4Endgame}
             />
           </section>
+        )}
+
+        {showTodaysMatches && (
+          <div className="absolute inset-0 z-20 pointer-events-none">
+            <TodaysMatchesView
+              config={config}
+              sourceConfig={config?.todaysMatchesSource}
+              replaySignal={todaysMatchesReplaySignal}
+              isStageMode={isStageMode}
+              interactiveEdit={isStageMode && todaysMatchesInteractiveEdit}
+              onChangeStyle={onChangeTodaysMatchesStyle}
+            />
+          </div>
         )}
 
         {showOverallAnimated && (

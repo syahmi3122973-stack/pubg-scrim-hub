@@ -83,10 +83,15 @@ import { recordGlobalForensicEvent } from './liveForensicRecorder';
 import PmgcWidgetsEditorPanel from './PmgcWidgetsEditorPanel';
 import PlayerCutoutModal from './PlayerCutoutModal';
 import OverallRankingEditorPanel from './OverallRankingEditorPanel';
+import TodaysMatchesEditorPanel from './TodaysMatchesEditorPanel';
 import {
   OVERALL_RANKING_SOURCE_TYPE,
   mergeOverallRankingSource,
 } from './overallRankingConfig';
+import {
+  TODAYS_MATCHES_SOURCE_TYPE,
+  mergeTodaysMatchesSource,
+} from './todaysMatchesConfig';
 import { PmgcWidgetPreviewLayer } from '../../broadcast/components/ObsOverlayCanvas';
 import RemotePmgcOverlayLayer from '../../broadcast/components/RemotePmgcOverlayLayer';
 import {
@@ -1307,6 +1312,7 @@ export default function OverlayMotionStudioView({
   const [pmgcTestEvent, setPmgcTestEvent] = useState(null);
   const [wwcdBumperEvent, setWwcdBumperEvent] = useState(null);
   const [overallReplaySignal, setOverallReplaySignal] = useState(0);
+  const [todaysMatchesReplaySignal, setTodaysMatchesReplaySignal] = useState(0);
   const [selectedOverallBlock, setSelectedOverallBlock] = useState('all');
   const [playerCutoutOpen, setPlayerCutoutOpen] = useState(false);
   const [playerCutoutRowId, setPlayerCutoutRowId] = useState(null);
@@ -2335,6 +2341,9 @@ export default function OverlayMotionStudioView({
       } else if (msg.type === 'TRIGGER_OVERALL_REVEAL') {
         lastRemoteBroadcastAtRef.current = Date.now();
         setOverallReplaySignal((n) => n + 1);
+      } else if (msg.type === 'TRIGGER_TODAYS_MATCHES_REVEAL') {
+        lastRemoteBroadcastAtRef.current = Date.now();
+        setTodaysMatchesReplaySignal((n) => n + 1);
       } else if (msg.type === 'PMGC_RESET_TRACKERS') {
         setPmgcResetSignal((n) => n + 1);
       } else if (
@@ -3163,6 +3172,32 @@ export default function OverlayMotionStudioView({
     sendRemoteSyncMessage(remoteChannelRef.current, replayMsg);
   }, [roomId]);
 
+  const handleTriggerTodaysMatchesReveal = useCallback(() => {
+    setTodaysMatchesReplaySignal((n) => n + 1);
+    const replayMsg = { type: 'TRIGGER_TODAYS_MATCHES_REVEAL', roomId, timestamp: Date.now() };
+    postSyncMessage(channelRef.current, replayMsg);
+    sendRemoteSyncMessage(remoteChannelRef.current, replayMsg);
+  }, [roomId]);
+
+  const handleUpdateTodaysMatchesSource = useCallback(
+    (patch) => {
+      updateConfig(
+        (cur) => {
+          const base = cur || config;
+          return {
+            ...base,
+            todaysMatchesSource: mergeTodaysMatchesSource({
+              ...(base.todaysMatchesSource || {}),
+              ...(patch || {}),
+            }),
+          };
+        },
+        { immediateRemote: true }
+      );
+    },
+    [config, updateConfig]
+  );
+
   const handleUpdateOverallRankingSource = useCallback(
     (patch) => {
       updateConfig(
@@ -3418,6 +3453,7 @@ export default function OverlayMotionStudioView({
           wwcdBumperEvent={wwcdBumperEvent}
           onClearWwcdBumper={() => setWwcdBumperEvent(null)}
           overallReplaySignal={overallReplaySignal}
+          todaysMatchesReplaySignal={todaysMatchesReplaySignal}
         />
       </>
     );
@@ -3903,6 +3939,7 @@ export default function OverlayMotionStudioView({
       'standings-frame-hud': 'Teks Live · Standings Match',
       'pmgc-wwcd-bumper': 'Animasi WWCD (Bumper)',
       [OVERALL_RANKING_SOURCE_TYPE]: 'Animasi Overall Ranking',
+      [TODAYS_MATCHES_SOURCE_TYPE]: "Today's Matches",
       ...Object.fromEntries(PMGC_NATIVE_LAYER_SPECS.map((s) => [s.type, s.label])),
     };
     const pmgcSpec = PMGC_LAYER_SPEC_BY_TYPE[type];
@@ -3911,6 +3948,7 @@ export default function OverlayMotionStudioView({
       Boolean(pmgcSpec) ||
       type === 'pmgc-wwcd-bumper' ||
       type === OVERALL_RANKING_SOURCE_TYPE ||
+      type === TODAYS_MATCHES_SOURCE_TYPE ||
       type === 'match-label' ||
       type === 'elim-notification' ||
       type === 'logo-loop' ||
@@ -3933,6 +3971,8 @@ export default function OverlayMotionStudioView({
         ? 'src-pmgc-wwcd-bumper'
         : type === OVERALL_RANKING_SOURCE_TYPE
         ? 'src-overall-ranking-animated'
+        : type === TODAYS_MATCHES_SOURCE_TYPE
+        ? 'src-todays-matches'
         : `src-${type}-${Date.now()}`,
       type,
       name: widgetLabels[type] || 'Source',
@@ -12579,6 +12619,13 @@ export default function OverlayMotionStudioView({
                         if (ovSrc) focusSourceById(ovSrc.id, null);
                       }}
                       onChangeOverallStyle={handleUpdateOverallRankingSource}
+                      todaysMatchesReplaySignal={todaysMatchesReplaySignal}
+                      todaysMatchesInteractiveEdit={
+                        inspectorFocus === 'source' &&
+                        !editingSponsorImgId &&
+                        selectedSourceObj?.type === TODAYS_MATCHES_SOURCE_TYPE
+                      }
+                      onChangeTodaysMatchesStyle={handleUpdateTodaysMatchesSource}
                     />
                     <PmgcWidgetPreviewLayer
                       widgets={config.overlayWidgets}
@@ -12917,6 +12964,15 @@ export default function OverlayMotionStudioView({
                         <Trophy className="w-3.5 h-3.5 text-blue-400 shrink-0" />
                         <span className="truncate">Animasi Overall Ranking</span>
                       </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => handleAddSourceType(TODAYS_MATCHES_SOURCE_TYPE)}
+                        className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs text-amber-200 hover:bg-amber-500/15 cursor-pointer"
+                      >
+                        <Layers className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                        <span className="truncate">Today&apos;s Matches</span>
+                      </button>
                       {!isDerhakaMaster && (
                         <>
                           <div className="my-1 border-t border-white/[0.08]" />
@@ -13115,6 +13171,8 @@ export default function OverlayMotionStudioView({
                               <Trophy className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                             ) : src.type === OVERALL_RANKING_SOURCE_TYPE ? (
                               <Trophy className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                            ) : src.type === TODAYS_MATCHES_SOURCE_TYPE ? (
+                              <Layers className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                             ) : src.type === 'standings' ||
                               src.type === 'ingame-standings' ||
                               src.type === 'standings-frame-hud' ? (
@@ -14358,6 +14416,16 @@ export default function OverlayMotionStudioView({
                 onReplayReveal={handleTriggerOverallReveal}
                 onOpenPlayerCutout={openPlayerCutoutForTop1}
                 onUpdateStandingsRow={updateStandingsRow}
+              />
+            ) : selectedSourceObj.type === TODAYS_MATCHES_SOURCE_TYPE ? (
+              <TodaysMatchesEditorPanel
+                config={config}
+                sourceObj={selectedSourceObj}
+                roomId={roomId}
+                onUpdateSource={(patch) => handleUpdateSource(selectedSourceObj.id, patch)}
+                onRemoveSource={() => removeActiveSceneSource(selectedSourceObj.id)}
+                onUpdateStyle={handleUpdateTodaysMatchesSource}
+                onReplayReveal={handleTriggerTodaysMatchesReveal}
               />
             ) : isPmgcWidgetSourceType(selectedSourceObj.type) ? (
               <div className="space-y-2.5">
