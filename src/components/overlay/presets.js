@@ -13,6 +13,10 @@ import {
   TODAYS_MATCHES_SOURCE_TYPE,
   mergeTodaysMatchesSource,
 } from './todaysMatchesConfig';
+import {
+  IKLAN_BREAKTIME_SOURCE_TYPE,
+  mergeIklanBreaktimeSource,
+} from './iklanBreaktimeConfig';
 
 const rykhorMediaLogo = '/overlay/rykhor-media.png';
 const bbcCltvLogo = '/overlay/bbc-cltv.png';
@@ -216,6 +220,12 @@ export function normalizeSceneSource(src, idx = 0) {
     return {
       ...base,
       name: String(src?.name || "Today's Matches").slice(0, 40),
+    };
+  }
+  if (type === IKLAN_BREAKTIME_SOURCE_TYPE) {
+    return {
+      ...base,
+      name: String(src?.name || 'Iklan Breaktime').slice(0, 40),
     };
   }
   if (PMGC_LAYER_SPEC_BY_TYPE[type]) {
@@ -1082,6 +1092,7 @@ export function normalizeOverlayConfig(raw) {
     overlayWidgets: mergeOverlayWidgets(raw.overlayWidgets),
     overallRankingSource: mergeOverallRankingSource(raw.overallRankingSource),
     todaysMatchesSource: mergeTodaysMatchesSource(raw.todaysMatchesSource),
+    iklanBreaktimeSource: mergeIklanBreaktimeSource(raw.iklanBreaktimeSource),
     loop: mergedLoop,
     stinger: {
       ...base.stinger,

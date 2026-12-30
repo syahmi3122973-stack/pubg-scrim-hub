@@ -499,6 +499,8 @@ export default function TodaysMatchesEditorPanel({
           <div className="grid grid-cols-2 gap-2">
             <MiniSlider label="Had Kad (0=Auto)" value={tm.maxCards} min={0} max={8} fmt={(v) => (v === 0 ? 'Auto' : `${v}`)} onChange={(v) => onUpdateStyle({ maxCards: v })} />
             <MiniSlider label="Opacity Tak Aktif" value={tm.inactiveOpacity} min={0.25} max={1} step={0.02} fmt={(v) => `${Math.round(v * 100)}%`} onChange={(v) => onUpdateStyle({ inactiveOpacity: v })} />
+            <MiniSlider label="Gelap Selesai" value={tm.completedDimOpacity} min={0.25} max={0.9} step={0.02} fmt={(v) => `${Math.round(v * 100)}%`} onChange={(v) => onUpdateStyle({ completedDimOpacity: v })} />
+            <MiniSlider label="Saiz Logo WWCD" value={tm.wwcdLogoSizePx} min={56} max={170} step={2} fmt={(v) => `${v}px`} onChange={(v) => onUpdateStyle({ wwcdLogoSizePx: v })} />
             <MiniSlider label="Tempoh Anim" value={tm.animDurationScale} min={0.4} max={2} step={0.05} fmt={(v) => `${v.toFixed(2)}×`} onChange={(v) => onUpdateStyle({ animDurationScale: v })} />
             <MiniSlider label="Stagger Kad" value={tm.cardStaggerMs} min={20} max={180} fmt={(v) => `${v}ms`} onChange={(v) => onUpdateStyle({ cardStaggerMs: v })} />
           </div>
@@ -508,6 +510,8 @@ export default function TodaysMatchesEditorPanel({
               ['showTitleRight', 'MATCHES'],
               ['showDivider', 'Divider'],
               ['dimInactiveCards', 'Malap Lain'],
+              ['dimCompletedMatches', 'Malap Selesai'],
+              ['showWwcdOverlay', 'Logo WWCD'],
               ['cardActiveGlow', 'Glow Aktif'],
               ['showActiveBadgeTag', 'Tag LIVE'],
             ].map(([k, lbl]) => (

@@ -27,6 +27,8 @@ import OverallRankingAnimatedView from '../../components/overlay/OverallRankingA
 import { OVERALL_RANKING_SOURCE_TYPE } from '../../components/overlay/overallRankingConfig';
 import TodaysMatchesView from '../../components/overlay/TodaysMatchesView';
 import { TODAYS_MATCHES_SOURCE_TYPE } from '../../components/overlay/todaysMatchesConfig';
+import IklanBreaktimeView from '../../components/overlay/IklanBreaktimeView';
+import { IKLAN_BREAKTIME_SOURCE_TYPE } from '../../components/overlay/iklanBreaktimeConfig';
 
 function isOffLocalhost() {
   if (typeof window === 'undefined') return false;
@@ -151,6 +153,9 @@ export default function RemotePmgcOverlayLayer({
   todaysMatchesReplaySignal = 0,
   todaysMatchesInteractiveEdit = false,
   onChangeTodaysMatchesStyle = null,
+  iklanBreaktimeReplaySignal = 0,
+  iklanBreaktimeInteractiveEdit = false,
+  onChangeIklanBreaktimeStyle = null,
 }) {
   const isStageMode = mode === 'stage';
   const stageHostRef = useRef(null);
@@ -209,10 +214,16 @@ export default function RemotePmgcOverlayLayer({
     return Boolean(tmSrc && tmSrc.visible !== false);
   }, [activeScene?.sources]);
 
+  const showIklanBreaktime = useMemo(() => {
+    const ibSrc = (activeScene?.sources || []).find((s) => s?.type === IKLAN_BREAKTIME_SOURCE_TYPE);
+    return Boolean(ibSrc && ibSrc.visible !== false);
+  }, [activeScene?.sources]);
+
   const shouldRenderLayer =
     isIngameScene ||
     showOverallAnimated ||
     showTodaysMatches ||
+    showIklanBreaktime ||
     Boolean(wwcdBumperEvent && wwcdSourceAllowed);
 
   const snapshot = useMemo(
@@ -568,6 +579,19 @@ export default function RemotePmgcOverlayLayer({
               widgetStyle={widgets.top4Endgame}
             />
           </section>
+        )}
+
+        {showIklanBreaktime && (
+          <div className="absolute inset-0 z-20 pointer-events-none">
+            <IklanBreaktimeView
+              config={config}
+              sourceConfig={config?.iklanBreaktimeSource}
+              replaySignal={iklanBreaktimeReplaySignal}
+              isStageMode={isStageMode}
+              interactiveEdit={isStageMode && iklanBreaktimeInteractiveEdit}
+              onChangeStyle={onChangeIklanBreaktimeStyle}
+            />
+          </div>
         )}
 
         {showTodaysMatches && (

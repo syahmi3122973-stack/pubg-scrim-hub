@@ -17,6 +17,41 @@ export function resolveMapArtworkUrl(mapName = 'Erangel', occurrenceIdx = 0, cus
   return list[occurrenceIdx % list.length];
 }
 
+/**
+ * Find the WWCD winner (`rank === 1`) for a given match index from `standings`.
+ * Shared by both Today's Matches and Iklan Breaktime to dim completed matches & display the winner logo.
+ */
+export function getMatchWwcdWinner(standings, matchIdx) {
+  const matches = Array.isArray(standings?.matches) ? standings.matches : [];
+  const rows = Array.isArray(standings?.rows) ? standings.rows : [];
+  const match = matches[matchIdx];
+  if (!match || !match.scores || typeof match.scores !== 'object') return null;
+
+  let winnerRowId = null;
+  let winnerScore = null;
+  for (const [rowId, sc] of Object.entries(match.scores)) {
+    if (!sc || typeof sc !== 'object') continue;
+    const rNum = Number(sc.rank);
+    if (Number.isFinite(rNum) && rNum === 1) {
+      winnerRowId = rowId;
+      winnerScore = sc;
+      break;
+    }
+  }
+  if (!winnerRowId) return null;
+  const row = rows.find((r) => r && r.id === winnerRowId) || null;
+  if (!row) return null;
+  const teamTag = String(row.teamTag || row.teamName || '').trim().toUpperCase();
+  const logoUrl = row.logoUrl ? String(row.logoUrl).trim() : '';
+  return {
+    id: row.id,
+    teamTag: teamTag || `SLOT ${row.slot || '?'}`,
+    teamName: String(row.teamName || '').trim().toUpperCase(),
+    logoUrl,
+    kills: Math.max(0, Number(winnerScore?.kills) || 0),
+  };
+}
+
 export const TODAYS_MATCHES_PRESETS = [
   {
     id: 'royal-gold',
@@ -144,6 +179,12 @@ export const DEFAULT_TODAYS_MATCHES_SOURCE = {
   activeMode: 'auto', // 'auto' (follows Sheets activeMatchIdx) | 'manual' | 'none'
   manualActiveIdx: 0,
   dimInactiveCards: true,
+  dimCompletedMatches: true,
+  completedDimOpacity: 0.62,
+  showWwcdOverlay: true,
+  wwcdLabel: 'WWCD',
+  wwcdBorderColor: '#F5C451',
+  wwcdLogoSizePx: 112,
   inactiveOpacity: 0.56,
   maxCards: 0, // 0 = auto follow stands.matches.length (up to 8)
 
@@ -226,6 +267,7 @@ export function mergeTodaysMatchesSource(raw) {
     'dividerRightColor',
     'cardBorderColor',
     'cardActiveBorderColor',
+    'wwcdBorderColor',
     'badgeBgColor1',
     'badgeBgColor2',
     'badgeTextColor',
@@ -261,6 +303,11 @@ export function mergeTodaysMatchesSource(raw) {
     activeMode: ['auto', 'manual', 'none'].includes(src.activeMode) ? src.activeMode : d.activeMode,
     manualActiveIdx: Math.round(clampNum(src.manualActiveIdx, 0, 11, d.manualActiveIdx)),
     dimInactiveCards: src.dimInactiveCards !== false,
+    dimCompletedMatches: src.dimCompletedMatches !== false,
+    completedDimOpacity: clampNum(src.completedDimOpacity, 0.25, 0.9, d.completedDimOpacity),
+    showWwcdOverlay: src.showWwcdOverlay !== false,
+    wwcdLabel: cleanText(src.wwcdLabel, 12, d.wwcdLabel),
+    wwcdLogoSizePx: Math.round(clampNum(src.wwcdLogoSizePx, 52, 180, d.wwcdLogoSizePx)),
     inactiveOpacity: clampNum(src.inactiveOpacity, 0.2, 1, d.inactiveOpacity),
     maxCards: Math.round(clampNum(src.maxCards, 0, 8, d.maxCards)),
 

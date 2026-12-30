@@ -84,6 +84,7 @@ import PmgcWidgetsEditorPanel from './PmgcWidgetsEditorPanel';
 import PlayerCutoutModal from './PlayerCutoutModal';
 import OverallRankingEditorPanel from './OverallRankingEditorPanel';
 import TodaysMatchesEditorPanel from './TodaysMatchesEditorPanel';
+import IklanBreaktimeEditorPanel from './IklanBreaktimeEditorPanel';
 import {
   OVERALL_RANKING_SOURCE_TYPE,
   mergeOverallRankingSource,
@@ -92,6 +93,10 @@ import {
   TODAYS_MATCHES_SOURCE_TYPE,
   mergeTodaysMatchesSource,
 } from './todaysMatchesConfig';
+import {
+  IKLAN_BREAKTIME_SOURCE_TYPE,
+  mergeIklanBreaktimeSource,
+} from './iklanBreaktimeConfig';
 import { PmgcWidgetPreviewLayer } from '../../broadcast/components/ObsOverlayCanvas';
 import RemotePmgcOverlayLayer from '../../broadcast/components/RemotePmgcOverlayLayer';
 import {
@@ -1313,6 +1318,7 @@ export default function OverlayMotionStudioView({
   const [wwcdBumperEvent, setWwcdBumperEvent] = useState(null);
   const [overallReplaySignal, setOverallReplaySignal] = useState(0);
   const [todaysMatchesReplaySignal, setTodaysMatchesReplaySignal] = useState(0);
+  const [iklanBreaktimeReplaySignal, setIklanBreaktimeReplaySignal] = useState(0);
   const [selectedOverallBlock, setSelectedOverallBlock] = useState('all');
   const [playerCutoutOpen, setPlayerCutoutOpen] = useState(false);
   const [playerCutoutRowId, setPlayerCutoutRowId] = useState(null);
@@ -2344,6 +2350,9 @@ export default function OverlayMotionStudioView({
       } else if (msg.type === 'TRIGGER_TODAYS_MATCHES_REVEAL') {
         lastRemoteBroadcastAtRef.current = Date.now();
         setTodaysMatchesReplaySignal((n) => n + 1);
+      } else if (msg.type === 'TRIGGER_IKLAN_BREAKTIME_REVEAL') {
+        lastRemoteBroadcastAtRef.current = Date.now();
+        setIklanBreaktimeReplaySignal((n) => n + 1);
       } else if (msg.type === 'PMGC_RESET_TRACKERS') {
         setPmgcResetSignal((n) => n + 1);
       } else if (
@@ -3198,6 +3207,32 @@ export default function OverlayMotionStudioView({
     [config, updateConfig]
   );
 
+  const handleTriggerIklanBreaktimeReveal = useCallback(() => {
+    setIklanBreaktimeReplaySignal((n) => n + 1);
+    const replayMsg = { type: 'TRIGGER_IKLAN_BREAKTIME_REVEAL', roomId, timestamp: Date.now() };
+    postSyncMessage(channelRef.current, replayMsg);
+    sendRemoteSyncMessage(remoteChannelRef.current, replayMsg);
+  }, [roomId]);
+
+  const handleUpdateIklanBreaktimeSource = useCallback(
+    (patch) => {
+      updateConfig(
+        (cur) => {
+          const base = cur || config;
+          return {
+            ...base,
+            iklanBreaktimeSource: mergeIklanBreaktimeSource({
+              ...(base.iklanBreaktimeSource || {}),
+              ...(patch || {}),
+            }),
+          };
+        },
+        { immediateRemote: true }
+      );
+    },
+    [config, updateConfig]
+  );
+
   const handleUpdateOverallRankingSource = useCallback(
     (patch) => {
       updateConfig(
@@ -3454,6 +3489,7 @@ export default function OverlayMotionStudioView({
           onClearWwcdBumper={() => setWwcdBumperEvent(null)}
           overallReplaySignal={overallReplaySignal}
           todaysMatchesReplaySignal={todaysMatchesReplaySignal}
+          iklanBreaktimeReplaySignal={iklanBreaktimeReplaySignal}
         />
       </>
     );
@@ -3940,6 +3976,7 @@ export default function OverlayMotionStudioView({
       'pmgc-wwcd-bumper': 'Animasi WWCD (Bumper)',
       [OVERALL_RANKING_SOURCE_TYPE]: 'Animasi Overall Ranking',
       [TODAYS_MATCHES_SOURCE_TYPE]: "Today's Matches",
+      [IKLAN_BREAKTIME_SOURCE_TYPE]: 'Iklan Breaktime',
       ...Object.fromEntries(PMGC_NATIVE_LAYER_SPECS.map((s) => [s.type, s.label])),
     };
     const pmgcSpec = PMGC_LAYER_SPEC_BY_TYPE[type];
@@ -3949,6 +3986,7 @@ export default function OverlayMotionStudioView({
       type === 'pmgc-wwcd-bumper' ||
       type === OVERALL_RANKING_SOURCE_TYPE ||
       type === TODAYS_MATCHES_SOURCE_TYPE ||
+      type === IKLAN_BREAKTIME_SOURCE_TYPE ||
       type === 'match-label' ||
       type === 'elim-notification' ||
       type === 'logo-loop' ||
@@ -3973,6 +4011,8 @@ export default function OverlayMotionStudioView({
         ? 'src-overall-ranking-animated'
         : type === TODAYS_MATCHES_SOURCE_TYPE
         ? 'src-todays-matches'
+        : type === IKLAN_BREAKTIME_SOURCE_TYPE
+        ? 'src-iklan-breaktime'
         : `src-${type}-${Date.now()}`,
       type,
       name: widgetLabels[type] || 'Source',
@@ -12626,6 +12666,13 @@ export default function OverlayMotionStudioView({
                         selectedSourceObj?.type === TODAYS_MATCHES_SOURCE_TYPE
                       }
                       onChangeTodaysMatchesStyle={handleUpdateTodaysMatchesSource}
+                      iklanBreaktimeReplaySignal={iklanBreaktimeReplaySignal}
+                      iklanBreaktimeInteractiveEdit={
+                        inspectorFocus === 'source' &&
+                        !editingSponsorImgId &&
+                        selectedSourceObj?.type === IKLAN_BREAKTIME_SOURCE_TYPE
+                      }
+                      onChangeIklanBreaktimeStyle={handleUpdateIklanBreaktimeSource}
                     />
                     <PmgcWidgetPreviewLayer
                       widgets={config.overlayWidgets}
@@ -12973,6 +13020,15 @@ export default function OverlayMotionStudioView({
                         <Layers className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                         <span className="truncate">Today&apos;s Matches</span>
                       </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => handleAddSourceType(IKLAN_BREAKTIME_SOURCE_TYPE)}
+                        className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs text-sky-200 hover:bg-sky-500/15 cursor-pointer"
+                      >
+                        <Layers className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                        <span className="truncate">Iklan Breaktime</span>
+                      </button>
                       {!isDerhakaMaster && (
                         <>
                           <div className="my-1 border-t border-white/[0.08]" />
@@ -13173,6 +13229,8 @@ export default function OverlayMotionStudioView({
                               <Trophy className="w-3.5 h-3.5 text-blue-400 shrink-0" />
                             ) : src.type === TODAYS_MATCHES_SOURCE_TYPE ? (
                               <Layers className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                            ) : src.type === IKLAN_BREAKTIME_SOURCE_TYPE ? (
+                              <Layers className="w-3.5 h-3.5 text-sky-400 shrink-0" />
                             ) : src.type === 'standings' ||
                               src.type === 'ingame-standings' ||
                               src.type === 'standings-frame-hud' ? (
@@ -14426,6 +14484,16 @@ export default function OverlayMotionStudioView({
                 onRemoveSource={() => removeActiveSceneSource(selectedSourceObj.id)}
                 onUpdateStyle={handleUpdateTodaysMatchesSource}
                 onReplayReveal={handleTriggerTodaysMatchesReveal}
+              />
+            ) : selectedSourceObj.type === IKLAN_BREAKTIME_SOURCE_TYPE ? (
+              <IklanBreaktimeEditorPanel
+                config={config}
+                sourceObj={selectedSourceObj}
+                roomId={roomId}
+                onUpdateSource={(patch) => handleUpdateSource(selectedSourceObj.id, patch)}
+                onRemoveSource={() => removeActiveSceneSource(selectedSourceObj.id)}
+                onUpdateStyle={handleUpdateIklanBreaktimeSource}
+                onReplayReveal={handleTriggerIklanBreaktimeReveal}
               />
             ) : isPmgcWidgetSourceType(selectedSourceObj.type) ? (
               <div className="space-y-2.5">

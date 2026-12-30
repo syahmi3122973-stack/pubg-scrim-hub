@@ -3,6 +3,7 @@ import gsap from 'gsap';
 import { resolveFontFamilyByName } from './overlayEngine';
 import { buildSurfaceBg, hexToRgba } from './overallRankingConfig';
 import {
+  getMatchWwcdWinner,
   mergeTodaysMatchesSource,
   resolveMapArtworkUrl,
 } from './todaysMatchesConfig';
@@ -59,9 +60,10 @@ export default function TodaysMatchesView({
         badge: `${style.badgePrefix || 'M'}${idx + 1}`,
         mapLabel: mapName.toUpperCase(),
         artUrl: resolveMapArtworkUrl(mapName, occ, style.customMapArt?.[String(idx)] || ''),
+        wwcd: getMatchWwcdWinner(config?.standings, idx),
       };
     });
-  }, [matchesRaw, style.badgePrefix, style.customMapArt]);
+  }, [matchesRaw, style.badgePrefix, style.customMapArt, config?.standings]);
 
   const activeMatchIdx = useMemo(() => {
     if (style.activeMode === 'none') return -1;
@@ -458,9 +460,16 @@ export default function TodaysMatchesView({
             }}
           >
             {cards.map((card) => {
+              const isCompleted = Boolean(card.wwcd);
               const isActive = activeMatchIdx === card.idx;
-              const isDimmed = activeMatchIdx >= 0 && !isActive && style.dimInactiveCards;
-              const borderColor = isActive ? style.cardActiveBorderColor : style.cardBorderColor;
+              const isDimmed =
+                (isCompleted && style.dimCompletedMatches) ||
+                (activeMatchIdx >= 0 && !isActive && style.dimInactiveCards && !isCompleted);
+              const borderColor = isCompleted
+                ? style.wwcdBorderColor
+                : isActive
+                ? style.cardActiveBorderColor
+                : style.cardBorderColor;
               return (
                 <div key={card.idx} data-tm-card className="relative">
                   <div
@@ -469,10 +478,10 @@ export default function TodaysMatchesView({
                       height: `${style.cardHeightPx}px`,
                       border: `${style.cardBorderPx}px solid ${borderColor}`,
                       borderRadius: `${style.cardRadiusPx}px`,
-                      opacity: isDimmed ? style.inactiveOpacity : 1,
-                      transform: isActive ? 'translateY(-10px)' : 'none',
+                      opacity: !isCompleted && isDimmed ? style.inactiveOpacity : 1,
+                      transform: isActive && !isCompleted ? 'translateY(-10px)' : 'none',
                       boxShadow:
-                        isActive && style.cardActiveGlow
+                        isActive && !isCompleted && style.cardActiveGlow
                           ? `0 18px 46px ${hexToRgba(style.cardActiveBorderColor, 0.42)}`
                           : '0 14px 36px rgba(0,0,0,0.42)',
                     }}
@@ -483,7 +492,56 @@ export default function TodaysMatchesView({
                       src={card.artUrl}
                       alt={card.mapLabel}
                       className="absolute inset-0 w-full h-full object-cover"
+                      style={{
+                        filter:
+                          isCompleted && style.dimCompletedMatches
+                            ? 'grayscale(0.75) brightness(0.45)'
+                            : 'none',
+                      }}
                     />
+
+                    {/* Dimmed overlay + WWCD Winner Logo (auto from Sheets rank #1) */}
+                    {isCompleted && style.dimCompletedMatches && (
+                      <div
+                        className="absolute inset-0 pointer-events-none z-[5]"
+                        style={{ background: `rgba(6, 9, 18, ${style.completedDimOpacity})` }}
+                      />
+                    )}
+                    {isCompleted && style.showWwcdOverlay && card.wwcd && (
+                      <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 px-3 z-[15] pointer-events-none">
+                        <span
+                          className="px-3 py-0.5 text-[15px] font-black uppercase tracking-[0.14em]"
+                          style={{
+                            background: style.wwcdBorderColor,
+                            color: '#0A0D14',
+                            fontFamily: badgeFont,
+                          }}
+                        >
+                          {style.wwcdLabel || 'WWCD'}
+                        </span>
+                        {card.wwcd.logoUrl && (
+                          <img
+                            src={card.wwcd.logoUrl}
+                            alt={card.wwcd.teamTag}
+                            className="object-contain drop-shadow-[0_10px_24px_rgba(0,0,0,0.85)]"
+                            style={{
+                              width: `${style.wwcdLogoSizePx}px`,
+                              height: `${style.wwcdLogoSizePx}px`,
+                            }}
+                          />
+                        )}
+                        <span
+                          className="font-black uppercase tracking-[0.04em] text-center leading-none drop-shadow-[0_4px_12px_rgba(0,0,0,0.9)]"
+                          style={{
+                            color: '#FFFFFF',
+                            fontFamily: mapFont,
+                            fontSize: `${Math.max(20, Math.round(mapFontAutoPx * 0.78))}px`,
+                          }}
+                        >
+                          {card.wwcd.teamTag}
+                        </span>
+                      </div>
+                    )}
 
                     {/* Active card diagonal light sheen sweep */}
                     {isActive && (
