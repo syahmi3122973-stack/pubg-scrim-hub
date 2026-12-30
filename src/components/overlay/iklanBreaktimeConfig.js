@@ -2,7 +2,7 @@
 
 export const IKLAN_BREAKTIME_SOURCE_TYPE = 'iklan-breaktime';
 
-export const DEFAULT_SIDEBAR_ART = '/overlay/breaktime-sidebar.webp';
+export const DEFAULT_SIDEBAR_ART = '/overlay/breaktime-sidebar.webp?v=2';
 
 export const IKLAN_BREAKTIME_PRESETS = [
   {
@@ -162,7 +162,7 @@ export const DEFAULT_IKLAN_BREAKTIME_SOURCE = {
 
   // Sizing & Typography
   sidebarWidthPx: 360,
-  sidebarArtHeightPct: 68,
+  sidebarArtHeightPct: 79,
   stripHeightPx: 214,
   cardHeaderH: 44,
   cardGapPx: 6,
@@ -267,7 +267,11 @@ export function mergeIklanBreaktimeSource(raw) {
     dimCompletedMatches: src.dimCompletedMatches !== false,
     completedDimOpacity: clampNum(src.completedDimOpacity, 0.25, 0.9, d.completedDimOpacity),
 
-    sidebarArtUrl: String(src.sidebarArtUrl || d.sidebarArtUrl).trim().slice(0, 2000),
+    sidebarArtUrl: (() => {
+      const u = String(src.sidebarArtUrl || '').trim();
+      if (!u || u === '/overlay/breaktime-sidebar.webp') return d.sidebarArtUrl;
+      return u.slice(0, 2000);
+    })(),
     sidebarLogoUrl: String(src.sidebarLogoUrl || '').trim().slice(0, 2000),
     customMapArt,
     matchTimes,
