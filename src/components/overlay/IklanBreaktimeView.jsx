@@ -417,19 +417,23 @@ export default function IklanBreaktimeView({
                 transform: `skewX(${style.tabSkewDeg}deg)`,
                 transformOrigin: 'bottom left',
                 marginLeft: '0px',
+                minWidth: style.tabText ? undefined : '216px',
+                minHeight: style.tabText ? undefined : `${Math.round(style.tabSizePx * 1.15)}px`,
               }}
             >
-              <span
-                className="font-black uppercase tracking-[0.06em] leading-none whitespace-nowrap"
-                style={{
-                  color: style.tabTextColor,
-                  fontFamily: tabFont,
-                  fontSize: `${style.tabSizePx}px`,
-                  transform: `skewX(${-style.tabSkewDeg}deg)`,
-                }}
-              >
-                {style.tabText || 'RECAP'}
-              </span>
+              {style.tabText ? (
+                <span
+                  className="font-black uppercase tracking-[0.06em] leading-none whitespace-nowrap"
+                  style={{
+                    color: style.tabTextColor,
+                    fontFamily: tabFont,
+                    fontSize: `${style.tabSizePx}px`,
+                    transform: `skewX(${-style.tabSkewDeg}deg)`,
+                  }}
+                >
+                  {style.tabText}
+                </span>
+              ) : null}
             </div>
           )}
 

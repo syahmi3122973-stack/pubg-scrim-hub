@@ -3244,6 +3244,7 @@ export default function OverlayMotionStudioView({
     enabled: false,
     artboard: 'Artboard 4 - Broadcast Overlay',
     target: 'iklan-breaktime',
+    syncMode: 'art+text',
     lastSyncedAt: 0,
   };
 
@@ -3302,6 +3303,28 @@ export default function OverlayMotionStudioView({
             enabled: !prev.enabled,
             artboard: prev.artboard || 'Artboard 4 - Broadcast Overlay',
             target: 'iklan-breaktime',
+            syncMode: prev.syncMode || 'art+text',
+            lastSyncedAt: Number(prev.lastSyncedAt) || 0,
+          },
+        };
+      },
+      { immediateRemote: true }
+    );
+  }, [config, updateConfig]);
+
+  const handleToggleCraftSyncMode = useCallback(() => {
+    updateConfig(
+      (cur) => {
+        const base = cur || config;
+        const prev = base?.craftSync || {};
+        const nextMode = (prev.syncMode || 'art+text') === 'art+text' ? 'sidebar' : 'art+text';
+        return {
+          ...base,
+          craftSync: {
+            enabled: Boolean(prev.enabled),
+            artboard: prev.artboard || 'Artboard 4 - Broadcast Overlay',
+            target: 'iklan-breaktime',
+            syncMode: nextMode,
             lastSyncedAt: Number(prev.lastSyncedAt) || 0,
           },
         };
@@ -3321,14 +3344,15 @@ export default function OverlayMotionStudioView({
       return;
     }
     const targetArtboard = curCraft.artboard || 'Artboard 4 - Broadcast Overlay';
+    const syncMode = curCraft.syncMode === 'sidebar' ? 'sidebar' : 'art+text';
     setCraftSyncBusy(true);
     setCraftSyncKind('info');
-    setCraftSyncMsg(`Menarik "${targetArtboard}" dari PhotoCraft...`);
+    setCraftSyncMsg(`Menarik "${targetArtboard}" (${syncMode === 'art+text' ? 'Art+Teks' : 'Art'})...`);
     try {
       const res = await fetch('http://127.0.0.1:4179/export', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ artboard: targetArtboard, mode: 'sidebar' }),
+        body: JSON.stringify({ artboard: targetArtboard, mode: syncMode }),
       });
       if (!res.ok) {
         const errJson = await res.json().catch(() => ({}));
@@ -3340,34 +3364,61 @@ export default function OverlayMotionStudioView({
       const sidebarWidthPx = Math.max(180, Math.min(560, Number(res.headers.get('X-Craft-Sidebar-Width-Px')) || 359));
       const rawDividerHex = String(res.headers.get('X-Craft-Divider-Hex') || '').trim();
       const dividerHex = /^#[0-9a-f]{6}$/i.test(rawDividerHex) ? rawDividerHex : null;
+      let craftMeta = null;
+      const rawMetaHdr = res.headers.get('X-Craft-Meta-Json');
+      if (rawMetaHdr) {
+        try {
+          craftMeta = JSON.parse(decodeURIComponent(rawMetaHdr));
+        } catch {
+          craftMeta = null;
+        }
+      }
       const blob = await res.blob();
       const ext = blob.type.includes('webp') ? 'webp' : 'png';
-      setCraftSyncMsg('Memuat naik sidebar ke Cloud (R2)...');
+      setCraftSyncMsg('Memuat naik ke Cloud (R2)...');
       const { uploadPlayerCutoutToStorage } = await import('./sync');
       const cloudUrl = await uploadPlayerCutoutToStorage(
         new File([blob], `artboard4-sidebar-${Date.now()}.${ext}`, { type: blob.type || 'image/webp' }),
         roomId
       );
 
-      // Preserve ALL ScrimHub editing settings (RECAP, fonts, colors, gradients, Kotak Masa, times, WWCD)!
-      // Only update the sidebar artwork URL + divider color/width on this active profile only.
+      // In 'sidebar' (Art Sahaja), only sidebar artwork + divider update.
+      // In 'art+text', also sync RECAP text/visibility, badge color & M1..M5 times while keeping GSAP + Sheets + WWCD!
       updateConfig(
         (cur) => {
           const base = cur || config;
           const prevIb = mergeIklanBreaktimeSource(base?.iklanBreaktimeSource);
+          const nextIb = {
+            ...prevIb,
+            sidebarArtUrl: cloudUrl,
+            sidebarArtHeightPct: 100,
+            sidebarWidthPx,
+            ...(dividerHex ? { sidebarLineColor: dividerHex } : {}),
+          };
+          if (syncMode === 'art+text' && craftMeta) {
+            if (typeof craftMeta.showTab === 'boolean') nextIb.showTab = craftMeta.showTab;
+            if (typeof craftMeta.tabText === 'string') nextIb.tabText = craftMeta.tabText;
+            if (typeof craftMeta.tabFont === 'string' && craftMeta.tabFont.trim()) {
+              nextIb.tabFont = craftMeta.tabFont.trim();
+            }
+            if (
+              typeof craftMeta.tabColor1 === 'string' &&
+              /^#[0-9a-f]{6}$/i.test(craftMeta.tabColor1)
+            ) {
+              nextIb.tabColor1 = craftMeta.tabColor1;
+            }
+            if (craftMeta.matchTimes && typeof craftMeta.matchTimes === 'object') {
+              nextIb.matchTimes = { ...prevIb.matchTimes, ...craftMeta.matchTimes };
+            }
+          }
           return {
             ...base,
-            iklanBreaktimeSource: mergeIklanBreaktimeSource({
-              ...prevIb,
-              sidebarArtUrl: cloudUrl,
-              sidebarArtHeightPct: 100,
-              sidebarWidthPx,
-              ...(dividerHex ? { sidebarLineColor: dividerHex } : {}),
-            }),
+            iklanBreaktimeSource: mergeIklanBreaktimeSource(nextIb),
             craftSync: {
               enabled: true,
               artboard: abName,
               target: 'iklan-breaktime',
+              syncMode,
               lastSyncedAt: Date.now(),
             },
           };
@@ -3376,8 +3427,12 @@ export default function OverlayMotionStudioView({
       );
       setCraftSyncKind('ok');
       setCraftHealth('ready');
-      setCraftSyncMsg(`Siap! "${abName}" → Iklan Breaktime (Cloud + OBS Salad).`);
-      setTimeout(() => setCraftSyncMsg(''), 4500);
+      const recapNote =
+        syncMode === 'art+text' && craftMeta && typeof craftMeta.tabText === 'string'
+          ? ` (RECAP: ${craftMeta.tabText ? `"${craftMeta.tabText}"` : 'kosong'})`
+          : '';
+      setCraftSyncMsg(`Siap! "${abName}" → Iklan Breaktime${recapNote}.`);
+      setTimeout(() => setCraftSyncMsg(''), 5000);
     } catch (err) {
       const msg = String(err?.message || '');
       const isOffline = /failed to fetch|network|abort/i.test(msg);
@@ -13067,16 +13122,30 @@ export default function OverlayMotionStudioView({
                     Craft: {craftSyncCfg.enabled ? 'ON' : 'OFF'}
                   </button>
                   {craftSyncCfg.enabled && (
-                    <button
-                      type="button"
-                      disabled={craftSyncBusy}
-                      onClick={handleUpdateFromCraft}
-                      title="Tarik Artboard 4 (Broadcast Overlay) -> Iklan Breaktime sahaja (kekal semua tetapan edit ScrimHub)"
-                      className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/45 text-[11px] font-bold text-sky-200 transition cursor-pointer disabled:opacity-50"
-                    >
-                      <RotateCcw className={`w-3 h-3 ${craftSyncBusy ? 'animate-spin' : ''}`} />
-                      {craftSyncBusy ? 'Sync...' : 'Update Craft'}
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={handleToggleCraftSyncMode}
+                        title="Tukar mod sync: Art+Teks (sync sidebar + RECAP + masa M1-M5 + warna) atau Art sahaja"
+                        className={`inline-flex items-center px-2 py-0.5 rounded-full border text-[10px] font-bold transition cursor-pointer ${
+                          (craftSyncCfg.syncMode || 'art+text') === 'art+text'
+                            ? 'bg-violet-500/20 border-violet-400/45 text-violet-200 hover:bg-violet-500/30'
+                            : 'bg-zinc-900 border-white/15 text-zinc-300 hover:text-white'
+                        }`}
+                      >
+                        {(craftSyncCfg.syncMode || 'art+text') === 'art+text' ? 'Art+Teks' : 'Art'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={craftSyncBusy}
+                        onClick={handleUpdateFromCraft}
+                        title="Tarik Artboard 4 (Broadcast Overlay) -> Iklan Breaktime (kekal animasi GSAP, Sheets & WWCD)"
+                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/45 text-[11px] font-bold text-sky-200 transition cursor-pointer disabled:opacity-50"
+                      >
+                        <RotateCcw className={`w-3 h-3 ${craftSyncBusy ? 'animate-spin' : ''}`} />
+                        {craftSyncBusy ? 'Sync...' : 'Update Craft'}
+                      </button>
+                    </>
                   )}
                   <button
                     type="button"

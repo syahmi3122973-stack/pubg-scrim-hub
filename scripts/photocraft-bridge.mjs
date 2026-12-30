@@ -46,7 +46,7 @@ function sendJson(res, status, obj) {
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type',
     'Access-Control-Expose-Headers':
-      'X-Craft-Doc-Name, X-Craft-Artboard-Name, X-Craft-Sidebar-Width-Px, X-Craft-Divider-Hex, X-Craft-Mode',
+      'X-Craft-Doc-Name, X-Craft-Artboard-Name, X-Craft-Sidebar-Width-Px, X-Craft-Divider-Hex, X-Craft-Mode, X-Craft-Meta-Json',
     'Cache-Control': 'no-store',
   });
   res.end(body);
@@ -176,7 +176,76 @@ function findMatchingArtboard(layers = [], query = DEFAULT_ARTBOARD) {
   );
 }
 
-async function cropArtboardWithPython({ fullPath, outPath, rect, mode }) {
+function extractArtboardMeta(abNode, abRect) {
+  const [ax, ay, aw, ah] = abRect || [0, 0, 2560, 1440];
+  const meta = {
+    showTab: undefined,
+    tabText: undefined,
+    tabFont: undefined,
+    tabBounds: null,
+    tabBgBounds: null,
+    matchTimes: {},
+  };
+  let foundRecapText = false;
+  let foundRecapBg = false;
+
+  const walk = (node, parentVisible = true) => {
+    if (!node) return;
+    const vis = parentVisible && node.visible !== false && Number(node.opacity ?? 1) > 0.02;
+    const name = String(node.name || '').trim();
+    const bounds = Array.isArray(node.bounds) && node.bounds.length === 4 ? node.bounds : null;
+    const relBounds = bounds
+      ? [bounds[0] - ax, bounds[1] - ay, bounds[2], bounds[3]]
+      : null;
+
+    if (node.kind === 'Shape' && /recap\s*badge\s*bg/i.test(name)) {
+      foundRecapBg = true;
+      meta.showTab = vis;
+      if (relBounds && relBounds[2] > 20 && relBounds[3] > 20) {
+        meta.tabBgBounds = relBounds;
+      }
+    } else if (node.kind === 'Type' && /recap\s*text/i.test(name)) {
+      foundRecapText = true;
+      const rawTxt = String(node.text?.text ?? '').trim();
+      meta.tabText = vis ? rawTxt : '';
+      if (node.text?.font) meta.tabFont = String(node.text.font).trim();
+      if (relBounds && relBounds[2] > 4 && relBounds[3] > 4) {
+        meta.tabBounds = relBounds;
+      }
+    } else if (node.kind === 'Type') {
+      const mTime = name.match(/^M(\d+)\s*-\s*Time$/i);
+      if (mTime) {
+        const idx = Math.max(0, Number(mTime[1]) - 1);
+        const rawTime = String(node.text?.text ?? '').trim();
+        meta.matchTimes[String(idx)] = vis ? rawTime : '';
+      }
+    }
+
+    for (const ch of node.children || []) walk(ch, vis);
+  };
+  walk(abNode, true);
+
+  if (foundRecapBg && meta.showTab === false) {
+    meta.tabText = '';
+  } else if (!foundRecapText) {
+    // Text layer deleted in PhotoCraft -> clear text cleanly in ScrimHub
+    meta.tabText = '';
+  }
+  // Keep bounds clipped within artboard size
+  const clampBox = (b) => {
+    if (!b) return null;
+    const x0 = Math.max(0, Math.min(aw - 1, Math.round(b[0])));
+    const y0 = Math.max(0, Math.min(ah - 1, Math.round(b[1])));
+    const x1 = Math.max(x0 + 1, Math.min(aw, Math.round(b[0] + b[2])));
+    const y1 = Math.max(y0 + 1, Math.min(ah, Math.round(b[1] + b[3])));
+    return [x0, y0, x1, y1];
+  };
+  meta.tabBounds = clampBox(meta.tabBounds);
+  meta.tabBgBounds = clampBox(meta.tabBgBounds);
+  return meta;
+}
+
+async function cropArtboardWithPython({ fullPath, outPath, rect, mode, artMeta }) {
   const [rx, ry, rw, rh] = rect;
   const py = `
 from PIL import Image
@@ -185,10 +254,11 @@ im = Image.open(sys.argv[1]).convert('RGBA')
 rx, ry, rw, rh = map(int, sys.argv[2:6])
 mode = sys.argv[6]
 out_path = sys.argv[7]
+art_meta = json.loads(sys.argv[8]) if len(sys.argv) > 8 and sys.argv[8] else {}
 ab = im.crop((rx, ry, rx + rw, ry + rh))
-meta = {"sidebarWidthPx": 359, "dividerHex": "#3346FF"}
-if mode == 'sidebar':
-    arr = np.array(ab)
+meta = {"sidebarWidthPx": 359, "dividerHex": "#3346FF", "tabColor1": None, "recapPixelVisible": None}
+arr = np.array(ab)
+if mode in ('sidebar', 'art+text'):
     # Sample in upper transparent sky (y=8%) so the soldier's blue katana never tricks the divider scan
     x0, x1 = int(rw * 0.14), int(rw * 0.24)
     y_sample = int(rh * 0.08)
@@ -206,11 +276,47 @@ if mode == 'sidebar':
     sb.save(out_path, 'WEBP', quality=92)
 else:
     ab.save(out_path, 'WEBP', quality=92)
+
+if mode == 'art+text':
+    bg_box = art_meta.get("tabBgBounds")
+    txt_box = art_meta.get("tabBounds")
+    if bg_box:
+        bx0, by0, bx1, by1 = bg_box
+        # Sample median badge fill from inner band away from borders
+        ix0 = bx0 + max(4, int((bx1 - bx0) * 0.12))
+        ix1 = bx1 - max(4, int((bx1 - bx0) * 0.28))
+        iy0 = by0 + max(4, int((by1 - by0) * 0.2))
+        iy1 = by1 - max(4, int((by1 - by0) * 0.2))
+        patch = arr[iy0:iy1, ix0:ix1, :]
+        opaque = patch[patch[:, :, 3] > 200][:, :3]
+        if len(opaque) > 0:
+            med = np.median(opaque, axis=0)
+            meta["tabColor1"] = f"#{int(round(med[0])):02X}{int(round(med[1])):02X}{int(round(med[2])):02X}"
+            # Verify RECAP text is ACTUALLY rendered (guards against stale PhotoCraft visible metadata)
+            tbox = txt_box or [ix0, iy0, ix1, iy1]
+            tx0, ty0, tx1, ty1 = tbox
+            tpatch = arr[ty0:ty1, tx0:tx1, :]
+            topaque = tpatch[tpatch[:, :, 3] > 180][:, :3].astype(np.float32)
+            if len(topaque) > 0:
+                diff = np.max(np.abs(topaque - med.astype(np.float32)), axis=1)
+                ratio = float((diff > 70.0).mean())
+                meta["recapPixelVisible"] = ratio >= 0.025
 print(json.dumps(meta))
 `;
   const { stdout } = await execFileAsync(
     'python',
-    ['-c', py, fullPath, String(rx), String(ry), String(rw), String(rh), mode, outPath],
+    [
+      '-c',
+      py,
+      fullPath,
+      String(rx),
+      String(ry),
+      String(rw),
+      String(rh),
+      mode,
+      outPath,
+      JSON.stringify(artMeta || {}),
+    ],
     { timeout: 15000, windowsHide: true }
   );
   try {
@@ -280,7 +386,12 @@ const server = http.createServer(async (req, res) => {
 
     try {
       const artboardQuery = String(body.artboard || DEFAULT_ARTBOARD).trim() || DEFAULT_ARTBOARD;
-      const mode = body.mode === 'full' ? 'full' : 'sidebar';
+      const mode =
+        body.mode === 'full'
+          ? 'full'
+          : body.mode === 'art+text'
+          ? 'art+text'
+          : 'sidebar';
 
       const uiState = await callPhotoCraftRpc('ui.inspect', {});
       const docState = uiState?.document || null;
@@ -294,7 +405,7 @@ const server = http.createServer(async (req, res) => {
       fs.mkdirSync(outDir, { recursive: true });
       const relFull = 'scrimhub-craft-sync/full-export.png';
       const absFull = path.join(WRITE_ROOT, relFull);
-      const absOut = path.join(outDir, mode === 'sidebar' ? 'artboard4-sidebar.webp' : 'artboard-full.webp');
+      const absOut = path.join(outDir, mode === 'full' ? 'artboard-full.webp' : 'artboard4-sidebar.webp');
 
       await callPhotoCraftRpc('app.save', { path: relFull });
       if (!fs.existsSync(absFull)) {
@@ -303,13 +414,14 @@ const server = http.createServer(async (req, res) => {
 
       const rect = getArtboardRect(matchedAb) || [0, 0, Number(docState?.width) || 1920, Number(docState?.height) || 1080];
       const artboardName = matchedAb?.name || docName;
+      const artMeta = mode === 'art+text' && matchedAb ? extractArtboardMeta(matchedAb, rect) : null;
 
       let outBuf;
       let contentType = 'image/webp';
       let meta = { sidebarWidthPx: 359, dividerHex: '#3346FF' };
 
       try {
-        meta = await cropArtboardWithPython({ fullPath: absFull, outPath: absOut, rect, mode });
+        meta = await cropArtboardWithPython({ fullPath: absFull, outPath: absOut, rect, mode, artMeta });
         outBuf = fs.readFileSync(absOut);
       } catch {
         // Fallback if Python Pillow is unavailable
@@ -317,19 +429,39 @@ const server = http.createServer(async (req, res) => {
         contentType = 'image/png';
       }
 
-      res.writeHead(200, {
+      let syncPayload = null;
+      if (mode === 'art+text' && artMeta) {
+        const recapVisibleByPixel = meta?.recapPixelVisible;
+        const effectiveTabText =
+          recapVisibleByPixel === false ? '' : String(artMeta.tabText ?? '');
+        syncPayload = {
+          showTab: artMeta.showTab,
+          tabText: effectiveTabText,
+          tabFont: artMeta.tabFont || undefined,
+          tabColor1: /^#[0-9a-f]{6}$/i.test(String(meta?.tabColor1 || ''))
+            ? meta.tabColor1
+            : undefined,
+          matchTimes: artMeta.matchTimes || {},
+        };
+      }
+
+      const respHeaders = {
         'Content-Type': contentType,
         'Content-Length': outBuf.byteLength,
         'Access-Control-Allow-Origin': '*',
         'Access-Control-Expose-Headers':
-          'X-Craft-Doc-Name, X-Craft-Artboard-Name, X-Craft-Sidebar-Width-Px, X-Craft-Divider-Hex, X-Craft-Mode',
+          'X-Craft-Doc-Name, X-Craft-Artboard-Name, X-Craft-Sidebar-Width-Px, X-Craft-Divider-Hex, X-Craft-Mode, X-Craft-Meta-Json',
         'X-Craft-Doc-Name': encodeURIComponent(docName),
         'X-Craft-Artboard-Name': encodeURIComponent(artboardName),
         'X-Craft-Sidebar-Width-Px': String(meta.sidebarWidthPx || 359),
         'X-Craft-Divider-Hex': String(meta.dividerHex || '#3346FF'),
         'X-Craft-Mode': mode,
         'Cache-Control': 'no-store',
-      });
+      };
+      if (syncPayload) {
+        respHeaders['X-Craft-Meta-Json'] = encodeURIComponent(JSON.stringify(syncPayload));
+      }
+      res.writeHead(200, respHeaders);
       res.end(outBuf);
     } catch (err) {
       sendJson(res, 500, { ok: false, error: err.message });
