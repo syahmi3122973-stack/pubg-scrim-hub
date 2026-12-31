@@ -54,11 +54,15 @@ function parseAdbDevices(rawStdout) {
     if (!trimmed || trimmed.startsWith('List of devices')) continue;
     const parts = trimmed.split(/\s+/);
     if (parts.length >= 2) {
-      devices.push({ serial: parts[0], state: parts[1] });
+      const modelPart = parts.find((p) => p.startsWith('model:'));
+      const model = modelPart ? modelPart.slice(6) : '';
+      devices.push({ serial: parts[0], state: parts[1], model });
     }
   }
   return devices;
 }
+
+const COMMON_ADB_PORTS = [5555, 5556, 5565, 5575, 5585, 5595, 62001, 62025, 7555, 16384];
 
 async function getLandscapeResolution(serial) {
   if (adbSizeCache.has(serial)) return adbSizeCache.get(serial);
@@ -125,16 +129,15 @@ const server = http.createServer(async (req, res) => {
   const p = url.pathname.replace(/\/+$/, '') || '/';
 
   if (req.method === 'GET' && (p === '/' || p === '/adb/status')) {
-    let devOut = await runAdb(['devices'], 5000);
+    let devOut = await runAdb(['devices', '-l'], 5000);
     let devices = parseAdbDevices(devOut.stdout);
     const online = devices.filter((d) => d.state === 'device');
     if (online.length === 0) {
-      // Auto-probe common GameLoop/BlueStacks local ports on first check
-      await Promise.all([
-        runAdb(['connect', '127.0.0.1:5555'], 2500),
-        runAdb(['connect', '127.0.0.1:5556'], 2500),
-      ]);
-      devOut = await runAdb(['devices'], 5000);
+      // Auto-probe all common GameLoop/BlueStacks/MSI/LDPlayer/Nox/MuMu local ports
+      await Promise.all(
+        COMMON_ADB_PORTS.map((port) => runAdb(['connect', `127.0.0.1:${port}`], 1500))
+      );
+      devOut = await runAdb(['devices', '-l'], 5000);
       devices = parseAdbDevices(devOut.stdout);
     }
     const onlineDevices = devices.filter((d) => d.state === 'device');
@@ -154,7 +157,7 @@ const server = http.createServer(async (req, res) => {
     const body = await readJsonBody(req);
     const target = String(body.target || '127.0.0.1:5555').trim();
     const conn = await runAdb(['connect', target], 5000);
-    const devOut = await runAdb(['devices'], 5000);
+    const devOut = await runAdb(['devices', '-l'], 5000);
     const devices = parseAdbDevices(devOut.stdout);
     const onlineDevices = devices.filter((d) => d.state === 'device');
     sendJson(res, 200, {

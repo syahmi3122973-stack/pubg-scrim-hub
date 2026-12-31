@@ -75,6 +75,24 @@ import { LiveForensicRecorder, setActiveForensicRecorder } from './liveForensicR
 const CROP_STORAGE_KEY = 'scrimhub_live_capture_crops_v3';
 const ENGINE_SOURCE_STORAGE_KEY = 'scrimhub_capture_engine_source_v1';
 const RECALL_OVERRIDE_STORAGE_KEY = 'scrimhub_live_recall_override_v1';
+const COMMON_ADB_PORTS = [5555, 5556, 5565, 5575, 5585, 5595, 62001, 62025, 7555, 16384];
+function formatAdbDeviceLabel(d) {
+  const s = String(d?.serial || '');
+  const portMatch = s.match(/^127\.0\.0\.1:(\d+)$/);
+  let tag = 'USB';
+  if (portMatch) {
+    const p = Number(portMatch[1]);
+    if (p === 5555) tag = 'GameLoop/BS';
+    else if (p === 5556) tag = 'MSI/BS2';
+    else if (p >= 5565 && p <= 5595) tag = `BS/LD :${p}`;
+    else if (p === 62001 || p === 62025) tag = `Nox :${p}`;
+    else if (p === 7555 || p === 16384) tag = `MuMu :${p}`;
+    else tag = `Local :${p}`;
+  } else if (s.includes(':')) {
+    tag = 'WiFi';
+  }
+  return `${d?.model ? `${d.model} · ${tag} (${s})` : `${s} · ${tag}`} [${d?.state || '?'}]`;
+}
 const DEBUG_HISTORY_KEY = 'scrimhub_live_debug_history_v1';
 const MATCH_STORE_PREFIX = 'scrimhub_live_match_store_v1:';
 
@@ -643,6 +661,7 @@ export default function LiveCapturePanel({
   });
   const [preflightOpen, setPreflightOpen] = useState(false);
   const [shotFlashSrc, setShotFlashSrc] = useState('');
+  const [customAdbTarget, setCustomAdbTarget] = useState('');
   const activeMatchMapName = String(
     matches?.[activeMatchIdx]?.map || standings?.matches?.[activeMatchIdx]?.map || ''
   ).trim();
@@ -912,12 +931,13 @@ export default function LiveCapturePanel({
   const refreshAdbStatus = useCallback(async (autoConnectIfEmpty = false) => {
     let status = await probeAdbBridge();
     if (status.bridgeOnline && autoConnectIfEmpty) {
-      const has5555 = status.devices.some((d) => d.serial === '127.0.0.1:5555' && d.state === 'device');
-      const has5556 = status.devices.some((d) => d.serial === '127.0.0.1:5556' && d.state === 'device');
-      const targets = [];
-      if (!has5555) targets.push('127.0.0.1:5555');
-      if (!has5556) targets.push('127.0.0.1:5556');
-      if (targets.length > 0 && (!status.preferredSerial || !has5555 || !has5556)) {
+      const activeSet = new Set(
+        status.devices.filter((d) => d.state === 'device').map((d) => d.serial)
+      );
+      const targets = COMMON_ADB_PORTS
+        .map((p) => `127.0.0.1:${p}`)
+        .filter((s) => !activeSet.has(s));
+      if (targets.length > 0) {
         await Promise.allSettled(targets.map((t) => connectAdbTarget(t)));
         status = await probeAdbBridge();
       }
@@ -5954,7 +5974,7 @@ export default function LiveCapturePanel({
           <div className="flex flex-wrap items-end gap-2">
             <div className="space-y-1 flex-1 min-w-[220px]">
               <label className="block text-[10px] font-mono text-zinc-400">
-                Peranti ADB (Sumber B — cth: MSI/BlueStacks 5555/5556)
+                Peranti ADB (Semua USB / WiFi / Emulator · {adbConfig.devices.length})
               </label>
               <select
                 value={adbConfig.serial}
@@ -5964,25 +5984,44 @@ export default function LiveCapturePanel({
                 {adbConfig.devices.length === 0 ? (
                   <option value="">-- Tiada peranti --</option>
                 ) : (
-                  adbConfig.devices.map((d) => {
-                    const tag =
-                      d.serial === '127.0.0.1:5555'
-                        ? 'GameLoop/BS'
-                        : d.serial === '127.0.0.1:5556'
-                        ? 'MSI/BS2'
-                        : d.serial.includes(':')
-                        ? 'WiFi'
-                        : 'USB';
-                    const label = d.model ? `${d.model} · ${tag} (${d.serial})` : `${d.serial} · ${tag}`;
-                    return (
-                      <option key={d.serial} value={d.serial}>
-                        {label} [{d.state}]
-                      </option>
-                    );
-                  })
+                  adbConfig.devices.map((d) => (
+                    <option key={d.serial} value={d.serial}>
+                      {formatAdbDeviceLabel(d)}
+                    </option>
+                  ))
                 )}
               </select>
             </div>
+            <button
+              type="button"
+              onClick={async () => {
+                const target = customAdbTarget.trim();
+                if (!target) {
+                  refreshAdbStatus(true);
+                  return;
+                }
+                const res = await connectAdbTarget(target);
+                appendLog(
+                  res.ok ? 'info' : 'error',
+                  res.ok
+                    ? `ADB bersambung ke ${target}${res.message ? `: ${res.message}` : ''}`
+                    : `Gagal connect ${target}: ${res.message || res.error || 'tidak balas'}`
+                );
+                setCustomAdbTarget('');
+                refreshAdbStatus(false);
+              }}
+              className="h-8 px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-[11px] font-semibold text-zinc-200 cursor-pointer shrink-0"
+              title="Sambung port/IP ADB tersuai (cth: 127.0.0.1:5565 atau WiFi phone 192.168.1.20:5555)"
+            >
+              + Connect
+            </button>
+            <input
+              type="text"
+              value={customAdbTarget}
+              onChange={(e) => setCustomAdbTarget(e.target.value)}
+              placeholder="IP:Port (cth 127.0.0.1:5565)"
+              className="h-8 w-44 bg-[#141418] border border-white/10 rounded-lg px-2 text-[11px] font-mono text-white placeholder:text-zinc-500"
+            />
             <button
               type="button"
               disabled={!adbConfig.bridgeOnline || !adbConfig.serial}
@@ -6064,8 +6103,9 @@ export default function LiveCapturePanel({
                 type="button"
                 onClick={() => refreshAdbStatus(true)}
                 className="h-7 px-2.5 rounded-full hover:bg-white/[0.06] text-[11px] font-medium text-zinc-300 hover:text-white transition cursor-pointer"
+                title="Imbas semua peranti ADB (USB, WiFi, GameLoop, BlueStacks, MSI, LDPlayer, Nox, MuMu)"
               >
-                Connect 5555/5556
+                Imbas Semua ADB
               </button>
               <button
                 type="button"
@@ -6100,7 +6140,7 @@ export default function LiveCapturePanel({
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 pt-2 border-t border-white/[0.07] items-end">
               <div className="space-y-1">
                 <label className="block text-[10px] font-mono text-zinc-400">
-                  {captureMode === 'dual' ? 'Peranti ADB (Emulator B)' : 'Peranti ADB'}
+                  {captureMode === 'dual' ? `Peranti ADB · ${adbConfig.devices.length} dikesan` : `Peranti ADB (${adbConfig.devices.length})`}
                 </label>
                 <select
                   value={adbConfig.serial}
@@ -6110,22 +6150,11 @@ export default function LiveCapturePanel({
                   {adbConfig.devices.length === 0 ? (
                     <option value="">-- Tiada peranti --</option>
                   ) : (
-                    adbConfig.devices.map((d) => {
-                      const tag =
-                        d.serial === '127.0.0.1:5555'
-                          ? 'GameLoop/BS'
-                          : d.serial === '127.0.0.1:5556'
-                          ? 'MSI/BS2'
-                          : d.serial.includes(':')
-                          ? 'WiFi'
-                          : 'USB';
-                      const label = d.model ? `${d.model} · ${tag} (${d.serial})` : `${d.serial} · ${tag}`;
-                      return (
-                        <option key={d.serial} value={d.serial}>
-                          {label} [{d.state}]
-                        </option>
-                      );
-                    })
+                    adbConfig.devices.map((d) => (
+                      <option key={d.serial} value={d.serial}>
+                        {formatAdbDeviceLabel(d)}
+                      </option>
+                    ))
                   )}
                 </select>
               </div>
