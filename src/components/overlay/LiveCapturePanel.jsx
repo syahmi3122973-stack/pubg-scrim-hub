@@ -6457,7 +6457,7 @@ export default function LiveCapturePanel({
                 disabled={isSnappingResult || isSweepingResult}
                 onClick={handleSnapResultFromScreen}
                 className="h-7 px-2.5 rounded-full hover:bg-white/[0.08] disabled:opacity-45 text-[11px] font-medium text-emerald-300 hover:text-white inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
-                title={`Imbas OCR terus dari Sumber ${resultTargetSrc} tanpa ADB (scroll manual di emulator, klik setiap halaman Result, kemudian tekan Simpan)`}
+                title={`Imbas OCR terus dari Sumber ${resultTargetSrc} tanpa ADB — sokong Emulator, Android (scrcpy) & iPhone/iPad (scroll manual, klik setiap halaman Result, kemudian tekan Simpan)`}
               >
                 {isSnappingResult ? (
                   <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-400" />

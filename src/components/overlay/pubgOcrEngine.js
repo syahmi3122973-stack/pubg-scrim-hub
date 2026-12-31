@@ -852,11 +852,11 @@ function detectResultTableGeometry(ctx, width, height) {
   let splitBottom = Math.round(height * 0.86);
 
   const imgData = ctx.getImageData(0, 0, width, height).data;
-  for (let x = Math.round(width * 0.44); x <= Math.round(width * 0.6); x += 1) {
+  for (let x = Math.round(width * 0.4); x <= Math.round(width * 0.62); x += 1) {
     let count = 0;
     let firstY = height;
     let lastY = 0;
-    for (let y = Math.round(height * 0.14); y <= Math.round(height * 0.91); y += 2) {
+    for (let y = Math.round(height * 0.12); y <= Math.round(height * 0.92); y += 2) {
       const idx = (y * width + x) * 4;
       const r = imgData[idx];
       const g = imgData[idx + 1];
@@ -880,13 +880,11 @@ function detectResultTableGeometry(ctx, width, height) {
   const panelH = Math.max(120, splitBottom - splitTop);
   const hudW = Math.min(width, Math.round(height * 1.88));
   const hudLeft = Math.round((width - hudW) / 2);
-  const leftPanelX = Math.max(hudLeft, Math.round(bestSplitX - hudW * 0.435));
-  const leftPanelW = Math.max(80, bestSplitX - leftPanelX - 4);
   const rightPanelX = bestSplitX + 2;
-  // Detect actual right edge of gold cards so wide phones (Infinix 20:9) never overshoot rightPanelW & chop off kill digits!
+  // Detect actual right edge of gold cards so any screen (Infinix 20:9, iPhone 19.5:9, ROG 21:9, iPad 4:3, emulator 16:9) matches 1:1
   const fallbackRightW = Math.min(width - rightPanelX - 4, Math.round(hudW * 0.445));
   const minRightW = Math.round(hudW * 0.34);
-  const maxRightW = Math.min(width - rightPanelX - 4, Math.round(hudW * 0.48));
+  const maxRightW = Math.min(width - rightPanelX - 4, Math.round(hudW * 0.49));
   let detectedRightEnd = 0;
   const edgeY0 = Math.max(0, splitTop + 12);
   const edgeY1 = Math.min(height, splitBottom - 12);
@@ -912,6 +910,12 @@ function detectResultTableGeometry(ctx, width, height) {
     detectedRightEnd >= minRightW && detectedRightEnd <= maxRightW
       ? detectedRightEnd
       : fallbackRightW;
+  // Mirror measured table width symmetrically onto left (#1/#2) panel so notches/sidebars never skew crop bounds
+  const leftPanelX =
+    detectedRightEnd >= minRightW && detectedRightEnd <= maxRightW
+      ? Math.max(hudLeft, bestSplitX - 4 - rightPanelW)
+      : Math.max(hudLeft, Math.round(bestSplitX - hudW * 0.435));
+  const leftPanelW = Math.max(80, bestSplitX - leftPanelX - 4);
 
   const rightTop = Math.max(0, splitTop - 4);
   const rightBottom = Math.min(height, splitBottom + 4);
@@ -1315,9 +1319,12 @@ async function readIsolatedDigitCandidate(worker, lineCanvas, lineHint = null) {
  * and PUBG Mobile singular/plural grammar checks ("1 elimination" vs "X eliminations").
  */
 async function recognizeKillsInRow(worker, canvas, band, x, w, isGoldBg) {
-  // Clears emulator floating supply-crate button (~0.719) while keeping wide margin before kill digits on Infinix 20:9 (~0.812)
-  const kx = x + w * 0.72;
-  const kw = w * 0.275;
+  // Gold cards (#3+) clear emulator crate button (~0.719) & keep wide margin on Infinix/iPhone (~0.812).
+  // Dark cards (#1/#2) have no crate button, so widen left to 0.66 to keep 100% margin even on iPad 4:3!
+  const kStart = isGoldBg ? 0.72 : 0.66;
+  const kWidth = isGoldBg ? 0.275 : 0.335;
+  const kx = x + w * kStart;
+  const kw = w * kWidth;
   const padY = Math.max(1, Math.round(band.h * 0.085));
   const cropH = Math.max(8, band.h + padY * 2);
   // Keep upscaled digit height in Tesseract LSTM's optimal ~56-70px range at any screenshot resolution
@@ -1437,7 +1444,9 @@ async function readRankBlockFromRegion(
   // Stop IGN scan before the floating supply-crate button (~0.664 of right card width) so it never merges row 3 & 4
   const ignBands = detectActiveRowBands(ctx, x + w * 0.2, y + h * 0.04, w * 0.44, h * 0.92, 4, isGoldBg);
   // Also scan the right "X eliminations" column so players with blank/invisible IGNs (e.g. Rank 18 row 4: "2 eliminations") are never skipped
-  const killBands = detectActiveRowBands(ctx, x + w * 0.72, y + h * 0.04, w * 0.275, h * 0.92, 4, isGoldBg);
+  const killStart = isGoldBg ? 0.72 : 0.66;
+  const killWidth = isGoldBg ? 0.275 : 0.335;
+  const killBands = detectActiveRowBands(ctx, x + w * killStart, y + h * 0.04, w * killWidth, h * 0.92, 4, isGoldBg);
   const bands = [...ignBands];
   for (const kb of killBands) {
     const kMid = kb.y + kb.h / 2;
@@ -1968,11 +1977,11 @@ export function detectPostMatchResultScreen(ctx, width, height) {
   let bestGoldCount = 0;
   let splitTop = height;
   let splitBottom = 0;
-  for (let x = Math.round(width * 0.44); x <= Math.round(width * 0.6); x += 1) {
+  for (let x = Math.round(width * 0.4); x <= Math.round(width * 0.62); x += 1) {
     let count = 0;
     let firstY = height;
     let lastY = 0;
-    for (let y = Math.round(height * 0.14); y <= Math.round(height * 0.91); y += 2) {
+    for (let y = Math.round(height * 0.12); y <= Math.round(height * 0.92); y += 2) {
       const idx = (y * width + x) * 4;
       const r = imgData[idx];
       const g = imgData[idx + 1];
@@ -1994,10 +2003,10 @@ export function detectPostMatchResultScreen(ctx, width, height) {
     return null;
   }
 
-  // 2. Check top-center yellow "PUBG MOBILE" badge
+  // 2. Check top-center yellow "PUBG MOBILE" badge (widened for iPad 4:3 letterbox & asymmetric notches)
   let badgeGold = 0;
-  for (let y = Math.round(height * 0.015); y <= Math.round(height * 0.175); y += 2) {
-    for (let x = Math.round(width * 0.43); x <= Math.round(width * 0.57); x += 2) {
+  for (let y = Math.round(height * 0.01); y <= Math.round(height * 0.22); y += 2) {
+    for (let x = Math.round(width * 0.39); x <= Math.round(width * 0.61); x += 2) {
       const idx = (y * width + x) * 4;
       const r = imgData[idx];
       const g = imgData[idx + 1];
