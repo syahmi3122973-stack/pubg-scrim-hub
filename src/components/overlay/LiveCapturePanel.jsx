@@ -5457,6 +5457,23 @@ export default function LiveCapturePanel({
     };
   }, [activeMatchIdx, matches, captureMode, syncMode, intervalMs, endgameTurbo, adbConfig, health, sourceMeta, trackedSlots, sortedTracked, eventLog]);
 
+  const handleConnectCustomAdb = useCallback(async () => {
+    const target = customAdbTarget.trim();
+    if (!target) {
+      refreshAdbStatus(true);
+      return;
+    }
+    const res = await connectAdbTarget(target);
+    appendLog(
+      res.ok ? 'info' : 'error',
+      res.ok
+        ? `ADB bersambung ke ${target}${res.message ? `: ${res.message}` : ''}`
+        : `Gagal connect ${target}: ${res.message || res.error || 'tidak balas'}`
+    );
+    setCustomAdbTarget('');
+    refreshAdbStatus(false);
+  }, [customAdbTarget, refreshAdbStatus, appendLog]);
+
   const handleScreenshotSource = useCallback(
     (slotKey) => {
       const video = videoRefs.current[slotKey];
@@ -5994,24 +6011,9 @@ export default function LiveCapturePanel({
             </div>
             <button
               type="button"
-              onClick={async () => {
-                const target = customAdbTarget.trim();
-                if (!target) {
-                  refreshAdbStatus(true);
-                  return;
-                }
-                const res = await connectAdbTarget(target);
-                appendLog(
-                  res.ok ? 'info' : 'error',
-                  res.ok
-                    ? `ADB bersambung ke ${target}${res.message ? `: ${res.message}` : ''}`
-                    : `Gagal connect ${target}: ${res.message || res.error || 'tidak balas'}`
-                );
-                setCustomAdbTarget('');
-                refreshAdbStatus(false);
-              }}
+              onClick={handleConnectCustomAdb}
               className="h-8 px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-[11px] font-semibold text-zinc-200 cursor-pointer shrink-0"
-              title="Sambung port/IP ADB tersuai (cth: 127.0.0.1:5565 atau WiFi phone 192.168.1.20:5555)"
+              title="Sambung peranti USB/WiFi/Emulator tersuai (cth: 192.168.1.20:5555 atau 127.0.0.1:5565)"
             >
               + Connect
             </button>
@@ -6019,8 +6021,11 @@ export default function LiveCapturePanel({
               type="text"
               value={customAdbTarget}
               onChange={(e) => setCustomAdbTarget(e.target.value)}
-              placeholder="IP:Port (cth 127.0.0.1:5565)"
-              className="h-8 w-44 bg-[#141418] border border-white/10 rounded-lg px-2 text-[11px] font-mono text-white placeholder:text-zinc-500"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') handleConnectCustomAdb();
+              }}
+              placeholder="WiFi/Port (192.168.x.x:5555)"
+              className="h-8 w-48 bg-[#141418] border border-white/10 rounded-lg px-2 text-[11px] font-mono text-white placeholder:text-zinc-500"
             />
             <button
               type="button"
@@ -6131,13 +6136,36 @@ export default function LiveCapturePanel({
               <ol className="list-decimal list-inside space-y-0.5 text-zinc-300">
                 <li>Hidupkan tetapan <strong>ADB Debugging</strong> dalam setting GameLoop / BlueStacks.</li>
                 <li>Guna app desktop <strong>ScrimHub Overlay Station</strong>: ADB Bridge sudah terbina di port <code>4177</code> (tiada setup tambahan).</li>
-                <li>Jika guna Chrome biasa tanpa Overlay Station, klik dua kali fail <code>scripts\Start-ADB-Bridge.bat</code> sekali, kemudian klik <strong>Semak &amp; Connect 5555</strong>.</li>
+                <li>Jika guna Chrome biasa tanpa Overlay Station, klik dua kali fail <code>scripts\Start-ADB-Bridge.bat</code> sekali, kemudian klik <strong>Imbas Semua ADB</strong>.</li>
+                <li><strong>Telefon USB / Third-Party:</strong> hidupkan <em>USB Debugging</em> &amp; tekan <em>Allow</em> pada telefon — ia terus muncul bertanda <code>USB</code>.</li>
+                <li><strong>Telefon WiFi (Wireless Debugging):</strong> masukkan <code>IP:Port</code> telefon (cth <code>192.168.1.20:5555</code>) pada kotak <strong>WiFi/Port</strong> dan klik <strong>+ Connect</strong>.</li>
               </ol>
             </div>
           )}
 
           {adbConfig.enabled && (
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 pt-2 border-t border-white/[0.07] items-end">
+            <>
+              <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/[0.07]">
+                <input
+                  type="text"
+                  value={customAdbTarget}
+                  onChange={(e) => setCustomAdbTarget(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') handleConnectCustomAdb();
+                  }}
+                  placeholder="Sambung WiFi / Port tersuai (cth 192.168.1.20:5555)"
+                  className="h-8 flex-1 min-w-[220px] bg-[#141418] border border-white/10 rounded-lg px-2.5 text-[11px] font-mono text-white placeholder:text-zinc-500"
+                />
+                <button
+                  type="button"
+                  onClick={handleConnectCustomAdb}
+                  className="h-8 px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-[11px] font-semibold text-zinc-200 cursor-pointer shrink-0"
+                  title="Sambung peranti Android WiFi (Wireless Debugging) atau port emulator tersuai"
+                >
+                  + Connect WiFi/Port
+                </button>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 pt-2 items-end">
               <div className="space-y-1">
                 <label className="block text-[10px] font-mono text-zinc-400">
                   {captureMode === 'dual' ? `Peranti ADB · ${adbConfig.devices.length} dikesan` : `Peranti ADB (${adbConfig.devices.length})`}
@@ -6270,6 +6298,7 @@ export default function LiveCapturePanel({
                 </button>
               </div>
             </div>
+            </>
           )}
         </div>
       )}
