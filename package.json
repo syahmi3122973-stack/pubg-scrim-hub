@@ -10,6 +10,7 @@
     "preview": "vite preview",
     "adb-bridge": "node scripts/adb-bridge.mjs",
     "craft-bridge": "node scripts/photocraft-bridge.mjs",
+    "test:ocr-golden": "python scripts/golden-ocr-check.py",
     "deploy:edge": "npx supabase functions deploy extract-scrim-standings --remote=wfktlfhxqebvbwrjgmox --no-verify-jwt --yes",
     "deploy:realtime": "npx wrangler deploy --config cloudflare/realtime-worker/wrangler.toml"
   },

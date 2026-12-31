@@ -8,6 +8,8 @@ import {
   Camera,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Crown,
   Download,
@@ -20,6 +22,7 @@ import {
   RefreshCw,
   RotateCcw,
   ShieldAlert,
+  ShieldCheck,
   Sliders,
   Upload,
   Video,
@@ -71,6 +74,7 @@ import { LiveForensicRecorder, setActiveForensicRecorder } from './liveForensicR
 
 const CROP_STORAGE_KEY = 'scrimhub_live_capture_crops_v3';
 const ENGINE_SOURCE_STORAGE_KEY = 'scrimhub_capture_engine_source_v1';
+const RECALL_OVERRIDE_STORAGE_KEY = 'scrimhub_live_recall_override_v1';
 const DEBUG_HISTORY_KEY = 'scrimhub_live_debug_history_v1';
 const MATCH_STORE_PREFIX = 'scrimhub_live_match_store_v1:';
 
@@ -629,11 +633,33 @@ export default function LiveCapturePanel({
   const adbConfigRef = useRef(adbConfig);
   const captureModeRef = useRef(captureMode);
   const intervalMsRef = useRef(intervalMs);
+  const [recallOverride, setRecallOverride] = useState(() => {
+    try {
+      const saved = localStorage.getItem(RECALL_OVERRIDE_STORAGE_KEY);
+      return saved === 'on' || saved === 'off' ? saved : 'auto';
+    } catch {
+      return 'auto';
+    }
+  });
+  const [preflightOpen, setPreflightOpen] = useState(false);
   const activeMatchMapName = String(
     matches?.[activeMatchIdx]?.map || standings?.matches?.[activeMatchIdx]?.map || ''
   ).trim();
-  const isRondoRecallMode = /rondo/i.test(activeMatchMapName);
+  const isMapRondo = /rondo/i.test(activeMatchMapName);
+  const isRondoRecallMode =
+    recallOverride === 'on' ? true : recallOverride === 'off' ? false : isMapRondo;
   const rondoRecallModeRef = useRef(isRondoRecallMode);
+  const handleCycleRecallOverride = useCallback(() => {
+    setRecallOverride((prev) => {
+      const next = prev === 'auto' ? 'on' : prev === 'on' ? 'off' : 'auto';
+      try {
+        localStorage.setItem(RECALL_OVERRIDE_STORAGE_KEY, next);
+      } catch {
+        // Ignore storage error
+      }
+      return next;
+    });
+  }, []);
   const endgameTurboRef = useRef(false);
   const adbZoneRef = useRef('top');
   const adbScrollMemRef = useRef(createAdbScrollMemory('default'));
@@ -807,6 +833,80 @@ export default function LiveCapturePanel({
       }),
     [sourceMeta, rows, bridgeConnected, captureMode, adbConfig, replayState.active, replayState.playing]
   );
+
+  const preflightChecks = useMemo(() => {
+    const activeSources = ['A', 'B', 'C']
+      .map((k) => ({ key: k, meta: sourceMeta?.[k] }))
+      .filter((s) => Boolean(s.meta?.streamActive));
+    const lowResSrc = activeSources.filter(
+      (s) => Number(s.meta?.width) > 0 && Number(s.meta?.height) > 0 && Number(s.meta.height) < 700
+    );
+    const activeTeamRows = getActiveSheetRows(rows).rows;
+    const withIgn = activeTeamRows.filter(
+      (r) => String(r?.players || '').split(',').map((p) => p.trim()).filter((p) => p.length >= 2).length >= 2
+    ).length;
+    const adbReady = Boolean(adbConfig?.bridgeOnline && adbConfig?.serial);
+    return [
+      {
+        id: 'res',
+        ok: activeSources.length > 0 && lowResSrc.length === 0,
+        label: 'Resolusi Skrin',
+        detail:
+          activeSources.length === 0
+            ? 'Belum ada sumber aktif (sambung A/B/C)'
+            : lowResSrc.length > 0
+            ? `${lowResSrc.map((s) => `${s.key}:${s.meta.width}×${s.meta.height}`).join(', ')} (<720p, elak wireless blur)`
+            : activeSources.map((s) => `${s.key}:${s.meta.width}×${s.meta.height}`).join(' · '),
+      },
+      {
+        id: 'sync',
+        ok: syncMode === 'live',
+        label: 'Mod Sync',
+        detail: syncMode === 'live' ? 'Live Sync aktif → Cloud / OBS Salad' : 'Mod Preview (data belum masuk OBS)',
+      },
+      {
+        id: 'roster',
+        ok: activeTeamRows.length >= 2 && withIgn === activeTeamRows.length,
+        label: 'Roster & IGN',
+        detail:
+          activeTeamRows.length < 2
+            ? 'Isi sekurang-kurangnya 2 team dalam Sheets'
+            : withIgn === activeTeamRows.length
+            ? `${withIgn}/${activeTeamRows.length} team lengkap IGN`
+            : `${withIgn}/${activeTeamRows.length} team ada IGN (risiko salah padan OCR Result)`,
+      },
+      {
+        id: 'recall',
+        ok: true,
+        label: 'Recall Mode',
+        detail: isRondoRecallMode
+          ? recallOverride === 'on'
+            ? 'ON (Manual) — siling kill statik dimatikan'
+            : 'ON (Auto Rondo) — siling kill statik dimatikan'
+          : recallOverride === 'off'
+          ? 'OFF (Manual) — siling kill statik aktif'
+          : `OFF (${activeMatchMapName || 'Classic'}) — klik Recall untuk Event Recall`,
+      },
+      {
+        id: 'scroll',
+        ok: true,
+        label: 'Android / iOS Scroll',
+        detail: adbReady
+          ? `ADB Ready (${adbConfig.serial}) — auto-scroll aktif`
+          : 'Tanpa ADB (iPhone/iPad atau scroll manual + OCR Result)',
+      },
+      {
+        id: 'phone',
+        ok: true,
+        info: true,
+        label: 'Tetapan Telefon',
+        detail: 'Do Not Disturb ON · Bahasa Game: English · Tutup True Tone / Eye Comfort',
+      },
+    ];
+  }, [sourceMeta, rows, syncMode, adbConfig, isRondoRecallMode, recallOverride, activeMatchMapName]);
+  const preflightPassCount = preflightChecks.filter((c) => c.ok && !c.info).length;
+  const preflightCoreTotal = preflightChecks.filter((c) => !c.info).length;
+  const preflightHasWarn = preflightPassCount < preflightCoreTotal;
 
   const refreshAdbStatus = useCallback(async (autoConnectIfEmpty = false) => {
     let status = await probeAdbBridge();
@@ -6142,13 +6242,68 @@ export default function LiveCapturePanel({
               <span>Live Sync</span>
             </button>
           </div>
-          {isRondoRecallMode && (
-            <span
-              className="px-2.5 py-1 rounded-full bg-cyan-500/12 text-[10px] font-semibold text-cyan-300 inline-flex items-center gap-1 whitespace-nowrap"
-              title="Map Rondo dikesan automatik — pemain yang mati boleh direcall maksimum 1× (kematian ke-2 kekal)"
-            >
-              <span>Rondo · Recall 1×</span>
+          <button
+            type="button"
+            onClick={handleCycleRecallOverride}
+            className={`px-2.5 py-1 rounded-full text-[10px] font-semibold inline-flex items-center gap-1 whitespace-nowrap transition cursor-pointer border ${
+              isRondoRecallMode
+                ? 'bg-cyan-500/15 border-cyan-400/35 text-cyan-200 hover:bg-cyan-500/25'
+                : 'bg-white/[0.04] border-white/[0.08] text-zinc-400 hover:text-white'
+            }`}
+            title="Klik untuk tukar Recall Mode: AUTO (auto-ON bila map Rondo) → ON (paksa ON untuk Event Recall Erangel/Miramar) → OFF (paksa OFF)"
+          >
+            <span>
+              Recall: {recallOverride === 'auto' ? (isRondoRecallMode ? 'AUTO · ON' : 'AUTO') : recallOverride.toUpperCase()}
             </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setPreflightOpen((v) => !v)}
+            aria-expanded={preflightOpen}
+            className={`px-2.5 py-1 rounded-full text-[10px] font-semibold inline-flex items-center gap-1 whitespace-nowrap transition cursor-pointer border ${
+              preflightHasWarn
+                ? 'bg-amber-500/12 border-amber-400/35 text-amber-200 hover:bg-amber-500/20'
+                : 'bg-emerald-500/12 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/20'
+            }`}
+            title="Buka Pre-Flight Checklist sebelum mula live (Resolusi, Sync, Roster/IGN, Recall, Android/iOS)"
+          >
+            {preflightHasWarn ? (
+              <AlertTriangle className="w-3 h-3 text-amber-300" />
+            ) : (
+              <ShieldCheck className="w-3 h-3 text-emerald-300" />
+            )}
+            <span>
+              Pre-Flight {preflightPassCount}/{preflightCoreTotal}
+            </span>
+            {preflightOpen ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+          </button>
+          {preflightOpen && (
+            <div className="w-full p-2.5 rounded-xl bg-zinc-950/90 border border-white/[0.08] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+              {preflightChecks.map((item) => (
+                <div
+                  key={item.id}
+                  className={`px-2.5 py-2 rounded-lg border flex items-start gap-2 ${
+                    item.info
+                      ? 'bg-sky-500/[0.06] border-sky-400/20'
+                      : item.ok
+                      ? 'bg-emerald-500/[0.06] border-emerald-400/20'
+                      : 'bg-amber-500/[0.08] border-amber-400/30'
+                  }`}
+                >
+                  {item.info ? (
+                    <HelpCircle className="w-3.5 h-3.5 text-sky-300 shrink-0 mt-0.5" />
+                  ) : item.ok ? (
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                  ) : (
+                    <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0 mt-0.5" />
+                  )}
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-bold text-zinc-100 leading-tight">{item.label}</div>
+                    <div className="text-[10px] text-zinc-400 leading-snug mt-0.5">{item.detail}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
           )}
           {isRunning && syncMode === 'preview' && (
             <div className="w-full px-3 py-2 rounded-xl bg-amber-500/12 flex flex-wrap items-center justify-between gap-2">
