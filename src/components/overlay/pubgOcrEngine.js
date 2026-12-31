@@ -843,47 +843,79 @@ export async function extractAttendanceFromFiles(
 }
 
 /**
- * Finds the gold vertical divider + left/right result table bounds in PUBG Match Result screenshots.
+ * Finds the continuous vertical gold divider spine between Left (#1/#2) and Right (#3+) columns.
+ * Uses longest contiguous run (allowing small inter-card breaks) so the top-center yellow
+ * "PUBG MOBILE" logo never pulls splitX/splitTop upward on letterboxed PhoneCast/iPad frames.
  */
-function detectResultTableGeometry(ctx, width, height) {
+function findResultGoldSpine(imgData, width, height) {
   let bestSplitX = Math.round(width * 0.525);
+  let bestRun = 0;
   let bestGoldCount = 0;
   let splitTop = Math.round(height * 0.178);
   let splitBottom = Math.round(height * 0.86);
+  const yStart = Math.round(height * 0.12);
+  const yEnd = Math.round(height * 0.92);
+  const maxGapPx = Math.max(8, Math.round(height * 0.018));
 
-  const imgData = ctx.getImageData(0, 0, width, height).data;
   for (let x = Math.round(width * 0.4); x <= Math.round(width * 0.62); x += 1) {
-    let count = 0;
-    let firstY = height;
-    let lastY = 0;
-    for (let y = Math.round(height * 0.12); y <= Math.round(height * 0.92); y += 2) {
+    let runStart = -1;
+    let lastHitY = -1;
+    let runHits = 0;
+    let colBestRun = 0;
+    let colBestHits = 0;
+    let colBestTop = yStart;
+    let colBestBottom = yStart;
+
+    for (let y = yStart; y <= yEnd; y += 2) {
       const idx = (y * width + x) * 4;
       const r = imgData[idx];
       const g = imgData[idx + 1];
       const b = imgData[idx + 2];
       if (r > 140 && g > 100 && b < 85 && r - b > 75) {
-        count += 1;
-        if (y < firstY) firstY = y;
-        if (y > lastY) lastY = y;
+        if (runStart < 0 || y - lastHitY > maxGapPx) {
+          runStart = y;
+          runHits = 1;
+        } else {
+          runHits += 1;
+        }
+        lastHitY = y;
+        const span = lastHitY - runStart;
+        if (span > colBestRun || (span === colBestRun && runHits > colBestHits)) {
+          colBestRun = span;
+          colBestHits = runHits;
+          colBestTop = runStart;
+          colBestBottom = lastHitY;
+        }
       }
     }
-    if (count > bestGoldCount) {
-      bestGoldCount = count;
+
+    if (colBestRun > bestRun || (colBestRun === bestRun && colBestHits > bestGoldCount)) {
+      bestRun = colBestRun;
+      bestGoldCount = colBestHits;
       bestSplitX = x;
-      if (count > 20) {
-        splitTop = firstY;
-        splitBottom = lastY;
+      if (colBestHits > 20) {
+        splitTop = colBestTop;
+        splitBottom = colBestBottom;
       }
     }
   }
 
+  return { bestSplitX, bestGoldCount, splitTop, splitBottom };
+}
+
+/**
+ * Finds the gold vertical divider + left/right result table bounds in PUBG Match Result screenshots.
+ */
+function detectResultTableGeometry(ctx, width, height) {
+  const imgData = ctx.getImageData(0, 0, width, height).data;
+  const { bestSplitX, splitTop, splitBottom } = findResultGoldSpine(imgData, width, height);
+
   const panelH = Math.max(120, splitBottom - splitTop);
   const hudW = Math.min(width, Math.round(height * 1.88));
-  const hudLeft = Math.round((width - hudW) / 2);
   const rightPanelX = bestSplitX + 2;
-  // Detect actual right edge of gold cards so any screen (Infinix 20:9, iPhone 19.5:9, ROG 21:9, iPad 4:3, emulator 16:9) matches 1:1
+  // Detect actual right edge of gold cards so any screen (PhoneCast letterbox, Infinix 20:9, iPhone 19.5:9, ROG 21:9, iPad 4:3, emulator 16:9) matches 1:1
   const fallbackRightW = Math.min(width - rightPanelX - 4, Math.round(hudW * 0.445));
-  const minRightW = Math.round(hudW * 0.34);
+  const minRightW = Math.round(hudW * 0.24);
   const maxRightW = Math.min(width - rightPanelX - 4, Math.round(hudW * 0.49));
   let detectedRightEnd = 0;
   const edgeY0 = Math.max(0, splitTop + 12);
@@ -910,11 +942,35 @@ function detectResultTableGeometry(ctx, width, height) {
     detectedRightEnd >= minRightW && detectedRightEnd <= maxRightW
       ? detectedRightEnd
       : fallbackRightW;
-  // Mirror measured table width symmetrically onto left (#1/#2) panel so notches/sidebars never skew crop bounds
-  const leftPanelX =
-    detectedRightEnd >= minRightW && detectedRightEnd <= maxRightW
-      ? Math.max(hudLeft, bestSplitX - 4 - rightPanelW)
-      : Math.max(hudLeft, Math.round(bestSplitX - hudW * 0.435));
+  // Left (#1/#2) cards in PUBG Mobile are ~1.155x wider than right (#3+) cards because of the trophy/rank gutter.
+  // Detect the real vertical bronze/gold left border of Card #1 first so IGN crops never clip on any device.
+  const hasRealRightW = detectedRightEnd >= minRightW && detectedRightEnd <= maxRightW;
+  const approxLeftW = hasRealRightW
+    ? Math.round(rightPanelW * 1.155)
+    : Math.round(hudW * 0.435);
+  let leftPanelX = Math.max(0, bestSplitX - 4 - approxLeftW);
+  if (hasRealRightW) {
+    const lScanMin = Math.max(0, Math.round(bestSplitX - 4 - rightPanelW * 1.26));
+    const lScanMax = Math.max(lScanMin, Math.round(bestSplitX - 4 - rightPanelW * 1.05));
+    const lY0 = Math.max(0, splitTop + 6);
+    const lY1 = Math.min(height, splitTop + Math.round(panelH * 0.4));
+    for (let x = lScanMin; x <= lScanMax; x += 1) {
+      let borderHits = 0;
+      let total = 0;
+      for (let y = lY0; y < lY1; y += 4) {
+        const idx = (y * width + x) * 4;
+        const r = imgData[idx];
+        const g = imgData[idx + 1];
+        const b = imgData[idx + 2];
+        if (r - b > 16 && (r + g + b) / 3 > 18) borderHits += 1;
+        total += 1;
+      }
+      if (total > 0 && borderHits / total >= 0.55) {
+        leftPanelX = x;
+        break;
+      }
+    }
+  }
   const leftPanelW = Math.max(80, bestSplitX - leftPanelX - 4);
 
   const rightTop = Math.max(0, splitTop - 4);
@@ -1319,10 +1375,10 @@ async function readIsolatedDigitCandidate(worker, lineCanvas, lineHint = null) {
  * and PUBG Mobile singular/plural grammar checks ("1 elimination" vs "X eliminations").
  */
 async function recognizeKillsInRow(worker, canvas, band, x, w, isGoldBg) {
-  // Gold cards (#3+) clear emulator crate button (~0.719) & keep wide margin on Infinix/iPhone (~0.812).
-  // Dark cards (#1/#2) have no crate button, so widen left to 0.66 to keep 100% margin even on iPad 4:3!
+  // Gold cards (#3+) clear emulator crate button (~0.719) & PhoneCast white scrollbar (~0.985+).
+  // Dark cards (#1/#2) have no crate button or scrollbar, so keep wide 0.66..0.995 margin even on iPad 4:3.
   const kStart = isGoldBg ? 0.72 : 0.66;
-  const kWidth = isGoldBg ? 0.275 : 0.335;
+  const kWidth = isGoldBg ? 0.255 : 0.335;
   const kx = x + w * kStart;
   const kw = w * kWidth;
   const padY = Math.max(1, Math.round(band.h * 0.085));
@@ -1445,7 +1501,7 @@ async function readRankBlockFromRegion(
   const ignBands = detectActiveRowBands(ctx, x + w * 0.2, y + h * 0.04, w * 0.44, h * 0.92, 4, isGoldBg);
   // Also scan the right "X eliminations" column so players with blank/invisible IGNs (e.g. Rank 18 row 4: "2 eliminations") are never skipped
   const killStart = isGoldBg ? 0.72 : 0.66;
-  const killWidth = isGoldBg ? 0.275 : 0.335;
+  const killWidth = isGoldBg ? 0.255 : 0.335;
   const killBands = detectActiveRowBands(ctx, x + w * killStart, y + h * 0.04, w * killWidth, h * 0.92, 4, isGoldBg);
   const bands = [...ignBands];
   for (const kb of killBands) {
@@ -1974,30 +2030,7 @@ export function detectPostMatchResultScreen(ctx, width, height) {
   const imgData = ctx.getImageData(0, 0, width, height).data;
 
   // 1. Check solid vertical yellow/gold spine separating Left (#1/#2) and Right (#3..#19) columns
-  let bestGoldCount = 0;
-  let splitTop = height;
-  let splitBottom = 0;
-  for (let x = Math.round(width * 0.4); x <= Math.round(width * 0.62); x += 1) {
-    let count = 0;
-    let firstY = height;
-    let lastY = 0;
-    for (let y = Math.round(height * 0.12); y <= Math.round(height * 0.92); y += 2) {
-      const idx = (y * width + x) * 4;
-      const r = imgData[idx];
-      const g = imgData[idx + 1];
-      const b = imgData[idx + 2];
-      if (r > 140 && g > 100 && b < 85 && r - b > 75) {
-        count += 1;
-        if (y < firstY) firstY = y;
-        if (y > lastY) lastY = y;
-      }
-    }
-    if (count > bestGoldCount) {
-      bestGoldCount = count;
-      splitTop = firstY;
-      splitBottom = lastY;
-    }
-  }
+  const { bestGoldCount, splitTop, splitBottom } = findResultGoldSpine(imgData, width, height);
   const minSpineSamples = Math.max(32, Math.round(height * 0.08));
   if (bestGoldCount < minSpineSamples || splitBottom - splitTop < height * 0.45) {
     return null;
