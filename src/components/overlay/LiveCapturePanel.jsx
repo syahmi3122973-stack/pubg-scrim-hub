@@ -642,6 +642,7 @@ export default function LiveCapturePanel({
     }
   });
   const [preflightOpen, setPreflightOpen] = useState(false);
+  const [shotFlashSrc, setShotFlashSrc] = useState('');
   const activeMatchMapName = String(
     matches?.[activeMatchIdx]?.map || standings?.matches?.[activeMatchIdx]?.map || ''
   ).trim();
@@ -5436,6 +5437,48 @@ export default function LiveCapturePanel({
     };
   }, [activeMatchIdx, matches, captureMode, syncMode, intervalMs, endgameTurbo, adbConfig, health, sourceMeta, trackedSlots, sortedTracked, eventLog]);
 
+  const handleScreenshotSource = useCallback(
+    (slotKey) => {
+      const video = videoRefs.current[slotKey];
+      if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) {
+        appendLog('warn', `Sumber ${slotKey} belum sedia untuk screenshot — pastikan tingkap aktif & tidak diminimumkan.`);
+        return;
+      }
+      const c = document.createElement('canvas');
+      c.width = video.videoWidth;
+      c.height = video.videoHeight;
+      const ctx = c.getContext('2d');
+      if (!ctx) return;
+      ctx.drawImage(video, 0, 0, c.width, c.height);
+
+      const now = new Date();
+      const pad = (n) => String(n).padStart(2, '0');
+      const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+      const mNo = activeMatchIdxRef.current + 1;
+      const mapSlug = String(activeMatchMapName || 'match').toLowerCase().replace(/[^a-z0-9]+/g, '') || 'match';
+      const filename = `scrimhub_m${mNo}_${mapSlug}_${slotKey}_${stamp}.png`;
+
+      c.toBlob((blob) => {
+        if (!blob) {
+          appendLog('error', `Gagal jana PNG screenshot untuk Sumber ${slotKey}.`);
+          return;
+        }
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1500);
+        setShotFlashSrc(slotKey);
+        setTimeout(() => setShotFlashSrc((cur) => (cur === slotKey ? '' : cur)), 1200);
+        appendLog('info', `Screenshot Sumber ${slotKey} disimpan (${c.width}×${c.height}): ${filename}`);
+      }, 'image/png');
+    },
+    [activeMatchMapName, appendLog]
+  );
+
   const handleDownloadSnapshotFrames = () => {
     const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
     let savedCount = 0;
@@ -5506,13 +5549,32 @@ export default function LiveCapturePanel({
               <span>{meta.streamActive ? 'Tukar Tingkap' : 'Pilih Tingkap'}</span>
             </button>
             {meta.streamActive && (
-              <button
-                type="button"
-                onClick={() => stopSourceStream(slotKey)}
-                className="h-8 px-2.5 rounded-lg bg-white/[0.05] hover:bg-rose-500/20 border border-white/[0.08] text-zinc-300 hover:text-rose-200 text-xs font-semibold transition cursor-pointer"
-              >
-                Putus
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => handleScreenshotSource(slotKey)}
+                  title={`Simpan screenshot PNG resolusi penuh dari Sumber ${slotKey} (fallback manual untuk upload Results Akhir)`}
+                  aria-label={`Screenshot Sumber ${slotKey}`}
+                  className={`h-8 w-8 rounded-lg border inline-flex items-center justify-center transition cursor-pointer ${
+                    shotFlashSrc === slotKey
+                      ? 'bg-emerald-500/25 border-emerald-400/50 text-emerald-300'
+                      : 'bg-white/[0.05] hover:bg-white/[0.12] border-white/[0.08] text-zinc-200 hover:text-white'
+                  }`}
+                >
+                  {shotFlashSrc === slotKey ? (
+                    <Check className="w-3.5 h-3.5" />
+                  ) : (
+                    <Camera className="w-3.5 h-3.5" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => stopSourceStream(slotKey)}
+                  className="h-8 px-2.5 rounded-lg bg-white/[0.05] hover:bg-rose-500/20 border border-white/[0.08] text-zinc-300 hover:text-rose-200 text-xs font-semibold transition cursor-pointer"
+                >
+                  Putus
+                </button>
+              </>
             )}
           </div>
         </div>
