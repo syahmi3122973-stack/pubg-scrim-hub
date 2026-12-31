@@ -304,7 +304,7 @@ export function autoDetectSpectatorGrid(ctx, width, height, crop = EMULATOR_CROP
   const rowLuma = new Float32Array(vh);
   const rowText = new Uint16Array(vh);
   const xStart = Math.round(vw * 0.06);
-  const xEnd = Math.round(vw * 0.68);
+  const xEnd = Math.round(vw * 0.72);
   for (let y = 0; y < vh; y += 2) {
     let sum = 0;
     let cnt = 0;
@@ -332,9 +332,10 @@ export function autoDetectSpectatorGrid(ctx, width, height, crop = EMULATOR_CROP
   let bestY = null;
   let bestYScore = -Infinity;
 
-  for (let y0 = Math.round(vh * 0.122); y0 <= Math.round(vh * 0.22); y0 += 2) {
-    for (let rH = Math.round(vh * 0.228); rH <= Math.round(vh * 0.275); rH += 3) {
-      for (let gY = Math.max(3, Math.round(vh * 0.01)); gY <= Math.round(vh * 0.028); gY += 2) {
+  // Covers 16:9 emulators (y0~0.14, rH~0.258) AND letterboxed PhoneCast/scrcpy iOS/Android 20:9-21.5:9 (y0~0.20-0.24, rH~0.18-0.22)
+  for (let y0 = Math.round(vh * 0.122); y0 <= Math.round(vh * 0.26); y0 += 3) {
+    for (let rH = Math.round(vh * 0.175); rH <= Math.round(vh * 0.275); rH += 3) {
+      for (let gY = Math.max(3, Math.round(vh * 0.01)); gY <= Math.round(vh * 0.036); gY += 2) {
         const r2End = y0 + 3 * rH + 2 * gY;
         if (r2End > vh * 0.975) continue;
         const yGapTop = Math.max(1, y0 - Math.max(2, Math.round(gY * 0.5)));
@@ -427,11 +428,12 @@ export function autoDetectSpectatorGrid(ctx, width, height, crop = EMULATOR_CROP
 
   let bestX = null;
   let bestXScore = -Infinity;
-  for (let x0 = Math.round(vw * 0.014); x0 <= Math.round(vw * 0.085); x0 += 2) {
+  // Covers 16:9 emulators (x0~0.05) AND letterboxed PhoneCast/scrcpy iOS/Android 20:9-21.5:9 (x0~0.10-0.14)
+  for (let x0 = Math.round(vw * 0.014); x0 <= Math.round(vw * 0.155); x0 += 3) {
     for (let cW = Math.round(vw * 0.19); cW <= Math.round(vw * 0.31); cW += 3) {
       for (let gX = Math.max(4, Math.round(vw * 0.01)); gX <= Math.round(vw * 0.028); gX += 2) {
         const c2End = x0 + 3 * cW + 2 * gX;
-        if (c2End > vw * 0.95) continue;
+        if (c2End > vw * 0.96) continue;
         const gxL = Math.max(0, x0 - Math.max(2, Math.round(gX * 0.5)));
         const gx01 = x0 + cW + Math.round(gX * 0.5);
         const gx12 = x0 + 2 * cW + gX + Math.round(gX * 0.5);
@@ -452,21 +454,29 @@ export function autoDetectSpectatorGrid(ctx, width, height, crop = EMULATOR_CROP
           let lowN = 0;
           let elimTxt = 0;
           let midGapTxt = 0;
+          let edgeOutL = 0;
+          let edgeOutR = 0;
           for (let x = cs + 3; x < cs + cW - 3; x += 3) {
             lowSum += colBgLow[x];
             lowN += 1;
             if (x >= cs + cW * 0.72 && x <= cs + cW * 0.96) elimTxt += colText[x];
             if (x >= cs + cW * 0.52 && x <= cs + cW * 0.68) midGapTxt += colText[x];
           }
+          // Measure brightness strictly at the inner edges so colored slot digits (left) & "Eliminations" (right) are never sliced off
+          edgeOutL = (colBgLow[Math.min(vw - 1, cs + 4)] + colBgLow[Math.min(vw - 1, cs + 7)]) / 2;
+          edgeOutR = (colBgLow[Math.max(0, cs + cW - 4)] + colBgLow[Math.max(0, cs + cW - 7)]) / 2;
           const cBg = lowN ? lowSum / lowN : 40;
           const leftE = c === 0 ? edgeL : c === 1 ? edge01 : edge12;
           const rightE = c === 0 ? edge01 : c === 1 ? edge12 : edgeR;
-          stepSharp += Math.min(22, Math.max(0, leftE - cBg)) + Math.min(22, Math.max(0, rightE - cBg));
+          stepSharp +=
+            Math.min(22, Math.max(0, leftE - Math.max(cBg, edgeOutL))) +
+            Math.min(22, Math.max(0, rightE - Math.max(cBg, edgeOutR)));
           if (elimTxt >= 6) elimAligned += 1;
           if (elimTxt > midGapTxt) slotInBox += 1;
         }
         const gapTextPen = (colText[gx01] + colText[gx12]) * 8 + (colText[gxL] + colText[gxR]) * 2;
-        const score = stepSharp * 2.5 + elimAligned * 30 + slotInBox * 10 - gapTextPen;
+        // Prefer tight real inter-card gaps (~1.4-1.8%) over shrunk boxes with bloated gaps
+        const score = stepSharp * 3.0 + elimAligned * 30 + slotInBox * 10 - gapTextPen - gX * 1.1;
         if (score > bestXScore) {
           bestXScore = score;
           bestX = { x0, cW, gX, c2End };
