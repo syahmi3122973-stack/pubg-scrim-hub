@@ -3246,6 +3246,14 @@ export default function LiveCapturePanel({
                   stableRemainingPlayers <= Math.min(100, stableRemainingTeams * 4)))
                 ? stableRemainingPlayers
                 : null;
+            // Forward recall mode + detect late-join mid-match so existing desktop .exe Rust observer
+            // never locks initial_players to a low mid-game Remaining count (e.g. Rem=13 -> ABOVE_CEILING_HARD spam).
+            const isLateJoinMidMatch =
+              !initialPlayersRef.current &&
+              ((safeRemPlayers !== null && safeRemPlayers < Math.max(12, totalSquads * 3)) ||
+                elimCountRef.current > 0 ||
+                obsCards.some((c) => c.isDimmed && c.hasElimsBadge));
+            const observeRecallEnabled = Boolean(rondoRecallModeRef.current || isLateJoinMidMatch);
             const observeMatchId =
               replayActiveRef.current && replayMatchIdRef.current
                 ? replayMatchIdRef.current
@@ -3263,6 +3271,7 @@ export default function LiveCapturePanel({
                 isPostMatchResult: Boolean(primaryScan?.isPostMatchResult),
                 remainingPlayers: safeRemPlayers,
                 remainingTeams: stableRemainingTeams,
+                recallEnabled: observeRecallEnabled,
                 cards: obsCards,
               }),
             });
