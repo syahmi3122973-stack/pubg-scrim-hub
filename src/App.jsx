@@ -690,6 +690,45 @@ const WHY_SWITCH_FAQS = [
   }
 ];
 
+const HASH_TAB_PATHS = {
+  standings: '/history',
+  leaderboard: '/history',
+  history: '/history',
+  teams: '/teams',
+  database: '/teams',
+  hosts: '/hosts',
+  showcase: '/showcase',
+  about: '/about',
+  privacy: '/privacy',
+  terms: '/terms',
+  admin: '/admin',
+  'scrim-data': '/scrim-data',
+  scorer: '/scorer',
+  profile: '/profile',
+  station: '/station',
+  register: '/register',
+  status: '/status',
+  'portal-tournament': '/portal-tournament',
+  overlay: '/overlay',
+  deck: '/deck',
+  'vision-manager': '/vision-manager',
+  'self-test': '/self-test',
+  'overlay-studio': '/overlay-studio',
+  'overlay-standings': '/overlay-standings',
+  'overlay-caster': '/overlay-caster',
+  calibrator: '/calibrator',
+  'adb-calibrator': '/adb-calibrator',
+  'dataset-labeler': '/dataset-labeler',
+  engine: '/engine'
+};
+
+function tabFromPublicHash(hash) {
+  if (hash === 'standings' || hash === 'leaderboard') return 'history';
+  if (hash === 'database') return 'teams';
+  if (hash === 'home' || hash === 'playground') return 'playground';
+  return hash;
+}
+
 export default function App() {
   const [activeTab, setActiveTab] = useState(() => {
     try {
@@ -711,8 +750,17 @@ export default function App() {
       if (path === '/station' || path === '/overlay-station') return 'station';
       if (path === '/teams' || path.startsWith('/team/')) return 'teams';
       if (path === '/history' || path.startsWith('/scrim/')) return 'history';
+      if (path === '/scorer') return 'scorer';
+      if (path === '/admin') return 'admin';
+      if (path === '/scrim-data') return 'scrim-data';
+      if (path === '/hosts') return 'hosts';
+      if (path === '/showcase') return 'showcase';
+      if (path === '/about') return 'about';
+      if (path === '/privacy') return 'privacy';
+      if (path === '/terms') return 'terms';
+      if (path === '/profile') return 'profile';
       const hash = window.location.hash.replace('#', '').toLowerCase();
-      if (['playground', 'home', 'standings', 'leaderboard', 'history', 'teams', 'database', 'hosts', 'showcase', 'about', 'privacy', 'terms', 'admin', 'scrim-data', 'register', 'status', 'portal-tournament', 'overlay', 'deck', 'vision-manager', 'self-test', 'overlay-studio', 'overlay-standings', 'overlay-caster', 'calibrator', 'adb-calibrator', 'dataset-labeler', 'engine'].includes(hash)) {
+      if (['playground', 'home', 'standings', 'leaderboard', 'history', 'teams', 'database', 'hosts', 'showcase', 'about', 'privacy', 'terms', 'admin', 'scrim-data', 'scorer', 'profile', 'station', 'register', 'status', 'portal-tournament', 'overlay', 'deck', 'vision-manager', 'self-test', 'overlay-studio', 'overlay-standings', 'overlay-caster', 'calibrator', 'adb-calibrator', 'dataset-labeler', 'engine'].includes(hash)) {
         if (hash === 'standings' || hash === 'leaderboard') return 'history';
         if (hash === 'database') return 'teams';
         if (hash === 'home') return 'playground';
@@ -1008,10 +1056,36 @@ export default function App() {
       const hash = window.location.hash.replace('#', '').toLowerCase();
       if (hash === 'guide' || hash === 'panduan' || hash === 'tutorial') {
         setIsGuideModalOpen(true);
+        return;
+      }
+      if (hash in HASH_TAB_PATHS || hash === 'playground' || hash === 'home') {
+        const tab = tabFromPublicHash(hash);
+        const nextPath = HASH_TAB_PATHS[hash];
+        if (nextPath) {
+          const currentPath = window.location.pathname.replace(/\/+$/, '').toLowerCase() || '/';
+          if (currentPath !== nextPath) {
+            window.history.replaceState({ tab }, '', nextPath);
+          }
+        }
+        setActiveTab(tab);
       }
     };
     window.addEventListener('hashchange', handleHashChange);
     return () => window.removeEventListener('hashchange', handleHashChange);
+  }, []);
+
+  useEffect(() => {
+    try {
+      const hash = window.location.hash.replace('#', '').toLowerCase();
+      const nextPath = HASH_TAB_PATHS[hash];
+      if (!nextPath) return;
+      const currentPath = window.location.pathname.replace(/\/+$/, '').toLowerCase() || '/';
+      if (currentPath !== nextPath) {
+        window.history.replaceState(window.history.state, '', nextPath);
+      }
+    } catch {
+      // ignore
+    }
   }, []);
 
   const currentMatch = useMemo(() => {
@@ -6945,6 +7019,7 @@ export default function App() {
       }
       if (typeof window !== 'undefined' && window.history?.pushState) {
         const currentPath = window.location.pathname.replace(/\/+$/, '').toLowerCase();
+        const currentHash = window.location.hash.replace('#', '').toLowerCase();
         if (normalizedNext === 'register' && currentPath !== '/register') {
           window.history.pushState({ tab: 'register' }, '', '/register');
         } else if (normalizedNext === 'status' && currentPath !== '/status') {
@@ -6979,9 +7054,27 @@ export default function App() {
           window.history.pushState({ tab: 'teams' }, '', '/teams');
         } else if (normalizedNext === 'history' && currentPath !== '/history' && !currentPath.startsWith('/scrim/')) {
           window.history.pushState({ tab: 'history' }, '', '/history');
+        } else if (normalizedNext === 'scorer' && currentPath !== '/scorer') {
+          window.history.pushState({ tab: 'scorer' }, '', '/scorer');
+        } else if (normalizedNext === 'admin' && currentPath !== '/admin') {
+          window.history.pushState({ tab: 'admin' }, '', '/admin');
+        } else if (normalizedNext === 'scrim-data' && currentPath !== '/scrim-data') {
+          window.history.pushState({ tab: 'scrim-data' }, '', '/scrim-data');
+        } else if (normalizedNext === 'hosts' && currentPath !== '/hosts') {
+          window.history.pushState({ tab: 'hosts' }, '', '/hosts');
+        } else if (normalizedNext === 'showcase' && currentPath !== '/showcase') {
+          window.history.pushState({ tab: 'showcase' }, '', '/showcase');
+        } else if (normalizedNext === 'about' && currentPath !== '/about') {
+          window.history.pushState({ tab: 'about' }, '', '/about');
+        } else if (normalizedNext === 'privacy' && currentPath !== '/privacy') {
+          window.history.pushState({ tab: 'privacy' }, '', '/privacy');
+        } else if (normalizedNext === 'terms' && currentPath !== '/terms') {
+          window.history.pushState({ tab: 'terms' }, '', '/terms');
+        } else if (normalizedNext === 'profile' && currentPath !== '/profile') {
+          window.history.pushState({ tab: 'profile' }, '', '/profile');
         } else if (
-          !['register', 'status', 'portal-tournament', 'overlay', 'deck', 'vision-manager', 'self-test', 'overlay-studio', 'overlay-standings', 'overlay-caster', 'calibrator', 'adb-calibrator', 'dataset-labeler', 'engine', 'station', 'teams', 'history'].includes(normalizedNext) &&
-          (['/register', '/status', '/portal-tournament', '/overlay', '/deck', '/vision-manager', '/self-test', '/overlay-studio', '/overlay-standings', '/overlay-caster', '/calibrator', '/adb-calibrator', '/dataset-labeler', '/engine', '/station', '/overlay-station', '/teams', '/history'].includes(currentPath) || currentPath.startsWith('/team/') || currentPath.startsWith('/scrim/'))
+          !['register', 'status', 'portal-tournament', 'overlay', 'deck', 'vision-manager', 'self-test', 'overlay-studio', 'overlay-standings', 'overlay-caster', 'calibrator', 'adb-calibrator', 'dataset-labeler', 'engine', 'station', 'teams', 'history', 'scorer', 'admin', 'scrim-data', 'hosts', 'showcase', 'about', 'privacy', 'terms', 'profile'].includes(normalizedNext) &&
+          (['/register', '/status', '/portal-tournament', '/overlay', '/deck', '/vision-manager', '/self-test', '/overlay-studio', '/overlay-standings', '/overlay-caster', '/calibrator', '/adb-calibrator', '/dataset-labeler', '/engine', '/station', '/overlay-station', '/teams', '/history', '/scorer', '/admin', '/scrim-data', '/hosts', '/showcase', '/about', '/privacy', '/terms', '/profile'].includes(currentPath) || currentPath.startsWith('/team/') || currentPath.startsWith('/scrim/') || ['standings', 'leaderboard', 'history', 'teams', 'database', 'hosts', 'showcase', 'about', 'privacy', 'terms', 'admin', 'scrim-data', 'scorer', 'profile', 'station', 'register', 'status', 'portal-tournament', 'overlay', 'deck', 'vision-manager', 'self-test', 'overlay-studio', 'overlay-standings', 'overlay-caster', 'calibrator', 'adb-calibrator', 'dataset-labeler', 'engine'].includes(currentHash))
         ) {
           window.history.pushState({ tab: normalizedNext }, '', '/');
         }
@@ -7439,7 +7532,25 @@ export default function App() {
         const rawId = decodeURIComponent(window.location.pathname.replace(/\/+$/, '').slice(7));
         setActiveTab('history');
         setSelectedScrimId(rawId);
-      } else if (['register', 'status', 'portal-tournament', 'overlay', 'deck', 'vision-manager', 'self-test', 'overlay-studio', 'overlay-standings', 'overlay-caster', 'calibrator', 'adb-calibrator', 'dataset-labeler', 'engine', 'station', 'teams', 'history'].includes(activeTabRef.current)) {
+      } else if (path === '/scorer') {
+        setActiveTab('scorer');
+      } else if (path === '/admin') {
+        setActiveTab('admin');
+      } else if (path === '/scrim-data') {
+        setActiveTab('scrim-data');
+      } else if (path === '/hosts') {
+        setActiveTab('hosts');
+      } else if (path === '/showcase') {
+        setActiveTab('showcase');
+      } else if (path === '/about') {
+        setActiveTab('about');
+      } else if (path === '/privacy') {
+        setActiveTab('privacy');
+      } else if (path === '/terms') {
+        setActiveTab('terms');
+      } else if (path === '/profile') {
+        setActiveTab('profile');
+      } else if (['register', 'status', 'portal-tournament', 'overlay', 'deck', 'vision-manager', 'self-test', 'overlay-studio', 'overlay-standings', 'overlay-caster', 'calibrator', 'adb-calibrator', 'dataset-labeler', 'engine', 'station', 'teams', 'history', 'scorer', 'admin', 'scrim-data', 'hosts', 'showcase', 'about', 'privacy', 'terms', 'profile'].includes(activeTabRef.current)) {
         setSelectedTeamProfile('');
         setActiveTab('playground');
       }
