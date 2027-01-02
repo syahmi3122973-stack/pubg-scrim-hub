@@ -233,6 +233,7 @@ export default function WwcdBumperStudioSection({
   onTriggerWwcdBumper = null,
   onStopWwcdBumper = null,
   wwcdBumperEvent = null,
+  onOpenPlayerCutout = null,
 }) {
   const widgets = useMemo(() => mergeOverlayWidgets(config?.overlayWidgets), [config?.overlayWidgets]);
   const cfg = useMemo(() => mergeWwcdBumper(widgets.wwcdBumper), [widgets.wwcdBumper]);
@@ -305,6 +306,16 @@ export default function WwcdBumperStudioSection({
   const activeTeamMeta = useMemo(() => {
     return sheetsTeams.find((t) => t.id === selectedTeamId) || sheetsTeams[0] || FALLBACK_SAMPLE_TEAMS[0];
   }, [sheetsTeams, selectedTeamId]);
+
+  const activeTeamPlayerPhotos = useMemo(() => {
+    const rawRows = Array.isArray(config?.standings?.rows) ? config.standings.rows : [];
+    const matched =
+      rawRows.find((r) => activeTeamMeta?.id && String(r?.id) === String(activeTeamMeta.id)) ||
+      rawRows.find((r) => Number(r?.slot) === Number(activeTeamMeta?.slot)) ||
+      null;
+    const raw = Array.isArray(matched?.playerPhotos) ? matched.playerPhotos : [];
+    return raw.filter((p) => p && p.url).slice(0, 4);
+  }, [config?.standings?.rows, activeTeamMeta]);
 
   // Fallback generated crest cache per team ID
   const fallbackCrests = useMemo(() => {
@@ -1007,24 +1018,50 @@ export default function WwcdBumperStudioSection({
                 </div>
               </div>
 
-              {/* Template 2: Optional Squad Photo Cutout PNG + EffectCraft link badge */}
+              {/* Template 2: Linked Overall Player Photos + Optional Squad Photo Cutout PNG */}
               {isT2 && (
                 <div className="rounded-xl bg-[#1a150e] border border-[#E4BE84]/25 p-3 space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[10px] font-bold uppercase tracking-wider text-[#E4BE84]">
                       Template 2 · Foto Skuad (Pilihan)
                     </span>
-                    <span className="text-[9px] font-mono text-zinc-400">
-                      EffectCraft Master Disambung
+                    <span className="text-[9px] font-mono text-emerald-400">
+                      Link Overall · {activeTeamPlayerPhotos.length}/4
                     </span>
                   </div>
                   <p className="text-[11px] text-zinc-400 leading-snug">
-                    Muat naik PNG cutout skuad (latar lutsinar) untuk menggantikan logo tengah. Jika kosong, logo sebenar team dari Sheets dipaparkan automatik.
+                    Bersambung terus dengan gambar player di <strong className="text-zinc-200">Overall Ranking</strong> ({activeTeamMeta?.teamName || 'Team'}). Bila team ini menang WWCD, foto player dipaparkan automatik.
                   </p>
-                  <div className="flex items-center gap-2">
-                    <label className="flex-1 min-h-[34px] px-3 rounded-lg bg-[#E4BE84] hover:bg-[#ecd0a0] text-[#1A1008] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition">
+                  {activeTeamPlayerPhotos.length > 0 && (
+                    <div className="flex items-center gap-1.5 py-1">
+                      {activeTeamPlayerPhotos.map((p, idx) => (
+                        <img
+                          key={p.id || p.slotIdx || idx}
+                          src={p.url}
+                          alt=""
+                          className="w-10 h-10 rounded-lg object-contain bg-black/50 border border-[#E4BE84]/30"
+                        />
+                      ))}
+                    </div>
+                  )}
+                  {onOpenPlayerCutout && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenPlayerCutout(activeTeamMeta?.id || null)}
+                      className="w-full min-h-[36px] px-3 rounded-lg bg-[#E4BE84] hover:bg-[#ecd0a0] text-[#1A1008] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition"
+                    >
+                      <ImageIcon className="w-3.5 h-3.5" />
+                      <span>
+                        {activeTeamPlayerPhotos.length > 0
+                          ? `Edit Foto Player (${activeTeamPlayerPhotos.length}/4)`
+                          : 'Isi Foto Player (Overall)'}
+                      </span>
+                    </button>
+                  )}
+                  <div className="flex items-center gap-2 pt-1 border-t border-white/[0.06]">
+                    <label className="flex-1 min-h-[34px] px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.11] text-zinc-200 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition">
                       <Upload className="w-3.5 h-3.5" />
-                      <span>{cfg.t2SquadPhotoDataUrl ? 'Tukar PNG Skuad' : 'Muat Naik PNG Skuad'}</span>
+                      <span>{cfg.t2SquadPhotoDataUrl ? 'Tukar PNG Override' : 'Upload PNG Override'}</span>
                       <input
                         type="file"
                         accept="image/*"
@@ -1052,7 +1089,7 @@ export default function WwcdBumperStudioSection({
                     )}
                   </div>
                   <div className="text-[10px] font-mono text-zinc-500 truncate">
-                    Projek: WWCD_Bumper_Template2.ecproj
+                    Sumber: row.playerPhotos · WWCD_Bumper_Template2.ecproj
                   </div>
                 </div>
               )}

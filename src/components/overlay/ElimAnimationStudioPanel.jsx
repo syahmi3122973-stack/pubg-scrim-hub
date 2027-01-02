@@ -373,6 +373,7 @@ export default function ElimAnimationStudioPanel({
             onTriggerWwcdBumper={onTriggerWwcdBumper}
             onStopWwcdBumper={onStopWwcdBumper}
             wwcdBumperEvent={wwcdBumperEvent}
+            onOpenPlayerCutout={onOpenPlayerCutout}
           />
         ) : selectedAnimLayer === 'overallRanking' ? (
           <OverallRankingStudioSection

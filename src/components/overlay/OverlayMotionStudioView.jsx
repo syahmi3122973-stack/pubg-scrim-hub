@@ -3469,7 +3469,13 @@ export default function OverlayMotionStudioView({
     [config, updateConfig]
   );
 
-  const openPlayerCutoutForTop1 = useCallback(() => {
+  const openPlayerCutoutForTop1 = useCallback((preferredRowId = null) => {
+    const targetId = typeof preferredRowId === 'string' && preferredRowId.trim() ? preferredRowId : null;
+    if (targetId) {
+      setPlayerCutoutRowId(targetId);
+      setPlayerCutoutOpen(true);
+      return;
+    }
     const sorted = computeStandingsSorted(config?.standings);
     setPlayerCutoutRowId(sorted[0]?.id || config?.standings?.rows?.[0]?.id || null);
     setPlayerCutoutOpen(true);
