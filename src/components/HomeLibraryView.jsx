@@ -650,6 +650,92 @@ function LivestreamHeroCard({ item, canDelete, onDelete }) {
   );
 }
 
+/**
+ * Compact 16:9 Live Now Card for Home SCRIM Tab
+ * Auto-pulls YouTube HD thumbnail straight from the live link with fallback to hqdefault.
+ */
+function LiveNowCard({ item }) {
+  const url = safeExternalUrl(item.external_url);
+  const isTikTok =
+    item.platform === 'tiktok' || String(url || '').toLowerCase().includes('tiktok.com');
+  const videoId = !isTikTok ? extractYouTubeVideoId(url) : null;
+  const [thumbQuality, setThumbQuality] = useState('maxresdefault');
+  const thumbSrc =
+    videoId && thumbQuality !== 'none'
+      ? `https://i.ytimg.com/vi/${videoId}/${thumbQuality}.jpg`
+      : '';
+
+  const handleThumbError = () => {
+    setThumbQuality((prev) => (prev === 'maxresdefault' ? 'hqdefault' : 'none'));
+  };
+
+  const handleThumbLoad = (e) => {
+    if (thumbQuality === 'maxresdefault' && e.currentTarget.naturalWidth <= 120) {
+      setThumbQuality('hqdefault');
+    }
+  };
+
+  const Wrapper = url ? 'a' : 'div';
+  const wrapperProps = url
+    ? { href: url, target: '_blank', rel: 'noopener noreferrer' }
+    : {};
+
+  return (
+    <Wrapper
+      {...wrapperProps}
+      className="w-[260px] sm:w-[300px] shrink-0 snap-start flex flex-col items-stretch justify-start text-left cursor-pointer group active:scale-[0.98] transition"
+    >
+      <div
+        data-um-dark="1"
+        className="relative w-full aspect-video rounded-2xl overflow-hidden bg-[#111216] border border-white/[0.12] [.um-light_&]:border-black/[0.12] shadow-[0_14px_30px_-10px_rgba(0,0,0,0.48)] [.um-light_&]:shadow-[0_12px_24px_-8px_rgba(0,0,0,0.22)]"
+      >
+        {thumbSrc ? (
+          <img
+            src={thumbSrc}
+            alt={item.title}
+            loading="lazy"
+            decoding="async"
+            onError={handleThumbError}
+            onLoad={handleThumbLoad}
+            className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+          />
+        ) : (
+          <span
+            aria-hidden="true"
+            className={`absolute inset-0 bg-gradient-to-br flex items-center justify-center ${
+              isTikTok
+                ? 'from-[#16272e] via-[#12101c] to-[#3a0d22]'
+                : 'from-[#2a0a0e] via-[#16141a] to-[#0c0c10]'
+            }`}
+          >
+            <Radio className="w-8 h-8 text-white/45" aria-hidden="true" />
+          </span>
+        )}
+        <span
+          aria-hidden="true"
+          className="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/75 via-black/25 to-transparent pointer-events-none"
+        />
+        <span className="absolute top-2.5 left-2.5 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold uppercase tracking-wider shadow">
+          <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" aria-hidden="true" />
+          LIVE
+        </span>
+        {url ? (
+          <span className="absolute bottom-2.5 right-2.5 min-h-[28px] px-3 rounded-full bg-[#D7FF00] text-[#09090b] text-[11px] font-extrabold inline-flex items-center gap-1 shadow group-hover:bg-[#e8ff66] transition">
+            Tonton
+            <ExternalLink className="w-3 h-3" aria-hidden="true" />
+          </span>
+        ) : null}
+      </div>
+      <div className="um-home-ink mt-2 text-[13px] sm:text-sm font-bold leading-tight truncate">
+        {item.title}
+      </div>
+      <div className="um-home-ink-dim text-xs truncate mt-0.5">
+        {item.author || 'Host'} &middot; {isTikTok ? 'TikTok Live' : 'YouTube Live'}
+      </div>
+    </Wrapper>
+  );
+}
+
 function tournamentBadgeLabel(post) {
   const custom = String(post?.player_role || '').trim();
   if (custom) return custom.toUpperCase();
@@ -1889,6 +1975,46 @@ export default function HomeLibraryView({
                 </button>
               );
             })}
+          </section>
+
+          {/* Live Now (16:9 Live Thumbnail Shelf) */}
+          <section className="space-y-2.5 sm:space-y-3">
+            <SectionHeader
+              title="Live Now"
+              meta={
+                livestreams.length > 0
+                  ? `${livestreams.length} siaran sedang berlangsung`
+                  : 'Kongsi pautan YouTube / TikTok Live'
+              }
+              onMore={() => setActiveCategory('livestream')}
+            />
+            {livestreams.length > 0 ? (
+              <Shelf>
+                {livestreams.map((item) => (
+                  <LiveNowCard key={item.id} item={item} />
+                ))}
+              </Shelf>
+            ) : (
+              <div className="um-home-surface rounded-2xl px-4 py-3.5 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="um-home-icon-chip w-9 h-9 rounded-xl flex items-center justify-center shrink-0">
+                    <Radio className="w-4 h-4 text-rose-500 [.um-light_&]:text-rose-600" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="um-home-ink text-xs sm:text-[13px] font-semibold truncate">Tiada siaran live sekarang</p>
+                    <p className="um-home-ink-dim text-[11px] truncate">Letak link YouTube / TikTok Live untuk muncul di sini.</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveCategory('livestream')}
+                  className="um-home-cta min-h-[34px] px-3.5 rounded-full text-[11px] font-extrabold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer active:scale-95 transition"
+                >
+                  <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                  Post Live
+                </button>
+              </div>
+            )}
           </section>
 
           {/* Scrim Platform (3 Categorized Cards matching Image 2 Playlists) */}
