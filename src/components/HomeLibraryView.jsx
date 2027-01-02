@@ -400,6 +400,8 @@ export default function HomeLibraryView({
   onPostTournament,
   onDeleteLivestream,
   onUploadMedia,
+  topPickConfig = null,
+  onSaveTopPickConfig,
 }) {
   const [libraryTab, setLibraryTab] = useState('scrim');
   const [activeCategory, setActiveCategory] = useState(null); // 'top-pick' | 'most-hosted' | 'livestream' | 'liked' | null
@@ -408,7 +410,8 @@ export default function HomeLibraryView({
   const [selectedMonth, setSelectedMonth] = useState('ALL');
   const [tourFilter, setTourFilter] = useState('ALL');
   const [favTeamNames, setFavTeamNames] = useState(() => readFavTeams());
-  const [topPickCfg, setTopPickCfg] = useState(() => readTopPickConfig());
+  const [localTopPickCfg, setLocalTopPickCfg] = useState(() => readTopPickConfig());
+  const topPickCfg = topPickConfig || localTopPickCfg;
 
   // Livestream post form state (for signed-in users inside Livestream Scrim Platform)
   const [liveTitle, setLiveTitle] = useState('');
@@ -417,6 +420,7 @@ export default function HomeLibraryView({
   const [liveSubmitting, setLiveSubmitting] = useState(false);
   const [addPickKey, setAddPickKey] = useState('');
   const [uploadingSssLogo, setUploadingSssLogo] = useState(false);
+  const [sssUploadError, setSssUploadError] = useState('');
   const sssLogoInputRef = useRef(null);
 
   // Tournament poster board state
@@ -437,12 +441,16 @@ export default function HomeLibraryView({
   const tourPosterInputRef = useRef(null);
 
   const persistTopPick = (next) => {
-    setTopPickCfg(next);
+    setLocalTopPickCfg(next);
     try {
       window.localStorage.setItem(TOP_PICK_STORAGE_KEY, JSON.stringify(next));
     } catch {
       // ignore quota errors
     }
+    if (onSaveTopPickConfig) {
+      return onSaveTopPickConfig(next);
+    }
+    return undefined;
   };
 
   const toggleFavTeam = (name, e) => {
@@ -659,24 +667,24 @@ export default function HomeLibraryView({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    setSssUploadError('');
     setUploadingSssLogo(true);
     try {
-      if (onUploadMedia) {
-        const uploadedUrl = await onUploadMedia(file);
-        if (uploadedUrl) {
-          persistTopPick({ ...topPickCfg, sssLogoUrl: uploadedUrl });
-          return;
-        }
+      if (!onUploadMedia) {
+        setSssUploadError('Fungsi muat naik cloud belum bersedia.');
+        return;
       }
-      const reader = new FileReader();
-      reader.onload = () => {
-        if (typeof reader.result === 'string') {
-          persistTopPick({ ...topPickCfg, sssLogoUrl: reader.result });
-        }
-      };
-      reader.readAsDataURL(file);
-    } catch {
-      // ignore failed upload; user can retry
+      const uploadedUrl = await onUploadMedia(file);
+      if (!uploadedUrl) {
+        setSssUploadError('Gagal muat naik logo ke cloud.');
+        return;
+      }
+      const res = await persistTopPick({ ...topPickCfg, sssLogoUrl: uploadedUrl });
+      if (res && res.ok === false && res.error) {
+        setSssUploadError(res.error);
+      }
+    } catch (err) {
+      setSssUploadError(err?.message || 'Gagal muat naik logo ke cloud.');
     } finally {
       setUploadingSssLogo(false);
     }
@@ -1111,6 +1119,9 @@ export default function HomeLibraryView({
                   {uploadingSssLogo ? 'Muat naik...' : 'Upload Logo SSS'}
                 </button>
               </div>
+              {sssUploadError ? (
+                <p className="text-xs text-rose-400 font-medium">{sssUploadError}</p>
+              ) : null}
               <div className="flex gap-2">
                 <select
                   value={addPickKey}

@@ -1840,7 +1840,21 @@ export default function App() {
     return INITIAL_FALLBACK_TEAMS;
   });
   const [scrims, setScrims] = useState([]);
+  const TOP_PICK_CFG_ID = 'cfg_top_pick_v1';
   const [posts, setPosts] = useState([]);
+  const [topPickConfig, setTopPickConfig] = useState(() => {
+    try {
+      const raw = localStorage.getItem('scrimhub_top_pick_v1');
+      const parsed = raw ? JSON.parse(raw) : null;
+      if (parsed && typeof parsed === 'object') {
+        return {
+          sssLogoUrl: typeof parsed.sssLogoUrl === 'string' ? parsed.sssLogoUrl : '',
+          order: Array.isArray(parsed.order) && parsed.order.length > 0 ? parsed.order : ['sss'],
+        };
+      }
+    } catch {}
+    return { sssLogoUrl: '', order: ['sss'] };
+  });
   const [profiles, setProfiles] = useState([]);
   const [selectedScrimId, setSelectedScrimId] = useState('');
   const [adminSelectedScrimId, setAdminSelectedScrimId] = useState('');
@@ -2537,12 +2551,13 @@ export default function App() {
 
     async function loadScrimHubCloudData() {
       try {
-        const [teamsRes, scrimsRes, postsRes, profilesRes] = await withPromiseTimeout(
+        const [teamsRes, scrimsRes, postsRes, profilesRes, topPickRes] = await withPromiseTimeout(
           Promise.allSettled([
             supabase.from('teams').select('*').order('name', { ascending: true }),
             supabase.from('scrims').select('*').order('date', { ascending: false }),
             supabase.from('posts').select('*').order('created_at', { ascending: false }).limit(60),
-            supabase.from('profiles').select('*')
+            supabase.from('profiles').select('*'),
+            supabase.from('posts').select('*').eq('id', TOP_PICK_CFG_ID).maybeSingle()
           ]),
           10000,
           'Pangkalan data lambat membalas'
@@ -2603,7 +2618,24 @@ export default function App() {
 
         const postData = postsRes.status === 'fulfilled' ? postsRes.value?.data : null;
         if (postData && postData.length > 0) {
-          setPosts(postData);
+          setPosts(postData.filter((p) => p?.type !== 'app_config' && p?.id !== TOP_PICK_CFG_ID));
+        }
+
+        const topPickRow = topPickRes.status === 'fulfilled' ? topPickRes.value?.data : null;
+        if (topPickRow) {
+          let order = ['sss'];
+          try {
+            const parsed = topPickRow.caption ? JSON.parse(topPickRow.caption) : null;
+            if (Array.isArray(parsed?.order) && parsed.order.length > 0) order = parsed.order;
+          } catch {}
+          const syncedCfg = {
+            sssLogoUrl: safeMediaUrl(topPickRow.media_url) || '',
+            order,
+          };
+          setTopPickConfig(syncedCfg);
+          try {
+            localStorage.setItem('scrimhub_top_pick_v1', JSON.stringify(syncedCfg));
+          } catch {}
         }
 
         const profileData = profilesRes.status === 'fulfilled' ? profilesRes.value?.data : null;
@@ -6699,6 +6731,47 @@ export default function App() {
     return { ok: true };
   };
 
+  const handleSaveTopPickConfig = async (nextCfg) => {
+    const safeLogo = nextCfg?.sssLogoUrl ? safeMediaUrl(nextCfg.sssLogoUrl) : '';
+    const safeOrder =
+      Array.isArray(nextCfg?.order) && nextCfg.order.length > 0
+        ? Array.from(new Set(nextCfg.order.map((x) => sanitizeTextInput(x, 80)).filter(Boolean)))
+        : ['sss'];
+    const normalized = {
+      sssLogoUrl: safeLogo || '',
+      order: safeOrder.includes('sss') ? safeOrder : ['sss', ...safeOrder],
+    };
+    setTopPickConfig(normalized);
+    try {
+      localStorage.setItem('scrimhub_top_pick_v1', JSON.stringify(normalized));
+    } catch {}
+    if (!currentUser || !isMasterAdmin) return { ok: false, error: 'Hanya Master Admin boleh sync ke cloud.' };
+    const { error } = await supabase.from('posts').upsert(
+      [
+        {
+          id: TOP_PICK_CFG_ID,
+          author: 'Master Admin',
+          created_by: currentUser.id,
+          type: 'app_config',
+          title: 'Top Pick Platform Config',
+          caption: JSON.stringify({ order: normalized.order }),
+          media_type: 'image',
+          media_url: normalized.sssLogoUrl || null,
+          likes: 0,
+          date: new Date().toISOString().slice(0, 10),
+          tags: ['#Config'],
+        },
+      ],
+      { onConflict: 'id' }
+    );
+    if (error) {
+      showToast('Gagal sync Top Pick ke cloud: ' + error.message);
+      return { ok: false, error: error.message };
+    }
+    showToast('Logo & susunan Top Pick dah sync ke semua device!');
+    return { ok: true };
+  };
+
   const mainStageRef = useRef(null);
   const lastExpandedHomeCardRef = useRef(null);
   const lastExpandedTeamCardRef = useRef(null);
@@ -9887,6 +9960,8 @@ export default function App() {
               onPostTournament={handleCreateTournamentPost}
               onDeleteLivestream={handleDeletePost}
               onUploadMedia={(file) => uploadMediaToSupabase(file, 'platforms')}
+              topPickConfig={topPickConfig}
+              onSaveTopPickConfig={handleSaveTopPickConfig}
             />
           );
         })()}
@@ -12070,7 +12145,7 @@ export default function App() {
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {posts.map((post, postIdx) => {
+              {posts.filter((p) => p?.type !== 'app_config').map((post, postIdx) => {
                 const isMyPost = currentUser && (post.created_by === currentUser.id || post.author === currentUser.email?.split('@')[0]);
 
                 return (
