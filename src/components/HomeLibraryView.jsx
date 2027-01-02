@@ -23,6 +23,9 @@ import {
   Sun,
   User,
   Bookmark,
+  Edit3,
+  ScanLine,
+  Video,
 } from 'lucide-react';
 import { safeExternalUrl, safeMediaUrl } from '../utils/security';
 
@@ -793,18 +796,15 @@ function QuickToolCard({ title, subtitle, seed, imageUrl, onClick }) {
       onClick={onClick}
       className="w-[138px] sm:w-[168px] shrink-0 snap-start flex flex-col items-stretch justify-start text-left cursor-pointer group active:scale-[0.97] transition"
     >
-      <span className="block relative aspect-square rounded-2xl overflow-hidden bg-black border border-white/[0.08] shadow-[0_10px_24px_rgba(0,0,0,0.35)]">
+      <span className="block relative aspect-square rounded-2xl overflow-hidden bg-black border border-white/[0.08] [.um-light_&]:border-black/[0.10] shadow-[0_14px_30px_-10px_rgba(0,0,0,0.48)] [.um-light_&]:shadow-[0_12px_24px_-8px_rgba(0,0,0,0.22)]">
         {src ? (
           <img src={src} alt="" className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform" />
         ) : (
           <span className={`absolute inset-0 bg-gradient-to-br ${coverTone(seed || title)}`} />
         )}
-        <span className="absolute inset-x-0 bottom-0 p-3 bg-gradient-to-t from-black/75 to-transparent">
-          <span className="um-home-on-black block text-[14px] font-bold leading-tight line-clamp-2">{title}</span>
-        </span>
       </span>
       <span className="um-home-ink block mt-2 text-[13px] font-semibold truncate">{title}</span>
-      <span className="um-home-ink-dim block text-xs line-clamp-2 leading-snug mt-0.5">{subtitle}</span>
+      <span className="um-home-ink-dim block text-xs line-clamp-1 leading-snug mt-0.5">{subtitle}</span>
     </button>
   );
 }
@@ -1837,49 +1837,56 @@ export default function HomeLibraryView({
         </div>
       ) : null}
 
-      {/* TAB 2: HUB (Exact Image 1 — Apple Music Replay Style with Real Data) */}
+      {/* TAB 2: HUB — Stats (consistent BM copy, clear active month underline, clean Ultramock tool cards) */}
       {!activeCategory && libraryTab === 'hub' ? (
         <div className="space-y-6 pt-1">
           <div className="flex items-center justify-between gap-2">
-            <h1 className="um-home-ink text-3xl font-bold tracking-tight">Replay</h1>
+            <h1 className="um-home-ink text-3xl font-bold tracking-tight">Stats</h1>
             <span className="um-home-keycap px-3.5 py-1.5 rounded-full text-xs font-semibold tabular-nums">
               {monthOptions[0]?.year || new Date().getFullYear()}
             </span>
           </div>
 
-          <div className="um-home-divider flex items-center gap-5 border-b pb-2 text-sm font-semibold overflow-x-auto [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            <button
-              type="button"
-              onClick={() => setSelectedMonth('ALL')}
-              className={`whitespace-nowrap cursor-pointer transition ${selectedMonth === 'ALL' ? 'um-home-ink' : 'um-home-ink-dim hover:opacity-80'}`}
-            >
-              All
-            </button>
-            {monthOptions.map((m) => (
-              <button
-                key={m.key}
-                type="button"
-                onClick={() => setSelectedMonth(m.key)}
-                className={`whitespace-nowrap cursor-pointer transition ${selectedMonth === m.key ? 'um-home-ink' : 'um-home-ink-dim hover:opacity-80'}`}
-              >
-                {m.label}
-              </button>
-            ))}
+          <div className="um-home-divider flex items-center gap-5 border-b text-sm font-semibold overflow-x-auto [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {[
+              { key: 'ALL', label: 'Semua' },
+              ...monthOptions.map((m) => ({ key: m.key, label: m.label })),
+            ].map((m) => {
+              const active = selectedMonth === m.key;
+              return (
+                <button
+                  key={m.key}
+                  type="button"
+                  onClick={() => setSelectedMonth(m.key)}
+                  className={`relative pb-2.5 whitespace-nowrap cursor-pointer transition ${
+                    active ? 'um-home-ink' : 'um-home-ink-dim hover:opacity-80'
+                  }`}
+                >
+                  {m.label}
+                  {active ? (
+                    <span
+                      aria-hidden="true"
+                      className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-[#D7FF00] [.um-light_&]:bg-[#18181b]"
+                    />
+                  ) : null}
+                </button>
+              );
+            })}
           </div>
 
           <p className="um-home-ink-mid text-xl leading-snug font-medium">
-            You tracked{' '}
-            <strong className="um-home-ink font-bold tabular-nums">{hubScopedScrims.length} scrims</strong>{' '}
+            <strong className="um-home-ink font-bold tabular-nums">{hubScopedScrims.length} scrim</strong>{' '}
+            direkod{' '}
             {selectedMonth === 'ALL'
-              ? 'overall.'
-              : `in ${monthOptions.find((m) => m.key === selectedMonth)?.full || 'this month'}.`}
+              ? 'keseluruhan.'
+              : `pada ${monthOptions.find((m) => m.key === selectedMonth)?.full || 'bulan ini'}.`}
           </p>
 
           {top4Teams.length > 0 ? (
             <section className="space-y-3">
               <SectionHeader
-                title="Your Top Teams"
-                meta="Ikut jumlah mata keseluruhan"
+                title="Top 4 Team"
+                meta="Ikut jumlah mata keseluruhan · Sepanjang masa"
                 onMore={() => onNavigate?.('teams')}
               />
               <Shelf>
@@ -1917,21 +1924,38 @@ export default function HomeLibraryView({
           <section className="space-y-3">
             <SectionHeader
               title="Alatan Scrim Hub"
-              meta="Scorer, OCR Scanner & Rekod"
+              meta="Akses pantas scorer, imbasan & rekod"
               onMore={() => onNavigate?.('admin')}
             />
-            <Shelf>
-              <QuickToolCard title="Quick Scorer" subtitle="Isi markah match dengan pantas." seed="scorer" onClick={() => onNavigate?.('admin')} />
-              <QuickToolCard title="Imbas Keputusan" subtitle="Scan poster SS1 hingga SS7." seed="ocr" onClick={() => onNavigate?.('scrim-data')} />
-              <QuickToolCard title="Rekod Sesi" subtitle={`${scrims.length} sesi tersimpan.`} seed="rekod" onClick={() => onNavigate?.('history')} />
-              <QuickToolCard title="Content" subtitle={`${posts.length} siaran komuniti.`} seed="content" onClick={() => onNavigate?.('showcase')} />
-            </Shelf>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3">
+              {[
+                { title: 'Quick Scorer', subtitle: 'Isi markah match', Icon: Edit3, tab: 'admin' },
+                { title: 'Imbas Keputusan', subtitle: 'Scan SS1 hingga SS7', Icon: ScanLine, tab: 'scrim-data' },
+                { title: 'Rekod Sesi', subtitle: `${scrims.length} sesi tersimpan`, Icon: Clock, tab: 'history' },
+                { title: 'Content', subtitle: `${posts.length} siaran komuniti`, Icon: Video, tab: 'showcase' },
+              ].map(({ title, subtitle, Icon, tab }) => (
+                <button
+                  key={title}
+                  type="button"
+                  onClick={() => onNavigate?.(tab)}
+                  className="um-home-surface rounded-2xl p-3.5 text-left flex flex-col gap-2.5 cursor-pointer active:scale-[0.97] transition min-w-0"
+                >
+                  <span className="um-home-icon-chip w-9 h-9 rounded-xl flex items-center justify-center shrink-0">
+                    <Icon className="w-4 h-4" aria-hidden="true" />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="um-home-ink block text-[13px] font-bold leading-tight truncate">{title}</span>
+                    <span className="um-home-ink-dim block text-[11px] leading-snug mt-0.5 truncate">{subtitle}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
           </section>
 
           {scrims.length > 0 ? (
             <section className="space-y-3">
               <SectionHeader
-                title="Top Sessions"
+                title="Sesi Terkini"
                 meta={`${hubScopedScrims.length} sesi direkod`}
                 onMore={() => onNavigate?.('history')}
               />
