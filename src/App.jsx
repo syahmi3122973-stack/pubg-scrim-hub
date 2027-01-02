@@ -62,7 +62,9 @@ import {
   Layers,
   Image as ImageIcon,
   Moon,
-  Sun
+  Sun,
+  PanelLeftClose,
+  PanelLeftOpen
 } from 'lucide-react';
 import { supabase } from './supabaseClient';
 import ScrimDualLineChart, { buildScrimTrendSeries, computeSmoothBezierSegments, buildSvgLinePath } from './components/ScrimDualLineChart';
@@ -850,11 +852,11 @@ export default function App() {
   const [currentGuideSlide, setCurrentGuideSlide] = useState(0);
   const [aboutGuideTab, setAboutGuideTab] = useState('host');
   const [umTheme, setUmTheme] = useState(() => {
-    if (typeof window === 'undefined') return 'dark';
+    if (typeof window === 'undefined') return 'light';
     try {
-      return window.localStorage.getItem('scrimhub_um_theme') === 'light' ? 'light' : 'dark';
+      return window.localStorage.getItem('scrimhub_um_theme') === 'dark' ? 'dark' : 'light';
     } catch {
-      return 'dark';
+      return 'light';
     }
   });
   const toggleUmTheme = useCallback(() => {
@@ -880,7 +882,7 @@ export default function App() {
   }, [umTheme]);
   useEffect(() => {
     try {
-      const next = window.localStorage.getItem('scrimhub_um_theme') === 'light' ? 'light' : 'dark';
+      const next = window.localStorage.getItem('scrimhub_um_theme') === 'dark' ? 'dark' : 'light';
       setUmTheme((prev) => (prev === next ? prev : next));
     } catch {
       // ignore storage errors
@@ -1841,6 +1843,23 @@ export default function App() {
   });
   const [scrims, setScrims] = useState([]);
   const TOP_PICK_CFG_ID = 'cfg_top_pick_v1';
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem('scrimhub_sidebar_collapsed_v1') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggleSidebarCollapsed = () => {
+    setIsOrgPopoverOpen(false);
+    setIsSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('scrimhub_sidebar_collapsed_v1', next ? '1' : '0');
+      } catch {}
+      return next;
+    });
+  };
   const [posts, setPosts] = useState([]);
   const [topPickConfig, setTopPickConfig] = useState(() => {
     try {
@@ -8100,7 +8119,7 @@ export default function App() {
         className={
           morphState
             ? isFixedBackdrop
-              ? 'left-0 md:left-[252px] lg:left-[268px] ios-morph-freeze select-none'
+              ? `left-0 ${isSidebarCollapsed ? 'md:left-[76px]' : 'md:left-[252px] lg:left-[268px]'} ios-morph-freeze select-none`
               : 'ios-morph-freeze select-none'
             : undefined
         }
@@ -8145,7 +8164,7 @@ export default function App() {
               }
             : undefined
         }
-        className={morphState ? 'left-0 md:left-[252px] lg:left-[268px] ios-morph-freeze' : undefined}
+        className={morphState ? `left-0 ${isSidebarCollapsed ? 'md:left-[76px]' : 'md:left-[252px] lg:left-[268px]'} ios-morph-freeze` : undefined}
       >
         <div
           className={
@@ -9200,16 +9219,30 @@ export default function App() {
       {/* PC / DESKTOP FIXED LEFT VERCEL GEIST SIDEBAR NAVIGATION */}
       <aside
         aria-label="Desktop Sidebar Navigation"
-        className={'vt-desktop-nav geist-sidebar hidden md:flex-col md:fixed md:top-2.5 md:bottom-2.5 md:left-2.5 md:z-40 md:w-[232px] lg:w-[248px] ' + (
-          ['register', 'status', 'portal-tournament'].includes(activeTab) ? 'md:hidden' : 'md:flex'
-        )}
+        className={
+          'vt-desktop-nav geist-sidebar hidden md:flex-col md:fixed md:top-2.5 md:bottom-2.5 md:left-2.5 md:z-40 transition-[width] duration-200 ease-out ' +
+          (isSidebarCollapsed ? 'is-collapsed md:w-[56px] ' : 'md:w-[232px] lg:w-[248px] ') +
+          (['register', 'status', 'portal-tournament'].includes(activeTab) ? 'md:hidden' : 'md:flex')
+        }
       >
         {(() => {
           const getNavBtnClass = (isActive) =>
-            'relative w-full flex items-center gap-2.5 px-2.5 py-1.5 min-h-[36px] rounded-[12px] text-[13px] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D7FF00]/50 ' +
+            (isSidebarCollapsed
+              ? 'relative w-8 h-8 mx-auto flex items-center justify-center rounded-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D7FF00]/50 '
+              : 'relative w-full flex items-center gap-2.5 px-2.5 py-1.5 min-h-[36px] rounded-[12px] text-[13px] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D7FF00]/50 ') +
             (isActive
               ? 'um-nav-chip text-white font-medium'
               : 'text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.04] font-normal');
+
+          const renderTooltip = (label) =>
+            isSidebarCollapsed ? (
+              <span
+                role="tooltip"
+                className="pointer-events-none opacity-0 translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 group-hover:delay-100 transition-all duration-150 absolute left-full top-1/2 -translate-y-1/2 ml-3 px-2.5 py-1.5 rounded-lg bg-[#18181E] border border-white/[0.14] text-white text-xs font-semibold shadow-2xl whitespace-nowrap z-50"
+              >
+                {label}
+              </span>
+            ) : null;
 
           const renderActiveRail = () => null;
 
@@ -9233,34 +9266,73 @@ export default function App() {
 
           return (
             <div className="flex-1 min-h-0 flex flex-col relative">
-              {/* Sidebar Top: Geist Brand Path & Workspace Switcher */}
-              <div className="relative px-3 py-3 border-b border-white/[0.08] space-y-2.5 shrink-0">
-                <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => navigateToTab('playground')}
-                  className="min-w-0 flex-1 flex items-center justify-between gap-2 px-1.5 py-1 rounded-md hover:bg-white/[0.04] transition-colors text-left cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
-                  title="Kembali ke Laman Utama"
-                >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <img
-                      src="/logo.png"
-                      alt="RYKHOR Scrim Hub"
-                      className="w-6 h-6 rounded-md object-cover shrink-0 border border-white/10"
-                    />
-                    <span className="text-zinc-600 text-xs font-mono select-none" aria-hidden="true">/</span>
-                    <span className="text-[13px] font-semibold tracking-tight text-zinc-100 group-hover:text-white truncate">
-                      scrimhub
-                    </span>
+              {/* Sidebar Top: Geist Brand Path & Collapse Toggle */}
+              <div className={'relative border-b border-white/[0.08] shrink-0 ' + (isSidebarCollapsed ? 'px-2 py-2 flex flex-col items-center gap-1.5' : 'px-3 py-3 space-y-2.5')}>
+                {isSidebarCollapsed ? (
+                  <>
+                    <div className="relative group">
+                      <button
+                        type="button"
+                        onClick={() => navigateToTab('playground')}
+                        aria-label="Kembali ke Laman Utama"
+                        className="w-8 h-8 rounded-lg flex items-center justify-center hover:bg-white/[0.05] transition-colors cursor-pointer"
+                      >
+                        <img
+                          src="/logo.png"
+                          alt="RYKHOR Scrim Hub"
+                          className="w-6 h-6 rounded-md object-cover border border-white/10"
+                        />
+                      </button>
+                      {renderTooltip('scrimhub · Home')}
+                    </div>
+                    <div className="relative group">
+                      <button
+                        type="button"
+                        onClick={toggleSidebarCollapsed}
+                        aria-label="Buka panel sisi"
+                        aria-expanded={false}
+                        className="w-8 h-8 rounded-lg flex items-center justify-center text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D7FF00]/50"
+                      >
+                        <PanelLeftOpen className="w-4 h-4" aria-hidden="true" />
+                      </button>
+                      {renderTooltip('Buka panel sisi')}
+                    </div>
+                    {renderThemeToggle()}
+                  </>
+                ) : (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => navigateToTab('playground')}
+                      className="min-w-0 flex-1 flex items-center justify-between gap-2 px-1.5 py-1 rounded-md hover:bg-white/[0.04] transition-colors text-left cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
+                      title="Kembali ke Laman Utama"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <img
+                          src="/logo.png"
+                          alt="RYKHOR Scrim Hub"
+                          className="w-6 h-6 rounded-md object-cover shrink-0 border border-white/10"
+                        />
+                        <span className="text-[13px] font-semibold tracking-tight text-zinc-100 group-hover:text-white truncate">
+                          scrimhub
+                        </span>
+                      </div>
+                    </button>
+                    {renderThemeToggle()}
+                    <button
+                      type="button"
+                      onClick={toggleSidebarCollapsed}
+                      title="Kecilkan panel sisi"
+                      aria-label="Kecilkan panel sisi"
+                      aria-expanded={true}
+                      className="w-8 h-8 rounded-full flex items-center justify-center text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06] transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D7FF00]/50"
+                    >
+                      <PanelLeftClose className="w-4 h-4" aria-hidden="true" />
+                    </button>
                   </div>
-                  <span className="text-[10px] font-mono text-zinc-500 px-1.5 py-0.5 rounded border border-white/[0.08] bg-white/[0.02] shrink-0">
-                    ry.khor
-                  </span>
-                </button>
-                {renderThemeToggle()}
-                </div>
+                )}
 
-                {currentUser && (
+                {!isSidebarCollapsed && currentUser && (
                   <div className="relative">
                     <button
                       type="button"
@@ -9309,175 +9381,266 @@ export default function App() {
               {/* Sidebar Scrollable Navigation Sections */}
               <nav
                 aria-label="Navigasi Utama PC"
-                className="flex-1 min-h-0 overflow-y-auto no-scrollbar px-2.5 py-3 space-y-4"
+                className={'flex-1 min-h-0 no-scrollbar ' + (isSidebarCollapsed ? 'overflow-visible px-1.5 py-2.5 flex flex-col items-center gap-1.5' : 'overflow-y-auto px-2.5 py-3 space-y-4')}
               >
-                <div className="space-y-0.5">
-                  <div className="px-2.5 pb-1 text-[11px] font-medium text-zinc-500">
-                    Utama
-                  </div>
+                <div className={isSidebarCollapsed ? 'flex flex-col items-center gap-1.5' : 'space-y-0.5'}>
+                  {!isSidebarCollapsed && (
+                    <div className="px-2.5 pb-1 text-[11px] font-medium text-zinc-500">
+                      Utama
+                    </div>
+                  )}
                   {primaryItems.map(({ id, label, Icon, active }) => (
-                    <button
-                      key={id}
-                      type="button"
-                      aria-current={active ? 'page' : undefined}
-                      onClick={() => navigateToTab(id)}
-                      className={getNavBtnClass(active)}
-                    >
-                      {renderActiveRail(active)}
-                      <Icon className={'w-4 h-4 shrink-0 ' + (active ? 'text-[#D7FF00]' : 'text-zinc-500')} aria-hidden="true" />
-                      <span className="truncate">{label}</span>
-                      {id === 'history' && userPendingScrimCount > 0 && (
-                        <span
-                          title={`${userPendingScrimCount} scrim pending`}
-                          aria-label={`${userPendingScrimCount} scrim pending`}
-                          className="ml-auto inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded-full bg-orange-500/15 border border-orange-500/35 text-[10px] font-mono font-bold tabular-nums text-orange-400 shrink-0"
-                        >
-                          <span className="relative flex h-2 w-2" aria-hidden="true">
-                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-orange-400 opacity-75" />
-                            <span className="relative inline-flex rounded-full h-2 w-2 bg-orange-500" />
-                          </span>
-                          <span>{userPendingScrimCount}</span>
-                        </span>
-                      )}
-                    </button>
+                    <div key={id} className={isSidebarCollapsed ? 'relative group' : ''}>
+                      <button
+                        type="button"
+                        aria-current={active ? 'page' : undefined}
+                        aria-label={isSidebarCollapsed ? label : undefined}
+                        onClick={() => navigateToTab(id)}
+                        className={getNavBtnClass(active)}
+                      >
+                        {renderActiveRail(active)}
+                        <Icon className={'w-4 h-4 shrink-0 ' + (active ? 'text-[#D7FF00]' : 'text-zinc-500')} aria-hidden="true" />
+                        {!isSidebarCollapsed && <span className="truncate">{label}</span>}
+                        {id === 'history' && userPendingScrimCount > 0 && (
+                          isSidebarCollapsed ? (
+                            <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-orange-500 ring-2 ring-[#141416]" aria-hidden="true" />
+                          ) : (
+                            <span
+                              title={`${userPendingScrimCount} scrim pending`}
+                              aria-label={`${userPendingScrimCount} scrim pending`}
+                              className="ml-auto inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded-full bg-orange-500/15 border border-orange-500/35 text-[10px] font-mono font-bold tabular-nums text-orange-400 shrink-0"
+                            >
+                              <span className="relative flex h-2 w-2" aria-hidden="true">
+                                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-orange-400 opacity-75" />
+                                <span className="relative inline-flex rounded-full h-2 w-2 bg-orange-500" />
+                              </span>
+                              <span>{userPendingScrimCount}</span>
+                            </span>
+                          )
+                        )}
+                      </button>
+                      {renderTooltip(id === 'history' && userPendingScrimCount > 0 ? `${label} (${userPendingScrimCount})` : label)}
+                    </div>
                   ))}
                 </div>
 
-                <div className="space-y-0.5">
-                  <div className="px-2.5 pb-1 text-[11px] font-medium text-zinc-500">
-                    Alatan
-                  </div>
+                {isSidebarCollapsed && <div aria-hidden="true" className="w-6 h-px bg-white/[0.10] [.um-light_&]:bg-black/[0.12] my-1 shrink-0" />}
+
+                <div className={isSidebarCollapsed ? 'flex flex-col items-center gap-1.5' : 'space-y-0.5'}>
+                  {!isSidebarCollapsed && (
+                    <div className="px-2.5 pb-1 text-[11px] font-medium text-zinc-500">
+                      Alatan
+                    </div>
+                  )}
                   {toolItems.map(({ id, label, Icon, active }) => (
-                    <button
-                      key={id}
-                      type="button"
-                      aria-current={active ? 'page' : undefined}
-                      onClick={() => navigateToTab(id)}
-                      className={getNavBtnClass(active)}
-                    >
-                      {renderActiveRail(active)}
-                      <Icon className={'w-4 h-4 shrink-0 ' + (active ? 'text-[#D7FF00]' : 'text-zinc-500')} aria-hidden="true" />
-                      <span className="truncate">{label}</span>
-                      {id === 'scrim-data' && ocrJob.isProcessing && (
-                        <span
-                          aria-live="polite"
-                          aria-label={`Mengimbas ${ocrJob.progress}%`}
-                          className="ml-auto inline-flex items-center gap-1.5 font-mono tabular-nums text-[11px] font-medium text-zinc-300 shrink-0"
-                        >
-                          <progress
-                            aria-hidden="true"
-                            className="loading-spinner"
-                            style={{ '--size': '11px', '--thickness': '1.5px' }}
-                          />
-                          <span>{ocrJob.progress}%</span>
-                        </span>
-                      )}
-                    </button>
+                    <div key={id} className={isSidebarCollapsed ? 'relative group' : ''}>
+                      <button
+                        type="button"
+                        aria-current={active ? 'page' : undefined}
+                        aria-label={isSidebarCollapsed ? label : undefined}
+                        onClick={() => navigateToTab(id)}
+                        className={getNavBtnClass(active)}
+                      >
+                        {renderActiveRail(active)}
+                        <Icon className={'w-4 h-4 shrink-0 ' + (active ? 'text-[#D7FF00]' : 'text-zinc-500')} aria-hidden="true" />
+                        {!isSidebarCollapsed && <span className="truncate">{label}</span>}
+                        {id === 'scrim-data' && ocrJob.isProcessing && (
+                          isSidebarCollapsed ? (
+                            <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#D7FF00] animate-pulse" aria-hidden="true" />
+                          ) : (
+                            <span
+                              aria-live="polite"
+                              aria-label={`Mengimbas ${ocrJob.progress}%`}
+                              className="ml-auto inline-flex items-center gap-1.5 font-mono tabular-nums text-[11px] font-medium text-zinc-300 shrink-0"
+                            >
+                              <progress
+                                aria-hidden="true"
+                                className="loading-spinner"
+                                style={{ '--size': '11px', '--thickness': '1.5px' }}
+                              />
+                              <span>{ocrJob.progress}%</span>
+                            </span>
+                          )
+                        )}
+                      </button>
+                      {renderTooltip(label)}
+                    </div>
                   ))}
 
                   {isMasterAdmin && (
-                    <button
-                      type="button"
-                      onClick={() => setIsTeamManagerModalOpen(true)}
-                      className="w-full flex items-center gap-2.5 px-2.5 py-1.5 min-h-[34px] rounded-md text-[13px] text-[#D7FF00] hover:bg-white/[0.04] font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
-                    >
-                      <Database className="w-4 h-4 shrink-0" aria-hidden="true" />
-                      <span className="truncate">Urus Pasukan &amp; Logo</span>
-                    </button>
+                    <div className={isSidebarCollapsed ? 'relative group' : ''}>
+                      <button
+                        type="button"
+                        aria-label={isSidebarCollapsed ? 'Urus Pasukan & Logo' : undefined}
+                        onClick={() => setIsTeamManagerModalOpen(true)}
+                        className={
+                          isSidebarCollapsed
+                            ? 'w-8 h-8 mx-auto flex items-center justify-center rounded-lg text-[#D7FF00] hover:bg-white/[0.06] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40'
+                            : 'w-full flex items-center gap-2.5 px-2.5 py-1.5 min-h-[34px] rounded-md text-[13px] text-[#D7FF00] hover:bg-white/[0.04] font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40'
+                        }
+                      >
+                        <Database className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        {!isSidebarCollapsed && <span className="truncate">Urus Pasukan &amp; Logo</span>}
+                      </button>
+                      {renderTooltip('Urus Pasukan & Logo')}
+                    </div>
                   )}
                 </div>
 
-                <div className="space-y-0.5">
-                  <div className="px-2.5 pb-1 text-[11px] font-medium text-zinc-500">
-                    Lain-lain
-                  </div>
-                  <button
-                    type="button"
-                    aria-current={['register', 'status', 'portal-tournament'].includes(activeTab) ? 'page' : undefined}
-                    onClick={() => navigateToTab('register')}
-                    className="w-full flex items-center gap-2.5 px-2.5 py-1.5 min-h-[34px] rounded-md text-[13px] text-[#D7FF00] hover:bg-white/[0.04] font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
-                  >
-                    <ExternalLink className="w-4 h-4 shrink-0" aria-hidden="true" />
-                    <span className="truncate">Portal Tournament</span>
-                  </button>
-                  {otherItems.map(({ id, label, Icon, active }) => (
+                {isSidebarCollapsed && <div aria-hidden="true" className="w-6 h-px bg-white/[0.10] [.um-light_&]:bg-black/[0.12] my-1 shrink-0" />}
+
+                <div className={isSidebarCollapsed ? 'flex flex-col items-center gap-1.5' : 'space-y-0.5'}>
+                  {!isSidebarCollapsed && (
+                    <div className="px-2.5 pb-1 text-[11px] font-medium text-zinc-500">
+                      Lain-lain
+                    </div>
+                  )}
+                  <div className={isSidebarCollapsed ? 'relative group' : ''}>
                     <button
-                      key={id}
                       type="button"
-                      aria-current={active ? 'page' : undefined}
-                      onClick={() => navigateToTab(id)}
-                      className={getNavBtnClass(active)}
+                      aria-current={['register', 'status', 'portal-tournament'].includes(activeTab) ? 'page' : undefined}
+                      aria-label={isSidebarCollapsed ? 'Portal Tournament' : undefined}
+                      onClick={() => navigateToTab('register')}
+                      className={
+                        isSidebarCollapsed
+                          ? 'w-8 h-8 mx-auto flex items-center justify-center rounded-lg text-[#D7FF00] hover:bg-white/[0.06] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40'
+                          : 'w-full flex items-center gap-2.5 px-2.5 py-1.5 min-h-[34px] rounded-md text-[13px] text-[#D7FF00] hover:bg-white/[0.04] font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40'
+                      }
                     >
-                      {renderActiveRail(active)}
-                      <Icon className={'w-4 h-4 shrink-0 ' + (active ? 'text-[#D7FF00]' : 'text-zinc-500')} aria-hidden="true" />
-                      <span className="truncate">{label}</span>
+                      <ExternalLink className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      {!isSidebarCollapsed && <span className="truncate">Portal Tournament</span>}
                     </button>
+                    {renderTooltip('Portal Tournament')}
+                  </div>
+                  {otherItems.map(({ id, label, Icon, active }) => (
+                    <div key={id} className={isSidebarCollapsed ? 'relative group' : ''}>
+                      <button
+                        type="button"
+                        aria-current={active ? 'page' : undefined}
+                        aria-label={isSidebarCollapsed ? label : undefined}
+                        onClick={() => navigateToTab(id)}
+                        className={getNavBtnClass(active)}
+                      >
+                        {renderActiveRail(active)}
+                        <Icon className={'w-4 h-4 shrink-0 ' + (active ? 'text-[#D7FF00]' : 'text-zinc-500')} aria-hidden="true" />
+                        {!isSidebarCollapsed && <span className="truncate">{label}</span>}
+                      </button>
+                      {renderTooltip(label)}
+                    </div>
                   ))}
 
-                  <button
-                    type="button"
-                    onClick={() => handleOpenGuide(0)}
-                    className={getNavBtnClass(false)}
-                  >
-                    <BookOpen className="w-4 h-4 shrink-0 text-zinc-500" aria-hidden="true" />
-                    <span className="truncate">Slide Panduan</span>
-                  </button>
+                  <div className={isSidebarCollapsed ? 'relative group' : ''}>
+                    <button
+                      type="button"
+                      aria-label={isSidebarCollapsed ? 'Slide Panduan' : undefined}
+                      onClick={() => handleOpenGuide(0)}
+                      className={getNavBtnClass(false)}
+                    >
+                      <BookOpen className="w-4 h-4 shrink-0 text-zinc-500" aria-hidden="true" />
+                      {!isSidebarCollapsed && <span className="truncate">Slide Panduan</span>}
+                    </button>
+                    {renderTooltip('Slide Panduan')}
+                  </div>
 
-                  <button
-                    type="button"
-                    aria-current={activeTab === 'about' ? 'page' : undefined}
-                    onClick={() => navigateToTab('about')}
-                    className={getNavBtnClass(activeTab === 'about')}
-                  >
-                    {renderActiveRail(activeTab === 'about')}
-                    <Info className={'w-4 h-4 shrink-0 ' + (activeTab === 'about' ? 'text-[#D7FF00]' : 'text-zinc-500')} aria-hidden="true" />
-                    <span className="truncate">About Scrim Hub</span>
-                  </button>
+                  <div className={isSidebarCollapsed ? 'relative group' : ''}>
+                    <button
+                      type="button"
+                      aria-current={activeTab === 'about' ? 'page' : undefined}
+                      aria-label={isSidebarCollapsed ? 'About Scrim Hub' : undefined}
+                      onClick={() => navigateToTab('about')}
+                      className={getNavBtnClass(activeTab === 'about')}
+                    >
+                      {renderActiveRail(activeTab === 'about')}
+                      <Info className={'w-4 h-4 shrink-0 ' + (activeTab === 'about' ? 'text-[#D7FF00]' : 'text-zinc-500')} aria-hidden="true" />
+                      {!isSidebarCollapsed && <span className="truncate">About Scrim Hub</span>}
+                    </button>
+                    {renderTooltip('About Scrim Hub')}
+                  </div>
                 </div>
               </nav>
 
               {/* Sidebar Footer: Profile, Feedback & Auth Action */}
-              <div className="p-2.5 border-t border-white/[0.08] space-y-0.5 shrink-0">
-                <button
-                  type="button"
-                  aria-current={activeTab === 'profile' ? 'page' : undefined}
-                  onClick={() => navigateToTab('profile')}
-                  className={getNavBtnClass(activeTab === 'profile')}
-                >
-                  {renderActiveRail(activeTab === 'profile')}
-                  <User className={'w-4 h-4 shrink-0 ' + (activeTab === 'profile' ? 'text-[#D7FF00]' : 'text-zinc-500')} aria-hidden="true" />
-                  <span className="truncate">{currentUser ? primaryAccountName : 'Profile'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setIsFeedbackModalOpen(true)}
-                  className={getNavBtnClass(false)}
-                >
-                  <Bug className="w-4 h-4 shrink-0 text-zinc-500" aria-hidden="true" />
-                  <span className="truncate">Feedback / Bug</span>
-                </button>
-
-                {canInstallPwa && (
+              <div className={'border-t border-white/[0.08] shrink-0 ' + (isSidebarCollapsed ? 'px-1.5 py-2 flex flex-col items-center gap-1.5' : 'p-2.5 space-y-0.5')}>
+                <div className={isSidebarCollapsed ? 'relative group' : ''}>
                   <button
                     type="button"
-                    onClick={handleInstallPwa}
-                    className="w-full flex items-center gap-2.5 px-2.5 py-1.5 min-h-[34px] rounded-md text-[13px] text-[#D7FF00] hover:bg-[#D7FF00]/10 font-semibold transition-colors cursor-pointer"
+                    aria-current={activeTab === 'profile' ? 'page' : undefined}
+                    aria-label={isSidebarCollapsed ? (currentUser ? primaryAccountName : 'Profile') : undefined}
+                    onClick={() => navigateToTab('profile')}
+                    className={getNavBtnClass(activeTab === 'profile')}
                   >
-                    <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
-                    <span className="truncate">Install Web App</span>
+                    {renderActiveRail(activeTab === 'profile')}
+                    <User className={'w-4 h-4 shrink-0 ' + (activeTab === 'profile' ? 'text-[#D7FF00]' : 'text-zinc-500')} aria-hidden="true" />
+                    {!isSidebarCollapsed && <span className="truncate">{currentUser ? primaryAccountName : 'Profile'}</span>}
                   </button>
+                  {renderTooltip(currentUser ? primaryAccountName : 'Profile')}
+                </div>
+
+                <div className={isSidebarCollapsed ? 'relative group' : ''}>
+                  <button
+                    type="button"
+                    aria-label={isSidebarCollapsed ? 'Feedback / Bug' : undefined}
+                    onClick={() => setIsFeedbackModalOpen(true)}
+                    className={getNavBtnClass(false)}
+                  >
+                    <Bug className="w-4 h-4 shrink-0 text-zinc-500" aria-hidden="true" />
+                    {!isSidebarCollapsed && <span className="truncate">Feedback / Bug</span>}
+                  </button>
+                  {renderTooltip('Feedback / Bug')}
+                </div>
+
+                {canInstallPwa && (
+                  <div className={isSidebarCollapsed ? 'relative group' : ''}>
+                    <button
+                      type="button"
+                      aria-label={isSidebarCollapsed ? 'Install Web App' : undefined}
+                      onClick={handleInstallPwa}
+                      className={
+                        isSidebarCollapsed
+                          ? 'w-8 h-8 mx-auto flex items-center justify-center rounded-lg text-[#D7FF00] hover:bg-[#D7FF00]/10 transition-colors cursor-pointer'
+                          : 'w-full flex items-center gap-2.5 px-2.5 py-1.5 min-h-[34px] rounded-md text-[13px] text-[#D7FF00] hover:bg-[#D7FF00]/10 font-semibold transition-colors cursor-pointer'
+                      }
+                    >
+                      <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      {!isSidebarCollapsed && <span className="truncate">Install Web App</span>}
+                    </button>
+                    {renderTooltip('Install Web App')}
+                  </div>
                 )}
 
                 {currentUser ? (
-                  <button
-                    type="button"
-                    onClick={handleLogout}
-                    className="w-full flex items-center gap-2.5 px-2.5 py-1.5 min-h-[34px] rounded-md text-[13px] text-rose-400 hover:bg-rose-500/10 font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400/50"
-                  >
-                    <LogOut className="w-4 h-4 shrink-0" aria-hidden="true" />
-                    <span>Log Keluar</span>
-                  </button>
+                  <div className={isSidebarCollapsed ? 'relative group' : ''}>
+                    <button
+                      type="button"
+                      aria-label={isSidebarCollapsed ? 'Log Keluar' : undefined}
+                      onClick={handleLogout}
+                      className={
+                        isSidebarCollapsed
+                          ? 'w-8 h-8 mx-auto flex items-center justify-center rounded-lg text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400/50'
+                          : 'w-full flex items-center gap-2.5 px-2.5 py-1.5 min-h-[34px] rounded-md text-[13px] text-rose-400 hover:bg-rose-500/10 font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400/50'
+                      }
+                    >
+                      <LogOut className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      {!isSidebarCollapsed && <span>Log Keluar</span>}
+                    </button>
+                    {renderTooltip('Log Keluar')}
+                  </div>
+                ) : isSidebarCollapsed ? (
+                  <div className="relative group">
+                    <button
+                      type="button"
+                      aria-label="Log Masuk"
+                      onClick={() => {
+                        setIsRegisterMode(false);
+                        setPendingCloudSync(false);
+                        setIsAuthModalOpen(true);
+                      }}
+                      className="um-keycap-primary w-9 h-9 mt-1 flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D7FF00]/60"
+                    >
+                      <LogIn className="w-4 h-4 text-zinc-950 stroke-[2.2]" aria-hidden="true" />
+                    </button>
+                    {renderTooltip('Log Masuk')}
+                  </div>
                 ) : (
                   <button
                     type="button"
@@ -9507,7 +9670,7 @@ export default function App() {
         return (
           <div
             aria-hidden="true"
-            className="pointer-events-none select-none absolute top-0 left-0 right-0 md:left-[252px] lg:left-[268px] h-[620px] sm:h-[680px] lg:h-[720px] overflow-hidden z-0"
+            className="pointer-events-none select-none absolute top-0 left-0 right-0 h-[620px] sm:h-[680px] lg:h-[720px] overflow-hidden z-0"
           >
             <AuroraPetalCanvas
               ignitionKey={theme.key}
@@ -9884,7 +10047,7 @@ export default function App() {
       </header>
 
       {/* MAIN CONTAINER (Shifted right on md+ for Fixed Left Sidebar) */}
-      <main style={{ '--open-delay': '90ms' }} className={`relative z-10 flex-1 w-full md:pl-[252px] lg:pl-[268px] ${['register', 'status', 'portal-tournament'].includes(activeTab) ? 'hidden' : ''} ${isCardMorphSettled || homeMorphState || teamMorphState ? '' : 'animate-linear-open'}`}>
+      <main style={{ '--open-delay': '90ms' }} className={`relative z-10 flex-1 w-full transition-[padding] duration-200 ease-out ${isSidebarCollapsed ? 'md:pl-[76px]' : 'md:pl-[252px] lg:pl-[268px]'} ${['register', 'status', 'portal-tournament'].includes(activeTab) ? 'hidden' : ''} ${isCardMorphSettled || homeMorphState || teamMorphState ? '' : 'animate-linear-open'}`}>
         <div className={`max-w-[1440px] w-full mx-auto pb-28 md:pb-10 ${
           activeTab === 'playground' || activeTab === 'home'
             ? 'px-0 pt-0 sm:px-6 lg:px-10 xl:px-12 sm:py-6'
@@ -10112,11 +10275,13 @@ export default function App() {
                   <div className="px-4 sm:px-6 py-4 sm:py-5 border-b border-white/[0.08] flex items-center justify-between gap-4">
                     <div className="flex items-center gap-3.5 sm:gap-4 min-w-0">
                       {activeTeamData.logo_url ? (
-                        <img
-                          src={activeTeamData.logo_url}
-                          alt={activeTeamData.name}
-                          className="w-12 h-12 sm:w-14 sm:h-14 rounded-xl object-contain shrink-0"
-                        />
+                        <div className="um-logo-badge w-12 h-12 sm:w-14 sm:h-14 rounded-xl flex items-center justify-center shrink-0 [.um-light_&]:p-1.5">
+                          <img
+                            src={activeTeamData.logo_url}
+                            alt={activeTeamData.name}
+                            className="w-full h-full rounded-lg object-contain"
+                          />
+                        </div>
                       ) : (
                         <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-xl border border-white/[0.08] bg-white/[0.03] flex items-center justify-center text-[#D7FF00] font-mono font-bold text-lg shrink-0">
                           {activeTeamData.tag || activeTeamData.name.slice(0, 3).toUpperCase()}
@@ -11182,16 +11347,20 @@ export default function App() {
                                   )}
                                 </div>
 
-                                {/* Centered Logo (No boxed wrapper around real logos) */}
+                                {/* Centered Logo (clean matte dark backing in Light Mode so white esports logos pop) */}
                                 <div className="flex items-center justify-center my-2.5 sm:my-3.5">
                                   {team.logo_url ? (
-                                    <img
-                                      src={team.logo_url}
-                                      alt={team.name}
-                                      className={`object-contain rounded-lg group-hover:scale-105 transition-transform duration-300 ${
+                                    <div
+                                      className={`um-logo-badge rounded-xl flex items-center justify-center [.um-light_&]:p-1.5 group-hover:scale-105 transition-transform duration-300 ${
                                         isFirst ? 'w-12 h-12 sm:w-18 sm:h-18' : 'w-11 h-11 sm:w-14 sm:h-14'
                                       }`}
-                                    />
+                                    >
+                                      <img
+                                        src={team.logo_url}
+                                        alt={team.name}
+                                        className="w-full h-full object-contain rounded-lg"
+                                      />
+                                    </div>
                                   ) : (
                                     <div
                                       className={`rounded-lg border border-white/[0.1] flex items-center justify-center font-mono font-bold group-hover:scale-105 transition-transform duration-300 ${
@@ -11294,11 +11463,13 @@ export default function App() {
                                   </span>
 
                                   {team.logo_url ? (
-                                    <img
-                                      src={team.logo_url}
-                                      alt=""
-                                      className="sm:hidden w-7 h-7 rounded-md object-contain shrink-0"
-                                    />
+                                    <div className="um-logo-badge sm:hidden w-7 h-7 rounded-md flex items-center justify-center shrink-0 [.um-light_&]:p-0.5">
+                                      <img
+                                        src={team.logo_url}
+                                        alt=""
+                                        className="w-full h-full rounded object-contain"
+                                      />
+                                    </div>
                                   ) : (
                                     <span className="sm:hidden w-9 text-center font-mono font-semibold text-[10px] uppercase shrink-0 text-zinc-400">
                                       {tagText}
@@ -11354,11 +11525,13 @@ export default function App() {
                                   </span>
 
                                   {team.logo_url && (
-                                    <img
-                                      src={team.logo_url}
-                                      alt=""
-                                      className="hidden sm:block w-6 h-6 rounded-md object-contain shrink-0"
-                                    />
+                                    <div className="um-logo-badge hidden sm:flex w-7 h-7 rounded-md items-center justify-center shrink-0 [.um-light_&]:p-1">
+                                      <img
+                                        src={team.logo_url}
+                                        alt=""
+                                        className="w-full h-full rounded object-contain"
+                                      />
+                                    </div>
                                   )}
 
                                   <div className="flex items-baseline gap-1 font-mono tabular-nums font-bold min-w-[54px] sm:min-w-[68px] justify-end">

@@ -12,11 +12,7 @@ import {
   Trophy,
   Radio,
   Play,
-  Zap,
-  History,
-  Video,
   X,
-  Layers,
   ExternalLink,
   Trash2,
   Upload,
@@ -334,27 +330,22 @@ function LogoEmblem({
 
 function Shelf({ children }) {
   return (
-    <div className="flex items-start gap-2.5 sm:gap-3 overflow-x-auto snap-x snap-mandatory scroll-px-3.5 sm:scroll-px-0 pb-1 -mx-3.5 px-3.5 sm:mx-0 sm:px-0 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden touch-pan-x">
+    <div className="flex items-start gap-2.5 sm:gap-3 overflow-x-auto snap-x snap-mandatory scroll-px-3.5 sm:scroll-px-0 pt-1 pb-6 -mb-5 -mx-3.5 px-3.5 sm:mx-0 sm:px-0 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden touch-pan-x">
       {children}
     </div>
   );
 }
 
-function SectionHeader({ icon: Icon, title, meta, onMore }) {
+function SectionHeader({ title, meta, onMore }) {
   return (
     <button
       type="button"
       onClick={onMore}
       className="w-full flex items-center justify-between gap-3 cursor-pointer text-left group min-h-[44px]"
     >
-      <div className="flex items-center gap-2.5 min-w-0">
-        <span className="um-home-icon-chip w-8 h-8 rounded-lg flex items-center justify-center shrink-0">
-          <Icon className="w-4 h-4" aria-hidden="true" />
-        </span>
-        <div className="min-w-0">
-          <h2 className="um-home-ink text-[16px] font-bold leading-tight tracking-tight truncate">{title}</h2>
-          {meta ? <p className="um-home-ink-dim text-xs truncate tabular-nums mt-0.5">{meta}</p> : null}
-        </div>
+      <div className="min-w-0">
+        <h2 className="um-home-ink text-[16px] font-bold leading-tight tracking-tight truncate">{title}</h2>
+        {meta ? <p className="um-home-ink-dim text-xs truncate tabular-nums mt-0.5">{meta}</p> : null}
       </div>
       <ChevronRight className="um-home-ink-dim w-4 h-4 group-hover:translate-x-0.5 transition shrink-0" aria-hidden="true" />
     </button>
@@ -376,7 +367,7 @@ function QuickToolCard({ title, subtitle, seed, imageUrl, onClick }) {
           <span className={`absolute inset-0 bg-gradient-to-br ${coverTone(seed || title)}`} />
         )}
         <span className="absolute inset-x-0 bottom-0 p-3 bg-gradient-to-t from-black/75 to-transparent">
-          <span className="block text-white text-[14px] font-bold leading-tight line-clamp-2">{title}</span>
+          <span className="um-home-on-black block text-[14px] font-bold leading-tight line-clamp-2">{title}</span>
         </span>
       </span>
       <span className="um-home-ink block mt-2 text-[13px] font-semibold truncate">{title}</span>
@@ -918,7 +909,7 @@ export default function HomeLibraryView({
               ))}
             </div>
           ) : (
-            <p className="text-sm text-white/50 py-8 text-center">
+            <p className="um-home-ink-dim text-sm py-8 text-center">
               Belum ada team kegemaran. Tekan ikon hati pada mana-mana kad logo team.
             </p>
           )}
@@ -928,7 +919,7 @@ export default function HomeLibraryView({
       {/* Drill-Down: Livestream Scrim Platform (YouTube / TikTok posting for signed-in users) */}
       {activeCategory === 'livestream' ? (
         <section className="space-y-4 pt-1">
-          <div className={`relative rounded-3xl p-5 border shadow-xl overflow-hidden ${CATEGORY_HERO_STYLE.livestream.bg}`}>
+          <div data-um-dark="1" className={`relative rounded-3xl p-5 border shadow-xl overflow-hidden ${CATEGORY_HERO_STYLE.livestream.bg}`}>
             <img
               src="/covers/livestream-scrim.webp"
               alt=""
@@ -1050,7 +1041,7 @@ export default function HomeLibraryView({
                 );
               })
             ) : (
-              <p className="text-sm text-white/50 py-6 text-center">
+              <p className="um-home-ink-dim text-sm py-6 text-center">
                 Belum ada livestream aktif. Jadilah yang pertama kongsi pautan live YouTube / TikTok.
               </p>
             )}
@@ -1061,7 +1052,7 @@ export default function HomeLibraryView({
       {/* Drill-Down: Top Pick / Most Hosted Platform Category */}
       {activeCategoryObj && activeCategoryObj.id !== 'livestream' ? (
         <section className="space-y-4 pt-1">
-          <div className={`relative rounded-3xl p-5 border shadow-xl overflow-hidden ${(CATEGORY_HERO_STYLE[activeCategoryObj.id] || CATEGORY_HERO_STYLE['top-pick']).bg}`}>
+          <div data-um-dark="1" className={`relative rounded-3xl p-5 border shadow-xl overflow-hidden ${(CATEGORY_HERO_STYLE[activeCategoryObj.id] || CATEGORY_HERO_STYLE['top-pick']).bg}`}>
             {activeCategoryObj.coverImage ? (
               <img
                 src={activeCategoryObj.coverImage}
@@ -1132,7 +1123,7 @@ export default function HomeLibraryView({
                   {platforms
                     .filter((p) => !topPickRows.some((r) => r.id === p.id))
                     .map((p) => (
-                      <option key={p.id} value={p.id} className="bg-[#111] text-white">
+                      <option key={p.id} value={p.id} className="bg-[#111] text-white [.um-light_&]:bg-white [.um-light_&]:text-zinc-900">
                         {p.name} ({p.scrims.length} sesi)
                       </option>
                     ))}
@@ -1184,7 +1175,7 @@ export default function HomeLibraryView({
                         onClick={() => moveTopPick(idx, -1)}
                         disabled={idx === 0}
                         aria-label="Naikkan"
-                        className="w-8 h-8 rounded-lg bg-white/10 text-white disabled:opacity-30 flex items-center justify-center cursor-pointer"
+                        className="um-home-keycap w-8 h-8 rounded-lg disabled:opacity-30 flex items-center justify-center cursor-pointer"
                       >
                         <ArrowUp className="w-3.5 h-3.5" />
                       </button>
@@ -1193,7 +1184,7 @@ export default function HomeLibraryView({
                         onClick={() => moveTopPick(idx, 1)}
                         disabled={idx === activeCategoryObj.rows.length - 1}
                         aria-label="Turunkan"
-                        className="w-8 h-8 rounded-lg bg-white/10 text-white disabled:opacity-30 flex items-center justify-center cursor-pointer"
+                        className="um-home-keycap w-8 h-8 rounded-lg disabled:opacity-30 flex items-center justify-center cursor-pointer"
                       >
                         <ArrowDown className="w-3.5 h-3.5" />
                       </button>
@@ -1202,7 +1193,7 @@ export default function HomeLibraryView({
                           type="button"
                           onClick={() => removeFromTopPick(platform.id)}
                           aria-label="Buang"
-                          className="w-8 h-8 rounded-lg bg-white/10 text-rose-300 flex items-center justify-center cursor-pointer"
+                          className="um-home-keycap w-8 h-8 rounded-lg text-rose-400 [.um-light_&]:text-rose-600 flex items-center justify-center cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -1247,7 +1238,6 @@ export default function HomeLibraryView({
           {/* Scrim Platform (3 Categorized Cards matching Image 2 Playlists) */}
           <section className="space-y-2.5 sm:space-y-3">
             <SectionHeader
-              icon={Layers}
               title="Scrim Platform"
               meta={`${platforms.length} platform · 3 kategori`}
               onMore={() => setActiveCategory('top-pick')}
@@ -1260,7 +1250,7 @@ export default function HomeLibraryView({
                   onClick={() => setActiveCategory(cat.id)}
                   className="w-[138px] sm:w-[176px] shrink-0 snap-start flex flex-col items-stretch justify-start text-left cursor-pointer group active:scale-[0.97] transition"
                 >
-                  <div className="relative w-full aspect-square rounded-2xl border border-white/[0.12] shadow-[0_12px_28px_rgba(0,0,0,0.45)] overflow-hidden bg-black">
+                  <div className="relative w-full aspect-square rounded-2xl border border-white/[0.12] [.um-light_&]:border-black/[0.10] shadow-[0_14px_30px_-10px_rgba(0,0,0,0.48)] [.um-light_&]:shadow-[0_12px_24px_-8px_rgba(0,0,0,0.22)] overflow-hidden bg-black">
                     <img
                       src={cat.coverImage}
                       alt={cat.title}
@@ -1277,7 +1267,6 @@ export default function HomeLibraryView({
           {/* Teams (Anti-pixelation Logo-only Cards -> tap opens Team Performance Profile) */}
           <section className="space-y-2.5 sm:space-y-3">
             <SectionHeader
-              icon={Users}
               title="Teams"
               meta={`${filteredTeams.length} team · Ketuk logo untuk prestasi`}
               onMore={() => onNavigate?.('teams')}
@@ -1296,7 +1285,7 @@ export default function HomeLibraryView({
                       <LogoEmblem
                         src={team.logo_url}
                         label={team.tag || team.name}
-                        className="w-full aspect-[4/5] rounded-2xl border border-white/[0.12] shadow-[0_10px_28px_rgba(0,0,0,0.62)]"
+                        className="w-full aspect-[4/5] rounded-2xl border border-white/[0.12] [.um-light_&]:border-black/[0.12] shadow-[0_14px_30px_-10px_rgba(0,0,0,0.48)] [.um-light_&]:shadow-[0_12px_24px_-8px_rgba(0,0,0,0.22)]"
                         sizeClass="w-[68%] h-[68%] -translate-y-3"
                       >
                         <span
@@ -1309,7 +1298,7 @@ export default function HomeLibraryView({
                           }}
                           className={
                             'absolute top-2 right-2 z-20 w-6 h-6 rounded-full flex items-center justify-center transition backdrop-blur-md ' +
-                            (isFav ? 'bg-white text-black shadow' : 'bg-black/55 text-white/85 border border-white/15')
+                            (isFav ? 'bg-white text-black shadow' : 'bg-black/55 um-home-on-black border border-white/15')
                           }
                         >
                           <Heart className={`w-3 h-3 ${isFav ? 'fill-black' : ''}`} aria-hidden="true" />
@@ -1325,7 +1314,7 @@ export default function HomeLibraryView({
                 })}
               </Shelf>
             ) : (
-              <p className="text-xs text-white/50 py-4">Belum ada team dengan logo sepadan.</p>
+              <p className="um-home-ink-dim text-xs py-4">Belum ada team dengan logo sepadan.</p>
             )}
           </section>
         </div>
@@ -1372,7 +1361,6 @@ export default function HomeLibraryView({
           {top4Teams.length > 0 ? (
             <section className="space-y-3">
               <SectionHeader
-                icon={Users}
                 title="Your Top Teams"
                 meta="Ikut jumlah mata keseluruhan"
                 onMore={() => onNavigate?.('teams')}
@@ -1388,7 +1376,7 @@ export default function HomeLibraryView({
                     <LogoEmblem
                       src={team.logo_url}
                       label={team.tag || team.name}
-                      className="w-full h-full rounded-2xl border border-white/[0.12] shadow-[0_14px_34px_rgba(0,0,0,0.62)]"
+                      className="w-full h-full rounded-2xl border border-white/[0.12] [.um-light_&]:border-black/[0.12] shadow-[0_14px_30px_-10px_rgba(0,0,0,0.48)] [.um-light_&]:shadow-[0_12px_24px_-8px_rgba(0,0,0,0.22)]"
                       sizeClass="w-[72%] h-[72%] -translate-y-2.5"
                     >
                       <span className="um-home-on-black absolute top-3 left-3.5 z-10 text-2xl font-bold tabular-nums leading-none drop-shadow-[0_2px_10px_rgba(0,0,0,0.75)]">
@@ -1411,7 +1399,6 @@ export default function HomeLibraryView({
 
           <section className="space-y-3">
             <SectionHeader
-              icon={Zap}
               title="Alatan Scrim Hub"
               meta="Scorer, OCR Scanner & Rekod"
               onMore={() => onNavigate?.('admin')}
@@ -1427,7 +1414,6 @@ export default function HomeLibraryView({
           {scrims.length > 0 ? (
             <section className="space-y-3">
               <SectionHeader
-                icon={History}
                 title="Top Sessions"
                 meta={`${hubScopedScrims.length} sesi direkod`}
                 onMore={() => onNavigate?.('history')}
@@ -1459,7 +1445,7 @@ export default function HomeLibraryView({
 
           {posts.length > 0 ? (
             <section className="space-y-3">
-              <SectionHeader icon={Video} title="Content" meta={`${posts.length} siaran`} onMore={() => onNavigate?.('showcase')} />
+              <SectionHeader title="Content" meta={`${posts.length} siaran`} onMore={() => onNavigate?.('showcase')} />
               <Shelf>
                 {posts.slice(0, 10).map((post) => (
                   <QuickToolCard
@@ -1542,7 +1528,7 @@ export default function HomeLibraryView({
                     {tourPosterPreview ? (
                       <>
                         <img src={tourPosterPreview} alt="Pratonton poster" className="w-full h-full object-cover" />
-                        <span className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-xs font-bold text-white gap-1.5">
+                        <span className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-xs font-bold um-home-on-black gap-1.5">
                           <Upload className="w-4 h-4" aria-hidden="true" /> Tukar Poster
                         </span>
                       </>
@@ -1660,7 +1646,6 @@ export default function HomeLibraryView({
 
           <section className="space-y-3">
             <SectionHeader
-              icon={Trophy}
               title="Poster Pertandingan"
               meta={`${filteredTournaments.length} siaran komuniti`}
               onMore={() => {
@@ -1690,7 +1675,7 @@ export default function HomeLibraryView({
                       }}
                       className="um-home-surface rounded-2xl overflow-hidden flex flex-col text-left cursor-pointer group active:scale-[0.985] transition shadow-[0_12px_28px_-14px_rgba(0,0,0,0.55)]"
                     >
-                      <div className="relative aspect-[16/10] w-full overflow-hidden bg-black">
+                      <div data-um-dark="1" className="relative aspect-[16/10] w-full overflow-hidden bg-black">
                         {posterSrc ? (
                           <img
                             src={posterSrc}
@@ -1784,7 +1769,7 @@ export default function HomeLibraryView({
             className="um-home-surface w-full max-w-lg rounded-t-3xl sm:rounded-3xl overflow-hidden max-h-[90vh] flex flex-col shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="relative bg-black shrink-0">
+            <div data-um-dark="1" className="relative bg-black shrink-0">
               {safeMediaUrl(activePoster.media_url) ? (
                 <img
                   src={safeMediaUrl(activePoster.media_url)}
