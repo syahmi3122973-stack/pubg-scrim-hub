@@ -4,18 +4,38 @@
  * future Stage / OBS activation without duplicating rendering code.
  */
 
+import { WWCD_T2_FINAL_START_MS, createWwcdTemplate2Renderer } from './wwcdBumperTemplate2Renderer';
+
 export const WWCD_BUMPER_WIDTH = 1280;
 export const WWCD_BUMPER_HEIGHT = 720;
 export const WWCD_BUMPER_FINAL_START_MS = 3660;
 export const WWCD_BUMPER_DURATION_MS = 6060;
 
+export function getWwcdBumperFinalStartMs(cfg) {
+  return cfg?.templateId === 'gold-kinetic' ? WWCD_T2_FINAL_START_MS : WWCD_BUMPER_FINAL_START_MS;
+}
+
 export function getWwcdBumperTotalDurationMs(cfg) {
   const sec = Number(cfg?.finalHoldSec);
   const safeSec = Number.isFinite(sec) ? Math.max(1.0, Math.min(20.0, sec)) : 2.4;
-  return WWCD_BUMPER_FINAL_START_MS + Math.round(safeSec * 1000);
+  return getWwcdBumperFinalStartMs(cfg) + Math.round(safeSec * 1000);
 }
 
 export const DEFAULT_WWCD_BUMPER = {
+  templateId: 'classic', // 'classic' | 'gold-kinetic' (Template 2 — EffectCraft)
+
+  // Template 2 — Gold Kinetic (EffectCraft master colors & text)
+  t2BgColor: '#120A04',
+  t2GoldColor: '#E4BE84',
+  t2SheenColor: '#D09D6C',
+  t2ChickenColor: '#9D784B',
+  t2CreamColor: '#F1EAE2',
+  t2InkColor: '#1A1008',
+  t2ShortText: 'WWCD',
+  t2TopPhrase: 'WINNER WINNER',
+  t2BottomPhrase: 'CHICKEN DINNER!',
+  t2SquadPhotoDataUrl: '',
+
   // Colors (19 granular designer points)
   introBg: '#040406',
   crestColor: '#F2F2F2',
@@ -222,7 +242,27 @@ function normStr(v, fallback, maxLen = 64) {
 export function mergeWwcdBumper(raw) {
   const r = raw && typeof raw === 'object' ? raw : {};
   const d = DEFAULT_WWCD_BUMPER;
+  const rawPhoto = String(r.t2SquadPhotoDataUrl ?? '').trim();
+  const safePhoto =
+    rawPhoto.startsWith('data:image/') ||
+    rawPhoto.startsWith('https://') ||
+    rawPhoto.startsWith('http://') ||
+    rawPhoto.startsWith('blob:')
+      ? rawPhoto
+      : '';
   return {
+    templateId: r.templateId === 'gold-kinetic' ? 'gold-kinetic' : 'classic',
+    t2BgColor: normHex(r.t2BgColor, d.t2BgColor),
+    t2GoldColor: normHex(r.t2GoldColor, d.t2GoldColor),
+    t2SheenColor: normHex(r.t2SheenColor, d.t2SheenColor),
+    t2ChickenColor: normHex(r.t2ChickenColor, d.t2ChickenColor),
+    t2CreamColor: normHex(r.t2CreamColor, d.t2CreamColor),
+    t2InkColor: normHex(r.t2InkColor, d.t2InkColor),
+    t2ShortText: normStr(r.t2ShortText, d.t2ShortText, 12),
+    t2TopPhrase: normStr(r.t2TopPhrase, d.t2TopPhrase, 28),
+    t2BottomPhrase: normStr(r.t2BottomPhrase, d.t2BottomPhrase, 28),
+    t2SquadPhotoDataUrl: safePhoto,
+
     introBg: normHex(r.introBg, d.introBg),
     crestColor: normHex(r.crestColor, d.crestColor),
     ringInnerColor: normHex(r.ringInnerColor, d.ringInnerColor),
@@ -1057,6 +1097,7 @@ export function createWwcdBumperRenderer() {
   const FW = 426;
   const FH = 240;
 
+  const t2Renderer = createWwcdTemplate2Renderer(WWCD_BUMPER_WIDTH, WWCD_BUMPER_HEIGHT);
   const glyphScratch = typeof document !== 'undefined' ? document.createElement('canvas') : null;
   const gCtx = glyphScratch ? glyphScratch.getContext('2d') : null;
 
@@ -1360,6 +1401,11 @@ export function createWwcdBumperRenderer() {
   function renderFrame(ctx, t, rawCfg, team = {}, opts = {}) {
     if (!ctx) return;
     const cfg = rawCfg || DEFAULT_WWCD_BUMPER;
+    if (cfg.templateId === 'gold-kinetic') {
+      ctx.clearRect(0, 0, WWCD_BUMPER_WIDTH, WWCD_BUMPER_HEIGHT);
+      t2Renderer.renderTemplate2Frame(ctx, t, cfg, team, opts);
+      return;
+    }
     const W = WWCD_BUMPER_WIDTH;
     const H = WWCD_BUMPER_HEIGHT;
     const strokeR = cfg.strokeWeight / 100;

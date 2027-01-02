@@ -19,11 +19,11 @@ import {
 import UmSlider from './UmSlider';
 import {
   DEFAULT_WWCD_BUMPER,
-  WWCD_BUMPER_FINAL_START_MS,
   WWCD_BUMPER_HEIGHT,
   WWCD_BUMPER_WIDTH,
   WWCD_DESIGNER_PALETTES,
   createWwcdBumperRenderer,
+  getWwcdBumperFinalStartMs,
   getWwcdBumperTotalDurationMs,
   makeFallbackCrestCanvas,
   mergeWwcdBumper,
@@ -55,6 +55,74 @@ const PHASE_CHECKPOINTS = [
   { label: '4. Marquee', ms: 2350 },
   { label: '5. Bendera', ms: 3950 },
   { label: '6. Logo & Nama', ms: 5100 },
+];
+
+const PHASE_CHECKPOINTS_T2 = [
+  { label: '1. Ayam WWCD', ms: 80 },
+  { label: '2. Zoom Slam', ms: 580 },
+  { label: '3. WINNER ×3', ms: 1350 },
+  { label: '4. Gold Flicker', ms: 2250 },
+  { label: '5. Team & Bar', ms: 3650 },
+];
+
+const T2_PALETTES = [
+  {
+    name: 'Champagne',
+    dot: '#E4BE84',
+    patch: {
+      t2BgColor: '#120A04',
+      t2GoldColor: '#E4BE84',
+      t2SheenColor: '#D09D6C',
+      t2ChickenColor: '#9D784B',
+      t2CreamColor: '#F1EAE2',
+      t2InkColor: '#1A1008',
+    },
+  },
+  {
+    name: 'Crimson',
+    dot: '#EF4444',
+    patch: {
+      t2BgColor: '#110406',
+      t2GoldColor: '#F43F5E',
+      t2SheenColor: '#B91C1C',
+      t2ChickenColor: '#9F1239',
+      t2CreamColor: '#FFF1F2',
+      t2InkColor: '#160408',
+    },
+  },
+  {
+    name: 'Volt',
+    dot: '#D7FF00',
+    patch: {
+      t2BgColor: '#060A04',
+      t2GoldColor: '#D7FF00',
+      t2SheenColor: '#84CC16',
+      t2ChickenColor: '#65A30D',
+      t2CreamColor: '#F7FEE7',
+      t2InkColor: '#0B1204',
+    },
+  },
+  {
+    name: 'Cyber Cyan',
+    dot: '#22D3EE',
+    patch: {
+      t2BgColor: '#030911',
+      t2GoldColor: '#22D3EE',
+      t2SheenColor: '#0284C7',
+      t2ChickenColor: '#0369A1',
+      t2CreamColor: '#ECFEFF',
+      t2InkColor: '#04121D',
+    },
+  },
+];
+
+const T2_COLOR_ITEMS = [
+  { key: 't2BgColor', label: 'Latar Espresso' },
+  { key: 't2GoldColor', label: 'Emas Utama' },
+  { key: 't2SheenColor', label: 'Kilauan Satin' },
+  { key: 't2ChickenColor', label: 'Ayam Panggang' },
+  { key: 't2CreamColor', label: 'Teks Krim' },
+  { key: 't2InkColor', label: 'Ink Gelap' },
 ];
 
 const COLOR_GROUPS = [
@@ -168,7 +236,9 @@ export default function WwcdBumperStudioSection({
 }) {
   const widgets = useMemo(() => mergeOverlayWidgets(config?.overlayWidgets), [config?.overlayWidgets]);
   const cfg = useMemo(() => mergeWwcdBumper(widgets.wwcdBumper), [widgets.wwcdBumper]);
+  const isT2 = cfg.templateId === 'gold-kinetic';
   const totalDurationMs = useMemo(() => getWwcdBumperTotalDurationMs(cfg), [cfg]);
+  const activeCheckpoints = isT2 ? PHASE_CHECKPOINTS_T2 : PHASE_CHECKPOINTS;
 
   const [inspectorTab, setInspectorTab] = useState('logo');
   const [isPlaying, setIsPlaying] = useState(true);
@@ -324,9 +394,11 @@ export default function WwcdBumperStudioSection({
 
       if (ps.isPlaying) {
         const dynTotalMs = getWwcdBumperTotalDurationMs(cfgRef.current);
+        const finalStartMs = getWwcdBumperFinalStartMs(cfgRef.current);
         let nextMs = currentMsRef.current + dt * (cfgRef.current.speed || 1);
-        if (ps.holdFinal && nextMs >= WWCD_BUMPER_FINAL_START_MS + 1740) {
-          nextMs = 4500 + ((nextMs - 4500) % 900);
+        if (ps.holdFinal && nextMs >= finalStartMs + 1740) {
+          const holdBase = finalStartMs + 840;
+          nextMs = holdBase + ((nextMs - holdBase) % 900);
         } else if (nextMs >= dynTotalMs) {
           if (ps.loop) {
             nextMs = 0;
@@ -479,11 +551,41 @@ export default function WwcdBumperStudioSection({
           {/* Stage Toolbar */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 flex-wrap">
+              <div
+                role="group"
+                aria-label="Pilih Template WWCD Bumper"
+                className="inline-flex items-center p-0.5 rounded-xl bg-[#101012] border border-white/[0.08]"
+              >
+                {[
+                  { id: 'classic', label: 'Template 1 · Bendera' },
+                  { id: 'gold-kinetic', label: 'Template 2 · Gold Kinetic' },
+                ].map((tpl) => {
+                  const active = cfg.templateId === tpl.id;
+                  return (
+                    <button
+                      key={tpl.id}
+                      type="button"
+                      onClick={() => {
+                        patchCfg({ templateId: tpl.id });
+                        currentMsRef.current = 0;
+                        setScrubMs(0);
+                        setIsPlaying(true);
+                      }}
+                      className={`min-h-[30px] px-2.5 rounded-lg text-[11px] font-bold cursor-pointer transition ${
+                        active
+                          ? 'bg-[#D7FF00] text-zinc-950'
+                          : 'text-zinc-400 hover:text-white'
+                      }`}
+                    >
+                      {tpl.label}
+                    </button>
+                  );
+                })}
+              </div>
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/25 text-[10px] font-bold uppercase tracking-wider text-emerald-300">
                 <Trophy className="w-3 h-3" />
                 <span>Live OBS Ready</span>
               </span>
-              <span className="text-[11px] font-mono text-zinc-400">1280×720 · 60fps</span>
             </div>
 
             <div className="flex items-center gap-1.5 flex-wrap">
@@ -624,7 +726,7 @@ export default function WwcdBumperStudioSection({
             />
 
             <div className="flex flex-wrap gap-1.5">
-              {PHASE_CHECKPOINTS.map((cp) => (
+              {activeCheckpoints.map((cp) => (
                 <button
                   key={cp.label}
                   type="button"
@@ -905,6 +1007,56 @@ export default function WwcdBumperStudioSection({
                 </div>
               </div>
 
+              {/* Template 2: Optional Squad Photo Cutout PNG + EffectCraft link badge */}
+              {isT2 && (
+                <div className="rounded-xl bg-[#1a150e] border border-[#E4BE84]/25 p-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-[#E4BE84]">
+                      Template 2 · Foto Skuad (Pilihan)
+                    </span>
+                    <span className="text-[9px] font-mono text-zinc-400">
+                      EffectCraft Master Disambung
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-zinc-400 leading-snug">
+                    Muat naik PNG cutout skuad (latar lutsinar) untuk menggantikan logo tengah. Jika kosong, logo sebenar team dari Sheets dipaparkan automatik.
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <label className="flex-1 min-h-[34px] px-3 rounded-lg bg-[#E4BE84] hover:bg-[#ecd0a0] text-[#1A1008] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition">
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>{cfg.t2SquadPhotoDataUrl ? 'Tukar PNG Skuad' : 'Muat Naik PNG Skuad'}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (!f) return;
+                          const reader = new FileReader();
+                          reader.onload = () => {
+                            patchCfg({ t2SquadPhotoDataUrl: String(reader.result || '') });
+                          };
+                          reader.readAsDataURL(f);
+                          e.target.value = '';
+                        }}
+                      />
+                    </label>
+                    {cfg.t2SquadPhotoDataUrl && (
+                      <button
+                        type="button"
+                        onClick={() => patchCfg({ t2SquadPhotoDataUrl: '' })}
+                        className="min-h-[34px] px-3 rounded-lg bg-white/[0.06] hover:bg-rose-500/20 text-xs font-semibold text-zinc-200 hover:text-rose-200 cursor-pointer transition"
+                      >
+                        Buang
+                      </button>
+                    )}
+                  </div>
+                  <div className="text-[10px] font-mono text-zinc-500 truncate">
+                    Projek: WWCD_Bumper_Template2.ecproj
+                  </div>
+                </div>
+              )}
+
               {/* Cloth Watermark Controls */}
               <div className="space-y-2.5 pt-3 border-t border-white/[0.06]">
                 <div className="flex items-center justify-between">
@@ -978,7 +1130,48 @@ export default function WwcdBumperStudioSection({
           )}
 
           {/* TAB 2: WARNA & PALET */}
-          {inspectorTab === 'color' && (
+          {inspectorTab === 'color' && isT2 && (
+            <div className="space-y-4">
+              <div className="space-y-2">
+                <span className="block text-[10px] font-bold uppercase tracking-wider text-[#E4BE84]">
+                  Palet Pantas Template 2 (Gold Kinetic)
+                </span>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {T2_PALETTES.map((pal) => (
+                    <button
+                      key={pal.name}
+                      type="button"
+                      onClick={() => patchCfg(pal.patch)}
+                      className="min-h-[34px] flex items-center justify-center gap-1.5 px-2 rounded-lg bg-[#121217] hover:bg-[#1B1B22] border border-white/[0.08] hover:border-white/25 text-[11px] font-semibold text-zinc-200 cursor-pointer transition"
+                    >
+                      <span
+                        className="w-2.5 h-2.5 rounded-full shrink-0"
+                        style={{ backgroundColor: pal.dot }}
+                      />
+                      <span className="truncate">{pal.name}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="space-y-2 pt-3 border-t border-white/[0.06]">
+                <span className="block text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                  Warna Granular Template 2
+                </span>
+                <div className="grid grid-cols-2 gap-2">
+                  {T2_COLOR_ITEMS.map((item) => (
+                    <ColorSwatchField
+                      key={item.key}
+                      label={item.label}
+                      value={cfg[item.key]}
+                      onChange={(hex) => patchCfg({ [item.key]: hex })}
+                    />
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {inspectorTab === 'color' && !isT2 && (
             <div className="space-y-4">
               <div className="space-y-2">
                 <span className="block text-[10px] font-bold uppercase tracking-wider text-zinc-400">
@@ -1035,7 +1228,108 @@ export default function WwcdBumperStudioSection({
           )}
 
           {/* TAB 3: TEKS & TIPOGRAFI */}
-          {inspectorTab === 'text' && (
+          {inspectorTab === 'text' && isT2 && (
+            <div className="space-y-4">
+              <div className="space-y-2">
+                <span className="block text-[10px] font-bold uppercase tracking-wider text-[#E4BE84]">
+                  Teks Template 2 (EffectCraft Master)
+                </span>
+                <label className="block space-y-1">
+                  <span className="block text-[10px] font-semibold text-zinc-400">
+                    Teks Pendek Intro (0.0–1.25s)
+                  </span>
+                  <input
+                    type="text"
+                    value={cfg.t2ShortText}
+                    onChange={(e) => patchCfg({ t2ShortText: e.target.value })}
+                    className="w-full min-h-[34px] px-2.5 rounded-lg bg-[#121217] border border-white/[0.08] text-xs font-semibold text-white uppercase"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="block text-[10px] font-semibold text-zinc-400">
+                    Baris 1 (Triple Stack &amp; Backdrop)
+                  </span>
+                  <input
+                    type="text"
+                    value={cfg.t2TopPhrase}
+                    onChange={(e) => patchCfg({ t2TopPhrase: e.target.value })}
+                    className="w-full min-h-[34px] px-2.5 rounded-lg bg-[#121217] border border-white/[0.08] text-xs font-semibold text-white uppercase"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="block text-[10px] font-semibold text-zinc-400">
+                    Baris 2 (Gold Flicker &amp; Backdrop)
+                  </span>
+                  <input
+                    type="text"
+                    value={cfg.t2BottomPhrase}
+                    onChange={(e) => patchCfg({ t2BottomPhrase: e.target.value })}
+                    className="w-full min-h-[34px] px-2.5 rounded-lg bg-[#121217] border border-white/[0.08] text-xs font-semibold text-white uppercase"
+                  />
+                </label>
+              </div>
+              <div className="space-y-2 pt-3 border-t border-white/[0.06]">
+                <span className="block text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                  Paparan Team (Fasa Akhir)
+                </span>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="space-y-1">
+                    <span className="block text-[10px] font-semibold text-zinc-400">
+                      Override Nama Team
+                    </span>
+                    <input
+                      type="text"
+                      placeholder={activeTeamMeta.name}
+                      value={cfg.teamNameOverride}
+                      onChange={(e) => patchCfg({ teamNameOverride: e.target.value })}
+                      className="w-full min-h-[34px] px-2.5 rounded-lg bg-[#121217] border border-white/[0.08] text-xs font-semibold text-white uppercase placeholder:text-zinc-600"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="block text-[10px] font-semibold text-zinc-400">
+                      Override Match / Kills
+                    </span>
+                    <input
+                      type="text"
+                      placeholder="Auto Sheets"
+                      value={cfg.matchMetaOverride}
+                      onChange={(e) => patchCfg({ matchMetaOverride: e.target.value })}
+                      className="w-full min-h-[34px] px-2.5 rounded-lg bg-[#121217] border border-white/[0.08] text-xs font-semibold text-white uppercase placeholder:text-zinc-600"
+                    />
+                  </label>
+                </div>
+                <UmSlider
+                  label="Saiz Nama Team"
+                  valueText={`${cfg.heroNameSize}px`}
+                  min={44}
+                  max={104}
+                  step={2}
+                  value={cfg.heroNameSize}
+                  onChange={(e) => patchCfg({ heroNameSize: Number(e.target.value) })}
+                />
+                <div className="flex items-center justify-between gap-2 rounded-xl bg-[#121217] border border-white/[0.07] px-3 py-2">
+                  <span className="text-[11px] font-medium text-zinc-200">
+                    Papar Info Match &amp; Kills (Bawah)
+                  </span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={cfg.showMeta}
+                    onClick={() => patchCfg({ showMeta: !cfg.showMeta })}
+                    className={`h-6 px-2.5 rounded-full text-[9px] font-bold uppercase tracking-wider cursor-pointer transition ${
+                      cfg.showMeta
+                        ? 'bg-[#D7FF00]/20 text-[#D7FF00]'
+                        : 'bg-white/[0.06] text-zinc-500'
+                    }`}
+                  >
+                    {cfg.showMeta ? 'ON' : 'OFF'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {inspectorTab === 'text' && !isT2 && (
             <div className="space-y-4">
               <div className="space-y-2">
                 <span className="block text-[10px] font-bold uppercase tracking-wider text-zinc-400">
