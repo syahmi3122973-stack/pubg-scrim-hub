@@ -2,6 +2,13 @@
 
 export const OVERALL_RANKING_SOURCE_TYPE = 'overall-ranking-animated';
 
+/** Two table columns, split evenly. 16 teams = 8/8, 18 teams = 9/9. No empty filler rows. */
+export function splitOverallRankingColumns(rows = []) {
+  const list = Array.isArray(rows) ? rows.slice(0, 20) : [];
+  const splitAt = Math.ceil(list.length / 2);
+  return { left: list.slice(0, splitAt), right: list.slice(splitAt) };
+}
+
 export const OVERALL_STAT_MODES = [
   { id: 'auto', label: 'Auto (Place / Elims / Total)' },
   { id: 'manual', label: 'Manual (Damage / Knocks / Avg. Survival)' },

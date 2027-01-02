@@ -18,6 +18,7 @@ import {
 import OverlayStage from './OverlayStage';
 import PmgcAnimStudioSection from './PmgcAnimStudioSection';
 import WwcdBumperStudioSection from './WwcdBumperStudioSection';
+import OverallRankingStudioSection from './OverallRankingStudioSection';
 
 const Stinger3dStudioSection = React.lazy(() => import('./Stinger3dStudioSection'));
 import { OVERLAY_FONT_PRESETS } from './overlayEngine';
@@ -91,6 +92,11 @@ export default function ElimAnimationStudioPanel({
   onTriggerWwcdBumper = null,
   onStopWwcdBumper = null,
   wwcdBumperEvent = null,
+  overallReplaySignal = 0,
+  onReplayOverallReveal = null,
+  onChangeOverallStyle = null,
+  onOpenPlayerCutout = null,
+  onUpdateStandingsRow = null,
 }) {
   const scenes = useMemo(
     () => (Array.isArray(config?.scenes) ? config.scenes : []),
@@ -329,6 +335,7 @@ export default function ElimAnimationStudioPanel({
             { id: 'statusPill', label: 'Status Bar' },
             { id: 'throneCrown', label: 'UNSTOPPABLE' },
             { id: 'wwcdBumper', label: 'WWCD Bumper' },
+            { id: 'overallRanking', label: 'Overall Ranking' },
             { id: 'stinger3d', label: 'Stinger 3D' },
           ].map((item) => (
             <button
@@ -366,6 +373,15 @@ export default function ElimAnimationStudioPanel({
             onTriggerWwcdBumper={onTriggerWwcdBumper}
             onStopWwcdBumper={onStopWwcdBumper}
             wwcdBumperEvent={wwcdBumperEvent}
+          />
+        ) : selectedAnimLayer === 'overallRanking' ? (
+          <OverallRankingStudioSection
+            config={config}
+            replaySignal={overallReplaySignal}
+            onReplayReveal={onReplayOverallReveal}
+            onChangeOverallStyle={onChangeOverallStyle}
+            onOpenPlayerCutout={onOpenPlayerCutout}
+            onUpdateStandingsRow={onUpdateStandingsRow}
           />
         ) : selectedAnimLayer !== 'elim' ? (
           <PmgcAnimStudioSection

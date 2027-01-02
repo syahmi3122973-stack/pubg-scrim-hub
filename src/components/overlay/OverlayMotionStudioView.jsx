@@ -16880,6 +16880,11 @@ export default function OverlayMotionStudioView({
                     onTriggerWwcdBumper={handleTriggerWwcdBumper}
                     onStopWwcdBumper={handleStopWwcdBumper}
                     wwcdBumperEvent={wwcdBumperEvent}
+                    overallReplaySignal={overallReplaySignal}
+                    onReplayOverallReveal={handleTriggerOverallReveal}
+                    onChangeOverallStyle={handleUpdateOverallRankingSource}
+                    onOpenPlayerCutout={openPlayerCutoutForTop1}
+                    onUpdateStandingsRow={updateStandingsRow}
                     onTriggerRealNotice={(sample) => {
                       const rowObj = {
                         id: sample?.id || 'anim-studio-test',

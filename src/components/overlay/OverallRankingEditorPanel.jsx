@@ -50,7 +50,7 @@ function SurfaceColorCard({
               onClick={() => onMode(m)}
               className={`px-2 py-0.5 rounded text-[9px] font-bold uppercase cursor-pointer transition ${
                 mode === m
-                  ? 'bg-blue-500/25 text-blue-200'
+                  ? 'bg-[#D7FF00] text-zinc-950'
                   : 'text-zinc-500 hover:text-zinc-200'
               }`}
             >
@@ -94,7 +94,7 @@ function SurfaceColorCard({
                 step={5}
                 value={angle}
                 onChange={(e) => onAngle(Number(e.target.value))}
-                className="w-full accent-blue-500"
+                className="w-full accent-[#D7FF00]"
               />
             </label>
           </>
@@ -135,7 +135,7 @@ function MiniSlider({ label, value, min, max, step = 1, fmt = (v) => String(v), 
         step={step}
         value={value}
         onChange={(e) => onChange(Number(e.target.value))}
-        className="w-full accent-blue-500"
+        className="w-full accent-[#D7FF00]"
       />
     </label>
   );
@@ -148,7 +148,7 @@ function FontSelect({ label, value, onChange }) {
       <select
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="w-full h-7 px-2 rounded bg-zinc-950 border border-white/15 text-[11px] font-semibold text-white focus:outline-none focus:border-blue-400 cursor-pointer"
+        className="w-full h-7 px-2 rounded bg-zinc-950 border border-white/15 text-[11px] font-semibold text-white focus:outline-none focus:border-[#D7FF00] cursor-pointer"
       >
         {OVERLAY_FONT_PRESETS.map((f) => (
           <option key={f.id} value={f.id} className="bg-zinc-950">
@@ -217,11 +217,11 @@ export default function OverallRankingEditorPanel({
   };
 
   return (
-    <div className="rounded-xl bg-[#0A0A0C] border border-blue-400/30 p-3.5 space-y-3">
+    <div className="rounded-xl bg-[#0A0A0C] border border-white/[0.10] p-3.5 space-y-3">
       {/* Header */}
       <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">
-          <span className="block text-xs font-black uppercase tracking-wider text-blue-300">
+          <span className="block text-xs font-black uppercase tracking-wider text-[#D7FF00]">
             Animasi Overall Ranking · Designer Studio
           </span>
           <span className="block text-[10px] text-zinc-400 mt-0.5">
@@ -246,7 +246,7 @@ export default function OverallRankingEditorPanel({
         <button
           type="button"
           onClick={onReplayReveal}
-          className="h-8 px-3 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-black inline-flex items-center gap-1.5 cursor-pointer transition"
+          className="h-8 px-3 rounded-full bg-[#D7FF00] hover:bg-[#c5e800] text-zinc-950 text-[11px] font-black inline-flex items-center gap-1.5 cursor-pointer transition"
         >
           <Play className="w-3.5 h-3.5 fill-current" />
           Replay Reveal
@@ -254,7 +254,7 @@ export default function OverallRankingEditorPanel({
         <button
           type="button"
           onClick={onOpenPlayerCutout}
-          className="h-8 px-3 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/35 border border-indigo-400/40 text-indigo-200 text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
+          className="h-8 px-3 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-zinc-200 text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
         >
           <ImagePlus className="w-3.5 h-3.5" />
           Foto Player Top 1
@@ -303,7 +303,7 @@ export default function OverallRankingEditorPanel({
             onClick={() => setTab(t.id)}
             className={`h-7 rounded-md text-[10px] font-black uppercase tracking-wider cursor-pointer transition ${
               tab === t.id
-                ? 'bg-blue-600 text-white'
+                ? 'bg-[#D7FF00] text-zinc-950'
                 : 'text-zinc-400 hover:text-white hover:bg-white/[0.05]'
             }`}
           >
@@ -333,7 +333,7 @@ export default function OverallRankingEditorPanel({
                   value={ov[key] || ''}
                   placeholder={ph}
                   onChange={(e) => onUpdateStyle({ [key]: e.target.value })}
-                  className="w-full h-7 px-2 rounded bg-zinc-950 border border-white/15 text-[11px] font-semibold text-white focus:outline-none focus:border-blue-400"
+                  className="w-full h-7 px-2 rounded bg-zinc-950 border border-white/15 text-[11px] font-semibold text-white focus:outline-none focus:border-[#D7FF00]"
                 />
               </label>
             ))}
@@ -355,7 +355,7 @@ export default function OverallRankingEditorPanel({
                   onClick={() => onUpdateStyle({ statsMode: mode })}
                   className={`h-7 px-2 rounded-lg border text-[10px] font-bold cursor-pointer transition ${
                     ov.statsMode === mode
-                      ? 'bg-blue-500/20 border-blue-400/50 text-blue-200'
+                      ? 'bg-[#D7FF00]/15 border-[#D7FF00]/50 text-[#D7FF00]'
                       : 'bg-zinc-950 border-white/10 text-zinc-400 hover:text-zinc-200'
                   }`}
                 >
@@ -383,7 +383,7 @@ export default function OverallRankingEditorPanel({
                     value={ov[k] || ''}
                     placeholder={ph}
                     onChange={(e) => onUpdateStyle({ [k]: e.target.value })}
-                    className="w-full h-7 px-2 rounded bg-zinc-950 border border-white/15 text-[10px] font-semibold text-white focus:outline-none focus:border-blue-400"
+                    className="w-full h-7 px-2 rounded bg-zinc-950 border border-white/15 text-[10px] font-semibold text-white focus:outline-none focus:border-[#D7FF00]"
                   />
                 </label>
               ))}
@@ -396,7 +396,7 @@ export default function OverallRankingEditorPanel({
                   ['avgSurvival', ov.manualStatLabel3 || 'AVG. SURVIVAL', '27:57'],
                 ].map(([k, lbl, ph]) => (
                   <label key={k} className="space-y-0.5">
-                    <span className="block text-[9px] font-bold uppercase text-blue-300 truncate">
+                    <span className="block text-[9px] font-bold uppercase text-[#D7FF00] truncate">
                       {lbl} ({top1Raw.teamTag || top1Raw.teamName})
                     </span>
                     <input
@@ -411,7 +411,7 @@ export default function OverallRankingEditorPanel({
                           { immediateRemote: true, flushNow: true }
                         )
                       }
-                      className="w-full h-7 px-2 rounded bg-zinc-950 border border-blue-400/35 text-[11px] font-mono font-bold text-white placeholder:text-zinc-600 focus:outline-none focus:border-blue-400"
+                      className="w-full h-7 px-2 rounded bg-zinc-950 border border-white/15 text-[11px] font-mono font-bold text-white placeholder:text-zinc-600 focus:outline-none focus:border-[#D7FF00]"
                     />
                   </label>
                 ))}
@@ -434,7 +434,7 @@ export default function OverallRankingEditorPanel({
                   type="text"
                   value={ov[k] || ''}
                   onChange={(e) => onUpdateStyle({ [k]: e.target.value })}
-                  className="w-full h-7 px-1.5 rounded bg-zinc-950 border border-white/15 text-[10px] font-bold text-white text-center focus:outline-none focus:border-blue-400"
+                  className="w-full h-7 px-1.5 rounded bg-zinc-950 border border-white/15 text-[10px] font-bold text-white text-center focus:outline-none focus:border-[#D7FF00]"
                 />
               </label>
             ))}
@@ -599,7 +599,7 @@ export default function OverallRankingEditorPanel({
                     onClick={() => onUpdateStyle({ showRowLogoBg: !ov.showRowLogoBg })}
                     className={`h-7 px-2.5 rounded-lg border text-[10px] font-bold cursor-pointer ${
                       ov.showRowLogoBg
-                        ? 'bg-blue-500/20 border-blue-400/40 text-blue-200'
+                        ? 'bg-[#D7FF00]/15 border-[#D7FF00]/45 text-[#D7FF00]'
                         : 'bg-zinc-950 border-white/10 text-zinc-500'
                     }`}
                   >
@@ -610,7 +610,7 @@ export default function OverallRankingEditorPanel({
                     onClick={() => onUpdateStyle({ showTableLogo: !ov.showTableLogo })}
                     className={`h-7 px-2.5 rounded-lg border text-[10px] font-bold cursor-pointer ${
                       ov.showTableLogo
-                        ? 'bg-blue-500/20 border-blue-400/40 text-blue-200'
+                        ? 'bg-[#D7FF00]/15 border-[#D7FF00]/45 text-[#D7FF00]'
                         : 'bg-zinc-950 border-white/10 text-zinc-500'
                     }`}
                   >
@@ -621,7 +621,7 @@ export default function OverallRankingEditorPanel({
                     onClick={() => onUpdateStyle({ showTableFlag: !ov.showTableFlag })}
                     className={`h-7 px-2.5 rounded-lg border text-[10px] font-bold cursor-pointer ${
                       ov.showTableFlag
-                        ? 'bg-blue-500/20 border-blue-400/40 text-blue-200'
+                        ? 'bg-[#D7FF00]/15 border-[#D7FF00]/45 text-[#D7FF00]'
                         : 'bg-zinc-950 border-white/10 text-zinc-500'
                     }`}
                   >
@@ -651,7 +651,7 @@ export default function OverallRankingEditorPanel({
                 type="button"
                 onClick={() => onUpdateStyle({ titleItalic: !ov.titleItalic })}
                 className={`h-7 px-2.5 rounded-lg border text-[10px] font-bold cursor-pointer ${
-                  ov.titleItalic ? 'bg-blue-500/20 border-blue-400/40 text-blue-200' : 'bg-zinc-950 border-white/10 text-zinc-400'
+                  ov.titleItalic ? 'bg-[#D7FF00]/15 border-[#D7FF00]/45 text-[#D7FF00]' : 'bg-zinc-950 border-white/10 text-zinc-400'
                 }`}
               >
                 Italic: {ov.titleItalic ? 'ON' : 'OFF'}
@@ -660,7 +660,7 @@ export default function OverallRankingEditorPanel({
                 type="button"
                 onClick={() => onUpdateStyle({ titleShadow: !ov.titleShadow })}
                 className={`h-7 px-2.5 rounded-lg border text-[10px] font-bold cursor-pointer ${
-                  ov.titleShadow ? 'bg-blue-500/20 border-blue-400/40 text-blue-200' : 'bg-zinc-950 border-white/10 text-zinc-400'
+                  ov.titleShadow ? 'bg-[#D7FF00]/15 border-[#D7FF00]/45 text-[#D7FF00]' : 'bg-zinc-950 border-white/10 text-zinc-400'
                 }`}
               >
                 Bayang: {ov.titleShadow ? 'ON' : 'OFF'}
@@ -861,7 +861,7 @@ export default function OverallRankingEditorPanel({
                 onClick={() => onUpdateStyle({ [k]: !ov[k] })}
                 className={`h-7 px-2 rounded-lg border text-[10px] font-bold cursor-pointer ${
                   ov[k]
-                    ? 'bg-blue-500/20 border-blue-400/40 text-blue-200'
+                    ? 'bg-[#D7FF00]/15 border-[#D7FF00]/45 text-[#D7FF00]'
                     : 'bg-zinc-950 border-white/10 text-zinc-500'
                 }`}
               >

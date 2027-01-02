@@ -9,6 +9,7 @@ import {
   hexToRgba,
   mergeOverallRankingSource,
   normalizePlayerPhotos,
+  splitOverallRankingColumns,
 } from './overallRankingConfig';
 
 const CANVAS_W = 1920;
@@ -71,32 +72,32 @@ export default function OverallRankingAnimatedView({
     return map;
   }, [standings?.rows]);
 
-  const paddedRows = useMemo(() => {
+  const teamRows = useMemo(() => {
+    const count = Math.min(20, sortedRows.length);
     const list = [];
-    for (let i = 0; i < 20; i += 1) {
-      const ov = sortedRows[i] || null;
+    for (let i = 0; i < count; i += 1) {
+      const ov = sortedRows[i];
       const raw = ov ? rawRowById.get(ov.id) : null;
       list.push({
         displayRank: i + 1,
-        isEmpty: !ov,
-        id: ov?.id || `empty-${i + 1}`,
-        teamTag: ov ? ov.teamTag || ov.teamName || `SLOT ${ov.slot}` : style.emptyTeamText,
+        isEmpty: false,
+        id: ov?.id || `row-${i + 1}`,
+        teamTag: ov.teamTag || ov.teamName || `SLOT ${ov.slot}`,
         teamName: ov?.teamName || '',
         logoUrl: ov?.logoUrl ? sanitizeUrl(ov.logoUrl) : '',
-        flagUrl: ov ? getCountryFlagDataUrl(ov.countryCode, ov.countryFlag) : '',
-        placePts: ov ? ov.placePts : 0,
-        kills: ov ? ov.kills : 0,
-        totalPts: ov ? ov.totalPts : 0,
+        flagUrl: getCountryFlagDataUrl(ov.countryCode, ov.countryFlag),
+        placePts: ov.placePts,
+        kills: ov.kills,
+        totalPts: ov.totalPts,
         playerPhotos: raw ? normalizePlayerPhotos(raw.playerPhotos) : [],
         manualStats: raw?.manualStats || null,
       });
     }
     return list;
-  }, [sortedRows, rawRowById, style.emptyTeamText]);
+  }, [sortedRows, rawRowById]);
 
-  const top1 = paddedRows[0];
-  const leftCol = paddedRows.slice(0, 10);
-  const rightCol = paddedRows.slice(10, 20);
+  const top1 = teamRows[0] || null;
+  const { left: leftCol, right: rightCol } = splitOverallRankingColumns(teamRows);
 
   const eventLabel = (style.eventText || config?.eventTitle || 'SCRIMHUB TOURNAMENT')
     .trim()
@@ -1047,7 +1048,7 @@ export default function OverallRankingAnimatedView({
         </div>
       )}
 
-      {/* Block 4: 2-Column Table (#1–#10 / #11–#20) */}
+      {/* Block 4: 2-Column Table, split by live team count */}
       {style.showTable && (
         <div
           ref={(el) => {
