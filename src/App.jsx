@@ -60,7 +60,9 @@ import {
   MoreVertical,
   GitMerge,
   Layers,
-  Image as ImageIcon
+  Image as ImageIcon,
+  Moon,
+  Sun
 } from 'lucide-react';
 import { supabase } from './supabaseClient';
 import ScrimDualLineChart, { buildScrimTrendSeries, computeSmoothBezierSegments, buildSvgLinePath } from './components/ScrimDualLineChart';
@@ -276,7 +278,7 @@ function TikTokPreviewCard({ post }) {
   const safeExtUrl = safeExternalUrl(post.external_url);
 
   return (
-    <div className="relative w-full max-w-[320px] mx-auto aspect-[9/15] rounded-3xl overflow-hidden bg-[#111114] shadow-2xl flex flex-col justify-between p-4 group select-none">
+    <div data-um-dark="1" className="relative w-full max-w-[320px] mx-auto aspect-[9/15] rounded-3xl overflow-hidden bg-[#111114] shadow-2xl flex flex-col justify-between p-4 group select-none">
       <img
         src={safeMedia}
         alt={post.title}
@@ -846,6 +848,80 @@ export default function App() {
   });
   const [currentGuideSlide, setCurrentGuideSlide] = useState(0);
   const [aboutGuideTab, setAboutGuideTab] = useState('host');
+  const [umTheme, setUmTheme] = useState(() => {
+    if (typeof window === 'undefined') return 'dark';
+    try {
+      return window.localStorage.getItem('scrimhub_um_theme') === 'light' ? 'light' : 'dark';
+    } catch {
+      return 'dark';
+    }
+  });
+  const toggleUmTheme = useCallback(() => {
+    setUmTheme((prev) => {
+      const next = prev === 'light' ? 'dark' : 'light';
+      try {
+        window.localStorage.setItem('scrimhub_um_theme', next);
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+  useEffect(() => {
+    const light = umTheme === 'light';
+    const root = document.documentElement;
+    root.classList.toggle('um-light', light);
+    root.style.colorScheme = light ? 'light' : 'dark';
+    document.body.style.backgroundColor = light ? '#ececee' : '#000000';
+    document.body.style.color = light ? '#18181b' : '#F4F4F5';
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', light ? '#ececee' : '#000000');
+  }, [umTheme]);
+  useEffect(() => {
+    try {
+      const next = window.localStorage.getItem('scrimhub_um_theme') === 'light' ? 'light' : 'dark';
+      setUmTheme((prev) => (prev === next ? prev : next));
+    } catch {
+      // ignore storage errors
+    }
+  }, [activeTab]);
+  const dockNavRef = useRef(null);
+  const [dockPill, setDockPill] = useState({ x: 0, y: 0, w: 0, h: 0, on: false, animate: false });
+  const dockTabKey =
+    activeTab === 'playground' || activeTab === 'home' ? 'home'
+      : activeTab === 'history' || activeTab === 'leaderboard' ? 'rekod'
+        : activeTab === 'teams' || activeTab === 'database' ? 'teams'
+          : activeTab === 'profile' ? 'profile'
+            : '';
+  useLayoutEffect(() => {
+    const dock = dockNavRef.current;
+    if (!dock || !dockTabKey) {
+      setDockPill((prev) => (prev.on ? { ...prev, on: false, animate: false } : prev));
+      return undefined;
+    }
+    const place = () => {
+      const tab = dock.querySelector(`.um-dock-tab[data-dock-tab="${dockTabKey}"]`);
+      if (!tab) return;
+      const dr = dock.getBoundingClientRect();
+      const tr = tab.getBoundingClientRect();
+      setDockPill((prev) => ({
+        x: tr.left - dr.left + 1,
+        y: tr.top - dr.top + 1,
+        w: Math.max(44, tr.width - 2),
+        h: Math.max(42, tr.height - 2),
+        on: true,
+        animate: prev.on
+      }));
+    };
+    place();
+    const ro = new ResizeObserver(place);
+    ro.observe(dock);
+    window.addEventListener('resize', place);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', place);
+    };
+  }, [dockTabKey, umTheme]);
   const [aboutSimRank, setAboutSimRank] = useState(1);
   const [aboutSimKills, setAboutSimKills] = useState(8);
 
@@ -6585,7 +6661,7 @@ export default function App() {
     const bg =
       cs.backgroundColor && cs.backgroundColor !== 'rgba(0, 0, 0, 0)' && cs.backgroundColor !== 'transparent'
         ? cs.backgroundColor
-        : '#18181D';
+        : (umTheme === 'light' ? '#ffffff' : '#18181D');
     return {
       left: r.left,
       top: r.top,
@@ -6600,7 +6676,7 @@ export default function App() {
       borderRadius,
       bg
     };
-  }, []);
+  }, [umTheme]);
 
   const buildSpringMorphKeyframes = useCallback((rect, vpLeft, vpW, vpH, direction = 'open', steps = 20) => {
     const safeRect = rect || {
@@ -7660,6 +7736,20 @@ export default function App() {
     activeHeaderInfo
   ]);
 
+  const renderThemeToggle = () => (
+    <button
+      type="button"
+      onClick={toggleUmTheme}
+      title={umTheme === 'light' ? 'Tukar ke Dark Mode' : 'Tukar ke Light Mode'}
+      aria-label={umTheme === 'light' ? 'Tukar ke Dark Mode' : 'Tukar ke Light Mode'}
+      aria-pressed={umTheme === 'light'}
+      className="um-moon-btn"
+    >
+      <Moon className="um-theme-icon um-theme-icon-moon w-4 h-4 stroke-[1.9]" aria-hidden="true" />
+      <Sun className="um-theme-icon um-theme-icon-sun w-4 h-4 stroke-[1.9]" aria-hidden="true" />
+    </button>
+  );
+
   const renderOrgPopoverCard = (positionClass) => (
     <>
       <div
@@ -7816,7 +7906,7 @@ export default function App() {
                   bottom: 0,
                   zIndex: 30,
                   overflow: 'hidden',
-                  backgroundColor: '#000000',
+                  backgroundColor: umTheme === 'light' ? '#ececee' : '#000000',
                   pointerEvents: 'none',
                   transformOrigin: `${Math.round(
                     (rect?.left ?? 0) - (rect?.vpLeft ?? 0) + (rect?.width ?? 200) / 2
@@ -7837,7 +7927,7 @@ export default function App() {
         className={
           morphState
             ? isFixedBackdrop
-              ? 'left-0 md:left-60 lg:left-64 ios-morph-freeze select-none'
+              ? 'left-0 md:left-[252px] lg:left-[268px] ios-morph-freeze select-none'
               : 'ios-morph-freeze select-none'
             : undefined
         }
@@ -7873,7 +7963,7 @@ export default function App() {
                 right: 0,
                 bottom: 0,
                 zIndex: 42,
-                backgroundColor: '#000000',
+                backgroundColor: umTheme === 'light' ? '#ececee' : '#000000',
                 overflow: 'hidden',
                 contain: 'strict',
                 pointerEvents: 'none',
@@ -7882,7 +7972,7 @@ export default function App() {
               }
             : undefined
         }
-        className={morphState ? 'left-0 md:left-60 lg:left-64 ios-morph-freeze' : undefined}
+        className={morphState ? 'left-0 md:left-[252px] lg:left-[268px] ios-morph-freeze' : undefined}
       >
         <div
           className={
@@ -7914,7 +8004,7 @@ export default function App() {
               ? {
                   position: 'absolute',
                   inset: 0,
-                  backgroundColor: morphState.rect?.bg || '#18181D',
+                  backgroundColor: morphState.rect?.bg || (umTheme === 'light' ? '#ffffff' : '#18181D'),
                   pointerEvents: 'none',
                   zIndex: 50,
                   opacity: morphState.phase === 'open' ? 1 : 0,
@@ -8594,7 +8684,7 @@ export default function App() {
       aria-live="polite"
       aria-label="Refresh to Update"
       className={`fixed top-[max(3.25rem,calc(env(safe-area-inset-top,0px)+2.75rem))] md:top-4 left-1/2 ${
-        activeTab === 'overlay-studio' ? '' : 'md:left-[calc(50%+7.5rem)] lg:left-[calc(50%+8rem)] '
+        activeTab === 'overlay-studio' ? '' : 'md:left-[calc(50%+126px)] lg:left-[calc(50%+134px)] '
       }-translate-x-1/2 z-[85] max-w-[calc(100vw-1.5rem)] animate-feedback-pop`}
     >
       {!isAppUpdateConfirmOpen ? (
@@ -8872,7 +8962,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-black text-zinc-100 flex flex-col font-sans antialiased selection:bg-[#D7FF00] selection:text-black pb-24 md:pb-8 relative overflow-x-clip">
+    <div className={`um-app ${umTheme === 'light' ? 'um-light' : ''} min-h-screen ${umTheme === 'light' ? 'text-zinc-900' : 'text-zinc-100'} flex flex-col font-sans antialiased selection:bg-[#D7FF00] selection:text-black pb-24 md:pb-8 relative overflow-x-clip`}>
       <BackButtonHandler
         activeTab={activeTab}
         tabHistory={tabHistory}
@@ -8880,7 +8970,7 @@ export default function App() {
         closeTopmostOverlay={closeTopmostOverlay}
         onNavigateBackTab={handleNavigateBackTab}
       />
-      
+
       {/* App Update Prompt Pill (Compact Floating Top Pill + Save-Before-Refresh Warning Banner) */}
       {appUpdatePromptNode}
 
@@ -8889,7 +8979,7 @@ export default function App() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-20 md:bottom-8 left-1/2 md:left-[calc(50%+7.5rem)] lg:left-[calc(50%+8rem)] -translate-x-1/2 z-[70] bg-[#18181D] text-[#D7FF00] px-4 py-2.5 rounded-full shadow-[0_12px_36px_rgba(0,0,0,0.75)] font-bold text-xs flex items-center gap-2 animate-feedback-pop max-w-[90vw] text-center"
+          className="fixed bottom-20 md:bottom-8 left-1/2 md:left-[calc(50%+126px)] lg:left-[calc(50%+134px)] -translate-x-1/2 z-[70] bg-[#18181D] text-[#D7FF00] px-4 py-2.5 rounded-full shadow-[0_12px_36px_rgba(0,0,0,0.75)] font-bold text-xs flex items-center gap-2 animate-feedback-pop max-w-[90vw] text-center"
         >
           <CheckCircle className="w-4 h-4 text-[#D7FF00] shrink-0" />
           <span className="truncate">{toastMessage}</span>
@@ -8937,24 +9027,18 @@ export default function App() {
       {/* PC / DESKTOP FIXED LEFT VERCEL GEIST SIDEBAR NAVIGATION */}
       <aside
         aria-label="Desktop Sidebar Navigation"
-        className={'vt-desktop-nav geist-sidebar hidden md:flex-col md:fixed md:inset-y-0 md:left-0 md:z-40 md:w-60 lg:w-64 ' + (
+        className={'vt-desktop-nav geist-sidebar hidden md:flex-col md:fixed md:top-2.5 md:bottom-2.5 md:left-2.5 md:z-40 md:w-[232px] lg:w-[248px] ' + (
           ['register', 'status', 'portal-tournament'].includes(activeTab) ? 'md:hidden' : 'md:flex'
         )}
       >
         {(() => {
           const getNavBtnClass = (isActive) =>
-            'relative w-full flex items-center gap-2.5 px-2.5 py-1.5 min-h-[34px] rounded-md text-[13px] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 ' +
+            'relative w-full flex items-center gap-2.5 px-2.5 py-1.5 min-h-[36px] rounded-[12px] text-[13px] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D7FF00]/50 ' +
             (isActive
-              ? 'bg-[#1A1A1D] text-white font-medium shadow-[inset_0_0_0_1px_rgba(255,255,255,0.08)]'
+              ? 'um-nav-chip text-white font-medium'
               : 'text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.04] font-normal');
 
-          const renderActiveRail = (isActive) =>
-            isActive ? (
-              <span
-                aria-hidden="true"
-                className="absolute left-0 top-1/2 -translate-y-1/2 w-[2.5px] h-4 rounded-r-full bg-[#D7FF00]"
-              />
-            ) : null;
+          const renderActiveRail = () => null;
 
           const primaryItems = [
             { id: 'playground', label: 'Home', Icon: Home, active: activeTab === 'playground' || activeTab === 'home' },
@@ -8978,10 +9062,11 @@ export default function App() {
             <div className="flex-1 min-h-0 flex flex-col relative">
               {/* Sidebar Top: Geist Brand Path & Workspace Switcher */}
               <div className="relative px-3 py-3 border-b border-white/[0.08] space-y-2.5 shrink-0">
+                <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => navigateToTab('playground')}
-                  className="w-full flex items-center justify-between gap-2 px-1.5 py-1 rounded-md hover:bg-white/[0.04] transition-colors text-left cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
+                  className="min-w-0 flex-1 flex items-center justify-between gap-2 px-1.5 py-1 rounded-md hover:bg-white/[0.04] transition-colors text-left cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
                   title="Kembali ke Laman Utama"
                 >
                   <div className="flex items-center gap-2 min-w-0">
@@ -8999,6 +9084,8 @@ export default function App() {
                     ry.khor
                   </span>
                 </button>
+                {renderThemeToggle()}
+                </div>
 
                 {currentUser && (
                   <div className="relative">
@@ -9226,7 +9313,7 @@ export default function App() {
                       setPendingCloudSync(false);
                       setIsAuthModalOpen(true);
                     }}
-                    className="w-full mt-2 px-3 py-2 min-h-[36px] rounded-md text-[13px] font-semibold bg-[#EDEDED] hover:bg-white text-zinc-950 transition-colors flex items-center justify-center gap-1.5 active:scale-[0.985] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
+                    className="um-keycap-primary w-full mt-2 px-3 py-2 min-h-[36px] text-[13px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D7FF00]/60"
                   >
                     <LogIn className="w-3.5 h-3.5 text-zinc-950 stroke-[2.2]" aria-hidden="true" />
                     <span>Log Masuk</span>
@@ -9247,7 +9334,7 @@ export default function App() {
         return (
           <div
             aria-hidden="true"
-            className="pointer-events-none select-none absolute top-0 left-0 right-0 md:left-60 lg:left-64 h-[620px] sm:h-[680px] lg:h-[720px] overflow-hidden z-0"
+            className="pointer-events-none select-none absolute top-0 left-0 right-0 md:left-[252px] lg:left-[268px] h-[620px] sm:h-[680px] lg:h-[720px] overflow-hidden z-0"
           >
             <AuroraPetalCanvas
               ignitionKey={theme.key}
@@ -9264,7 +9351,7 @@ export default function App() {
       })()}
 
       {/* MOBILE STICKY HEADER BAR (Hidden on PC since desktop uses left SaaS sidebar) */}
-      <header style={{ '--open-delay': '0ms' }} className={`bg-black/55 backdrop-blur-sm sticky top-0 z-40 px-4 sm:px-6 pt-3 pb-2 ${isCardMorphSettled || homeMorphState || teamMorphState ? '' : 'animate-linear-open'} ${!['register', 'status', 'portal-tournament'].includes(activeTab) && (activeTab === 'playground' || activeTab === 'home') ? 'block md:hidden' : 'hidden'}`}>
+      <header style={{ '--open-delay': '0ms' }} className={`um-topbar sticky top-2 z-40 mx-2.5 px-3 pt-2 pb-2 ${isCardMorphSettled || homeMorphState || teamMorphState ? '' : 'animate-linear-open'} ${!['register', 'status', 'portal-tournament'].includes(activeTab) && (activeTab === 'playground' || activeTab === 'home') ? 'block md:hidden' : 'hidden'}`}>
         <div className="max-w-[1600px] mx-auto flex items-center justify-between relative">
           
           {/* TOP LEFT: Circular User Profile Avatar Button (when authenticated) or Brand Home Button */}
@@ -9359,6 +9446,7 @@ export default function App() {
 
           {/* TOP RIGHT: Desktop Navigation & Menu */}
           <div className="flex items-center gap-2 z-10">
+            {renderThemeToggle()}
             <nav className="hidden md:flex space-x-1 glass-nav-liquid p-1 rounded-2xl text-xs font-semibold items-center">
               <button
                 type="button"
@@ -9458,7 +9546,7 @@ export default function App() {
                   setPendingCloudSync(false);
                   setIsAuthModalOpen(true);
                 }}
-                className="px-4 py-1.5 rounded-full text-xs font-black bg-[#D7FF00] hover:bg-[#c2e600] text-black transition flex items-center gap-1.5 active:scale-95 cursor-pointer"
+                className="um-keycap-primary px-4 py-1.5 text-xs font-black flex items-center gap-1.5 cursor-pointer"
                 title="Log masuk akaun penganjur"
               >
                 <LogIn className="w-3.5 h-3.5 text-black stroke-[2.4]" />
@@ -9471,13 +9559,15 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setIsNavMenuOpen(!isNavMenuOpen)}
-                className={'p-2 rounded-full transition flex items-center justify-center cursor-pointer glass-nav-liquid ' + (
+                className={'um-keycap w-11 h-11 rounded-full transition flex items-center justify-center cursor-pointer ' + (
                   isNavMenuOpen 
                     ? 'text-[#D7FF00]' 
                     : 'text-zinc-300 hover:text-white'
                 )}
                 title="Menu"
                 aria-label="Navigation Menu"
+                aria-expanded={isNavMenuOpen}
+                aria-haspopup="menu"
               >
                 <Menu className="w-4 h-4" />
               </button>
@@ -9488,120 +9578,124 @@ export default function App() {
                     className="fixed inset-0 z-40" 
                     onClick={() => setIsNavMenuOpen(false)}
                   />
-                  <div className="absolute right-0 mt-2 w-48 bg-[#141418] shadow-[0_20px_50px_rgba(0,0,0,0.9)] rounded-2xl overflow-hidden z-50 py-1.5 divide-y divide-white/5 text-xs origin-top-right animate-dropdown-reveal">
+                  <div className="um-menu absolute right-0 mt-2.5 w-[min(17.5rem,calc(100vw-1.5rem))] z-50 origin-top-right animate-dropdown-reveal" role="menu" aria-label="Menu navigasi">
                     {isMasterAdmin && (
-                      <div className="py-1 bg-[#1A1F0C]">
+                      <div className="um-menu-group">
                         <button
                           type="button"
+                          role="menuitem"
                           onClick={() => {
                             setIsNavMenuOpen(false);
                             setIsTeamManagerModalOpen(true);
                           }}
-                          className="w-full px-4 py-2.5 text-left hover:bg-[#D7FF00]/15 text-[#D7FF00] transition font-black cursor-pointer"
+                          className="um-menu-item um-menu-item-accent"
                         >
                           Urus Pasukan &amp; Logo
                         </button>
                       </div>
                     )}
-                    <div className="py-1">
+                    <div className="um-menu-group">
                       <button
                         type="button"
+                        role="menuitem"
                         onClick={() => {
                           navigateToTab('register');
                           setIsNavMenuOpen(false);
                         }}
-                        className="w-full px-4 py-2 text-left hover:bg-white/5 text-[#D7FF00] transition font-bold cursor-pointer flex items-center gap-2"
+                        className="um-menu-item um-menu-item-accent"
                       >
-                        <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                        <ExternalLink className="w-4 h-4 shrink-0" />
                         <span>Portal Tournament</span>
                       </button>
                       <button
                         type="button"
+                        role="menuitem"
                         onClick={() => {
                           navigateToTab('overlay-studio');
                           setIsNavMenuOpen(false);
                         }}
-                        className="w-full px-4 py-2 text-left hover:bg-white/5 text-[#D7FF00] transition font-bold cursor-pointer flex items-center gap-2"
+                        className="um-menu-item um-menu-item-accent"
                       >
-                        <Video className="w-3.5 h-3.5 shrink-0" />
+                        <Video className="w-4 h-4 shrink-0" />
                         <span>Overlay Studio OBS</span>
                       </button>
                       <button
                         type="button"
+                        role="menuitem"
                         onClick={() => handleOpenGuide(0)}
-                        className="w-full px-4 py-2 text-left hover:bg-white/5 text-zinc-200 transition font-bold cursor-pointer"
+                        className="um-menu-item"
                       >
                         Slide Panduan App
                       </button>
                       <button
                         type="button"
+                        role="menuitem"
                         onClick={() => {
                           navigateToTab('showcase');
                           setIsNavMenuOpen(false);
                         }}
-                        className={'w-full px-4 py-2 text-left hover:bg-white/5 transition font-semibold cursor-pointer ' + (
-                          activeTab === 'showcase' ? 'text-[#D7FF00] font-bold bg-white/5' : 'text-zinc-300'
-                        )}
+                        className={'um-menu-item' + (activeTab === 'showcase' ? ' um-menu-item-active' : '')}
                       >
                         Content
                       </button>
                       <button
                         type="button"
+                        role="menuitem"
                         onClick={() => {
                           navigateToTab('hosts');
                           setIsNavMenuOpen(false);
                         }}
-                        className={'w-full px-4 py-2 text-left hover:bg-white/5 transition font-semibold cursor-pointer ' + (
-                          activeTab === 'hosts' ? 'text-[#D7FF00] font-bold bg-white/5' : 'text-zinc-300'
-                        )}
+                        className={'um-menu-item' + (activeTab === 'hosts' ? ' um-menu-item-active' : '')}
                       >
                         Direktori Host
                       </button>
                       <button
                         type="button"
+                        role="menuitem"
                         onClick={() => {
                           navigateToTab('about');
                           setIsNavMenuOpen(false);
                         }}
-                        className={'w-full px-4 py-2 text-left hover:bg-white/5 transition font-semibold cursor-pointer ' + (
-                          activeTab === 'about' ? 'text-[#D7FF00] font-bold bg-white/5' : 'text-zinc-300'
-                        )}
+                        className={'um-menu-item' + (activeTab === 'about' ? ' um-menu-item-active' : '')}
                       >
                         About Scrim Hub
                       </button>
                     </div>
-                    <div className="py-1">
+                    <div className="um-menu-group">
                       {canInstallPwa && (
                         <button
                           type="button"
+                          role="menuitem"
                           onClick={() => {
                             setIsNavMenuOpen(false);
                             handleInstallPwa();
                           }}
-                          className="w-full px-4 py-2 text-left hover:bg-[#D7FF00]/10 text-[#D7FF00] transition font-bold cursor-pointer flex items-center gap-2"
+                          className="um-menu-item um-menu-item-accent"
                         >
-                          <Download className="w-3.5 h-3.5 shrink-0" />
+                          <Download className="w-4 h-4 shrink-0" />
                           <span>Install Web App</span>
                         </button>
                       )}
                       <button
                         type="button"
+                        role="menuitem"
                         onClick={() => {
                           setIsFeedbackModalOpen(true);
                           setIsNavMenuOpen(false);
                         }}
-                        className="w-full px-4 py-2 text-left hover:bg-white/5 text-zinc-300 transition font-semibold cursor-pointer"
+                        className="um-menu-item"
                       >
                         Feedback / Report Bug
                       </button>
                       {currentUser && (
                         <button
                           type="button"
+                          role="menuitem"
                           onClick={() => {
                             setIsNavMenuOpen(false);
                             handleLogout();
                           }}
-                          className="w-full px-4 py-2 text-left hover:bg-rose-500/10 text-rose-400 transition font-bold cursor-pointer"
+                          className="um-menu-item um-menu-item-danger"
                         >
                           Log Keluar Akaun
                         </button>
@@ -9617,7 +9711,7 @@ export default function App() {
       </header>
 
       {/* MAIN CONTAINER (Shifted right on md+ for Fixed Left Sidebar) */}
-      <main style={{ '--open-delay': '90ms' }} className={`relative z-10 flex-1 w-full md:pl-60 lg:pl-64 ${['register', 'status', 'portal-tournament'].includes(activeTab) ? 'hidden' : ''} ${isCardMorphSettled || homeMorphState || teamMorphState ? '' : 'animate-linear-open'}`}>
+      <main style={{ '--open-delay': '90ms' }} className={`relative z-10 flex-1 w-full md:pl-[252px] lg:pl-[268px] ${['register', 'status', 'portal-tournament'].includes(activeTab) ? 'hidden' : ''} ${isCardMorphSettled || homeMorphState || teamMorphState ? '' : 'animate-linear-open'}`}>
         <div className="max-w-[1440px] w-full mx-auto px-3.5 sm:px-6 lg:px-10 xl:px-12 py-4 sm:py-6 pb-28 md:pb-10">
         <div
           ref={mainStageRef}
@@ -17322,7 +17416,12 @@ export default function App() {
         aria-label="Mobile Navigation"
         className={'vt-mobile-nav md:hidden fixed bottom-3 sm:bottom-4 inset-x-0 mx-auto z-50 w-[calc(100%-2rem)] max-w-[340px] pointer-events-auto ' + (isEditScrimModalOpen || ['register', 'status', 'portal-tournament'].includes(activeTab) ? 'hidden pointer-events-none' : '')}
       >
-        <div className="glass-dock rounded-full px-2 py-1.5 flex items-center justify-between [text-shadow:0_1px_4px_rgba(0,0,0,0.65)]">
+        <div ref={dockNavRef} className="glass-dock um-dock relative rounded-[28px] px-1 py-1 flex items-center justify-between">
+          <span
+            aria-hidden="true"
+            className={'um-dock-pill' + (dockPill.on ? ' is-on' : '') + (dockPill.animate ? ' is-animate' : '')}
+            style={{ left: dockPill.x, top: dockPill.y, width: dockPill.w, height: dockPill.h }}
+          />
           
           {/* Tab 1: Home */}
           <button
@@ -17330,14 +17429,17 @@ export default function App() {
             onClick={() => navigateToTab('playground')}
             title="Laman Utama"
             aria-label="Home"
-            className={'flex-1 flex flex-col items-center justify-center py-1 transition-colors select-none active:scale-95 ' + (
+            data-dock-tab="home"
+            className={'um-dock-tab flex-1 flex flex-col items-center justify-center py-1.5 min-h-[48px] transition-colors select-none active:scale-95 ' + (
               activeTab === 'playground' || activeTab === 'home'
-                ? 'text-[#D7FF00]'
+                ? 'is-active text-[#D7FF00]'
                 : 'text-zinc-200 hover:text-white'
             )}
           >
-            <Home className={'w-5 h-5 ' + (activeTab === 'playground' || activeTab === 'home' ? 'stroke-[2.2]' : 'stroke-[1.75]')} />
-            <span className={'text-[10px] tracking-tight mt-0.5 leading-none ' + (activeTab === 'playground' || activeTab === 'home' ? 'font-bold' : 'font-medium')}>
+            <span className="relative z-[1] inline-flex">
+              <Home className={'w-5 h-5 ' + (activeTab === 'playground' || activeTab === 'home' ? 'stroke-[2.2]' : 'stroke-[1.75]')} />
+            </span>
+            <span className={'relative z-[1] text-[11px] tracking-tight mt-1 leading-none ' + (activeTab === 'playground' || activeTab === 'home' ? 'font-bold' : 'font-medium')}>
               Home
             </span>
           </button>
@@ -17348,13 +17450,14 @@ export default function App() {
             onClick={() => navigateToTab('history')}
             title={userPendingScrimCount > 0 ? `Live Standings & Rekod (${userPendingScrimCount} Pending)` : 'Live Standings & Rekod'}
             aria-label={userPendingScrimCount > 0 ? `Rekod (${userPendingScrimCount} pending scrim)` : 'Rekod'}
-            className={'flex-1 flex flex-col items-center justify-center py-1 transition-colors select-none active:scale-95 ' + (
+            data-dock-tab="rekod"
+            className={'um-dock-tab flex-1 flex flex-col items-center justify-center py-1.5 min-h-[48px] transition-colors select-none active:scale-95 ' + (
               activeTab === 'history' || activeTab === 'leaderboard'
-                ? 'text-[#D7FF00]'
+                ? 'is-active text-[#D7FF00]'
                 : 'text-zinc-200 hover:text-white'
             )}
           >
-            <span className="relative inline-flex">
+            <span className="relative z-[1] inline-flex">
               <Trophy className={'w-5 h-5 ' + (activeTab === 'history' || activeTab === 'leaderboard' ? 'stroke-[2.2]' : 'stroke-[1.75]')} />
               {userPendingScrimCount > 0 && (
                 <span
@@ -17366,13 +17469,13 @@ export default function App() {
                 </span>
               )}
             </span>
-            <span className={'text-[10px] tracking-tight mt-0.5 leading-none ' + (activeTab === 'history' || activeTab === 'leaderboard' ? 'font-bold' : 'font-medium')}>
+            <span className={'relative z-[1] text-[11px] tracking-tight mt-1 leading-none ' + (activeTab === 'history' || activeTab === 'leaderboard' ? 'font-bold' : 'font-medium')}>
               Rekod
             </span>
           </button>
 
           {/* CENTER HERO: [+] Action Menu */}
-          <div className="shrink-0 px-1">
+          <div className="relative z-[2] shrink-0 px-1">
             <button
               type="button"
               onClick={() => setIsQuickCreateModalOpen(prev => !prev)}
@@ -17396,14 +17499,17 @@ export default function App() {
             onClick={() => navigateToTab('teams')}
             title="Team Matrix & Database Pasukan"
             aria-label="Teams"
-            className={'flex-1 flex flex-col items-center justify-center py-1 transition-colors select-none active:scale-95 ' + (
+            data-dock-tab="teams"
+            className={'um-dock-tab flex-1 flex flex-col items-center justify-center py-1.5 min-h-[48px] transition-colors select-none active:scale-95 ' + (
               activeTab === 'teams' || activeTab === 'database'
-                ? 'text-[#D7FF00]'
+                ? 'is-active text-[#D7FF00]'
                 : 'text-zinc-200 hover:text-white'
             )}
           >
-            <Users className={'w-5 h-5 ' + (activeTab === 'teams' || activeTab === 'database' ? 'stroke-[2.2]' : 'stroke-[1.75]')} />
-            <span className={'text-[10px] tracking-tight mt-0.5 leading-none ' + (activeTab === 'teams' || activeTab === 'database' ? 'font-bold' : 'font-medium')}>
+            <span className="relative z-[1] inline-flex">
+              <Users className={'w-5 h-5 ' + (activeTab === 'teams' || activeTab === 'database' ? 'stroke-[2.2]' : 'stroke-[1.75]')} />
+            </span>
+            <span className={'relative z-[1] text-[11px] tracking-tight mt-1 leading-none ' + (activeTab === 'teams' || activeTab === 'database' ? 'font-bold' : 'font-medium')}>
               Teams
             </span>
           </button>
@@ -17414,19 +17520,20 @@ export default function App() {
             onClick={() => navigateToTab('profile')}
             title="Profil Pengguna"
             aria-label="Profile"
-            className={'flex-1 flex flex-col items-center justify-center py-1 transition-colors select-none active:scale-95 relative ' + (
+            data-dock-tab="profile"
+            className={'um-dock-tab flex-1 flex flex-col items-center justify-center py-1.5 min-h-[48px] transition-colors select-none active:scale-95 relative ' + (
               activeTab === 'profile'
-                ? 'text-[#D7FF00]'
+                ? 'is-active text-[#D7FF00]'
                 : 'text-zinc-200 hover:text-white'
             )}
           >
-            <div className="relative">
+            <div className="relative z-[1]">
               <User className={'w-5 h-5 ' + (activeTab === 'profile' ? 'stroke-[2.2]' : 'stroke-[1.75]')} />
               {currentUser && activeTab !== 'profile' && (
                 <span className="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full bg-[#D7FF00] border border-zinc-950"></span>
               )}
             </div>
-            <span className={'text-[10px] tracking-tight mt-0.5 leading-none ' + (activeTab === 'profile' ? 'font-black' : 'font-medium')}>
+            <span className={'relative z-[1] text-[11px] tracking-tight mt-1 leading-none ' + (activeTab === 'profile' ? 'font-black' : 'font-medium')}>
               Profile
             </span>
           </button>
