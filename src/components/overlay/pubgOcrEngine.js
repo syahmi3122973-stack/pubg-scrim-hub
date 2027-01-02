@@ -1872,7 +1872,8 @@ export function finalizeMatchResultBlocks(blocksByRank, attendanceRoster = []) {
     };
   });
 
-  // Auto-identify the last missing team when admin skips screenshotting the bottom 0-kill team
+  // Auto-identify the last missing team ONLY when it is the bottom rank (admin skipped scrolling to final 0-kill team).
+  // Never fabricate a 0-kill team in a mid-table rank gap (e.g. missing #3/#5 due to OCR drop/shift).
   const unmatchedTeams = activeRoster.filter((t) => !usedSlots.has(t.slot));
   if (unmatchedTeams.length === 1 && matchedResults.length >= Math.max(2, activeRoster.length - 1)) {
     const presentRanks = new Set(matchedResults.map((r) => r.rank));
@@ -1884,7 +1885,7 @@ export function finalizeMatchResultBlocks(blocksByRank, attendanceRoster = []) {
         break;
       }
     }
-    if (missingRank > 0) {
+    if (missingRank > 0 && missingRank >= maxRank) {
       const lastTeam = unmatchedTeams[0];
       matchedResults.push({
         rank: missingRank,
