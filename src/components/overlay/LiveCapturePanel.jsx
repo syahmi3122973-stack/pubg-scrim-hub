@@ -2106,8 +2106,8 @@ export default function LiveCapturePanel({
                 ? Math.max(2, baseNeededKillFrames)
                 : baseNeededKillFrames;
           const lowerDrop = nextKills - card.totalKills;
-          const strongLowerConsensus = lowerDrop >= 1 && lowerDrop <= 3 && !card.isEliminated;
-          const neededLowerFrames = lowerDrop >= 4 ? 3 : strongLowerConsensus ? 4 : isSubSecond ? 4 : 3;
+          const strongLowerConsensus = lowerDrop >= 1 && lowerDrop <= 3;
+          const neededLowerFrames = lowerDrop >= 4 ? 3 : strongLowerConsensus ? 5 : isSubSecond ? 4 : 3;
           const voteWeight = readConf >= 82 ? 1.25 : readConf >= 65 ? 1 : 0.75;
           const allowKillVote = readConf >= 55;
           const isCompleteElimCard =
@@ -2238,8 +2238,8 @@ export default function LiveCapturePanel({
               const lowerAllowed =
                 !missingBandGuard &&
                 Boolean(card.allRowsHaveElimWord) &&
-                readConf >= 75 &&
-                (lowerDrop >= 4 || card.isEliminated || (strongLowerConsensus && readConf >= 76 && candidateWeight >= 4)) &&
+                readConf >= 78 &&
+                (lowerDrop >= 4 || (strongLowerConsensus && readConf >= 88 && candidateWeight >= 5)) &&
                 (card.totalKills >= 1 || nextKills <= 2 || lowerDrop >= 4 || cleanFullZeroCorrection);
               if (lowerAllowed) {
                 if (candidateWeight >= neededLowerFrames) {
@@ -4789,6 +4789,13 @@ export default function LiveCapturePanel({
       );
       if (suspectDrops.length > 0) {
         const warnMsg = `AMARAN OCR RESULT: kill turun mendadak (${suspectDrops.join(', ')}) — semak screenshot sebelum guna untuk poster!`;
+        setSensorAlertBanner(warnMsg);
+        appendLog('warn', warnMsg);
+      } else if (Array.isArray(scanOut.unmatchedTeams) && scanOut.unmatchedTeams.length > 0) {
+        const missingList = scanOut.unmatchedTeams
+          .map((t) => `#${String(t.slot).padStart(2, '0')} ${t.teamName || ''}`.trim())
+          .join(', ');
+        const warnMsg = `AMARAN OCR RESULT: ${scanOut.unmatchedTeams.length} pasukan tercicir (${missingList}) — semak screenshot sebelum guna untuk poster!`;
         setSensorAlertBanner(warnMsg);
         appendLog('warn', warnMsg);
       } else if (matchedCount < totalFound) {

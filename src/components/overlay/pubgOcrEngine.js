@@ -1916,9 +1916,14 @@ export function finalizeMatchResultBlocks(blocksByRank, attendanceRoster = []) {
     }
   }
 
+  const remainingUnmatched = activeRoster
+    .filter((t) => !matchedResults.some((r) => r.slot === t.slot))
+    .map((t) => ({ slot: t.slot, teamName: t.teamName || '' }));
+
   return {
     results: matchedResults,
     mvp: topMvp.kills >= 0 ? topMvp : null,
+    unmatchedTeams: remainingUnmatched,
   };
 }
 
