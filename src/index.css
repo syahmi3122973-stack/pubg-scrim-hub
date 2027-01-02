@@ -896,6 +896,8 @@ body {
 .sss-brand-select.matrix-period-select {
   color: #d4d4d8;
   font-weight: 500;
+  padding-left: 10px;
+  padding-right: 10px;
 }
 
 .sss-brand-select.matrix-period-select:hover {

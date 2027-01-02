@@ -9350,8 +9350,11 @@ export default function App() {
         );
       })()}
 
-      {/* MOBILE STICKY HEADER BAR (Hidden on PC since desktop uses left SaaS sidebar) */}
-      <header style={{ '--open-delay': '0ms' }} className={`um-topbar sticky top-2 z-40 mx-2.5 px-3 pt-2 pb-2 ${isCardMorphSettled || homeMorphState || teamMorphState ? '' : 'animate-linear-open'} ${!['register', 'status', 'portal-tournament'].includes(activeTab) && (activeTab === 'playground' || activeTab === 'home') ? 'block md:hidden' : 'hidden'}`}>
+      {/* MOBILE LOCKED HEADER BAR (Hidden on PC since desktop uses left SaaS sidebar) */}
+      {!['register', 'status', 'portal-tournament'].includes(activeTab) && (activeTab === 'playground' || activeTab === 'home') && (
+        <div className="md:hidden h-[70px]" aria-hidden="true" />
+      )}
+      <header style={{ '--open-delay': '0ms' }} className={`um-topbar fixed top-2 inset-x-2.5 z-40 px-3 pt-2 pb-2 ${isCardMorphSettled || homeMorphState || teamMorphState ? '' : 'animate-linear-open'} ${!['register', 'status', 'portal-tournament'].includes(activeTab) && (activeTab === 'playground' || activeTab === 'home') ? 'block md:hidden' : 'hidden'}`}>
         <div className="max-w-[1600px] mx-auto flex items-center justify-between relative">
           
           {/* TOP LEFT: Circular User Profile Avatar Button (when authenticated) or Brand Home Button */}
@@ -11653,14 +11656,14 @@ export default function App() {
                 <div
                   role="group"
                   aria-label="Toggle Jenis Acara & Tempoh Masa"
-                  className="inline-flex items-center gap-1.5 self-start shrink-0 flex-wrap"
+                  className="inline-flex items-center gap-1.5 self-start shrink-0 flex-nowrap w-max max-w-full overflow-x-auto"
                 >
                   <button
                     type="button"
                     aria-pressed={teamStatsEventType === 'ALL'}
                     onClick={() => setTeamStatsEventType('ALL')}
                     className={
-                      'px-3.5 py-1.5 rounded-full text-xs whitespace-nowrap transition-all cursor-pointer ' +
+                      'px-2.5 py-1.5 rounded-full text-xs whitespace-nowrap transition-all cursor-pointer ' +
                       (teamStatsEventType === 'ALL'
                         ? 'bg-zinc-100 text-zinc-950 font-semibold'
                         : 'bg-[#18181D] text-zinc-400 hover:bg-[#222229] hover:text-zinc-200')
@@ -11677,7 +11680,7 @@ export default function App() {
                         aria-pressed={isEvActive}
                         onClick={() => setTeamStatsEventType(prev => (prev === ev.key ? 'ALL' : ev.key))}
                         className={
-                          'px-3.5 py-1.5 rounded-full text-xs whitespace-nowrap transition-all cursor-pointer flex items-center gap-1.5 ' +
+                          'px-2.5 py-1.5 rounded-full text-xs whitespace-nowrap transition-all cursor-pointer flex items-center gap-1.5 ' +
                           (isEvActive
                             ? 'bg-zinc-100 text-zinc-950 font-semibold'
                             : 'bg-[#18181D] text-zinc-400 hover:bg-[#222229] hover:text-zinc-200')
@@ -11931,7 +11934,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => handleSelectTeamStatsCategory('TIER_3')}
-                      className="px-3 py-1.5 rounded-lg border border-amber-400/25 hover:border-amber-400/50 bg-transparent hover:bg-amber-400/[0.06] text-amber-300 hover:text-amber-200 font-medium text-xs inline-flex items-center gap-1.5 transition cursor-pointer shrink-0 active:scale-[0.98]"
+                      className="px-3 py-1.5 rounded-full border border-amber-400/25 hover:border-amber-400/50 bg-transparent hover:bg-amber-400/[0.06] text-amber-300 hover:text-amber-200 font-medium text-xs inline-flex items-center gap-1.5 transition cursor-pointer shrink-0 active:scale-[0.98]"
                     >
                       <span>Rank Tier 3</span>
                       <ArrowRight className="w-3.5 h-3.5" />
@@ -17481,7 +17484,7 @@ export default function App() {
               onClick={() => setIsQuickCreateModalOpen(prev => !prev)}
               title="Cipta atau imbas keputusan"
               aria-label="Open Action Menu"
-              className={'relative w-11 h-11 rounded-full flex items-center justify-center select-none -translate-y-2 transition-all duration-200 ease-out active:scale-90 cursor-pointer bg-[#D7FF00] text-black ' + (
+              className={'relative w-11 h-11 rounded-full flex items-center justify-center select-none transition-all duration-200 ease-out active:scale-90 cursor-pointer bg-[#D7FF00] text-black ' + (
                 isQuickCreateModalOpen || activeTab === 'scorer' || activeTab === 'scrim-data'
                   ? 'shadow-[0_0_24px_rgba(215,255,0,0.45)] scale-105'
                   : 'shadow-[0_4px_16px_rgba(215,255,0,0.28)] hover:scale-105'
