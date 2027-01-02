@@ -221,6 +221,321 @@ function isTournamentPosterPost(post) {
   return Boolean(post && post.type === 'tournament_poster');
 }
 
+function extractYouTubeVideoId(url = '') {
+  const raw = String(url || '').trim();
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw);
+    const host = parsed.hostname.replace(/^www\.|^m\./i, '').toLowerCase();
+    if (host === 'youtu.be') {
+      const id = parsed.pathname.split('/').filter(Boolean)[0];
+      return id && /^[a-zA-Z0-9_-]{11}$/.test(id) ? id : null;
+    }
+    if (host.includes('youtube.com') || host.includes('youtube-nocookie.com')) {
+      const v = parsed.searchParams.get('v');
+      if (v && /^[a-zA-Z0-9_-]{11}$/.test(v)) return v;
+      const parts = parsed.pathname.split('/').filter(Boolean);
+      const markerIdx = parts.findIndex((p) => ['live', 'shorts', 'embed', 'v'].includes(p.toLowerCase()));
+      if (markerIdx >= 0 && parts[markerIdx + 1] && /^[a-zA-Z0-9_-]{11}$/.test(parts[markerIdx + 1])) {
+        return parts[markerIdx + 1];
+      }
+    }
+  } catch {
+    const match = raw.match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?.*v=|live\/|shorts\/|embed\/))([a-zA-Z0-9_-]{11})/);
+    return match ? match[1] : null;
+  }
+  return null;
+}
+
+function stubColorFromRgb(rgb) {
+  if (!rgb) return '#202227';
+  const [r, g, b] = rgb;
+  // Deep, muted cinema-ticket stub tone guaranteeing high white-text contrast
+  const sr = Math.round(r * 0.38 + 18);
+  const sg = Math.round(g * 0.38 + 20);
+  const sb = Math.round(b * 0.4 + 24);
+  return `rgb(${sr}, ${sg}, ${sb})`;
+}
+
+/**
+ * Cinema-Ticket Tournament Poster Card (portrait poster + notched perforated stub + dominant-color footer)
+ */
+function TournamentTicketCard({
+  post,
+  isSaved,
+  canDelete,
+  onOpen,
+  onToggleSave,
+  onDelete,
+}) {
+  const posterSrc = safeMediaUrl(post.media_url);
+  const [dominantRgb, setDominantRgb] = useState(() =>
+    posterSrc && DOMINANT_COLOR_CACHE.has(posterSrc) ? DOMINANT_COLOR_CACHE.get(posterSrc) : null
+  );
+
+  useEffect(() => {
+    if (!posterSrc) return undefined;
+    let alive = true;
+    extractDominantRgb(posterSrc).then((rgb) => {
+      if (alive && rgb) setDominantRgb(rgb);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [posterSrc]);
+
+  const stubBg = stubColorFromRgb(dominantRgb);
+
+  return (
+    <article
+      data-um-dark="1"
+      onClick={onOpen}
+      role="button"
+      tabIndex={0}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onOpen?.();
+        }
+      }}
+      className="relative rounded-[18px] overflow-hidden flex flex-col text-left cursor-pointer group active:scale-[0.98] transition shadow-[0_14px_28px_-12px_rgba(0,0,0,0.48)] [.um-light_&]:shadow-[0_12px_24px_-10px_rgba(0,0,0,0.22)] ring-1 ring-inset ring-white/10"
+      style={{ backgroundColor: stubBg }}
+    >
+      {/* Top Portrait Poster */}
+      <div className="relative aspect-[3/4] w-full overflow-hidden bg-[#111216]">
+        {posterSrc ? (
+          <img
+            src={posterSrc}
+            alt={post.title}
+            loading="lazy"
+            decoding="async"
+            className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+          />
+        ) : (
+          <span
+            className={`absolute inset-0 bg-gradient-to-br ${coverTone(post.title || post.id)} flex items-center justify-center`}
+          >
+            <Trophy className="w-10 h-10 text-white/45" aria-hidden="true" />
+          </span>
+        )}
+        <span
+          aria-hidden="true"
+          className="absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-black/55 to-transparent pointer-events-none"
+        />
+        <div className="absolute top-2 left-2 z-10">
+          <TournamentStatusPill post={post} />
+        </div>
+        <div className="absolute top-2 right-2 z-10 flex items-center gap-1">
+          <button
+            type="button"
+            aria-label={isSaved ? 'Buang dari simpanan' : 'Simpan tournament'}
+            onClick={onToggleSave}
+            className={
+              'w-7 h-7 rounded-full border backdrop-blur-md flex items-center justify-center cursor-pointer transition ' +
+              (isSaved
+                ? 'bg-[#D7FF00] text-[#09090b] border-[#D7FF00]/60'
+                : 'bg-black/60 text-white border-white/15 hover:bg-black/80')
+            }
+          >
+            <Bookmark className={`w-3.5 h-3.5 ${isSaved ? 'fill-current' : ''}`} aria-hidden="true" />
+          </button>
+          {canDelete ? (
+            <button
+              type="button"
+              aria-label="Padam poster"
+              onClick={onDelete}
+              className="w-7 h-7 rounded-full bg-black/60 text-rose-300 border border-white/15 backdrop-blur-md flex items-center justify-center cursor-pointer hover:bg-black/80 transition"
+            >
+              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          ) : null}
+        </div>
+      </div>
+
+      {/* Perforated Ticket-Stub Notches */}
+      <div className="relative h-0 pointer-events-none z-20" aria-hidden="true">
+        <span
+          className="absolute -left-2 -top-2 w-4 h-4 rounded-full"
+          style={{ backgroundColor: 'var(--g-page, #ececee)' }}
+        />
+        <span
+          className="absolute -right-2 -top-2 w-4 h-4 rounded-full"
+          style={{ backgroundColor: 'var(--g-page, #ececee)' }}
+        />
+      </div>
+
+      {/* Bottom Ticket-Stub Metadata Block */}
+      <div className="p-3 sm:p-3.5 flex-1 flex flex-col justify-between gap-2.5" style={{ backgroundColor: stubBg }}>
+        <div className="space-y-0.5">
+          <h3 className="um-home-on-black text-[13px] sm:text-[14px] font-extrabold tracking-tight leading-snug line-clamp-2">
+            {post.title}
+          </h3>
+          <p className="text-[11px] text-white/75 truncate">
+            {post.tournament || post.author || 'PUBG MOBILE'}
+          </p>
+        </div>
+
+        <div className="pt-2 border-t border-dashed border-white/20 grid grid-cols-2 gap-2">
+          <div className="min-w-0">
+            <span className="block text-[9px] sm:text-[10px] uppercase tracking-wider text-white/55">Tarikh</span>
+            <span className="um-home-on-black block text-[11px] font-semibold tabular-nums truncate">
+              {post.date || 'TBA'}
+            </span>
+          </div>
+          <div className="min-w-0 text-right">
+            <span className="block text-[9px] sm:text-[10px] uppercase tracking-wider text-white/55">Prize</span>
+            <span className="um-home-on-black block text-[11px] font-semibold tabular-nums truncate">
+              {post.team_tag || 'TBA'}
+            </span>
+          </div>
+        </div>
+      </div>
+    </article>
+  );
+}
+
+/**
+ * Apple App Store "Now Trending" Hero Card for Livestream Scrim Platform
+ * Auto-pulls real YouTube Live HD thumbnail straight from the live URL.
+ */
+function LivestreamHeroCard({ item, canDelete, onDelete }) {
+  const url = safeExternalUrl(item.external_url);
+  const isTikTok =
+    item.platform === 'tiktok' || String(url || '').toLowerCase().includes('tiktok.com');
+  const videoId = !isTikTok ? extractYouTubeVideoId(url) : null;
+  const [thumbQuality, setThumbQuality] = useState('maxresdefault'); // maxresdefault -> hqdefault -> none
+  const thumbSrc =
+    videoId && thumbQuality !== 'none'
+      ? `https://i.ytimg.com/vi/${videoId}/${thumbQuality}.jpg`
+      : '';
+
+  const handleThumbError = () => {
+    setThumbQuality((prev) => (prev === 'maxresdefault' ? 'hqdefault' : 'none'));
+  };
+
+  const handleThumbLoad = (e) => {
+    // YouTube serves a 120x90 grey placeholder when maxresdefault does not exist
+    if (thumbQuality === 'maxresdefault' && e.currentTarget.naturalWidth <= 120) {
+      setThumbQuality('hqdefault');
+    }
+  };
+
+  return (
+    <article
+      data-um-dark="1"
+      className="relative rounded-[26px] overflow-hidden aspect-[4/4.2] min-h-[300px] sm:min-h-[330px] flex flex-col justify-end shadow-[0_18px_40px_-14px_rgba(0,0,0,0.5)] [.um-light_&]:shadow-[0_16px_32px_-12px_rgba(0,0,0,0.22)] ring-1 ring-inset ring-white/15 group"
+      style={{ backgroundColor: isTikTok ? '#100c18' : '#141418' }}
+    >
+      {/* Full-bleed YouTube Live Thumbnail (or TikTok neon fallback) */}
+      {thumbSrc ? (
+        <img
+          src={thumbSrc}
+          alt={item.title}
+          loading="lazy"
+          decoding="async"
+          onError={handleThumbError}
+          onLoad={handleThumbLoad}
+          className="absolute inset-0 w-full h-full object-cover object-center group-hover:scale-[1.03] transition-transform duration-500"
+        />
+      ) : (
+        <span
+          aria-hidden="true"
+          className={`absolute inset-0 bg-gradient-to-br ${
+            isTikTok
+              ? 'from-[#16272e] via-[#12101c] to-[#3a0d22]'
+              : 'from-[#2a0a0e] via-[#16141a] to-[#0c0c10]'
+          }`}
+        />
+      )}
+
+      {/* Progressive Frosted Blur Melt (Apple App Store editorial signature) */}
+      <span
+        aria-hidden="true"
+        className="absolute inset-x-0 bottom-0 h-[62%] pointer-events-none"
+        style={{
+          backdropFilter: 'blur(24px) saturate(145%)',
+          WebkitBackdropFilter: 'blur(24px) saturate(145%)',
+          WebkitMaskImage:
+            'linear-gradient(to top, rgba(0,0,0,1) 0%, rgba(0,0,0,0.92) 45%, rgba(0,0,0,0) 100%)',
+          maskImage:
+            'linear-gradient(to top, rgba(0,0,0,1) 0%, rgba(0,0,0,0.92) 45%, rgba(0,0,0,0) 100%)',
+        }}
+      />
+      <span
+        aria-hidden="true"
+        className="absolute inset-0 pointer-events-none"
+        style={{
+          background:
+            'linear-gradient(to top, rgba(10,10,14,0.88) 0%, rgba(12,12,16,0.58) 38%, rgba(12,12,16,0.08) 70%, rgba(0,0,0,0.18) 100%)',
+        }}
+      />
+
+      {/* Top-right Delete (owner/admin) */}
+      {canDelete ? (
+        <button
+          type="button"
+          onClick={onDelete}
+          aria-label="Padam livestream"
+          className="absolute top-3.5 right-3.5 z-20 w-8 h-8 rounded-full bg-black/55 hover:bg-black/75 border border-white/15 backdrop-blur-md text-rose-300 flex items-center justify-center cursor-pointer transition"
+        >
+          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+        </button>
+      ) : null}
+
+      {/* Editorial Text Overlay */}
+      <div className="relative z-10 px-4 sm:px-5 pb-3.5 space-y-1.5">
+        <div className="inline-flex items-center gap-1.5 text-[10px] sm:text-[11px] font-extrabold uppercase tracking-[0.12em] text-white/90">
+          <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" aria-hidden="true" />
+          LIVE NOW
+        </div>
+        <h3 className="um-home-on-black text-[19px] sm:text-[22px] font-extrabold leading-[1.16] tracking-tight line-clamp-2 drop-shadow-[0_2px_10px_rgba(0,0,0,0.4)]">
+          {item.title}
+        </h3>
+        <p className="text-[12px] text-white/82 leading-snug line-clamp-2">
+          Siaran langsung oleh <strong className="um-home-on-black font-semibold">{item.author || 'Host'}</strong>. Tekan Buka untuk tonton terus di {isTikTok ? 'TikTok Live' : 'YouTube Live'}.
+        </p>
+      </div>
+
+      {/* Bottom Frosted App-Store Dock Strip */}
+      <div className="relative z-10 flex items-center justify-between gap-3 px-4 sm:px-5 py-3 bg-white/[0.14] backdrop-blur-xl border-t border-white/20">
+        <div className="flex items-center gap-2.5 min-w-0">
+          {isTikTok ? (
+            <span className="w-10 h-10 rounded-xl bg-black border border-white/20 flex items-center justify-center text-xs font-black text-white shrink-0 shadow">
+              TT
+            </span>
+          ) : (
+            <span className="w-10 h-10 rounded-xl bg-white flex items-center justify-center shrink-0 shadow">
+              <svg viewBox="0 0 24 24" className="w-6 h-6" aria-hidden="true">
+                <rect x="2" y="5" width="20" height="14" rx="4.5" fill="#FF0033" />
+                <path d="M10 9l5.5 3-5.5 3V9z" fill="#FFFFFF" />
+              </svg>
+            </span>
+          )}
+          <div className="min-w-0">
+            <p className="um-home-on-black text-[13px] font-bold leading-tight truncate">
+              {isTikTok ? 'TikTok' : 'YouTube'}
+            </p>
+            <p className="text-[11px] text-white/78 leading-tight truncate">
+              Live Stream &middot; {item.author || 'Host'}
+            </p>
+          </div>
+        </div>
+
+        {url ? (
+          <a
+            href={url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="shrink-0 min-h-[34px] px-4 rounded-full bg-white/28 hover:bg-white/40 border border-white/30 backdrop-blur-md text-[12px] font-bold um-home-on-black inline-flex items-center justify-center transition active:scale-95"
+          >
+            Buka
+          </a>
+        ) : null}
+      </div>
+    </article>
+  );
+}
+
 function tournamentBadgeLabel(post) {
   const custom = String(post?.player_role || '').trim();
   if (custom) return custom.toUpperCase();
@@ -448,7 +763,7 @@ function LogoEmblem({
 
 function Shelf({ children }) {
   return (
-    <div className="flex items-start gap-2.5 sm:gap-3 overflow-x-auto snap-x snap-mandatory scroll-px-3.5 sm:scroll-px-0 pt-1 pb-6 -mb-5 -mx-3.5 px-3.5 sm:mx-0 sm:px-0 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden touch-pan-x">
+    <div className="flex items-start gap-2.5 sm:gap-3 overflow-x-auto snap-x snap-mandatory scroll-px-3.5 sm:scroll-px-0 pt-1 pb-6 -mb-5 -mx-3.5 px-3.5 sm:mx-0 sm:px-0 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
       {children}
     </div>
   );
@@ -1223,60 +1538,25 @@ export default function HomeLibraryView({
             </div>
           )}
 
-          {/* Active Livestream List */}
-          <div className="space-y-2.5">
+          {/* Active Livestream List — Apple App Store "Now Trending" Hero Cards */}
+          <div>
             {livestreams.length > 0 ? (
-              livestreams.map((item) => {
-                const url = safeExternalUrl(item.external_url);
-                const isTikTok = item.platform === 'tiktok' || String(url || '').toLowerCase().includes('tiktok.com');
-                const canDelete = Boolean(
-                  currentUser &&
-                    (isMasterAdmin || item.created_by === currentUser.id || item.created_by === currentUser.email)
-                );
-                return (
-                  <div
-                    key={item.id}
-                    className="um-home-surface rounded-2xl p-3 flex items-center gap-3"
-                  >
-                    <span
-                      className={`w-11 h-11 rounded-xl shrink-0 flex items-center justify-center text-xs font-black text-white ${
-                        isTikTok ? 'bg-gradient-to-br from-[#25f4ee] via-[#111] to-[#fe2c55]' : 'bg-gradient-to-br from-rose-600 to-red-800'
-                      }`}
-                    >
-                      {isTikTok ? 'TT' : 'YT'}
-                    </span>
-                    <div className="flex-1 min-w-0">
-                      <div className="um-home-ink text-sm font-semibold truncate">{item.title}</div>
-                      <div className="um-home-ink-dim text-xs truncate">
-                        {item.author || 'Host'} &middot; {isTikTok ? 'TikTok Live' : 'YouTube Live'}
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {url ? (
-                        <a
-                          href={url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="um-home-cta min-h-[38px] px-3 rounded-full text-xs font-bold inline-flex items-center gap-1"
-                        >
-                          Tonton
-                          <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-                        </a>
-                      ) : null}
-                      {canDelete ? (
-                        <button
-                          type="button"
-                          onClick={() => onDeleteLivestream?.(item.id, item.created_by)}
-                          aria-label="Padam livestream"
-                          className="um-home-keycap w-9 h-9 rounded-full text-rose-400 flex items-center justify-center cursor-pointer"
-                        >
-                          <Trash2 className="w-4 h-4" aria-hidden="true" />
-                        </button>
-                      ) : null}
-                    </div>
-                  </div>
-                );
-              })
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {livestreams.map((item) => {
+                  const canDelete = Boolean(
+                    currentUser &&
+                      (isMasterAdmin || item.created_by === currentUser.id || item.created_by === currentUser.email)
+                  );
+                  return (
+                    <LivestreamHeroCard
+                      key={item.id}
+                      item={item}
+                      canDelete={canDelete}
+                      onDelete={() => onDeleteLivestream?.(item.id, item.created_by)}
+                    />
+                  );
+                })}
+              </div>
             ) : (
               <p className="um-home-ink-dim text-sm py-6 text-center">
                 Belum ada livestream aktif. Jadilah yang pertama kongsi pautan live YouTube / TikTok.
@@ -1748,7 +2028,7 @@ export default function HomeLibraryView({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start min-w-0">
+              <div className="grid grid-cols-1 sm:grid-cols-[240px_1fr] gap-4 items-start min-w-0">
                 {/* Poster Upload + Accurate 16:10 Preview */}
                 <div className="min-w-0">
                   <input
@@ -1761,7 +2041,7 @@ export default function HomeLibraryView({
                   <button
                     type="button"
                     onClick={() => tourPosterInputRef.current?.click()}
-                    className="w-full aspect-[16/10] rounded-xl overflow-hidden bg-black/40 border border-dashed border-white/20 [.um-light_&]:border-black/20 flex flex-col items-center justify-center gap-1.5 cursor-pointer hover:border-[#D7FF00]/60 transition relative group"
+                    className="w-full max-w-[240px] mx-auto sm:mx-0 aspect-[3/4] rounded-2xl overflow-hidden bg-black/40 border border-dashed border-white/20 [.um-light_&]:border-black/20 flex flex-col items-center justify-center gap-1.5 cursor-pointer hover:border-[#D7FF00]/60 transition relative group"
                   >
                     {tourPosterPreview ? (
                       <>
@@ -1773,7 +2053,7 @@ export default function HomeLibraryView({
                     ) : (
                       <>
                         <Upload className="w-5 h-5 um-home-ink-dim" aria-hidden="true" />
-                        <span className="um-home-ink-mid text-xs font-semibold">Muat naik poster (16:10)</span>
+                        <span className="um-home-ink-mid text-xs font-semibold">Muat naik poster (3:4)</span>
                         <span className="um-home-ink-dim text-[11px]">PNG, JPG atau WebP · Maks 5MB</span>
                       </>
                     )}
@@ -1893,93 +2173,23 @@ export default function HomeLibraryView({
             />
 
             {filteredTournaments.length > 0 ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 sm:gap-4">
-                {filteredTournaments.map((post) => {
-                  const posterSrc = safeMediaUrl(post.media_url);
-                  const canDelete =
-                    currentUser && (isMasterAdmin || post.created_by === currentUser.id);
-                  const metaParts = [post.tournament, post.team_tag].filter(Boolean).join(' · ');
-                  return (
-                    <article
-                      key={post.id}
-                      onClick={() => setActivePoster(post)}
-                      role="button"
-                      tabIndex={0}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          setActivePoster(post);
-                        }
-                      }}
-                      className="um-home-surface rounded-2xl overflow-hidden flex flex-col text-left cursor-pointer group active:scale-[0.985] transition shadow-[0_12px_28px_-14px_rgba(0,0,0,0.55)]"
-                    >
-                      <div data-um-dark="1" className="relative aspect-[16/10] w-full overflow-hidden bg-black">
-                        {posterSrc ? (
-                          <img
-                            src={posterSrc}
-                            alt={post.title}
-                            loading="lazy"
-                            decoding="async"
-                            className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
-                          />
-                        ) : (
-                          <span
-                            className={`absolute inset-0 bg-gradient-to-br ${coverTone(post.title || post.id)} flex items-center justify-center`}
-                          >
-                            <Trophy className="w-10 h-10 text-white/45" aria-hidden="true" />
-                          </span>
-                        )}
-                        <span
-                          aria-hidden="true"
-                          className="absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-black/65 to-transparent pointer-events-none"
-                        />
-                        <div className="absolute top-2.5 left-2.5 z-10">
-                          <TournamentStatusPill post={post} />
-                        </div>
-                        <div className="absolute top-2.5 right-2.5 z-10 flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            aria-label={savedTourIds.includes(post.id) ? 'Buang dari simpanan' : 'Simpan tournament'}
-                            onClick={(e) => toggleSavedTour(post.id, e)}
-                            className={
-                              'w-8 h-8 rounded-full border backdrop-blur-md flex items-center justify-center cursor-pointer transition ' +
-                              (savedTourIds.includes(post.id)
-                                ? 'bg-[#D7FF00] text-[#09090b] border-[#D7FF00]/60'
-                                : 'bg-black/65 text-white border-white/15 hover:bg-black/85')
-                            }
-                          >
-                            <Bookmark className={`w-3.5 h-3.5 ${savedTourIds.includes(post.id) ? 'fill-current' : ''}`} aria-hidden="true" />
-                          </button>
-                          {canDelete ? (
-                            <button
-                              type="button"
-                              aria-label="Padam poster"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onDeleteLivestream?.(post.id, post.created_by);
-                              }}
-                              className="w-8 h-8 rounded-full bg-black/65 text-rose-300 border border-white/15 backdrop-blur-md flex items-center justify-center cursor-pointer hover:bg-black/85 transition"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                            </button>
-                          ) : null}
-                        </div>
-                      </div>
-
-                      <div className="p-3.5 sm:p-4 space-y-1 flex-1 flex flex-col justify-center">
-                        <p className="text-[12px] font-bold tracking-tight tabular-nums text-[#D7FF00] [.um-light_&]:text-lime-700 truncate">
-                          {post.date || 'TBA'}
-                        </p>
-                        <h3 className="um-home-ink text-[15px] sm:text-[16px] font-extrabold tracking-tight leading-snug uppercase line-clamp-2">
-                          {post.title}
-                        </h3>
-                        <p className="um-home-ink-dim text-[12px] sm:text-[13px] truncate">
-                          {metaParts || post.author || 'Komuniti ScrimHub'}
-                        </p>
-                      </div>
-                    </article>
-                  );
-                })}
+              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-3.5">
+                {filteredTournaments.map((post) => (
+                  <TournamentTicketCard
+                    key={post.id}
+                    post={post}
+                    isSaved={savedTourIds.includes(post.id)}
+                    canDelete={Boolean(
+                      currentUser && (isMasterAdmin || post.created_by === currentUser.id)
+                    )}
+                    onOpen={() => setActivePoster(post)}
+                    onToggleSave={(e) => toggleSavedTour(post.id, e)}
+                    onDelete={(e) => {
+                      e.stopPropagation();
+                      onDeleteLivestream?.(post.id, post.created_by);
+                    }}
+                  />
+                ))}
               </div>
             ) : (
               <div className="um-home-surface rounded-2xl p-8 text-center space-y-3">

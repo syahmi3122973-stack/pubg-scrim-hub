@@ -13738,7 +13738,7 @@ export default function App() {
 
             {/* Quick Jump Category Pills */}
             <div className="relative group flex-shrink-0">
-              <div className="flex items-center gap-2 overflow-x-auto scroll-smooth no-scrollbar pb-1 px-1 flex-shrink-0 touch-pan-x [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              <div className="flex items-center gap-2 overflow-x-auto scroll-smooth no-scrollbar pb-1 px-1 flex-shrink-0 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                 {[
                   { label: '1. Overview', idx: 0 },
                   { label: '2. Quick Scorer', idx: 1 },
