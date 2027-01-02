@@ -188,11 +188,13 @@ function TeamBadge({
   );
 }
 
-function HelmetIcon({ alive, aliveColor = '#2DD4A0' }) {
+function HelmetIcon({ alive, aliveColor = '#2DD4A0', sizePx = 20 }) {
+  const px = Math.max(10, Math.min(40, Number(sizePx) || 20));
   return (
     <svg
       viewBox="0 0 24 24"
-      className="w-[20px] h-[20px] shrink-0"
+      className="shrink-0"
+      style={{ width: `${px}px`, height: `${px}px` }}
       aria-hidden="true"
     >
       <path
@@ -964,6 +966,175 @@ export const PmgcEventBannerView = React.forwardRef(function PmgcEventBannerView
   );
 });
 
+function Top4Flag({ team, flagSvgUrl, sizePx = 26 }) {
+  const w = Math.max(14, Math.min(48, Number(sizePx) || 26));
+  const h = Math.round(w * 0.62);
+  if (flagSvgUrl) {
+    return (
+      <img
+        src={flagSvgUrl}
+        alt={team.countryCode || ''}
+        className="object-cover shrink-0 border border-black/20"
+        style={{ width: `${w}px`, height: `${h}px` }}
+      />
+    );
+  }
+  if (team.countryFlag) {
+    return (
+      <span className="leading-none shrink-0" style={{ fontSize: `${Math.round(w * 0.62)}px` }}>
+        {team.countryFlag}
+      </span>
+    );
+  }
+  return null;
+}
+
+function Top4AliveBars({ aliveArr, color, sizePx = 20 }) {
+  const h = Math.max(16, Math.min(40, Number(sizePx) || 20) + 8);
+  const w = Math.max(6, Math.round(h * 0.32));
+  return (
+    <div className="flex items-center gap-[4px] shrink-0">
+      {aliveArr.map((isAlive, idx) => (
+        <span
+          key={idx}
+          className="block rounded-[1px]"
+          style={{
+            width: `${w}px`,
+            height: `${h}px`,
+            backgroundColor: isAlive ? color : 'rgba(148, 163, 184, 0.38)',
+          }}
+        />
+      ))}
+    </div>
+  );
+}
+
+function Top4StockCard({
+  layout,
+  team,
+  eliminated,
+  aliveArr,
+  winProb,
+  isProbLeader,
+  flagSvgUrl,
+  widget: w,
+  baseOrigin,
+  displayFont,
+  numberFont,
+  lineCss,
+}) {
+  const showLogo = w.showLogo !== false;
+  const showFlag = w.showFlag !== false;
+  const logoPx = Number(w.logoSize) > 0 ? Math.max(16, Math.min(48, Number(w.logoSize))) : 26;
+  const flagPx = Number(w.flagSize) > 0 ? Math.max(14, Math.min(48, Number(w.flagSize))) : 26;
+  const helmetPx = Number(w.helmetSize) > 0 ? Math.max(12, Math.min(36, Number(w.helmetSize))) : 18;
+  const tagPx = Math.max(13, Math.min(28, Number(w.fontSize) || 16));
+  const wwcdPx = Number(w.subFontSize) > 0 ? Math.max(11, Math.min(24, Number(w.subFontSize))) : 15;
+  const pctPx = Number(w.numberFontSize) > 0 ? Math.max(12, Math.min(26, Number(w.numberFontSize))) : 16;
+  const wwcdLabel = String(w.stage2Text || '').trim() || 'WWCD';
+  const headerBg = w.headerBgColor || w.accentColor || '#111111';
+  const footerBg = w.accentColor || '#E10600';
+  const statsBg = w.bgColor || '#F4F4F5';
+  const headerText = w.textColor || '#FFFFFF';
+  const footerText = w.badgeTextColor || getContrastTextColor(footerBg);
+  const pctText = w.winTextColor || footerText;
+  const aliveColor = w.leaderBarColor && w.leaderBarColor !== '#FFFFFF' ? w.leaderBarColor : '#22C55E';
+  const barsOnHeader = layout === 'teal' || layout === 'slate';
+  const helmetsOnHeader = layout === 'ember';
+  const showHelmetRow = layout === 'crimson' || layout === 'forest';
+  const flagFirst = layout !== 'slate';
+
+  const identity = (
+    <div className="flex items-center gap-1.5 min-w-0 flex-1">
+      {showFlag && flagFirst ? <Top4Flag team={team} flagSvgUrl={flagSvgUrl} sizePx={flagPx} /> : null}
+      {showLogo ? (
+        <TeamBadge
+          tag={team.teamTag}
+          logoPath={team.teamLogoPath}
+          baseOrigin={baseOrigin}
+          sizePx={logoPx}
+          plain
+          eliminated={eliminated}
+          fontFamily={displayFont}
+        />
+      ) : null}
+      <span
+        className="font-extrabold tracking-[0.04em] uppercase leading-none truncate"
+        style={{ fontFamily: displayFont, fontSize: `${tagPx}px`, color: headerText }}
+      >
+        {team.teamTag}
+      </span>
+      {showFlag && !flagFirst ? <Top4Flag team={team} flagSvgUrl={flagSvgUrl} sizePx={flagPx} /> : null}
+    </div>
+  );
+
+  return (
+    <div
+      className="relative w-[228px] shrink-0 overflow-hidden shadow-2xl flex flex-col"
+      style={{
+        opacity: eliminated ? 0.48 : 1,
+        border: isProbLeader ? `1px solid ${hexToRgba(w.lastManColor || '#FFFFFF', 0.7)}` : lineCss,
+        borderRadius: `${w.borderRadius || 0}px`,
+      }}
+    >
+      <div className="flex items-stretch min-h-[42px]">
+        <div
+          className="flex items-center gap-2 px-2 py-1.5 min-w-0 flex-1"
+          style={{ background: headerBg }}
+        >
+          {identity}
+          {barsOnHeader ? <Top4AliveBars aliveArr={aliveArr} color={aliveColor} sizePx={helmetPx} /> : null}
+        </div>
+        {helmetsOnHeader ? (
+          <div className="flex items-center gap-0.5 px-1.5 shrink-0" style={{ background: w.bgColor2 || '#111111' }}>
+            {aliveArr.map((isAlive, idx) => (
+              <HelmetIcon key={idx} alive={isAlive} aliveColor={aliveColor} sizePx={helmetPx} />
+            ))}
+          </div>
+        ) : null}
+      </div>
+
+      {showHelmetRow ? (
+        <div
+          className="flex items-center gap-0.5 px-2"
+          style={{ background: statsBg, minHeight: `${Math.max(28, helmetPx + 8)}px` }}
+        >
+          {aliveArr.map((isAlive, idx) => (
+            <HelmetIcon key={idx} alive={isAlive} aliveColor={aliveColor} sizePx={helmetPx} />
+          ))}
+        </div>
+      ) : null}
+
+      <div
+        className="flex items-center justify-between px-2.5 h-[28px] leading-none"
+        style={{ background: footerBg }}
+      >
+        <span
+          className="font-black uppercase tracking-[0.04em]"
+          style={{ fontFamily: displayFont, fontSize: `${wwcdPx}px`, color: footerText }}
+        >
+          {wwcdLabel}
+        </span>
+        <span
+          className="font-black tabular-nums"
+          style={{ fontFamily: numberFont, fontSize: `${pctPx}px`, color: pctText }}
+        >
+          {winProb}%
+        </span>
+      </div>
+
+      <div
+        data-top4-sheen
+        className="pointer-events-none absolute inset-y-0 left-0 w-[34%] opacity-0"
+        style={{
+          background:
+            'linear-gradient(115deg, rgba(255,255,255,0) 0%, rgba(255,255,245,0.34) 50%, rgba(255,255,255,0) 100%)',
+        }}
+      />
+    </div>
+  );
+}
+
 /** Shared editable Top 4 Endgame HUD (same brand design + Slam intro, NO outro!). */
 export function Top4EndgameHudView({
   teams,
@@ -1003,6 +1174,9 @@ export function Top4EndgameHudView({
   const rankWinGap = Number.isFinite(Number(w.rankWinGap)) ? Math.max(0, Math.min(12, Number(w.rankWinGap))) : 2;
   const showLogo = w.showLogo !== false;
   const isPreset2 = w.layoutPreset === 'preset2';
+  const stockLayout = ['crimson', 'forest', 'ember', 'teal', 'slate'].includes(w.layoutPreset)
+    ? w.layoutPreset
+    : '';
   const aliveHelmetCol =
     w.leaderBarColor && w.leaderBarColor !== '#FFFFFF'
       ? w.leaderBarColor
@@ -1061,9 +1235,29 @@ export function Top4EndgameHudView({
           const aliveArr = normalizeAliveMask(team.aliveMask, eliminated ? 0 : (team.aliveCount ?? 0));
           const winProb = top4Probs.get(team.slotNumber) ?? 0;
           const isProbLeader = !eliminated && winProb > 0 && winProb === top4LeaderPct;
-          const flagSvgUrl = isPreset2
+          const flagSvgUrl = isPreset2 || stockLayout
             ? getCountryFlagDataUrl(team.countryCode || '', team.countryFlag || '')
             : '';
+
+          if (stockLayout) {
+            return (
+              <Top4StockCard
+                key={team.slotNumber}
+                layout={stockLayout}
+                team={team}
+                eliminated={eliminated}
+                aliveArr={aliveArr}
+                winProb={winProb}
+                isProbLeader={isProbLeader}
+                flagSvgUrl={flagSvgUrl}
+                widget={w}
+                baseOrigin={baseOrigin}
+                displayFont={displayFont}
+                numberFont={numberFont}
+                lineCss={lineCss}
+              />
+            );
+          }
 
           if (isPreset2) {
             return (
@@ -1088,10 +1282,19 @@ export function Top4EndgameHudView({
                       <img
                         src={flagSvgUrl}
                         alt={team.countryCode || ''}
-                        className="w-[28px] h-[18px] object-cover shrink-0 border border-white/20"
+                        className="object-cover shrink-0 border border-white/20"
+                        style={{
+                          width: `${Number(w.flagSize) > 0 ? w.flagSize : 28}px`,
+                          height: `${Math.round((Number(w.flagSize) > 0 ? w.flagSize : 28) * 0.64)}px`,
+                        }}
                       />
                     ) : team.countryFlag ? (
-                      <span className="text-[18px] leading-none shrink-0">{team.countryFlag}</span>
+                      <span
+                        className="leading-none shrink-0"
+                        style={{ fontSize: `${Math.round((Number(w.flagSize) > 0 ? w.flagSize : 28) * 0.64)}px` }}
+                      >
+                        {team.countryFlag}
+                      </span>
                     ) : null}
                     {showLogo && (
                       <TeamBadge
@@ -1119,17 +1322,23 @@ export function Top4EndgameHudView({
                   </div>
 
                   <div className="flex items-center gap-[5px] shrink-0">
-                    {aliveArr.map((isAlive, idx) => (
-                      <span
-                        key={idx}
-                        className="block w-[11px] h-[36px] rounded-[1px] transition-colors duration-200"
-                        style={{
-                          backgroundColor: isAlive
-                            ? aliveHelmetCol
-                            : 'rgba(148, 163, 184, 0.44)',
-                        }}
-                      />
-                    ))}
+                    {aliveArr.map((isAlive, idx) => {
+                      const barH = Number(w.helmetSize) > 0 ? Math.max(20, Number(w.helmetSize) + 12) : 36;
+                      const barW = Math.max(7, Math.round(barH * 0.3));
+                      return (
+                        <span
+                          key={idx}
+                          className="block rounded-[1px] transition-colors duration-200"
+                          style={{
+                            width: `${barW}px`,
+                            height: `${barH}px`,
+                            backgroundColor: isAlive
+                              ? aliveHelmetCol
+                              : 'rgba(148, 163, 184, 0.44)',
+                          }}
+                        />
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -1245,7 +1454,12 @@ export function Top4EndgameHudView({
                   style={rightStyle}
                 >
                   {aliveArr.map((isAlive, idx) => (
-                    <HelmetIcon key={idx} alive={isAlive} aliveColor={aliveHelmetCol} />
+                    <HelmetIcon
+                      key={idx}
+                      alive={isAlive}
+                      aliveColor={aliveHelmetCol}
+                      sizePx={Number(w.helmetSize) > 0 ? w.helmetSize : 20}
+                    />
                   ))}
                 </div>
               </div>

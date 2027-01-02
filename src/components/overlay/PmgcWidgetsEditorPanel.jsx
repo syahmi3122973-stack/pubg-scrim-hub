@@ -13,6 +13,7 @@ import {
   mergeOverlayWidgets,
   normalizeGradStops,
   shadeHex,
+  TOP4_STOCK_TEMPLATES,
 } from '../../broadcast/components/overlayWidgetsConfig';
 
 const TOP4_GRADIENT_PRESETS = [
@@ -800,24 +801,21 @@ export default function PmgcWidgetsEditorPanel({
                 Warna PMGC
               </button>
             </div>
-            <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-black/50 border border-white/[0.08]">
-              {[
-                { id: 'preset1', label: 'Preset 1 (Asal)' },
-                { id: 'preset2', label: 'Preset 2 (WWCD Bawah)' },
-              ].map((p) => {
-                const active = (style.layoutPreset || 'preset1') === p.id;
+            <div className="grid grid-cols-3 gap-1 p-0.5 rounded-lg bg-black/50 border border-white/[0.08]">
+              {TOP4_STOCK_TEMPLATES.map((tpl) => {
+                const active = (style.layoutPreset || 'preset1') === tpl.id;
                 return (
                   <button
-                    key={p.id}
+                    key={tpl.id}
                     type="button"
-                    onClick={() => patchWidget({ layoutPreset: p.id }, true)}
-                    className={`h-7 rounded-md text-[10px] font-bold transition cursor-pointer ${
+                    onClick={() => patchWidget(tpl.patch, true)}
+                    className={`h-8 rounded-md text-[10px] font-bold transition cursor-pointer ${
                       active
                         ? 'bg-[#D7FF00] text-zinc-950'
                         : 'text-zinc-400 hover:text-white'
                     }`}
                   >
-                    {p.label}
+                    {tpl.label}
                   </button>
                 );
               })}
@@ -1166,9 +1164,25 @@ export default function PmgcWidgetsEditorPanel({
                     label="Saiz Logo"
                     value={Number(style.logoSize) > 0 ? Number(style.logoSize) : 28}
                     min={16}
-                    max={44}
+                    max={48}
                     displayValue={`${Number(style.logoSize) > 0 ? Number(style.logoSize) : 28}px`}
                     onChange={(val) => patchWidget({ logoSize: val }, false)}
+                  />
+                  <SliderRow
+                    label="Saiz Flag"
+                    value={Number(style.flagSize) > 0 ? Number(style.flagSize) : 26}
+                    min={14}
+                    max={48}
+                    displayValue={`${Number(style.flagSize) > 0 ? Number(style.flagSize) : 26}px`}
+                    onChange={(val) => patchWidget({ flagSize: val }, false)}
+                  />
+                  <SliderRow
+                    label="Saiz Helmet"
+                    value={Number(style.helmetSize) > 0 ? Number(style.helmetSize) : 20}
+                    min={12}
+                    max={36}
+                    displayValue={`${Number(style.helmetSize) > 0 ? Number(style.helmetSize) : 20}px`}
+                    onChange={(val) => patchWidget({ helmetSize: val }, false)}
                   />
                   <SliderRow
                     label="Gap #Rank / Win%"

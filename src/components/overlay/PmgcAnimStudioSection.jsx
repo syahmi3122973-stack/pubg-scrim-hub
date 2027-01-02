@@ -13,6 +13,7 @@ import {
   OVERLAY_WIDGET_KEYS,
   OVERLAY_WIDGET_META,
   SAMPLE_TOP4_TEAMS,
+  TOP4_STOCK_TEMPLATES,
   WIDGET_SAMPLE_EVENTS,
   buildThemeFromSideRanking,
   flushOverlayWidgetsSync,
@@ -591,6 +592,31 @@ export default function PmgcAnimStudioSection({
 
         {activeTab === 'shapes' && !isCrown && (
           <div className="space-y-3">
+            {isTop4 && (
+              <div className="space-y-1.5">
+                <span className="text-[11px] font-medium text-zinc-300">Stock Template Top 4</span>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {TOP4_STOCK_TEMPLATES.map((tpl) => {
+                    const active = (style.layoutPreset || 'preset1') === tpl.id;
+                    return (
+                      <button
+                        key={tpl.id}
+                        type="button"
+                        onClick={() => patch(tpl.patch, true)}
+                        className={`min-h-[44px] px-2 py-1.5 rounded-md border text-left cursor-pointer transition ${
+                          active
+                            ? 'bg-[#D7FF00] border-[#D7FF00] text-zinc-950'
+                            : 'bg-[#121216] border-white/[0.08] text-zinc-300 hover:border-white/25'
+                        }`}
+                      >
+                        <span className="block text-[11px] font-bold leading-tight">{tpl.label}</span>
+                        <span className={`block text-[9px] ${active ? 'text-zinc-800' : 'text-zinc-500'}`}>{tpl.hint}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
             {isBanner && (
               <div className="space-y-1.5">
                 <span className="text-[11px] font-medium text-zinc-300">Pilihan Gaya Animasi</span>
@@ -615,6 +641,23 @@ export default function PmgcAnimStudioSection({
                   ))}
                 </div>
               </div>
+            )}
+
+            {isTop4 && (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={style.showFlag === true}
+                onClick={() => patch({ showFlag: style.showFlag !== true }, true)}
+                className={`w-full flex items-center justify-between px-3 py-2 rounded-lg border text-xs font-bold cursor-pointer transition ${
+                  style.showFlag === true
+                    ? 'bg-[#D7FF00]/15 border-[#D7FF00]/55 text-[#D7FF00]'
+                    : 'bg-[#121216] border-white/[0.08] text-zinc-400 hover:border-white/25'
+                }`}
+              >
+                <span>Bendera Team (ON / OFF)</span>
+                <span className="font-mono text-[10px]">{style.showFlag === true ? 'ON' : 'OFF'}</span>
+              </button>
             )}
 
             <button
@@ -792,6 +835,14 @@ export default function PmgcAnimStudioSection({
                           value={style.bgColor}
                           onChange={(v) => patch({ bgColor: v }, false)}
                         />
+                        {isTop4 && (
+                          <ColorSwatch
+                            label="Header Kad"
+                            hint={style.headerBgColor || '#090B10'}
+                            value={style.headerBgColor || '#090B10'}
+                            onChange={(v) => patch({ headerBgColor: v }, false)}
+                          />
+                        )}
                         <ColorSwatch
                           label={isUnstoppable ? 'Panel Logo' : 'Sayap Kanan'}
                           hint={style.wingBgColor || effectiveAccentColor}
@@ -884,6 +935,19 @@ export default function PmgcAnimStudioSection({
                 className="w-full bg-[#121216] border border-white/[0.10] rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-[#D7FF00]"
               />
             </label>
+            {isTop4 && (
+              <label className="block space-y-1">
+                <span className="text-[11px] text-zinc-400">Label WWCD (kosong = WWCD)</span>
+                <input
+                  type="text"
+                  maxLength={16}
+                  placeholder="WWCD"
+                  value={style.stage2Text || ''}
+                  onChange={(e) => patch({ stage2Text: e.target.value }, true)}
+                  className="w-full bg-[#121216] border border-white/[0.10] rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-[#D7FF00]"
+                />
+              </label>
+            )}
             {isBanner && (
               <>
                 <label className="block space-y-1">
@@ -1069,6 +1133,36 @@ export default function PmgcAnimStudioSection({
                 onChange={(v) => patch({ subFontSize: v }, false)}
               />
             </div>
+
+            {isTop4 && (
+              <div className="rounded-lg bg-[#121216] border border-white/[0.08] p-2.5 space-y-2">
+                <span className="block text-[11px] font-bold text-white">Saiz Logo / Flag / Helmet</span>
+                <SliderItem
+                  label="Saiz Logo"
+                  value={Number(style.logoSize) > 0 ? Number(style.logoSize) : 28}
+                  min={16}
+                  max={48}
+                  unit="px"
+                  onChange={(v) => patch({ logoSize: v }, false)}
+                />
+                <SliderItem
+                  label="Saiz Flag"
+                  value={Number(style.flagSize) > 0 ? Number(style.flagSize) : 26}
+                  min={14}
+                  max={48}
+                  unit="px"
+                  onChange={(v) => patch({ flagSize: v }, false)}
+                />
+                <SliderItem
+                  label="Saiz Helmet"
+                  value={Number(style.helmetSize) > 0 ? Number(style.helmetSize) : 20}
+                  min={12}
+                  max={36}
+                  unit="px"
+                  onChange={(v) => patch({ helmetSize: v }, false)}
+                />
+              </div>
+            )}
 
             {/* 4. Skala & Posisi */}
             <div className="grid grid-cols-2 gap-3 pt-1">
