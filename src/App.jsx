@@ -68,6 +68,7 @@ import { supabase } from './supabaseClient';
 import ScrimDualLineChart, { buildScrimTrendSeries, computeSmoothBezierSegments, buildSvgLinePath } from './components/ScrimDualLineChart';
 import AuroraPetalCanvas from './components/AuroraPetalCanvas';
 const ScrimDataHubView = React.lazy(() => import('./components/ScrimDataHubView'));
+import HomeLibraryView from './components/HomeLibraryView';
 const OcrCaptchaModal = React.lazy(() => import('./components/OcrCaptchaModal'));
 const TeamLogoCropper = React.lazy(() => import('./components/TeamLogoCropper'));
 const PortalTournamentView = React.lazy(() => import('./components/PortalTournamentView'));
@@ -2507,7 +2508,6 @@ export default function App() {
     if (activeTab === 'overlay' || activeTab === 'deck' || activeTab === 'overlay-studio' || activeTab === 'overlay-standings' || activeTab === 'overlay-caster' || hasBootedScrimHubCloudRef.current) return undefined;
     hasBootedScrimHubCloudRef.current = true;
 
-    let isMounted = true;
     let localSavedScrims = [];
     try {
       const rawTeams = localStorage.getItem('pubg_hub_custom_teams');
@@ -2547,8 +2547,6 @@ export default function App() {
           10000,
           'Pangkalan data lambat membalas'
         );
-
-        if (!isMounted) return;
 
         const teamsData = teamsRes.status === 'fulfilled' ? teamsRes.value?.data : null;
         if (teamsData && teamsData.length > 0) {
@@ -2616,14 +2614,12 @@ export default function App() {
       } catch (err) {
         console.warn('Initial cloud sync timeout/note:', err);
       } finally {
-        if (isMounted) setIsDataLoading(false);
+        setIsDataLoading(false);
       }
     }
 
     loadScrimHubCloudData();
-    return () => {
-      isMounted = false;
-    };
+    return undefined;
   }, [activeTab]);
 
   const persistSignedInSession = async (data) => {
@@ -6582,7 +6578,7 @@ export default function App() {
 
   const handleDeletePost = async (postId, postOwnerId) => {
     if (!currentUser) return;
-    if (postOwnerId && postOwnerId !== currentUser.id && postOwnerId !== currentUser.email) {
+    if (postOwnerId && postOwnerId !== currentUser.id && postOwnerId !== currentUser.email && !isMasterAdmin) {
       showToast('Awak boleh padam post sendiri sahaja.');
       return;
     }
@@ -6597,6 +6593,53 @@ export default function App() {
       setPosts(posts.filter(p => p.id !== postId));
       showToast('Post dah padam.');
     }
+  };
+
+  const handleCreateLivestreamPost = async ({ title, url, platform }) => {
+    if (!currentUser) {
+      setIsAuthModalOpen(true);
+      return { ok: false, error: 'Sila log masuk dahulu.' };
+    }
+    const cleanTitle = sanitizeTextInput(title, 80);
+    const safeUrl = safeExternalUrl(url);
+    if (!cleanTitle || !safeUrl) {
+      return { ok: false, error: 'Sila isi tajuk dan pautan YouTube / TikTok yang sah.' };
+    }
+    const lowerUrl = safeUrl.toLowerCase();
+    const detectedPlatform =
+      platform ||
+      (lowerUrl.includes('tiktok.com') ? 'tiktok' : lowerUrl.includes('youtu') ? 'youtube' : null);
+    if (!detectedPlatform) {
+      return { ok: false, error: 'Hanya pautan YouTube atau TikTok disokong.' };
+    }
+    const hostProfile = profiles.find((p) => p.id === currentUser.id);
+    const newPost = {
+      id: generateSecureToken('live_'),
+      author: sanitizeTextInput(hostProfile?.display_name || currentUser.email?.split('@')[0] || 'Host', 60),
+      created_by: currentUser.id,
+      player_role: 'Livestream Host',
+      team_tag: 'LIVE',
+      type: 'livestream',
+      title: cleanTitle,
+      tournament: cleanTitle,
+      rank: 'LIVE',
+      caption: detectedPlatform === 'tiktok' ? 'Siaran langsung TikTok Live' : 'Siaran langsung YouTube Live',
+      media_type: 'social_link',
+      media_url: null,
+      external_url: safeUrl,
+      platform: detectedPlatform,
+      likes: 1,
+      date: 'Live now',
+      tags: ['#Livestream', '#ScrimHub', detectedPlatform === 'tiktok' ? '#TikTokLive' : '#YouTubeLive'],
+    };
+    const { error } = await supabase.from('posts').insert([newPost]);
+    if (error) {
+      showToast('Tak dapat siarkan live: ' + error.message);
+      return { ok: false, error: error.message };
+    }
+    setPosts((prev) => [newPost, ...(prev || [])]);
+    showToast('Livestream dah disiarkan!');
+    return { ok: true };
   };
 
   const mainStageRef = useRef(null);
@@ -9351,10 +9394,7 @@ export default function App() {
       })()}
 
       {/* MOBILE LOCKED HEADER BAR (Hidden on PC since desktop uses left SaaS sidebar) */}
-      {!['register', 'status', 'portal-tournament'].includes(activeTab) && (activeTab === 'playground' || activeTab === 'home') && (
-        <div className="md:hidden h-[70px]" aria-hidden="true" />
-      )}
-      <header style={{ '--open-delay': '0ms' }} className={`um-topbar fixed top-2 inset-x-2.5 z-40 px-3 pt-2 pb-2 ${isCardMorphSettled || homeMorphState || teamMorphState ? '' : 'animate-linear-open'} ${!['register', 'status', 'portal-tournament'].includes(activeTab) && (activeTab === 'playground' || activeTab === 'home') ? 'block md:hidden' : 'hidden'}`}>
+      <header style={{ '--open-delay': '0ms' }} className={`um-topbar fixed top-2 inset-x-2.5 z-40 px-3 pt-2 pb-2 ${isCardMorphSettled || homeMorphState || teamMorphState ? '' : 'animate-linear-open'} hidden`}>
         <div className="max-w-[1600px] mx-auto flex items-center justify-between relative">
           
           {/* TOP LEFT: Circular User Profile Avatar Button (when authenticated) or Brand Home Button */}
@@ -9715,7 +9755,11 @@ export default function App() {
 
       {/* MAIN CONTAINER (Shifted right on md+ for Fixed Left Sidebar) */}
       <main style={{ '--open-delay': '90ms' }} className={`relative z-10 flex-1 w-full md:pl-[252px] lg:pl-[268px] ${['register', 'status', 'portal-tournament'].includes(activeTab) ? 'hidden' : ''} ${isCardMorphSettled || homeMorphState || teamMorphState ? '' : 'animate-linear-open'}`}>
-        <div className="max-w-[1440px] w-full mx-auto px-3.5 sm:px-6 lg:px-10 xl:px-12 py-4 sm:py-6 pb-28 md:pb-10">
+        <div className={`max-w-[1440px] w-full mx-auto pb-28 md:pb-10 ${
+          activeTab === 'playground' || activeTab === 'home'
+            ? 'px-0 pt-0 sm:px-6 lg:px-10 xl:px-12 sm:py-6'
+            : 'px-3.5 sm:px-6 lg:px-10 xl:px-12 py-4 sm:py-6'
+        }`}>
         <div
           ref={mainStageRef}
           tabIndex={-1}
@@ -9766,1279 +9810,28 @@ export default function App() {
           }
 
           // 2. BENTO-GRID COMMAND CENTER (Available for both Guests & Authenticated Users)
-          const leadingTeam = validTeamList[0] || null;
-          const topThreePreview = validTeamList.slice(0, 3);
-          const tier3Leader = tier3RankedTeams[0] || null;
-          const tier3TopThree = tier3RankedTeams.slice(0, 3);
-          const desktopContendersSource = homeContendersCategory === 'TIER_3' ? tier3RankedTeams : validTeamList;
-          const desktopContenders = desktopContendersSource.slice(0, 4);
-          const desktopTopPoints = Math.max(
-            homeContendersCategory === 'TIER_3'
-              ? (desktopContenders[0]?.tier3Avg ?? desktopContenders[0]?.tier3Points ?? 1)
-              : (desktopContenders[0]?.avgPts ?? desktopContenders[0]?.totalPoints ?? 1),
-            1
-          );
-          const recentSessionsDock = scrims.slice(0, 3);
-
-          const highestKillTeam = validTeamList.reduce((best, cur) => {
-            const curAvg = cur.scrimResults?.length ? cur.totalKills / cur.scrimResults.length : 0;
-            const bestAvg = best?.scrimResults?.length ? best.totalKills / best.scrimResults.length : 0;
-            return curAvg > bestAvg ? cur : best;
-          }, validTeamList[0] || null);
-          const highestKillAvgVal = highestKillTeam?.scrimResults?.length
-            ? (highestKillTeam.totalKills / highestKillTeam.scrimResults.length).toFixed(1)
-            : '9.4';
-
-          const tier3HighestKillTeam = tier3RankedTeams.reduce((best, cur) => {
-            const curAvg = cur.tier3Events ? cur.tier3Kills / cur.tier3Events : 0;
-            const bestAvg = best?.tier3Events ? best.tier3Kills / best.tier3Events : 0;
-            return curAvg > bestAvg ? cur : best;
-          }, tier3RankedTeams[0] || null);
-          const tier3KillAvgVal = tier3HighestKillTeam?.tier3Events
-            ? (tier3HighestKillTeam.tier3Kills / tier3HighestKillTeam.tier3Events).toFixed(1)
-            : '0.0';
-
-          const lastScannedRecord = scrims.find(
-            s => s.created_by === 'public_ocr' || (s.description && s.description.toLowerCase().includes('ocr'))
-          ) || scrims[0] || null;
-          const lastScannedLabel = lastScannedRecord
-            ? `${lastScannedRecord.title} • ${lastScannedRecord.date || 'Today'}`
-            : 'Belum ada scan terkini';
-
-          const quickScorerPreviewTitle =
-            playgroundSession?.title && playgroundSession.title !== 'PUBG Mobile Scrim Season'
-              ? playgroundSession.title
-              : scrims[0]?.title || 'Sesi Pantas PMGC';
-
-          const latestRekodSession = scrims[0] || null;
-          const latestRekodTitle = latestRekodSession?.title || 'Belum ada sesi lagi';
-          const latestRekodFinished = latestRekodSession ? Boolean(latestRekodSession.is_finished) : true;
-
           return renderMorphBgLayer(
             homeMorphState,
-            <div className="max-w-xl md:max-w-full mx-auto space-y-4 sm:space-y-6 lg:space-y-7 pt-2 sm:pt-3 pb-6 md:pb-12 relative">
-              
-              {/* TIER 1: Authenticated Header OR Vercel-Inspired Guest Intro Showcase (!currentUser) */}
-              {currentUser ? (
-                <div
-                  className="relative z-10 flex flex-wrap gap-3 px-1.5 md:px-1 py-2.5 sm:py-4 animate-home-tier items-center justify-between"
-                  style={{ '--home-delay': '0ms' }}
-                >
-                  <div className="min-w-0">
-                    <h1 className="text-lg sm:text-2xl md:text-3xl lg:text-4xl font-black text-white tracking-tight text-balance">
-                      Selamat kembali, {activeOrganizationName}
-                    </h1>
-                    <p className="hidden md:block text-xs md:text-sm text-zinc-300 mt-1 text-pretty">
-                      Urus rekod scrim, check prestasi team &amp; scan poster keputusan.
-                    </p>
-                  </div>
-
-                  <div className="items-center gap-2 shrink-0 flex flex-wrap">
-                    <div className="hidden lg:flex items-center gap-2">
-                      <div className="px-3.5 py-2 rounded-full glass-pill text-xs font-mono font-bold text-zinc-200 flex items-center gap-2">
-                        <Users className="w-3.5 h-3.5 text-[#D7FF00]" />
-                        <span><strong className="text-white">{validTeamList.length}</strong> Pasukan</span>
-                      </div>
-                      <div className="px-3.5 py-2 rounded-full glass-pill text-xs font-mono font-bold text-zinc-200 flex items-center gap-1.5">
-                        <BarChart2 className="w-3.5 h-3.5 text-emerald-400" />
-                        <span><strong className="text-white">{scrims.length}</strong> Rekod</span>
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => navigateToTab('register')}
-                      className="px-3.5 py-1.5 md:px-4 md:py-2 rounded-full bg-[#D7FF00] hover:bg-[#e5ff47] text-[11px] md:text-xs font-extrabold text-zinc-950 flex items-center gap-1.5 transition active:scale-95 cursor-pointer"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5 stroke-[2.2]" />
-                      <span>Portal Tournament</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setIsProfileModalOpen(true)}
-                      className="px-3 py-1.5 md:px-4 md:py-2 rounded-full glass-pill glass-tile-hover text-[11px] md:text-xs font-mono font-bold text-zinc-200 flex items-center gap-1.5 transition active:scale-95 cursor-pointer"
-                    >
-                      <ShieldCheck className="w-3.5 h-3.5 md:w-4 md:h-4 text-[#D7FF00]" />
-                      <span>{adminHostedScrims.length} Hosted</span>
-                    </button>
-                  </div>
-                </div>
-              ) : (() => {
-                const snippetTeams = topThreePreview.length > 0
-                  ? topThreePreview
-                  : [
-                      { name: '52', tag: '52', totalPoints: 1585, totalKills: 1141, totalWWCD: 18 },
-                      { name: 'VAMOS', tag: 'VMS', totalPoints: 1183, totalKills: 828, totalWWCD: 15 },
-                      { name: 'MEC', tag: 'MEC', totalPoints: 1119, totalKills: 772, totalWWCD: 20 }
-                    ];
-                const singleScrimForSnippet = scrims.find(
-                  (s) => Array.isArray(s?.matches) && s.matches.some((m) => Array.isArray(m?.results) && m.results.length > 0)
-                ) || null;
-                const quickScorerSnippetTitle = singleScrimForSnippet?.title || 'BEN Esports Scrim';
-                const singleScrimRows = (() => {
-                  if (!singleScrimForSnippet) {
-                    return [
-                      { name: 'BEN ESPORT', pp: 26, kills: 58, pts: 84 },
-                      { name: '52', pp: 18, kills: 49, pts: 67 },
-                      { name: 'MEC', pp: 22, kills: 44, pts: 66 }
-                    ];
-                  }
-                  const map = new Map();
-                  (singleScrimForSnippet.matches || []).forEach((m) => {
-                    (m?.results || []).forEach((r) => {
-                      const rawName = (r?.teamName || '').trim();
-                      if (!rawName) return;
-                      const key = rawName.toLowerCase();
-                      const kills = Number(r.kills) || 0;
-                      const pts = Number(r.totalPts) || 0;
-                      const pp = r.placePts !== undefined && r.placePts !== null
-                        ? (Number(r.placePts) || 0)
-                        : Math.max(0, pts - kills);
-                      const cur = map.get(key) || { name: rawName, pp: 0, kills: 0, pts: 0 };
-                      cur.pp += pp;
-                      cur.kills += kills;
-                      cur.pts += pts;
-                      map.set(key, cur);
-                    });
-                  });
-                  return Array.from(map.values())
-                    .sort((a, b) => b.pts - a.pts || b.kills - a.kills)
-                    .slice(0, 3);
-                })();
-                const analyticsLeader = leadingTeam || {
-                  name: '52',
-                  tag: '52',
-                  totalPoints: 1585,
-                  totalKills: 1141,
-                  totalWWCD: 18,
-                  scrimResults: [
-                    { scrimName: 'S9 F', date: '2026-07-16', kills: 78, points: 108 },
-                    { scrimName: 'S10 A', date: '2026-08-19', kills: 99, points: 142 },
-                    { scrimName: 'S10 F', date: '2026-08-21', kills: 84, points: 117 },
-                    { scrimName: 'S12 F', date: '2026-10-28', kills: 95, points: 135 },
-                    { scrimName: 'S13 A', date: '2026-11-20', kills: 102, points: 144 }
-                  ]
-                };
-                const analyticsPts = Math.max(0, Number(analyticsLeader.totalPoints) || 0);
-                const analyticsKills = Math.max(0, Number(analyticsLeader.totalKills) || 0);
-                const analyticsPlace = Math.max(0, analyticsPts - analyticsKills);
-                const analyticsKpPct = analyticsPts > 0 ? Math.round((analyticsKills / analyticsPts) * 100) : 70;
-                const analyticsPpPct = Math.max(0, 100 - analyticsKpPct);
-                const analyticsSeries = buildScrimTrendSeries(analyticsLeader.scrimResults || [], 8);
-                const analyticsSpark = (() => {
-                  const W = 230;
-                  const H = 64;
-                  const padX = 6;
-                  const padY = 8;
-                  const innerW = W - padX * 2;
-                  const innerH = H - padY * 2;
-                  const bottom = padY + innerH;
-                  const list = analyticsSeries.items.length >= 2
-                    ? analyticsSeries.items
-                    : [
-                        { kills: 60, pp: 24 },
-                        { kills: 88, pp: 34 },
-                        { kills: 74, pp: 30 },
-                        { kills: 102, pp: 42 }
-                      ];
-                  const yMaxVal = Math.max(analyticsSeries.yMax || 10, ...list.map((d) => Math.max(d.kills, d.pp)), 10);
-                  const getX = (i) => padX + (i / (list.length - 1)) * innerW;
-                  const getY = (v) => bottom - (Math.max(0, v) / yMaxVal) * innerH;
-                  const kPts = list.map((d, i) => ({ x: getX(i), y: getY(d.kills) }));
-                  const pPts = list.map((d, i) => ({ x: getX(i), y: getY(d.pp) }));
-                  const kSeg = computeSmoothBezierSegments(kPts, padY, bottom, 0.2);
-                  const pSeg = computeSmoothBezierSegments(pPts, padY, bottom, 0.2);
-                  return {
-                    W,
-                    H,
-                    padY,
-                    bottom,
-                    kPath: buildSvgLinePath(kPts, kSeg),
-                    pPath: buildSvgLinePath(pPts, pSeg),
-                    kLast: kPts[kPts.length - 1],
-                    pLast: pPts[pPts.length - 1]
-                  };
-                })();
-                return (
-                  <section
-                    aria-label="Pengenalan ScrimHub"
-                    className="relative z-10 px-1 pt-2 sm:pt-4 pb-2 sm:pb-4 space-y-6 sm:space-y-8 animate-home-tier"
-                    style={{ '--home-delay': '0ms' }}
-                  >
-                    {/* Subtle atmospheric radial glow behind hero */}
-                    <div
-                      aria-hidden="true"
-                      className="pointer-events-none absolute -top-10 left-1/4 w-72 sm:w-[460px] h-64 sm:h-80 rounded-full bg-white/[0.04] blur-3xl"
-                    />
-
-                    {/* Concise Vercel-Style Hero Intro */}
-                    <div className="max-w-xl space-y-2 relative">
-                      <h1 className="text-[27px] sm:text-4xl lg:text-[42px] font-semibold text-white tracking-[-0.03em] leading-[1.08] text-balance">
-                        Urus markah scrim &amp; ranking pasukan dalam satu sistem
-                      </h1>
-                    </div>
-
-                    {/* Reference Layout: Overlapping App Snippets (Left) + Bold/Muted Copy & Features (Right) */}
-                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 lg:gap-10 items-center relative">
-                      {/* LEFT: Layered Quick Scorer (Back) + Team Matrix (Front) Snippets */}
-                      <div className="lg:col-span-7 relative">
-                        {/* Back Window: Quick Scorer Single-Scrim Snippet */}
-                        <div className="w-[84%] sm:w-[76%] rounded-xl border border-white/[0.08] bg-[#0B0B0D]/90 p-3.5 sm:p-4 select-none opacity-80">
-                          <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-white/[0.06]">
-                            <div className="flex items-center gap-1.5 min-w-0 text-xs truncate">
-                              <span className="font-semibold text-white shrink-0">Quick Scorer</span>
-                              <span className="text-zinc-600 shrink-0">|</span>
-                              <span className="font-mono text-[11px] text-zinc-400 truncate">
-                                {quickScorerSnippetTitle}
-                              </span>
-                            </div>
-                            <div className="flex items-center gap-1 font-mono text-[9px] text-zinc-400 shrink-0">
-                              <span className="px-1.5 py-0.5 rounded bg-white/[0.08] text-white">Overall</span>
-                            </div>
-                          </div>
-
-                          <div className="mt-2.5 space-y-1.5 font-mono tabular-nums text-[10px]">
-                            <div className="grid grid-cols-12 text-zinc-500 px-1">
-                              <span className="col-span-6">SQUAD</span>
-                              <span className="col-span-2 text-right">PP</span>
-                              <span className="col-span-2 text-right">KILL</span>
-                              <span className="col-span-2 text-right">PTS</span>
-                            </div>
-                            {singleScrimRows.map((t, i) => (
-                              <div
-                                key={`qs_prev_${t.name}_${i}`}
-                                className="grid grid-cols-12 items-center px-1.5 py-1 rounded bg-white/[0.02] text-zinc-300"
-                              >
-                                <span className="col-span-6 truncate font-sans font-medium">
-                                  #{i + 1} {t.name}
-                                </span>
-                                <span className="col-span-2 text-right text-zinc-400">{t.pp}</span>
-                                <span className="col-span-2 text-right text-zinc-300">{t.kills}</span>
-                                <span className="col-span-2 text-right text-[#D7FF00] font-bold">{t.pts}</span>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-
-                        {/* Front Overlapping Window: Team Matrix Snippet */}
-                        <div className="relative -mt-14 sm:-mt-20 ml-auto w-[90%] sm:w-[82%] rounded-xl border border-white/[0.14] bg-[#0A0A0C]/95 backdrop-blur-md shadow-[0_24px_70px_rgba(0,0,0,0.92)] overflow-hidden">
-                          {/* Window Top Chrome */}
-                          <div className="px-3.5 py-2.5 border-b border-white/[0.08] flex items-center justify-between gap-2 bg-white/[0.015]">
-                            <div className="flex items-center gap-2 min-w-0">
-                              <span className="w-2 h-2 rounded-full bg-[#D7FF00] shrink-0" />
-                              <span className="text-xs font-medium text-zinc-200 truncate">
-                                Team Matrix
-                              </span>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => navigateToTab('teams')}
-                              className="text-[11px] font-mono text-zinc-400 hover:text-white inline-flex items-center gap-1 transition cursor-pointer"
-                            >
-                              <span>Buka penuh</span>
-                              <ArrowRight className="w-3 h-3" />
-                            </button>
-                          </div>
-
-                          {/* Matrix Header + Live Counters */}
-                          <div className="p-3.5 sm:p-4 space-y-3">
-                            <div className="flex items-baseline justify-between gap-2">
-                              <div className="text-sm sm:text-base font-extrabold uppercase tracking-tight leading-none flex items-baseline gap-1.5">
-                                <span className="font-team-matrix text-white">TEAM</span>
-                                <span className="font-jetbrains text-[#D7FF00]">MATRIX</span>
-                              </div>
-                              <span className="text-[10px] font-mono tabular-nums text-zinc-400">
-                                {validTeamList.length} Team · {scrims.length} Sesi
-                              </span>
-                            </div>
-
-                            {/* Live Top 3 Rows */}
-                            <div className="rounded-lg border border-white/[0.08] bg-[#070709] divide-y divide-white/[0.08]">
-                              {snippetTeams.map((team, idx) => (
-                                <button
-                                  key={`tm_prev_${team.name}_${idx}`}
-                                  type="button"
-                                  onClick={() => navigateToTab('teams')}
-                                  className="w-full px-3 py-2 flex items-center justify-between gap-2.5 hover:bg-white/[0.03] transition-colors text-left cursor-pointer"
-                                >
-                                  <div className="flex items-center gap-2.5 min-w-0">
-                                    <span className={`font-mono tabular-nums text-[11px] font-bold w-4 shrink-0 ${
-                                      idx === 0 ? 'text-[#D7FF00]' : idx === 1 ? 'text-zinc-200' : 'text-amber-300'
-                                    }`}>
-                                      #{idx + 1}
-                                    </span>
-                                    {team.logo_url ? (
-                                      <img
-                                        src={team.logo_url}
-                                        alt=""
-                                        className="w-5 h-5 rounded object-contain shrink-0"
-                                      />
-                                    ) : (
-                                      <span className="w-5 h-5 rounded border border-white/[0.08] text-[9px] font-mono font-bold text-zinc-300 flex items-center justify-center shrink-0">
-                                        {(team.tag || team.name.slice(0, 2)).toUpperCase()}
-                                      </span>
-                                    )}
-                                    <span className="text-xs font-semibold text-white truncate">
-                                      {team.name}
-                                    </span>
-                                  </div>
-                                  <div className="font-mono tabular-nums text-[11px] shrink-0 flex items-center gap-2">
-                                    <span className="text-zinc-500 hidden sm:inline">
-                                      {team.totalPoints || 0}P · {team.scopedEvents || team.scrimResults?.length || 1}S
-                                    </span>
-                                    <span className={idx === 0 ? 'text-[#D7FF00] font-bold' : 'text-zinc-200 font-semibold'}>
-                                      {team.avgPts !== undefined ? `${team.avgPts.toFixed(1)} AVG` : `${team.totalPoints || 0} PTS`}
-                                    </span>
-                                  </div>
-                                </button>
-                              ))}
-                            </div>
-
-                            {/* Bottom Quick Launch Strip (Vercel Prompt Box Inspired) */}
-                            <div className="rounded-lg border border-white/[0.08] bg-[#0D0D10] p-1.5 flex items-center justify-between gap-2">
-                              <button
-                                type="button"
-                                onClick={() => navigateToTab('teams')}
-                                className="flex-1 min-h-[36px] px-2.5 py-1.5 rounded-md bg-white/[0.04] hover:bg-white/[0.08] text-[11px] font-medium text-white inline-flex items-center justify-center gap-1.5 transition cursor-pointer"
-                              >
-                                <Users className="w-3.5 h-3.5 text-[#D7FF00]" />
-                                <span>Team Matrix</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => navigateToTab('scorer')}
-                                className="flex-1 min-h-[36px] px-2.5 py-1.5 rounded-md bg-[#D7FF00] hover:bg-[#c2e600] text-[11px] font-bold text-black inline-flex items-center justify-center gap-1.5 transition cursor-pointer"
-                              >
-                                <span>Quick Scorer</span>
-                                <ArrowRight className="w-3.5 h-3.5 text-black" />
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Lower Docked Card: Team Analytics Snippet */}
-                        <div className="mt-3 rounded-xl border border-white/[0.1] bg-[#0A0A0C]/95 backdrop-blur-md overflow-hidden">
-                          <div className="px-3.5 py-2 border-b border-white/[0.08] flex items-center justify-between gap-2 bg-white/[0.015]">
-                            <div className="flex items-center gap-2 min-w-0">
-                              <span className="text-xs font-medium text-zinc-200 shrink-0">Team Analytics</span>
-                              <span className="text-zinc-600 shrink-0">·</span>
-                              <span className="text-xs font-semibold text-white truncate">{analyticsLeader.name}</span>
-                              <span className="px-1.5 py-0.5 rounded border border-[#D7FF00]/25 bg-[#D7FF00]/[0.06] text-[#D7FF00] font-mono tabular-nums text-[10px] font-bold shrink-0">
-                                #1
-                              </span>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setTeamStatsEventType('ALL');
-                                handleSelectTeamStatsCategory('ALL');
-                                navigateToTab('teams');
-                                if (leadingTeam) {
-                                  setSelectedTeamProfile(leadingTeam.name);
-                                }
-                              }}
-                              className="text-[11px] font-mono text-zinc-400 hover:text-white inline-flex items-center gap-1 transition cursor-pointer shrink-0"
-                            >
-                              <span>Analitik penuh</span>
-                              <ArrowRight className="w-3 h-3" />
-                            </button>
-                          </div>
-
-                          <div className="grid grid-cols-1 sm:grid-cols-12 divide-y sm:divide-y-0 sm:divide-x divide-white/[0.08]">
-                            {/* Left: 3 KPIs + Elims vs PP Ratio */}
-                            <div className="sm:col-span-6 p-3.5 flex flex-col justify-between gap-3">
-                              <div className="grid grid-cols-3 divide-x divide-white/[0.08] pb-2.5 border-b border-white/[0.08] font-mono tabular-nums">
-                                <div className="pr-2.5">
-                                  <span className="text-[9px] uppercase text-zinc-500 block">PTS</span>
-                                  <span className="text-sm font-bold text-[#D7FF00]">{analyticsPts}</span>
-                                </div>
-                                <div className="px-2.5">
-                                  <span className="text-[9px] uppercase text-zinc-500 block">Elims</span>
-                                  <span className="text-sm font-bold text-white">{analyticsKills}</span>
-                                </div>
-                                <div className="pl-2.5">
-                                  <span className="text-[9px] uppercase text-zinc-500 block">WWCD</span>
-                                  <span className="text-sm font-bold text-emerald-400">{analyticsLeader.totalWWCD || 0}</span>
-                                </div>
-                              </div>
-
-                              <div className="space-y-1.5">
-                                <div className="flex items-center justify-between text-[10px] font-mono tabular-nums">
-                                  <span className="text-zinc-500 uppercase">Gaya Main</span>
-                                  <span>
-                                    <span className="text-[#D7FF00]">Elims {analyticsKpPct}%</span>
-                                    <span className="text-zinc-600"> · </span>
-                                    <span className="text-emerald-400">PP {analyticsPpPct}%</span>
-                                  </span>
-                                </div>
-                                <div className="w-full h-1.5 bg-white/[0.06] rounded-full overflow-hidden flex">
-                                  <div
-                                    style={{ width: `${Math.max(analyticsKpPct, 4)}%` }}
-                                    className="h-full bg-[#D7FF00]"
-                                    title={`Elims: ${analyticsKills} PTS`}
-                                  />
-                                  <div
-                                    style={{ width: `${Math.max(analyticsPpPct, 4)}%` }}
-                                    className="h-full bg-emerald-500"
-                                    title={`Placement: ${analyticsPlace} PTS`}
-                                  />
-                                </div>
-                              </div>
-                            </div>
-
-                            {/* Right: Smooth Dual-Line Elims vs PP Sparkline */}
-                            <div className="sm:col-span-6 p-3.5 flex flex-col justify-between gap-1.5">
-                              <div className="flex items-center justify-between text-[10px] font-mono">
-                                <span className="text-zinc-400">Elims vs PP</span>
-                                <div className="flex items-center gap-2.5">
-                                  <span className="inline-flex items-center gap-1 text-[#D7FF00]">
-                                    <span className="w-1.5 h-1.5 rounded-full bg-[#D7FF00]" />
-                                    Elims
-                                  </span>
-                                  <span className="inline-flex items-center gap-1 text-teal-300">
-                                    <span className="w-1.5 h-1.5 rounded-full bg-teal-400" />
-                                    PP
-                                  </span>
-                                </div>
-                              </div>
-
-                              <svg
-                                viewBox={`0 0 ${analyticsSpark.W} ${analyticsSpark.H}`}
-                                className="w-full h-14 overflow-visible"
-                                aria-hidden="true"
-                              >
-                                <line x1="0" y1={analyticsSpark.padY} x2={analyticsSpark.W} y2={analyticsSpark.padY} stroke="rgba(255,255,255,0.05)" strokeWidth="1" />
-                                <line x1="0" y1={analyticsSpark.bottom} x2={analyticsSpark.W} y2={analyticsSpark.bottom} stroke="rgba(255,255,255,0.06)" strokeWidth="1" />
-                                <path d={analyticsSpark.pPath} fill="none" stroke="#2DD4BF" strokeWidth="1.75" strokeLinecap="round" />
-                                <path d={analyticsSpark.kPath} fill="none" stroke="#D7FF00" strokeWidth="2" strokeLinecap="round" />
-                                {analyticsSpark.pLast && (
-                                  <circle cx={analyticsSpark.pLast.x} cy={analyticsSpark.pLast.y} r="2.5" fill="#2DD4BF" />
-                                )}
-                                {analyticsSpark.kLast && (
-                                  <circle cx={analyticsSpark.kLast.x} cy={analyticsSpark.kLast.y} r="3" fill="#D7FF00" />
-                                )}
-                              </svg>
-
-                              <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-zinc-500">
-                                <span>Purata {analyticsSeries.avgKills} Elims · {analyticsSeries.avgPp} PP</span>
-                                <span>{analyticsLeader.scrimResults?.length || 0} sesi</span>
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* RIGHT: Editorial Intro Statement + Features List + Auth CTA */}
-                      <div className="lg:col-span-5 space-y-5 px-0.5">
-                        <p className="text-lg sm:text-xl font-medium tracking-tight leading-snug text-pretty">
-                          <span className="text-white font-semibold">ScrimHub menyatukan penganjur</span>{' '}
-                          <span className="text-zinc-400">
-                            untuk kira markah Match, imbas poster AI dan rekod ranking pasukan PUBG Mobile.
-                          </span>
-                        </p>
-
-                        <div className="space-y-1.5">
-                          <span className="text-xs font-medium text-zinc-500 block">
-                            Features
-                          </span>
-                          <div className="divide-y divide-white/[0.06] border-t border-white/[0.06]">
-                            {[
-                              { label: 'Portal Tournament & Daftar Sesi', tab: 'register' },
-                              { label: 'Team Matrix Leaderboard', tab: 'teams' },
-                              { label: 'Quick Scorer 5-Match', tab: 'scorer' },
-                              { label: 'AI Poster OCR Scanner', tab: 'scrim-data' },
-                              { label: 'Kad Story 9:16 & Analitik', tab: 'teams' }
-                            ].map((feat) => (
-                              <button
-                                key={feat.label}
-                                type="button"
-                                onClick={() => navigateToTab(feat.tab)}
-                                className="w-full py-2 flex items-center justify-between text-left text-xs sm:text-sm font-semibold text-white hover:text-[#D7FF00] transition-colors cursor-pointer group"
-                              >
-                                <span>{feat.label}</span>
-                                <ArrowRight className="w-3.5 h-3.5 text-zinc-600 group-hover:text-[#D7FF00] group-hover:translate-x-0.5 transition-all" />
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-2.5 pt-1">
-                          <button
-                            type="button"
-                            onClick={() => navigateToTab('register')}
-                            className="min-h-[40px] px-4 py-2 rounded-lg bg-[#D7FF00] hover:bg-[#e5ff47] text-zinc-950 text-xs sm:text-sm font-extrabold inline-flex items-center gap-1.5 transition cursor-pointer active:scale-[0.98]"
-                          >
-                            <ExternalLink className="w-3.5 h-3.5 stroke-[2.2]" />
-                            <span>Portal Tournament</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setIsRegisterMode(true);
-                              setIsAuthModalOpen(true);
-                            }}
-                            className="min-h-[40px] px-4 py-2 rounded-lg bg-white hover:bg-zinc-200 text-black text-xs sm:text-sm font-semibold transition cursor-pointer active:scale-[0.98]"
-                          >
-                            Daftar Percuma
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setIsRegisterMode(false);
-                              setIsAuthModalOpen(true);
-                            }}
-                            className="min-h-[40px] px-4 py-2 rounded-lg border border-white/[0.14] hover:border-white/[0.3] hover:bg-white/[0.04] text-white text-xs sm:text-sm font-medium transition cursor-pointer active:scale-[0.98]"
-                          >
-                            Log Masuk
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  </section>
-                );
-              })()}
-
-                {/* TIER 2: BENTO GRID LAYOUT (Mobile: 2-col intact | Desktop lg+: Wide 12-col Arena) */}
-                <div className="grid grid-cols-2 lg:grid-cols-12 gap-3.5 sm:gap-4 lg:gap-5">
-                  
-                  {/* CARD A: Focal Hero Card (Acid Lime Accent) — [Team Matrix + Tier 3 Rank Slide] */}
-                  <div
-                    role="button"
-                    tabIndex={0}
-                    data-vt-card="home-teams"
-                    data-aurora-target="home"
-                    data-hof-slide={homeHofSlide}
-                    onClick={(e) => {
-                      setTeamStatsEventType('ALL');
-                      handleSelectTeamStatsCategory(homeHofSlide === 1 ? 'TIER_3' : 'ALL');
-                      navigateToTab('teams', { sourceCardId: 'home-teams', sourceEl: e.currentTarget });
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        setTeamStatsEventType('ALL');
-                        handleSelectTeamStatsCategory(homeHofSlide === 1 ? 'TIER_3' : 'ALL');
-                        navigateToTab('teams', { sourceCardId: 'home-teams', sourceEl: e.currentTarget });
-                      }
-                    }}
-                    onMouseEnter={() => setIsHomeHofInteracting(true)}
-                    onMouseLeave={() => setIsHomeHofInteracting(false)}
-                    onFocus={() => setIsHomeHofInteracting(true)}
-                    onBlur={() => setIsHomeHofInteracting(false)}
-                    style={{ '--home-delay': '80ms' }}
-                    className="col-span-2 lg:col-span-6 lg:row-span-2 rounded-3xl p-5 sm:p-6 lg:p-7 home-card-lime hof-hero-card text-zinc-950 lg:hover:-translate-y-1 active:scale-[0.985] [&:has([data-hof-controls]:active)]:scale-100 cursor-pointer relative overflow-hidden group select-none flex flex-col justify-between animate-home-tier"
-                  >
-                    <div className="relative z-10 flex flex-col justify-between gap-3.5 lg:h-full">
-                      {/* Top Row: Smooth Crossfading Section Label, Title & Reactive Trophy Icon */}
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="space-y-1 min-w-0">
-                          <div className="hof-crossfade-stack text-[11px] font-mono font-bold text-zinc-900 leading-tight">
-                            <span
-                              data-active={homeHofSlide === 0}
-                              aria-hidden={homeHofSlide !== 0}
-                              className="hof-crossfade-item block"
-                            >
-                              Semua Team
-                            </span>
-                            <span
-                              data-active={homeHofSlide === 1}
-                              aria-hidden={homeHofSlide !== 1}
-                              className="hof-crossfade-item block"
-                            >
-                              Tier 3
-                            </span>
-                          </div>
-                          <h2 className="text-2xl sm:text-3xl lg:text-4xl tracking-tight text-zinc-950 leading-none pt-0.5 flex items-baseline gap-2">
-                            <span className="font-team-matrix font-extrabold uppercase">Team</span>
-                            <span className="font-jetbrains font-extrabold uppercase tracking-tight">Matrix</span>
-                          </h2>
-                        </div>
-
-                        <ArrowRight className="w-5 h-5 text-zinc-950 group-hover:translate-x-0.5 transition-transform shrink-0 mt-1" />
-                      </div>
-
-                      {/* Slide Carousel Viewport (Composited Slide + Soft Depth Breath) */}
-                      <div
-                        role="region"
-                        aria-roledescription="carousel"
-                        aria-label="Ringkasan Team Matrix dan Tier 3"
-                        className="overflow-hidden rounded-2xl"
-                      >
-                        <div
-                          className="hof-slide-track"
-                          style={{ transform: `translate3d(-${homeHofSlide * 100}%, 0, 0)` }}
-                        >
-                          {/* SLIDE 1: OVERALL RANKING (SEMUA) */}
-                          <div
-                            role="group"
-                            aria-roledescription="slide"
-                            aria-label="1 of 2"
-                            data-active={homeHofSlide === 0}
-                            inert={homeHofSlide !== 0 ? true : undefined}
-                            className="hof-slide-panel space-y-3"
-                          >
-                            <div className="grid grid-cols-2 gap-2.5 lg:gap-3 pt-1">
-                              <div className="hof-stat-tile home-card-lime-tile rounded-2xl p-3 lg:p-3.5">
-                                <span className="text-[10px] font-mono font-extrabold uppercase tracking-wider text-zinc-800 block">
-                                  #1 Leading Clan
-                                </span>
-                                <div className="flex items-baseline justify-between gap-1 mt-0.5">
-                                  <span className="text-sm sm:text-base lg:text-lg font-black text-zinc-950 truncate">
-                                    {leadingTeam ? leadingTeam.name : 'Geek Fam'}
-                                  </span>
-                                  <span className="text-xs font-mono font-black text-zinc-950 shrink-0">
-                                    {leadingTeam ? `${leadingTeam.totalPoints} PTS` : '148 PTS'}
-                                  </span>
-                                </div>
-                              </div>
-
-                              <div className="hof-stat-tile home-card-lime-tile rounded-2xl p-3 lg:p-3.5">
-                                <span className="text-[10px] font-mono font-extrabold uppercase tracking-wider text-zinc-800 block">
-                                  Elim Avg • WWCD Streak
-                                </span>
-                                <div className="flex items-baseline justify-between gap-1 mt-0.5">
-                                  <span className="text-sm sm:text-base lg:text-lg font-black text-zinc-950 font-mono">
-                                    {highestKillAvgVal} Elims
-                                  </span>
-                                  <span className="text-[11px] font-mono font-black px-2 py-0.5 rounded-full bg-zinc-950 text-white shrink-0">
-                                    {leadingTeam ? `${leadingTeam.totalWWCD} WWCD` : '4 WWCD'}
-                                  </span>
-                                </div>
-                              </div>
-                            </div>
-
-                            {topThreePreview.length > 0 && (
-                              <div className="hof-stat-tile hof-podium-strip hidden lg:flex flex-col gap-2 pt-0.5">
-                                <div className="flex items-center justify-between text-[10px] font-mono font-black uppercase tracking-wider text-zinc-900 px-0.5">
-                                  <span>Live Podium Top 3 • Semua</span>
-                                  <span className="inline-flex items-center gap-1 text-zinc-950 group-hover:translate-x-1 transition-transform">
-                                    <span>Buka Leaderboard</span>
-                                    <ArrowRight className="w-3 h-3" />
-                                  </span>
-                                </div>
-                                <div className="grid grid-cols-3 gap-2.5">
-                                  {topThreePreview.map((team, idx) => (
-                                    <div
-                                      key={team.name}
-                                      className="rounded-xl home-card-lime-tile px-3 py-2 flex items-center gap-2 min-w-0"
-                                    >
-                                      <span className={`w-6 h-6 rounded-lg flex items-center justify-center text-[11px] font-mono font-black shrink-0 ${
-                                        idx === 0 ? 'bg-zinc-950 text-[#D7FF00]' : 'bg-zinc-950 text-white'
-                                      }`}>
-                                        #{idx + 1}
-                                      </span>
-                                      {team.logo_url && (
-                                        <img
-                                          src={team.logo_url}
-                                          alt=""
-                                          className="w-6 h-6 rounded-lg object-cover shrink-0 bg-zinc-950"
-                                        />
-                                      )}
-                                      <div className="min-w-0 flex-1">
-                                        <div className="text-xs font-black text-zinc-950 truncate leading-tight">
-                                          {team.name}
-                                        </div>
-                                        <div className="text-[10px] font-mono font-bold text-zinc-800 leading-tight">
-                                          {team.totalPoints} PTS • {team.totalWWCD}W
-                                        </div>
-                                      </div>
-                                    </div>
-                                  ))}
-                                </div>
-                              </div>
-                            )}
-                          </div>
-
-                          {/* SLIDE 2: TIER 3 (AMATEUR) RANKING SPOTLIGHT */}
-                          <div
-                            role="group"
-                            aria-roledescription="slide"
-                            aria-label="2 of 2"
-                            data-active={homeHofSlide === 1}
-                            inert={homeHofSlide !== 1 ? true : undefined}
-                            className="hof-slide-panel space-y-3"
-                          >
-                            <div className="grid grid-cols-2 gap-2.5 lg:gap-3 pt-1">
-                              <div className="hof-stat-tile home-card-lime-tile rounded-2xl p-3 lg:p-3.5">
-                                <span className="text-[10px] font-mono font-extrabold uppercase tracking-wider text-zinc-800 block">
-                                  #1 Tier 3 Leader
-                                </span>
-                                <div className="flex items-baseline justify-between gap-1 mt-0.5">
-                                  <span className="text-sm sm:text-base lg:text-lg font-black text-zinc-950 truncate">
-                                    {tier3Leader ? tier3Leader.name : 'Belum ada rekod'}
-                                  </span>
-                                  <span className="text-xs font-mono font-black text-zinc-950 shrink-0">
-                                    {tier3Leader ? `${tier3Leader.tier3Points} PTS` : 'Tier 3'}
-                                  </span>
-                                </div>
-                              </div>
-
-                              <div className="hof-stat-tile home-card-lime-tile rounded-2xl p-3 lg:p-3.5">
-                                <span className="text-[10px] font-mono font-extrabold uppercase tracking-wider text-zinc-800 block">
-                                  Tier 3 Elim Avg • Aktif
-                                </span>
-                                <div className="flex items-baseline justify-between gap-1 mt-0.5">
-                                  <span className="text-sm sm:text-base lg:text-lg font-black text-zinc-950 font-mono">
-                                    {tier3KillAvgVal} Elims
-                                  </span>
-                                  <span className="text-[11px] font-mono font-black px-2 py-0.5 rounded-full bg-zinc-950 text-white shrink-0">
-                                    {tier3Leader ? `${tier3RankedTeams.length} Team` : 'Amateur'}
-                                  </span>
-                                </div>
-                              </div>
-                            </div>
-
-                            {tier3TopThree.length > 0 ? (
-                              <div className="hof-stat-tile hof-podium-strip hidden lg:flex flex-col gap-2 pt-0.5">
-                                <div className="flex items-center justify-between text-[10px] font-mono font-black uppercase tracking-wider text-zinc-900 px-0.5">
-                                  <span>Podium Top 3 • Tier 3 (Amateur)</span>
-                                  <span className="inline-flex items-center gap-1 text-zinc-950 group-hover:translate-x-1 transition-transform">
-                                    <span>Buka Rank Tier 3</span>
-                                    <ArrowRight className="w-3 h-3" />
-                                  </span>
-                                </div>
-                                <div className="grid grid-cols-3 gap-2.5">
-                                  {tier3TopThree.map((team, idx) => (
-                                    <div
-                                      key={`t3_${team.name}`}
-                                      className="rounded-xl home-card-lime-tile px-3 py-2 flex items-center gap-2 min-w-0"
-                                    >
-                                      <span className={`w-6 h-6 rounded-lg flex items-center justify-center text-[11px] font-mono font-black shrink-0 ${
-                                        idx === 0 ? 'bg-zinc-950 text-[#D7FF00]' : 'bg-zinc-950 text-white'
-                                      }`}>
-                                        #{idx + 1}
-                                      </span>
-                                      {team.logo_url && (
-                                        <img
-                                          src={team.logo_url}
-                                          alt=""
-                                          className="w-6 h-6 rounded-lg object-cover shrink-0 bg-zinc-950"
-                                        />
-                                      )}
-                                      <div className="min-w-0 flex-1">
-                                        <div className="text-xs font-black text-zinc-950 truncate leading-tight">
-                                          {team.name}
-                                        </div>
-                                        <div className="text-[10px] font-mono font-bold text-zinc-800 leading-tight">
-                                          {team.tier3Points} PTS • {team.tier3WWCD}W
-                                        </div>
-                                      </div>
-                                    </div>
-                                  ))}
-                                </div>
-                              </div>
-                            ) : (
-                              <div className="hof-stat-tile hof-podium-strip hidden lg:flex items-center justify-between rounded-xl home-card-lime-tile px-3.5 py-2.5 text-xs font-bold text-zinc-950">
-                                <span>Rekod Tier 3 akan keluar kat sini lepas match disimpan.</span>
-                                <span className="inline-flex items-center gap-1 font-mono text-[11px] uppercase text-zinc-950 shrink-0">
-                                  <span>Buka Tier 3</span>
-                                  <ArrowRight className="w-3 h-3" />
-                                </span>
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Bottom Slide Switcher Bar + Crossfading Teaser + Sliding Toggle Control */}
-                      <div className="flex items-center justify-between gap-2 pt-0.5 flex-wrap">
-                        <div className="hof-crossfade-stack text-[10px] font-mono font-bold text-zinc-900 min-w-0 flex-1">
-                          <span
-                            data-active={homeHofSlide === 0}
-                            aria-hidden={homeHofSlide !== 0}
-                            className="hof-crossfade-item truncate block"
-                          >
-                            {tier3Leader
-                              ? `Tier 3 #1: ${tier3Leader.name} (${tier3Leader.tier3Points} PTS)`
-                              : 'Tap untuk buka Leaderboard penuh'}
-                          </span>
-                          <span
-                            data-active={homeHofSlide === 1}
-                            aria-hidden={homeHofSlide !== 1}
-                            className="hof-crossfade-item truncate block"
-                          >
-                            {tier3TopThree.length > 1
-                              ? `#2 ${tier3TopThree[1].name} • #3 ${tier3TopThree[2]?.name || '-'}`
-                              : 'Tap untuk buka Ranking Tier 3'}
-                          </span>
-                        </div>
-
-                        <div
-                          data-hof-controls
-                          className="flex items-center gap-1 bg-zinc-950 rounded-full p-0.5 touch-manipulation shrink-0"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <div className="relative grid grid-cols-2 items-center rounded-full">
-                            <span
-                              aria-hidden="true"
-                              className="hof-toggle-thumb pointer-events-none absolute inset-y-0 left-0 w-1/2 rounded-full bg-[#D7FF00]"
-                              style={{ transform: `translate3d(${homeHofSlide * 100}%, 0, 0)` }}
-                            />
-                            <button
-                              type="button"
-                              onClick={() => setHomeHofSlide(0)}
-                              aria-label="Paparan Semua Ranking"
-                              aria-current={homeHofSlide === 0 ? 'true' : undefined}
-                              className={`relative z-10 px-2.5 py-1 rounded-full text-[10px] font-mono font-black transition-colors duration-300 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D7FF00] active:scale-95 touch-manipulation text-center ${
-                                homeHofSlide === 0 ? 'text-zinc-950' : 'text-zinc-300 hover:text-white'
-                              }`}
-                            >
-                              Semua
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setHomeHofSlide(1)}
-                              aria-label="Paparan Ranking Tier 3"
-                              aria-current={homeHofSlide === 1 ? 'true' : undefined}
-                              className={`relative z-10 px-2.5 py-1 rounded-full text-[10px] font-mono font-black transition-colors duration-300 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D7FF00] active:scale-95 touch-manipulation text-center ${
-                                homeHofSlide === 1 ? 'text-zinc-950' : 'text-zinc-300 hover:text-white'
-                              }`}
-                            >
-                              Tier 3
-                            </button>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => setIsHomeHofPaused((prev) => !prev)}
-                            aria-label={isHomeHofPaused ? 'Mainkan slaid' : 'Jeda slaid'}
-                            title={isHomeHofPaused ? 'Mainkan slaid automatik' : 'Jeda slaid automatik'}
-                            className="w-6 h-6 rounded-full bg-zinc-800 hover:bg-[#D7FF00] hover:text-zinc-950 text-white flex items-center justify-center transition duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D7FF00] active:scale-90 touch-manipulation"
-                          >
-                            {isHomeHofPaused ? <Play className="w-3 h-3" /> : <Pause className="w-3 h-3" />}
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* CARD B: Left Tall Card (Bright Pink) — [Results Scanner] */}
-                  <div
-                    role="button"
-                    tabIndex={0}
-                    data-vt-card="home-scrim-data"
-                    onClick={(e) => navigateToTab('scrim-data', { sourceCardId: 'home-scrim-data', sourceEl: e.currentTarget })}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        navigateToTab('scrim-data', { sourceCardId: 'home-scrim-data', sourceEl: e.currentTarget });
-                      }
-                    }}
-                    style={{ '--home-delay': '160ms' }}
-                    className="col-span-1 row-span-2 lg:col-span-3 lg:row-span-2 rounded-3xl p-5 lg:p-6 home-card-pink text-zinc-950 lg:hover:-translate-y-1 active:scale-[0.98] transition-[transform,background-color] duration-200 cursor-pointer flex flex-col justify-between relative overflow-hidden group select-none min-h-[290px] sm:min-h-[320px] lg:min-h-[380px] animate-home-tier"
-                  >
-                    {/* Top Icon */}
-                    <div className="flex items-center justify-between gap-2 relative z-10">
-                      <div className="w-11 h-11 rounded-2xl bg-[#EE7EB1] text-zinc-950 flex items-center justify-center group-hover:scale-105 transition-transform">
-                        <Upload className="w-5 h-5 stroke-[2]" />
-                      </div>
-                      {ocrJob.isProcessing ? (
-                        <span
-                          aria-live="polite"
-                          aria-label={`Mengimbas ${ocrJob.progress}%`}
-                          className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-zinc-950 text-white font-mono tabular-nums text-[11px] font-semibold"
-                        >
-                          <progress
-                            aria-hidden="true"
-                            className="loading-spinner"
-                            style={{ '--size': '10px', '--thickness': '1.5px' }}
-                          />
-                          <span>{ocrJob.progress}%</span>
-                        </span>
-                      ) : (
-                        <ArrowRight className="w-4 h-4 text-zinc-950 group-hover:translate-x-0.5 transition-transform" />
-                      )}
-                    </div>
-
-                    {/* Specific Capability Summary */}
-                    <div className="my-auto py-4 relative z-10">
-                      <p className="text-xs font-semibold text-zinc-900 leading-relaxed text-pretty">
-                        Upload poster untuk extract &amp; check markah.
-                      </p>
-                    </div>
-
-                    {/* Bottom Title & Last Scanned History */}
-                    <div className="space-y-1.5 relative z-10">
-                      <h2 className="text-xl sm:text-2xl font-black tracking-tight text-zinc-950 leading-tight text-balance">
-                        Imbas Keputusan
-                      </h2>
-                      <p className="text-[11px] font-medium text-zinc-900 leading-snug line-clamp-2">
-                        Terkini: <strong className="text-zinc-950 font-bold">{lastScannedLabel}</strong>
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* CARD C: Top-Right Card (Bright Sky Blue) — [Quick Scorer] */}
-                  <div
-                    role="button"
-                    tabIndex={0}
-                    data-vt-card="home-scorer"
-                    onClick={(e) => navigateToTab('scorer', { sourceCardId: 'home-scorer', sourceEl: e.currentTarget })}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        navigateToTab('scorer', { sourceCardId: 'home-scorer', sourceEl: e.currentTarget });
-                      }
-                    }}
-                    style={{ '--home-delay': '230ms' }}
-                    className="col-span-1 lg:col-span-3 lg:row-span-1 rounded-3xl p-4 sm:p-5 lg:p-6 home-card-blue text-zinc-950 lg:hover:-translate-y-1 active:scale-[0.98] transition-[transform,background-color] duration-200 cursor-pointer flex flex-col justify-between relative overflow-hidden group select-none min-h-[140px] sm:min-h-[152px] lg:min-h-[180px] animate-home-tier"
-                  >
-                    <div className="flex items-center justify-between gap-2 relative z-10">
-                      <div className="w-10 h-10 rounded-2xl bg-[#6EAEF2] text-zinc-950 flex items-center justify-center group-hover:scale-105 transition-transform">
-                        <Edit3 className="w-4 h-4 stroke-[2]" />
-                      </div>
-                      <ArrowRight className="w-4 h-4 text-zinc-950 group-hover:translate-x-0.5 transition-transform" />
-                    </div>
-
-                    <div className="space-y-1 pt-3 relative z-10">
-                      <h2 className="text-base sm:text-lg lg:text-xl font-black tracking-tight text-zinc-950 leading-tight text-balance">
-                        Quick Scorer
-                      </h2>
-                      <p className="text-[11px] font-semibold text-zinc-900 truncate">
-                        {quickScorerPreviewTitle}
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* CARD D: Bottom-Right Card (Bright Mint Emerald) — [Rekod / Match Logs] */}
-                  <div
-                    role="button"
-                    tabIndex={0}
-                    data-vt-card="home-history"
-                    onClick={(e) => navigateToTab('history', { sourceCardId: 'home-history', sourceEl: e.currentTarget })}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        navigateToTab('history', { sourceCardId: 'home-history', sourceEl: e.currentTarget });
-                      }
-                    }}
-                    style={{ '--home-delay': '300ms' }}
-                    className="col-span-1 lg:col-span-3 lg:row-span-1 rounded-3xl p-4 sm:p-5 lg:p-6 home-card-emerald text-zinc-950 lg:hover:-translate-y-1 active:scale-[0.98] transition-[transform,background-color] duration-200 cursor-pointer flex flex-col justify-between relative overflow-hidden group select-none min-h-[140px] sm:min-h-[152px] lg:min-h-[180px] animate-home-tier"
-                  >
-                    <div className="flex items-center justify-between gap-2 relative z-10">
-                      <div className="w-10 h-10 rounded-2xl bg-[#61CF8B] text-zinc-950 flex items-center justify-center group-hover:scale-105 transition-transform">
-                        <Clock className="w-4 h-4 stroke-[2]" />
-                      </div>
-
-                      {latestRekodSession && (
-                        latestRekodFinished ? (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-zinc-950 text-white text-[10px] font-mono font-bold">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                            <span>Selesai</span>
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-zinc-950 text-white text-[10px] font-mono font-bold">
-                            <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-                            <span>Live</span>
-                          </span>
-                        )
-                      )}
-                    </div>
-
-                    <div className="space-y-1 pt-3 relative z-10">
-                      <h2 className="text-base sm:text-lg lg:text-xl font-black tracking-tight text-zinc-950 leading-tight text-balance">
-                        Rekod Kejohanan
-                      </h2>
-                      <p className="text-[11px] font-semibold text-zinc-900 truncate">
-                        {latestRekodTitle}
-                      </p>
-                    </div>
-                  </div>
-
-                </div>
-
-                {/* TIER 3: DESKTOP IMMERSIVE LIVE ARENA DOCK (Vercel Hairline Panels — Zero Card-in-Card) */}
-                <div
-                  className="hidden lg:grid lg:grid-cols-12 lg:gap-5 animate-home-tier"
-                  style={{ '--home-delay': '370ms' }}
-                >
-                  {/* Left: Top Contenders Live Standings */}
-                  <div className="lg:col-span-7 rounded-3xl border border-white/[0.08] bg-[#09090B]/85 backdrop-blur-sm overflow-hidden flex flex-col">
-                    <div className="px-5 py-4 border-b border-white/[0.08] flex items-center justify-between gap-3">
-                      <div className="min-w-0">
-                        <h3 className="text-sm sm:text-base font-semibold text-white tracking-tight">
-                          {homeContendersCategory === 'TIER_3' ? 'Top Contenders · Tier 3' : 'Top Contenders Semasa'}
-                        </h3>
-                        <p className="text-[11px] font-mono text-zinc-400 mt-0.5">
-                          Tap nama team untuk tengok rekod &amp; graf
-                        </p>
-                      </div>
-
-                      <div className="flex items-center gap-2 shrink-0">
-                        <div className="inline-flex items-center rounded-lg border border-white/[0.08] bg-white/[0.02] p-0.5">
-                          <button
-                            type="button"
-                            onClick={() => setHomeContendersCategory('ALL')}
-                            className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer ${
-                              homeContendersCategory === 'ALL'
-                                ? 'bg-zinc-100 text-zinc-950 font-semibold'
-                                : 'text-zinc-400 hover:text-white'
-                            }`}
-                          >
-                            Semua
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setHomeContendersCategory('TIER_3')}
-                            className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer flex items-center gap-1 ${
-                              homeContendersCategory === 'TIER_3'
-                                ? 'bg-amber-400 text-zinc-950 font-semibold'
-                                : 'text-amber-300/80 hover:text-amber-200'
-                            }`}
-                          >
-                            <span className="w-1.5 h-1.5 rounded-full bg-current" />
-                            <span>Tier 3</span>
-                          </button>
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setTeamStatsEventType('ALL');
-                            handleSelectTeamStatsCategory(homeContendersCategory);
-                            navigateToTab('teams');
-                          }}
-                          className="h-8 px-3 rounded-lg border border-white/[0.1] hover:border-white/[0.22] hover:bg-white/[0.04] text-xs font-medium text-zinc-200 hover:text-white flex items-center gap-1.5 transition cursor-pointer shrink-0"
-                        >
-                          <span>Team Matrix</span>
-                          <ArrowRight className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-
-                    {isDataLoading && desktopContenders.length === 0 ? (
-                      <div className="divide-y divide-white/[0.06]" aria-busy="true" aria-label="Memuatkan kedudukan pasukan">
-                        {[0, 1, 2, 3].map((i) => (
-                          <div key={i} className="px-5 py-3.5 flex items-center gap-3.5 animate-pulse">
-                            <div className="w-5 h-4 rounded bg-white/[0.08] shrink-0" />
-                            <div className="w-7 h-7 rounded-md bg-white/[0.06] shrink-0" />
-                            <div className="flex-1 space-y-2">
-                              <div className="h-3.5 w-36 rounded bg-white/[0.08]" />
-                              <div className="h-1.5 w-48 rounded bg-white/[0.05]" />
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    ) : desktopContenders.length > 0 ? (
-                      <div className="divide-y divide-white/[0.06] flex-1">
-                        {desktopContenders.map((team, idx) => {
-                          const pts = homeContendersCategory === 'TIER_3' ? team.tier3Points : team.totalPoints;
-                          const avgScore = homeContendersCategory === 'TIER_3'
-                            ? (team.tier3Avg ?? team.tier3Points)
-                            : (team.avgPts ?? team.totalPoints);
-                          const kills = homeContendersCategory === 'TIER_3' ? team.tier3Kills : team.totalKills;
-                          const wwcd = homeContendersCategory === 'TIER_3' ? team.tier3WWCD : team.totalWWCD;
-                          const tier3Info = homeContendersCategory === 'ALL' ? tier3RankByTeam.get(team.name) : null;
-                          const pct = Math.max(12, Math.round((avgScore / desktopTopPoints) * 100));
-                          return (
-                            <button
-                              key={`${homeContendersCategory}_${team.name}`}
-                              type="button"
-                              onClick={() => {
-                                setTeamStatsEventType('ALL');
-                                handleSelectTeamStatsCategory(homeContendersCategory);
-                                navigateToTab('teams');
-                                setSelectedTeamProfile(team.name);
-                              }}
-                              className="w-full text-left px-5 py-3.5 hover:bg-white/[0.03] flex items-center gap-3.5 transition-colors cursor-pointer group"
-                            >
-                              <span
-                                className={`w-6 font-mono tabular-nums font-bold text-xs shrink-0 ${
-                                  idx === 0
-                                    ? (homeContendersCategory === 'TIER_3' ? 'text-amber-300' : 'text-[#D7FF00]')
-                                    : idx === 1
-                                    ? 'text-zinc-200'
-                                    : idx === 2
-                                    ? 'text-amber-400'
-                                    : 'text-zinc-500'
-                                }`}
-                              >
-                                #{idx + 1}
-                              </span>
-
-                              {team.logo_url ? (
-                                <img
-                                  src={team.logo_url}
-                                  alt=""
-                                  className="w-7 h-7 rounded-md object-contain shrink-0"
-                                />
-                              ) : (
-                                <span className="w-7 h-7 rounded-md border border-white/[0.08] text-zinc-300 font-mono font-bold text-[10px] flex items-center justify-center shrink-0">
-                                  {(team.tag || team.name.slice(0, 3)).toUpperCase()}
-                                </span>
-                              )}
-
-                              <div className="min-w-0 flex-1 space-y-1.5">
-                                <div className="flex items-center justify-between gap-2">
-                                  <div className="flex items-center gap-2 min-w-0">
-                                    <span className="text-[13px] font-semibold text-white truncate group-hover:text-[#D7FF00] transition-colors">
-                                      {team.name}
-                                    </span>
-                                    {team.tag && (
-                                      <span className="text-[10px] font-mono font-semibold text-zinc-500 shrink-0">
-                                        {team.tag}
-                                      </span>
-                                    )}
-                                    {tier3Info && (
-                                      <span className="text-[10px] font-mono font-semibold text-amber-300/90 shrink-0">
-                                        T3 #{tier3Info.tier3Rank}
-                                      </span>
-                                    )}
-                                  </div>
-                                  <div className="flex items-center gap-2.5 sm:gap-3 text-xs font-mono tabular-nums shrink-0">
-                                    <span className="text-zinc-500 hidden sm:inline">{kills}E · {wwcd}W</span>
-                                    <span className="text-zinc-400">{pts}P</span>
-                                    <span className={`${homeContendersCategory === 'TIER_3' ? 'text-amber-300' : 'text-[#D7FF00]'} font-bold`}>
-                                      {Number(avgScore).toFixed(1)} AVG
-                                    </span>
-                                  </div>
-                                </div>
-
-                                <div className="w-full h-1 rounded-full bg-white/[0.06] overflow-hidden">
-                                  <div
-                                    style={{ width: `${pct}%` }}
-                                    className={`h-full rounded-full transition-all duration-500 ${
-                                      idx === 0
-                                        ? (homeContendersCategory === 'TIER_3' ? 'bg-amber-400' : 'bg-[#D7FF00]')
-                                        : 'bg-zinc-600 group-hover:bg-zinc-400'
-                                    }`}
-                                  />
-                                </div>
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    ) : (
-                      <div className="py-12 text-center text-xs text-zinc-500">
-                        {homeContendersCategory === 'TIER_3'
-                          ? 'Belum ada rekod Tier 3 lagi.'
-                          : 'Belum ada data ranking team lagi.'}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Right: Recent Sessions & Quick Portal Actions */}
-                  <div className="lg:col-span-5 rounded-3xl border border-white/[0.08] bg-[#09090B]/85 backdrop-blur-sm overflow-hidden flex flex-col justify-between">
-                    <div className="flex-1 flex flex-col">
-                      <div className="px-5 py-4 border-b border-white/[0.08] flex items-center justify-between gap-3">
-                        <div className="min-w-0">
-                          <h3 className="text-sm sm:text-base font-semibold text-white tracking-tight">
-                            Arkib Sesi Terkini
-                          </h3>
-                          <p className="text-[11px] font-mono text-zinc-400 mt-0.5">
-                            Tap sesi untuk tengok scoreboard penuh
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => navigateToTab('history')}
-                          className="h-8 px-3 rounded-lg border border-white/[0.1] hover:border-white/[0.22] hover:bg-white/[0.04] text-xs font-medium text-emerald-300 hover:text-emerald-200 flex items-center gap-1.5 transition cursor-pointer shrink-0"
-                        >
-                          <span>Semua Rekod</span>
-                          <ArrowRight className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-
-                      {isDataLoading && recentSessionsDock.length === 0 ? (
-                        <div className="divide-y divide-white/[0.06]" aria-busy="true" aria-label="Memuatkan arkib sesi">
-                          {[0, 1, 2].map((i) => (
-                            <div key={i} className="px-5 py-3.5 flex items-center gap-3 animate-pulse">
-                              <div className="w-7 h-7 rounded-md bg-white/[0.07] shrink-0" />
-                              <div className="flex-1 space-y-1.5">
-                                <div className="h-3.5 w-40 rounded bg-white/[0.08]" />
-                                <div className="h-2.5 w-24 rounded bg-white/[0.05]" />
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      ) : recentSessionsDock.length > 0 ? (
-                        <div className="divide-y divide-white/[0.06]">
-                          {recentSessionsDock.map((s) => (
-                            <button
-                              key={s.id}
-                              type="button"
-                              onClick={() => setInspectedScrim(s)}
-                              className="w-full text-left px-5 py-3.5 hover:bg-white/[0.03] flex items-center justify-between gap-3 transition-colors cursor-pointer group"
-                            >
-                              <div className="flex items-center gap-3 min-w-0">
-                                {s.logo_url ? (
-                                  <img
-                                    src={s.logo_url}
-                                    alt=""
-                                    className="w-7 h-7 rounded-md object-cover shrink-0"
-                                  />
-                                ) : (
-                                  <span className="w-7 h-7 rounded-md border border-white/[0.08] text-[#D7FF00] font-mono font-bold text-[10px] flex items-center justify-center shrink-0">
-                                    {s.event_type === 'Tour' ? 'TR' : 'SC'}
-                                  </span>
-                                )}
-                                <div className="min-w-0">
-                                  <div className="text-[13px] font-semibold text-white truncate group-hover:text-[#D7FF00] transition-colors">
-                                    {s.title}
-                                  </div>
-                                  <div className="flex items-center gap-2 text-[11px] text-zinc-500 font-mono">
-                                    <span>{s.date || 'Tarikh -'}</span>
-                                    <span>·</span>
-                                    <span>{s.matches?.length || s.total_matches || 1} Match</span>
-                                  </div>
-                                </div>
-                              </div>
-
-                              <span
-                                className={`inline-flex items-center gap-1.5 text-[11px] font-mono font-medium shrink-0 ${
-                                  s.is_finished ? 'text-emerald-400' : 'text-amber-300'
-                                }`}
-                              >
-                                <span className={`w-1.5 h-1.5 rounded-full ${s.is_finished ? 'bg-emerald-400' : 'bg-amber-400'}`} />
-                                <span>{s.is_finished ? 'Selesai' : 'Live'}</span>
-                              </span>
-                            </button>
-                          ))}
-                        </div>
-                      ) : (
-                        <div className="py-12 text-center text-xs text-zinc-500">
-                          Belum ada rekod sesi terkini.
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Flush Vercel Split Footer Shortcuts */}
-                    <div className="grid grid-cols-2 divide-x divide-white/[0.08] border-t border-white/[0.08] bg-white/[0.015]">
-                      <button
-                        type="button"
-                        onClick={() => navigateToTab('scrim-data')}
-                        className="py-3 px-4 hover:bg-white/[0.04] text-pink-300 hover:text-pink-200 text-xs font-medium flex items-center justify-center gap-2 transition cursor-pointer"
-                      >
-                        {ocrJob.isProcessing && (
-                          <progress
-                            aria-hidden="true"
-                            className="loading-spinner"
-                            style={{ '--size': '11px', '--thickness': '1.5px' }}
-                          />
-                        )}
-                        <span>Scan Poster AI</span>
-                        {ocrJob.isProcessing && (
-                          <span className="font-mono tabular-nums text-[11px] text-white">{ocrJob.progress}%</span>
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => navigateToTab('admin')}
-                        className="py-3 px-4 hover:bg-white/[0.04] text-[#D7FF00] text-xs font-medium flex items-center justify-center gap-2 transition cursor-pointer"
-                      >
-                        <ShieldCheck className="w-3.5 h-3.5" />
-                        <span>Portal Host</span>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            );
-          // NOTA: Paparan legacy guest landing view (Card slider, FAQ dsb.) kini telah diasingkan
-          // ke dalam komponen `LegacyGuestLandingView.jsx` dan sedia untuk dipanggil bila-bila masa.
+            <HomeLibraryView
+              scrims={scrims}
+              teams={validTeamList}
+              posts={posts}
+              currentUser={currentUser}
+              isMasterAdmin={isMasterAdmin}
+              onNavigate={navigateToTab}
+              onOpenTeam={(teamName, sourceEl) => {
+                navigateToTab('teams');
+                openTeamProfile(teamName, sourceEl);
+              }}
+              onOpenScrim={setInspectedScrim}
+              onOpenProfile={() => setIsProfileModalOpen(true)}
+              onOpenAuth={() => setIsAuthModalOpen(true)}
+              onPostLivestream={handleCreateLivestreamPost}
+              onDeleteLivestream={handleDeletePost}
+              onUploadMedia={(file) => uploadMediaToSupabase(file, 'platforms')}
+            />
+          );
         })()}
-
         {/* NOTA: Quick Scorer kini telah dinaiktaraf sepenuhnya menggunakan enjin Admin Scorer */}
 
         {/* VIEW 1: TEAM STATS (TEAM MATRIX - REFERENCE DIAL & SUMMARY LAYOUT) */}
@@ -13120,48 +11913,101 @@ export default function App() {
 
         {/* VIEW 4: SHOWCASE */}
         {activeTab === 'showcase' && (
-          <div className="space-y-4">
-            
-            <div className="glass-panel rounded-3xl p-4 flex flex-col sm:flex-row items-center justify-between gap-3">
-              <div>
-                <h2 className="text-base font-black text-white flex items-center gap-1.5">
-                  <Sparkles className="w-4 h-4 text-[#D7FF00]"/>
-                  <span>Showcase Komuniti</span>
-                </h2>
-                <p className="text-[11px] text-zinc-400">Klip &amp; highlight komuniti.</p>
+          <div className="max-w-xl md:max-w-full mx-auto space-y-5 sm:space-y-6 pt-1 pb-28 md:pb-12">
+            <div className="flex items-center justify-between px-1">
+              <span className="text-base sm:text-lg font-bold tracking-tight text-white">
+                Content
+              </span>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => toggleHeaderInfo('showcase')}
+                  className={
+                    'w-9 h-9 rounded-full flex items-center justify-center transition cursor-pointer ' +
+                    (activeHeaderInfo === 'showcase'
+                      ? 'bg-zinc-100 text-zinc-950 font-semibold'
+                      : 'bg-[#18181D] hover:bg-[#222229] text-zinc-400 hover:text-white')
+                  }
+                  title="Info Showcase"
+                  aria-label="Info Showcase"
+                >
+                  <Info className="w-4 h-4" />
+                </button>
               </div>
+            </div>
 
-              <div className="flex items-center gap-2 w-full sm:w-auto justify-between sm:justify-end">
-                <div className="flex items-center gap-1 text-xs">
-                  <button
-                    onClick={() => setShowcaseFilter('all')}
-                    className={'px-2.5 py-1 rounded-lg font-bold ' + (showcaseFilter === 'all' ? 'bg-zinc-800 text-white border border-white/10' : 'text-zinc-400 hover:text-white')}
-                  >
-                    Semua
-                  </button>
-                  <button
-                    onClick={() => setShowcaseFilter('achievement')}
-                    className={'px-2.5 py-1 rounded-lg font-bold ' + (showcaseFilter === 'achievement' ? 'bg-zinc-800 text-white border border-white/10' : 'text-zinc-400 hover:text-white')}
-                  >
-                    Kejohanan
-                  </button>
-                  <button
-                    onClick={() => setShowcaseFilter('clip')}
-                    className={'px-2.5 py-1 rounded-lg font-bold ' + (showcaseFilter === 'clip' ? 'bg-zinc-800 text-white border border-white/10' : 'text-zinc-400 hover:text-white')}
-                  >
-                    Klip
-                  </button>
-                </div>
+            {activeHeaderInfo === 'showcase' && (
+              <div className="p-3.5 bg-[#141418] rounded-2xl text-xs text-zinc-300 flex items-start sm:items-center gap-2.5 origin-top animate-dropdown-reveal mx-1">
+                <p className="leading-relaxed flex-1">
+                  Klip &amp; highlight komuniti.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setActiveHeaderInfo(null)}
+                  className="text-zinc-500 hover:text-white p-0.5 rounded transition shrink-0"
+                  title="Tutup info"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
 
-                {currentUser && (
+            <div className="space-y-3.5 px-1">
+              <div className="flex items-center justify-between gap-3">
+                <h1 className="text-2xl sm:text-4xl font-black tracking-tight text-white text-balance">
+                  Showcase Komuniti
+                </h1>
+
+                {currentUser ? (
                   <button
+                    type="button"
                     onClick={() => setIsShowcaseModalOpen(true)}
-                    className="px-3 py-1.5 bg-[#D7FF00] hover:bg-[#c2e600] text-black font-black rounded-xl text-xs flex items-center gap-1.5 shadow-[0_0_15px_rgba(215, 255, 0,0.18)] transition active:scale-95"
+                    className="px-4 py-2 bg-[#D7FF00] hover:bg-[#c2e600] text-zinc-950 font-black rounded-full text-xs transition flex items-center gap-1.5 active:scale-95 cursor-pointer shrink-0"
                   >
-                    <Plus className="w-4 h-4 text-black"/>
+                    <Plus className="w-3.5 h-3.5 text-zinc-950 stroke-[2.5]" />
                     <span>Siar Klip</span>
                   </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setIsAuthModalOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#D7FF00] hover:bg-[#c2e600] text-xs font-black text-zinc-950 shrink-0 cursor-pointer active:scale-95 transition"
+                  >
+                    <LogIn className="w-3.5 h-3.5 text-zinc-950" />
+                    <span>Log Masuk</span>
+                  </button>
                 )}
+              </div>
+
+              <div
+                role="group"
+                aria-label="Tapis Showcase"
+                className="relative flex items-center gap-2 overflow-x-auto no-scrollbar py-1 pr-6 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+              >
+                {[
+                  { id: 'all', label: 'Semua' },
+                  { id: 'achievement', label: 'Kejohanan' },
+                  { id: 'clip', label: 'Klip' },
+                ].map((opt) => {
+                  const active = showcaseFilter === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setShowcaseFilter(opt.id)}
+                      className={
+                        'px-4 py-1.5 rounded-full text-xs whitespace-nowrap transition-all shrink-0 cursor-pointer ' +
+                        (active
+                          ? 'bg-zinc-100 text-zinc-950 font-semibold'
+                          : 'bg-[#18181D] text-zinc-400 hover:bg-[#222229] hover:text-zinc-200')
+                      }
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
@@ -17417,15 +16263,15 @@ export default function App() {
       {/* MINIMALIST FLOATING PILL MOBILE NAVBAR (FIXED SLOTS, ZERO JITTER, SLEEK & THIN) */}
       <nav
         aria-label="Mobile Navigation"
-        className={'vt-mobile-nav md:hidden fixed bottom-3 sm:bottom-4 inset-x-0 mx-auto z-50 w-[calc(100%-2rem)] max-w-[340px] pointer-events-auto ' + (isEditScrimModalOpen || ['register', 'status', 'portal-tournament'].includes(activeTab) ? 'hidden pointer-events-none' : '')}
+        className={'vt-mobile-nav md:hidden fixed bottom-4 inset-x-0 mx-auto z-50 w-[calc(100%-2rem)] max-w-[360px] flex items-center gap-2.5 pointer-events-auto ' + (isEditScrimModalOpen || ['register', 'status', 'portal-tournament'].includes(activeTab) ? 'hidden pointer-events-none' : '')}
       >
-        <div ref={dockNavRef} className="glass-dock um-dock relative rounded-[28px] px-1 py-1 flex items-center justify-between">
+        <div ref={dockNavRef} className="glass-dock um-dock relative flex-1 h-[60px] rounded-full px-1.5 py-1 flex items-center justify-between">
           <span
             aria-hidden="true"
             className={'um-dock-pill' + (dockPill.on ? ' is-on' : '') + (dockPill.animate ? ' is-animate' : '')}
             style={{ left: dockPill.x, top: dockPill.y, width: dockPill.w, height: dockPill.h }}
           />
-          
+
           {/* Tab 1: Home */}
           <button
             type="button"
@@ -17433,17 +16279,14 @@ export default function App() {
             title="Laman Utama"
             aria-label="Home"
             data-dock-tab="home"
-            className={'um-dock-tab flex-1 flex flex-col items-center justify-center py-1.5 min-h-[48px] transition-colors select-none active:scale-95 ' + (
+            className={'um-dock-tab flex-1 h-[48px] rounded-full flex items-center justify-center transition-colors select-none active:scale-95 cursor-pointer ' + (
               activeTab === 'playground' || activeTab === 'home'
-                ? 'is-active text-[#D7FF00]'
-                : 'text-zinc-200 hover:text-white'
+                ? 'is-active text-white'
+                : 'text-white/70 hover:text-white'
             )}
           >
             <span className="relative z-[1] inline-flex">
-              <Home className={'w-5 h-5 ' + (activeTab === 'playground' || activeTab === 'home' ? 'stroke-[2.2]' : 'stroke-[1.75]')} />
-            </span>
-            <span className={'relative z-[1] text-[11px] tracking-tight mt-1 leading-none ' + (activeTab === 'playground' || activeTab === 'home' ? 'font-bold' : 'font-medium')}>
-              Home
+              <Home className={'w-[22px] h-[22px] ' + (activeTab === 'playground' || activeTab === 'home' ? 'stroke-[2.2]' : 'stroke-[1.7]')} />
             </span>
           </button>
 
@@ -17454,94 +16297,79 @@ export default function App() {
             title={userPendingScrimCount > 0 ? `Live Standings & Rekod (${userPendingScrimCount} Pending)` : 'Live Standings & Rekod'}
             aria-label={userPendingScrimCount > 0 ? `Rekod (${userPendingScrimCount} pending scrim)` : 'Rekod'}
             data-dock-tab="rekod"
-            className={'um-dock-tab flex-1 flex flex-col items-center justify-center py-1.5 min-h-[48px] transition-colors select-none active:scale-95 ' + (
+            className={'um-dock-tab flex-1 h-[48px] rounded-full flex items-center justify-center transition-colors select-none active:scale-95 cursor-pointer ' + (
               activeTab === 'history' || activeTab === 'leaderboard'
-                ? 'is-active text-[#D7FF00]'
-                : 'text-zinc-200 hover:text-white'
+                ? 'is-active text-white'
+                : 'text-white/70 hover:text-white'
             )}
           >
             <span className="relative z-[1] inline-flex">
-              <Trophy className={'w-5 h-5 ' + (activeTab === 'history' || activeTab === 'leaderboard' ? 'stroke-[2.2]' : 'stroke-[1.75]')} />
+              <Trophy className={'w-[22px] h-[22px] ' + (activeTab === 'history' || activeTab === 'leaderboard' ? 'stroke-[2.2]' : 'stroke-[1.7]')} />
               {userPendingScrimCount > 0 && (
-                <span
-                  aria-hidden="true"
-                  className="absolute -top-0.5 -right-1.5 flex h-2.5 w-2.5"
-                >
+                <span aria-hidden="true" className="absolute -top-0.5 -right-1 flex h-2.5 w-2.5">
                   <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-orange-400 opacity-75" />
-                  <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-orange-500 ring-2 ring-[#0E0E11] shadow-[0_0_8px_rgba(249,115,22,0.85)]" />
+                  <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-orange-500 ring-2 ring-[#0E0E11]" />
                 </span>
               )}
             </span>
-            <span className={'relative z-[1] text-[11px] tracking-tight mt-1 leading-none ' + (activeTab === 'history' || activeTab === 'leaderboard' ? 'font-bold' : 'font-medium')}>
-              Rekod
-            </span>
           </button>
 
-          {/* CENTER HERO: [+] Action Menu */}
-          <div className="relative z-[2] shrink-0 px-1">
-            <button
-              type="button"
-              onClick={() => setIsQuickCreateModalOpen(prev => !prev)}
-              title="Cipta atau imbas keputusan"
-              aria-label="Open Action Menu"
-              className={'relative w-11 h-11 rounded-full flex items-center justify-center select-none transition-all duration-200 ease-out active:scale-90 cursor-pointer bg-[#D7FF00] text-black ' + (
-                isQuickCreateModalOpen || activeTab === 'scorer' || activeTab === 'scrim-data'
-                  ? 'shadow-[0_0_24px_rgba(215,255,0,0.45)] scale-105'
-                  : 'shadow-[0_4px_16px_rgba(215,255,0,0.28)] hover:scale-105'
-              )}
-            >
-              <Plus className={'w-5 h-5 text-black stroke-[2.5] transition-transform duration-200 ' + (
-                isQuickCreateModalOpen ? 'rotate-45' : 'rotate-0'
-              )} />
-            </button>
-          </div>
-
-          {/* Tab 4: Teams */}
+          {/* Tab 3: Teams */}
           <button
             type="button"
             onClick={() => navigateToTab('teams')}
             title="Team Matrix & Database Pasukan"
             aria-label="Teams"
             data-dock-tab="teams"
-            className={'um-dock-tab flex-1 flex flex-col items-center justify-center py-1.5 min-h-[48px] transition-colors select-none active:scale-95 ' + (
+            className={'um-dock-tab flex-1 h-[48px] rounded-full flex items-center justify-center transition-colors select-none active:scale-95 cursor-pointer ' + (
               activeTab === 'teams' || activeTab === 'database'
-                ? 'is-active text-[#D7FF00]'
-                : 'text-zinc-200 hover:text-white'
+                ? 'is-active text-white'
+                : 'text-white/70 hover:text-white'
             )}
           >
             <span className="relative z-[1] inline-flex">
-              <Users className={'w-5 h-5 ' + (activeTab === 'teams' || activeTab === 'database' ? 'stroke-[2.2]' : 'stroke-[1.75]')} />
-            </span>
-            <span className={'relative z-[1] text-[11px] tracking-tight mt-1 leading-none ' + (activeTab === 'teams' || activeTab === 'database' ? 'font-bold' : 'font-medium')}>
-              Teams
+              <Users className={'w-[22px] h-[22px] ' + (activeTab === 'teams' || activeTab === 'database' ? 'stroke-[2.2]' : 'stroke-[1.7]')} />
             </span>
           </button>
 
-          {/* Tab 5: Profile */}
+          {/* Tab 4: Profile */}
           <button
             type="button"
             onClick={() => navigateToTab('profile')}
             title="Profil Pengguna"
             aria-label="Profile"
             data-dock-tab="profile"
-            className={'um-dock-tab flex-1 flex flex-col items-center justify-center py-1.5 min-h-[48px] transition-colors select-none active:scale-95 relative ' + (
+            className={'um-dock-tab flex-1 h-[48px] rounded-full flex items-center justify-center transition-colors select-none active:scale-95 relative cursor-pointer ' + (
               activeTab === 'profile'
-                ? 'is-active text-[#D7FF00]'
-                : 'text-zinc-200 hover:text-white'
+                ? 'is-active text-white'
+                : 'text-white/70 hover:text-white'
             )}
           >
-            <div className="relative z-[1]">
-              <User className={'w-5 h-5 ' + (activeTab === 'profile' ? 'stroke-[2.2]' : 'stroke-[1.75]')} />
+            <span className="relative z-[1] inline-flex">
+              <User className={'w-[22px] h-[22px] ' + (activeTab === 'profile' ? 'stroke-[2.2]' : 'stroke-[1.7]')} />
               {currentUser && activeTab !== 'profile' && (
-                <span className="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full bg-[#D7FF00] border border-zinc-950"></span>
+                <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-400 border border-zinc-950"></span>
               )}
-            </div>
-            <span className={'relative z-[1] text-[11px] tracking-tight mt-1 leading-none ' + (activeTab === 'profile' ? 'font-black' : 'font-medium')}>
-              Profile
             </span>
           </button>
-
         </div>
+
+        {/* Detached Liquid-Glass Circular [+] Action Button */}
+        <button
+          type="button"
+          onClick={() => setIsQuickCreateModalOpen(prev => !prev)}
+          title="Cipta atau imbas keputusan"
+          aria-label="Open Action Menu"
+          className={'um-dock-fab shrink-0 w-[60px] h-[60px] rounded-full flex items-center justify-center select-none transition-all duration-200 ease-out active:scale-92 cursor-pointer ' + (
+            isQuickCreateModalOpen || activeTab === 'scorer' || activeTab === 'scrim-data'
+              ? 'is-open scale-105'
+              : ''
+          )}
+        >
+          <Plus className={'w-6 h-6 stroke-[1.9] transition-transform duration-200 ' + (
+            isQuickCreateModalOpen ? 'rotate-45' : 'rotate-0'
+          )} />
+        </button>
       </nav>
 
     </div>
