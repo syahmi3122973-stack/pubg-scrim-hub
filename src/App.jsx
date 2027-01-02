@@ -10125,6 +10125,8 @@ export default function App() {
               onUploadMedia={(file) => uploadMediaToSupabase(file, 'platforms')}
               topPickConfig={topPickConfig}
               onSaveTopPickConfig={handleSaveTopPickConfig}
+              umTheme={umTheme}
+              onToggleTheme={toggleUmTheme}
             />
           );
         })()}
@@ -16167,13 +16169,16 @@ export default function App() {
                   <h3 className="text-sm font-black text-white">Cipta atau Imbas</h3>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setIsQuickCreateModalOpen(false)}
-                className="w-7 h-7 rounded-full glass-tile glass-tile-hover flex items-center justify-center text-zinc-300 hover:text-white transition cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              <div className="flex items-center gap-2">
+                {renderThemeToggle()}
+                <button
+                  type="button"
+                  onClick={() => setIsQuickCreateModalOpen(false)}
+                  className="w-7 h-7 rounded-full glass-tile glass-tile-hover flex items-center justify-center text-zinc-300 hover:text-white transition cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
             <div className="space-y-2.5">

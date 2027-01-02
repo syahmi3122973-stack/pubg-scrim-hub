@@ -19,6 +19,9 @@ import {
   ArrowUp,
   ArrowDown,
   Plus,
+  Moon,
+  Sun,
+  User,
 } from 'lucide-react';
 import { safeExternalUrl, safeMediaUrl } from '../utils/security';
 
@@ -393,10 +396,13 @@ export default function HomeLibraryView({
   onUploadMedia,
   topPickConfig = null,
   onSaveTopPickConfig,
+  umTheme = 'light',
+  onToggleTheme,
 }) {
   const [libraryTab, setLibraryTab] = useState('scrim');
   const [activeCategory, setActiveCategory] = useState(null); // 'top-pick' | 'most-hosted' | 'livestream' | 'liked' | null
   const [searchOpen, setSearchOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedMonth, setSelectedMonth] = useState('ALL');
   const [tourFilter, setTourFilter] = useState('ALL');
@@ -840,14 +846,71 @@ export default function HomeLibraryView({
           })}
         </nav>
 
-        <button
-          type="button"
-          onClick={() => (currentUser ? onOpenProfile?.() : onOpenAuth?.())}
-          aria-label="Tetapan"
-          className="um-home-keycap w-10 h-10 sm:w-11 sm:h-11 rounded-full flex items-center justify-center active:scale-95 transition cursor-pointer shrink-0"
-        >
-          <Settings className="w-5 h-5" aria-hidden="true" />
-        </button>
+        <div className="relative shrink-0">
+          <button
+            type="button"
+            onClick={() => setSettingsOpen((v) => !v)}
+            aria-label="Tetapan"
+            aria-expanded={settingsOpen}
+            aria-haspopup="menu"
+            className="um-home-keycap w-10 h-10 sm:w-11 sm:h-11 rounded-full flex items-center justify-center active:scale-95 transition cursor-pointer shrink-0"
+          >
+            <Settings className="w-5 h-5" aria-hidden="true" />
+          </button>
+
+          {settingsOpen ? (
+            <>
+              <div
+                className="fixed inset-0 z-40"
+                onClick={() => setSettingsOpen(false)}
+                aria-hidden="true"
+              />
+              <div
+                role="menu"
+                data-um-surface="popover"
+                className="absolute right-0 top-full mt-2 z-50 w-52 rounded-2xl p-1.5 space-y-1 shadow-[0_18px_42px_-12px_rgba(0,0,0,0.45)] border border-white/15 [.um-light_&]:border-black/12 backdrop-blur-2xl"
+                style={{ backgroundColor: umTheme === 'light' ? 'rgba(255,255,255,0.98)' : 'rgba(24,24,27,0.97)' }}
+              >
+                {onToggleTheme ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      onToggleTheme();
+                      setSettingsOpen(false);
+                    }}
+                    className="um-home-ink w-full min-h-[42px] px-3 rounded-xl flex items-center justify-between gap-2 text-xs font-semibold hover:bg-white/[0.08] [.um-light_&]:hover:bg-black/[0.06] transition cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      {umTheme === 'light' ? (
+                        <Moon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      ) : (
+                        <Sun className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      )}
+                      {umTheme === 'light' ? 'Dark Mode' : 'Light Mode'}
+                    </span>
+                    <span className="um-home-ink-dim text-[10px] font-medium uppercase">
+                      {umTheme === 'light' ? 'Light' : 'Dark'}
+                    </span>
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setSettingsOpen(false);
+                    if (currentUser) onOpenProfile?.();
+                    else onOpenAuth?.();
+                  }}
+                  className="um-home-ink w-full min-h-[42px] px-3 rounded-xl flex items-center gap-2 text-xs font-semibold hover:bg-white/[0.08] [.um-light_&]:hover:bg-black/[0.06] transition cursor-pointer"
+                >
+                  <User className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>{currentUser ? 'Profil & Akaun' : 'Log Masuk / Daftar'}</span>
+                </button>
+              </div>
+            </>
+          ) : null}
+        </div>
       </header>
 
       {/* Expandable Inline Search */}
