@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Search,
   Settings,
@@ -22,12 +22,109 @@ import {
   Moon,
   Sun,
   User,
+  Bookmark,
 } from 'lucide-react';
 import { safeExternalUrl, safeMediaUrl } from '../utils/security';
 
 const PLACEHOLDER_LOGO = 'images.unsplash.com/photo-1542751371';
 const FAV_TEAMS_KEY = 'scrimhub_fav_teams_v1';
+const SAVED_TOURS_KEY = 'scrimhub_saved_tours_v1';
 const TOP_PICK_STORAGE_KEY = 'scrimhub_top_pick_v1';
+const DOMINANT_COLOR_CACHE = new Map();
+
+function readSavedTours() {
+  try {
+    const raw = window.localStorage.getItem(SAVED_TOURS_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function buildAuraFromRgb([r, g, b]) {
+  const shift = (vr, vg, vb) => [
+    Math.max(0, Math.min(255, Math.round(vr))),
+    Math.max(0, Math.min(255, Math.round(vg))),
+    Math.max(0, Math.min(255, Math.round(vb))),
+  ];
+  const [br, bg, bb] = shift(r * 1.15, g * 1.15, b * 1.15);
+  const [tr, tg, tb] = shift(r * 0.72 + 24, g * 0.85 + 22, b * 1.05 + 32);
+  const [rr, rg, rb] = shift(b * 0.55 + 16, r * 0.4 + 28, g * 0.7 + 90);
+  return {
+    base: `rgb(${Math.round(r * 0.08)}, ${Math.round(g * 0.09)}, ${Math.round(b * 0.12)})`,
+    aura: `radial-gradient(ellipse 92% 72% at 0% 96%, rgba(${br}, ${bg}, ${bb}, 0.92) 0%, rgba(${br}, ${bg}, ${bb}, 0.36) 38%, transparent 68%), radial-gradient(ellipse 78% 68% at 14% 4%, rgba(${tr}, ${tg}, ${tb}, 0.68) 0%, transparent 70%), radial-gradient(ellipse 88% 76% at 100% 94%, rgba(${rr}, ${rg}, ${rb}, 0.88) 0%, transparent 70%)`,
+  };
+}
+
+function extractDominantRgb(url) {
+  if (!url) return Promise.resolve(null);
+  if (DOMINANT_COLOR_CACHE.has(url)) return Promise.resolve(DOMINANT_COLOR_CACHE.get(url));
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      try {
+        const size = 16;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(null);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, size, size);
+        const { data } = ctx.getImageData(0, 0, size, size);
+        let best = null;
+        let bestScore = 0;
+        let rSum = 0;
+        let gSum = 0;
+        let bSum = 0;
+        let count = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          const a = data[i + 3];
+          if (a < 140) continue;
+          const r = data[i];
+          const g = data[i + 1];
+          const b = data[i + 2];
+          const max = Math.max(r, g, b);
+          const min = Math.min(r, g, b);
+          const sat = max === 0 ? 0 : (max - min) / max;
+          const lum = (r + g + b) / 3;
+          if (lum < 28 || lum > 238) continue;
+          if (sat > 0.22) {
+            const score = sat * (1 - Math.abs(lum - 135) / 150);
+            if (score > bestScore) {
+              bestScore = score;
+              best = [r, g, b];
+            }
+            rSum += r * score;
+            gSum += g * score;
+            bSum += b * score;
+            count += score;
+          }
+        }
+        const picked =
+          count > 0.8
+            ? [rSum / count, gSum / count, bSum / count]
+            : best && bestScore > 0.16
+            ? best
+            : null;
+        DOMINANT_COLOR_CACHE.set(url, picked);
+        resolve(picked);
+      } catch {
+        DOMINANT_COLOR_CACHE.set(url, null);
+        resolve(null);
+      }
+    };
+    img.onerror = () => {
+      DOMINANT_COLOR_CACHE.set(url, null);
+      resolve(null);
+    };
+    img.src = url;
+  });
+}
 
 const COVER_TONES = [
   'from-[#1d4ed8] via-[#0f172a] to-[#38bdf8]',
@@ -265,13 +362,31 @@ function LogoEmblem({
   const [failed, setFailed] = useState(false);
   const safe = safeMediaUrl(src);
   const valid = Boolean(safe && !safe.includes(PLACEHOLDER_LOGO) && !failed);
-  const palette = logoCardGradient(label || safe || '');
+  const [dominantRgb, setDominantRgb] = useState(() =>
+    safe && DOMINANT_COLOR_CACHE.has(safe) ? DOMINANT_COLOR_CACHE.get(safe) : null
+  );
+
+  useEffect(() => {
+    if (!showEdgeBlur || !valid || !safe) return undefined;
+    let alive = true;
+    extractDominantRgb(safe).then((rgb) => {
+      if (alive && rgb) setDominantRgb(rgb);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [showEdgeBlur, valid, safe]);
+
+  const palette = useMemo(
+    () => (dominantRgb ? buildAuraFromRgb(dominantRgb) : logoCardGradient(label || safe || '')),
+    [dominantRgb, label, safe]
+  );
 
   const gradientLayers = showEdgeBlur ? (
     <>
       <span
         aria-hidden="true"
-        className="absolute inset-0 z-0 pointer-events-none"
+        className="absolute inset-0 z-0 pointer-events-none transition-opacity duration-300"
         style={{ background: palette.aura }}
       />
       <span
@@ -279,12 +394,12 @@ function LogoEmblem({
         className="absolute inset-0 z-[1] pointer-events-none"
         style={{
           background:
-            'radial-gradient(ellipse 68% 58% at 50% 44%, rgba(8, 12, 18, 0.88) 0%, rgba(8, 12, 18, 0.56) 54%, rgba(8, 12, 18, 0.08) 100%)',
+            'radial-gradient(ellipse 68% 58% at 50% 44%, rgba(8, 12, 18, 0.90) 0%, rgba(8, 12, 18, 0.56) 54%, rgba(8, 12, 18, 0.08) 100%)',
         }}
       />
       <span
         aria-hidden="true"
-        className="absolute inset-x-0 bottom-0 z-[3] h-[44%] bg-gradient-to-t from-black/70 via-black/22 to-transparent pointer-events-none"
+        className="absolute inset-x-0 bottom-0 z-[3] h-[44%] bg-gradient-to-t from-black/72 via-black/22 to-transparent pointer-events-none"
       />
       <span
         aria-hidden="true"
@@ -324,7 +439,7 @@ function LogoEmblem({
         loading="lazy"
         decoding="async"
         onError={() => setFailed(true)}
-        className={`relative z-[2] ${sizeClass} object-contain drop-shadow-[0_6px_18px_rgba(0,0,0,0.45)] group-hover:scale-[1.05] transition-transform duration-300`}
+        className={`relative z-[2] ${sizeClass} object-contain ${showEdgeBlur ? 'mix-blend-lighten' : ''} drop-shadow-[0_6px_18px_rgba(0,0,0,0.45)] group-hover:scale-[1.05] transition-transform duration-300`}
       />
       {children}
     </span>
@@ -407,8 +522,42 @@ export default function HomeLibraryView({
   const [selectedMonth, setSelectedMonth] = useState('ALL');
   const [tourFilter, setTourFilter] = useState('ALL');
   const [favTeamNames, setFavTeamNames] = useState(() => readFavTeams());
+  const [savedTourIds, setSavedTourIds] = useState(() => readSavedTours());
+  const headerNavRef = useRef(null);
+  const [headerPill, setHeaderPill] = useState({ left: 0, width: 0, visible: false });
   const [localTopPickCfg, setLocalTopPickCfg] = useState(() => readTopPickConfig());
   const topPickCfg = topPickConfig || localTopPickCfg;
+
+  const toggleSavedTour = (id, e) => {
+    e?.stopPropagation();
+    setSavedTourIds((prev) => {
+      const next = prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id];
+      try {
+        window.localStorage.setItem(SAVED_TOURS_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  useLayoutEffect(() => {
+    const nav = headerNavRef.current;
+    if (!nav || activeCategory) {
+      setHeaderPill((p) => (p.visible ? { ...p, visible: false } : p));
+      return undefined;
+    }
+    const syncPill = () => {
+      const activeBtn = nav.querySelector(`[data-home-tab="${libraryTab}"]`);
+      if (!activeBtn) return;
+      setHeaderPill({ left: activeBtn.offsetLeft, width: activeBtn.offsetWidth, visible: true });
+    };
+    syncPill();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(syncPill);
+    ro.observe(nav);
+    return () => ro.disconnect();
+  }, [libraryTab, activeCategory]);
 
   // Livestream post form state (for signed-in users inside Livestream Scrim Platform)
   const [liveTitle, setLiveTitle] = useState('');
@@ -576,19 +725,25 @@ export default function HomeLibraryView({
     [posts]
   );
 
-  const filteredTournaments = useMemo(
-    () =>
-      tournamentPosters.filter((p) => {
+  const filteredTournaments = useMemo(() => {
+    const statusWeight = { LIVE: 0, UPCOMING: 1, DONE: 2 };
+    return tournamentPosters
+      .filter((p) => {
         const st = String(p?.rank || 'UPCOMING').toUpperCase();
-        if (tourFilter !== 'ALL' && st !== tourFilter) return false;
+        if (tourFilter === 'SAVED' && !savedTourIds.includes(p.id)) return false;
+        if (tourFilter !== 'ALL' && tourFilter !== 'SAVED' && st !== tourFilter) return false;
         if (query) {
           const hay = `${p.title || ''} ${p.tournament || ''} ${p.team_tag || ''} ${p.caption || ''}`.toLowerCase();
           if (!hay.includes(query)) return false;
         }
         return true;
-      }),
-    [tournamentPosters, tourFilter, query]
-  );
+      })
+      .sort((a, b) => {
+        const wa = statusWeight[String(a?.rank || 'UPCOMING').toUpperCase()] ?? 1;
+        const wb = statusWeight[String(b?.rank || 'UPCOMING').toUpperCase()] ?? 1;
+        return wa - wb;
+      });
+  }, [tournamentPosters, tourFilter, savedTourIds, query]);
 
   const monthOptions = useMemo(() => {
     const seen = new Map();
@@ -796,7 +951,9 @@ export default function HomeLibraryView({
 
   return (
     <div
-      className={`um-home-ink w-full max-w-xl md:max-w-3xl lg:max-w-5xl mx-auto min-h-[calc(100vh-110px)] flex flex-col px-3.5 sm:px-5 pt-2.5 sm:pt-2 pb-[calc(112px+env(safe-area-inset-bottom))] md:pb-24 rounded-none sm:rounded-[28px] ${glowClass}`}
+      className={`um-home-ink w-full max-w-xl md:max-w-3xl lg:max-w-5xl mx-auto flex flex-col px-3.5 sm:px-5 pt-2.5 sm:pt-2 ${
+        activeLivestream ? 'min-h-[calc(100vh-110px)] pb-[calc(108px+env(safe-area-inset-bottom))] md:pb-20' : 'pb-6 md:pb-10'
+      } rounded-none sm:rounded-[28px] ${glowClass}`}
     >
       {/* Top Header: Search/Back | SCRIM · HUB · TOURNAMENT | Settings */}
       <header className="flex items-center justify-between gap-1.5 sm:gap-2 pb-3">
@@ -817,10 +974,22 @@ export default function HomeLibraryView({
         </button>
 
         <nav
+          ref={headerNavRef}
           role="tablist"
           aria-label="Pilih pustaka utama"
-          className="um-home-track p-1 rounded-full inline-flex items-center gap-0.5 max-w-full min-w-0"
+          className="um-home-track relative p-1 rounded-full inline-flex items-center gap-0.5 max-w-full min-w-0"
         >
+          <span
+            aria-hidden="true"
+            className="um-home-tab-active absolute top-1 bottom-1 left-0 rounded-full pointer-events-none"
+            style={{
+              width: `${headerPill.width}px`,
+              transform: `translateX(${headerPill.left}px)`,
+              opacity: headerPill.visible ? 1 : 0,
+              transition:
+                'transform 300ms cubic-bezier(0.22, 1, 0.36, 1), width 300ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease',
+            }}
+          />
           {[
             { id: 'scrim', label: 'SCRIM' },
             { id: 'hub', label: 'HUB' },
@@ -830,13 +999,18 @@ export default function HomeLibraryView({
             return (
               <button
                 key={tab.id}
+                data-home-tab={tab.id}
                 type="button"
                 role="tab"
                 aria-selected={active}
                 onClick={() => handleTabSwitch(tab.id)}
                 className={
-                  'min-h-[34px] px-2.5 sm:px-4 rounded-full text-[11px] sm:text-xs font-bold tracking-wide whitespace-nowrap transition flex items-center gap-1 sm:gap-1.5 cursor-pointer shrink-0 ' +
-                  (active ? 'um-home-tab-active' : 'um-home-tab-idle')
+                  'relative z-10 min-h-[34px] px-2.5 sm:px-4 rounded-full text-[11px] sm:text-xs font-bold tracking-wide whitespace-nowrap transition-colors flex items-center gap-1 sm:gap-1.5 cursor-pointer shrink-0 ' +
+                  (active
+                    ? headerPill.visible
+                      ? 'text-[#09090b] [.um-light_&]:text-white'
+                      : 'um-home-tab-active'
+                    : 'um-home-tab-idle')
                 }
               >
                 {active ? <span className="w-1.5 h-1.5 rounded-full bg-current shrink-0" aria-hidden="true" /> : null}
@@ -1535,6 +1709,7 @@ export default function HomeLibraryView({
               { id: 'LIVE', label: 'LIVE' },
               { id: 'UPCOMING', label: 'Akan Datang' },
               { id: 'DONE', label: 'Selesai' },
+              ...(savedTourIds.length > 0 ? [{ id: 'SAVED', label: `Disimpan (${savedTourIds.length})` }] : []),
             ].map((f) => (
               <button
                 key={f.id}
@@ -1761,19 +1936,34 @@ export default function HomeLibraryView({
                         <div className="absolute top-2.5 left-2.5 z-10">
                           <TournamentStatusPill post={post} />
                         </div>
-                        {canDelete ? (
+                        <div className="absolute top-2.5 right-2.5 z-10 flex items-center gap-1.5">
                           <button
                             type="button"
-                            aria-label="Padam poster"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onDeleteLivestream?.(post.id, post.created_by);
-                            }}
-                            className="absolute top-2.5 right-2.5 z-10 w-8 h-8 rounded-full bg-black/65 text-rose-300 border border-white/15 backdrop-blur-md flex items-center justify-center cursor-pointer hover:bg-black/85 transition"
+                            aria-label={savedTourIds.includes(post.id) ? 'Buang dari simpanan' : 'Simpan tournament'}
+                            onClick={(e) => toggleSavedTour(post.id, e)}
+                            className={
+                              'w-8 h-8 rounded-full border backdrop-blur-md flex items-center justify-center cursor-pointer transition ' +
+                              (savedTourIds.includes(post.id)
+                                ? 'bg-[#D7FF00] text-[#09090b] border-[#D7FF00]/60'
+                                : 'bg-black/65 text-white border-white/15 hover:bg-black/85')
+                            }
                           >
-                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            <Bookmark className={`w-3.5 h-3.5 ${savedTourIds.includes(post.id) ? 'fill-current' : ''}`} aria-hidden="true" />
                           </button>
-                        ) : null}
+                          {canDelete ? (
+                            <button
+                              type="button"
+                              aria-label="Padam poster"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onDeleteLivestream?.(post.id, post.created_by);
+                              }}
+                              className="w-8 h-8 rounded-full bg-black/65 text-rose-300 border border-white/15 backdrop-blur-md flex items-center justify-center cursor-pointer hover:bg-black/85 transition"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                          ) : null}
+                        </div>
                       </div>
 
                       <div className="p-3.5 sm:p-4 space-y-1 flex-1 flex flex-col justify-center">
@@ -1881,6 +2071,17 @@ export default function HomeLibraryView({
               </p>
 
               <div className="flex items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={(e) => toggleSavedTour(activePoster.id, e)}
+                  className={
+                    'min-h-[42px] px-4 rounded-full text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition ' +
+                    (savedTourIds.includes(activePoster.id) ? 'um-home-tab-active' : 'um-home-surface um-home-ink-mid')
+                  }
+                >
+                  <Bookmark className={`w-3.5 h-3.5 ${savedTourIds.includes(activePoster.id) ? 'fill-current' : ''}`} aria-hidden="true" />
+                  {savedTourIds.includes(activePoster.id) ? 'Disimpan' : 'Simpan'}
+                </button>
                 {safeExternalUrl(activePoster.external_url) ? (
                   <a
                     href={safeExternalUrl(activePoster.external_url)}

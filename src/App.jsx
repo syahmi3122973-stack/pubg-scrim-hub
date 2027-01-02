@@ -9381,7 +9381,12 @@ export default function App() {
               {/* Sidebar Scrollable Navigation Sections */}
               <nav
                 aria-label="Navigasi Utama PC"
-                className={'flex-1 min-h-0 no-scrollbar ' + (isSidebarCollapsed ? 'overflow-visible px-1.5 py-2.5 flex flex-col items-center gap-1.5' : 'overflow-y-auto px-2.5 py-3 space-y-4')}
+                className={
+                  'flex-1 min-h-0 no-scrollbar ' +
+                  (isSidebarCollapsed
+                    ? 'overflow-visible px-1.5 py-2.5 flex flex-col items-center gap-1.5'
+                    : 'overflow-y-auto px-2.5 py-3 pb-6 space-y-4 [mask-image:linear-gradient(to_bottom,black_88%,transparent_100%)]')
+                }
               >
                 <div className={isSidebarCollapsed ? 'flex flex-col items-center gap-1.5' : 'space-y-0.5'}>
                   {!isSidebarCollapsed && (
@@ -10308,7 +10313,7 @@ export default function App() {
                   </div>
 
                   {/* Interactive Category Filter Scope Strip */}
-                  <div className="px-4 sm:px-6 py-2.5 bg-white/[0.015] flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                  <div className="px-4 sm:px-6 py-2.5 bg-white/[0.015] flex items-center sm:flex-wrap gap-1.5 overflow-x-auto sm:overflow-visible no-scrollbar">
                     <span className="text-[10px] font-mono font-semibold text-zinc-500 uppercase tracking-wider shrink-0 mr-1">
                       Skop:
                     </span>
@@ -13399,53 +13404,143 @@ export default function App() {
 
         </div>
 
-        {/* FOOTER NAVIGATION & LEGAL LINKS */}
-        <footer className="mt-10 pt-5 pb-3 border-t border-white/10 flex flex-col sm:flex-row items-center justify-between gap-2.5 text-center sm:text-left">
-          <span className="text-[11px] font-mono text-zinc-500">
-            © 2026 SCRIM HUB by ry.khor
-          </span>
+        {/* ULTRAMOCK LIFTED FOOTER + WATERMARK */}
+        <footer className={`mt-12 sm:mt-16 pt-10 sm:pt-12 border-t border-white/[0.08] [.um-light_&]:border-black/[0.08] overflow-hidden ${activeTab === 'playground' || activeTab === 'home' ? 'px-3.5 sm:px-0' : ''}`}>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-8 pb-8 sm:pb-10">
+            <div className="col-span-2 sm:col-span-1 space-y-3.5">
+              <p className="text-[14px] font-semibold tracking-[-0.01em] text-white [.um-light_&]:text-[#09090b]">
+                SCRIMHUB
+              </p>
+              <p className="text-[13px] leading-[1.55] text-zinc-400 [.um-light_&]:text-zinc-600 max-w-[260px]">
+                Platform ranking pasukan, rekod scrim &amp; studio siaran PUBG Mobile Malaysia.
+              </p>
+              <div className="inline-flex items-center p-1 rounded-full border border-white/[0.1] [.um-light_&]:border-black/[0.1]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (umTheme !== 'light') toggleUmTheme();
+                  }}
+                  aria-label="Mod Cerah"
+                  aria-pressed={umTheme === 'light'}
+                  className={`w-7 h-7 rounded-full flex items-center justify-center cursor-pointer transition ${
+                    umTheme === 'light'
+                      ? 'bg-black/10 text-[#09090b]'
+                      : 'text-zinc-500 hover:text-white'
+                  }`}
+                >
+                  <Sun className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (umTheme !== 'dark') toggleUmTheme();
+                  }}
+                  aria-label="Mod Gelap"
+                  aria-pressed={umTheme === 'dark'}
+                  className={`w-7 h-7 rounded-full flex items-center justify-center cursor-pointer transition ${
+                    umTheme === 'dark'
+                      ? 'bg-white/15 text-white'
+                      : 'text-zinc-500 hover:text-black'
+                  }`}
+                >
+                  <Moon className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </div>
+              <p className="text-[11px] font-mono text-zinc-500">
+                © 2026 SCRIM HUB by ry.khor
+              </p>
+            </div>
 
-          <div className="flex items-center flex-wrap justify-center gap-x-4 gap-y-1 text-xs">
-            <button
-              type="button"
-              onClick={() => navigateToTab('privacy')}
-              className={`py-1 transition cursor-pointer ${
-                activeTab === 'privacy'
-                  ? 'text-[#D7FF00] font-semibold'
-                  : 'text-zinc-400 hover:text-white'
-              }`}
+            <div className="space-y-2.5 text-[13px]">
+              <p className="font-mono text-[11px] uppercase tracking-[0.14em] mb-3 text-zinc-500">
+                Utama
+              </p>
+              <button type="button" onClick={() => navigateToTab('playground')} className="block cursor-pointer text-zinc-400 hover:text-white [.um-light_&]:text-zinc-600 [.um-light_&]:hover:text-black transition">
+                Home
+              </button>
+              <button type="button" onClick={() => navigateToTab('teams')} className="block cursor-pointer text-zinc-400 hover:text-white [.um-light_&]:text-zinc-600 [.um-light_&]:hover:text-black transition">
+                Team Matrix
+              </button>
+              <button type="button" onClick={() => navigateToTab('history')} className="block cursor-pointer text-zinc-400 hover:text-white [.um-light_&]:text-zinc-600 [.um-light_&]:hover:text-black transition">
+                Rekod Scrim
+              </button>
+              <button type="button" onClick={() => navigateToTab('register')} className="block cursor-pointer text-zinc-400 hover:text-white [.um-light_&]:text-zinc-600 [.um-light_&]:hover:text-black transition">
+                Portal Tournament
+              </button>
+            </div>
+
+            <div className="space-y-2.5 text-[13px]">
+              <p className="font-mono text-[11px] uppercase tracking-[0.14em] mb-3 text-zinc-500">
+                Alatan
+              </p>
+              <button type="button" onClick={() => navigateToTab('scorer')} className="block cursor-pointer text-zinc-400 hover:text-white [.um-light_&]:text-zinc-600 [.um-light_&]:hover:text-black transition">
+                Quick Scorer
+              </button>
+              <button type="button" onClick={() => navigateToTab('scrim-data')} className="block cursor-pointer text-zinc-400 hover:text-white [.um-light_&]:text-zinc-600 [.um-light_&]:hover:text-black transition">
+                Imbas Keputusan
+              </button>
+              <button type="button" onClick={() => navigateToTab('overlay-studio')} className="block cursor-pointer text-zinc-400 hover:text-white [.um-light_&]:text-zinc-600 [.um-light_&]:hover:text-black transition">
+                Overlay Studio
+              </button>
+              <button type="button" onClick={() => navigateToTab('hosts')} className="block cursor-pointer text-zinc-400 hover:text-white [.um-light_&]:text-zinc-600 [.um-light_&]:hover:text-black transition">
+                Direktori Host
+              </button>
+            </div>
+
+            <div className="space-y-2.5 text-[13px]">
+              <p className="font-mono text-[11px] uppercase tracking-[0.14em] mb-3 text-zinc-500">
+                Maklumat
+              </p>
+              <button
+                type="button"
+                onClick={() => navigateToTab('about')}
+                className={`block cursor-pointer transition ${
+                  activeTab === 'about'
+                    ? 'text-[#D7FF00] [.um-light_&]:text-lime-700 font-semibold'
+                    : 'text-zinc-400 hover:text-white [.um-light_&]:text-zinc-600 [.um-light_&]:hover:text-black'
+                }`}
+              >
+                About
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateToTab('privacy')}
+                className={`block cursor-pointer transition ${
+                  activeTab === 'privacy'
+                    ? 'text-[#D7FF00] [.um-light_&]:text-lime-700 font-semibold'
+                    : 'text-zinc-400 hover:text-white [.um-light_&]:text-zinc-600 [.um-light_&]:hover:text-black'
+                }`}
+              >
+                Notis Privasi
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateToTab('terms')}
+                className={`block cursor-pointer transition ${
+                  activeTab === 'terms'
+                    ? 'text-[#D7FF00] [.um-light_&]:text-lime-700 font-semibold'
+                    : 'text-zinc-400 hover:text-white [.um-light_&]:text-zinc-600 [.um-light_&]:hover:text-black'
+                }`}
+              >
+                Terma
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsFeedbackModalOpen(true)}
+                className="block cursor-pointer text-zinc-400 hover:text-white [.um-light_&]:text-zinc-600 [.um-light_&]:hover:text-black transition"
+              >
+                Feedback / Bug
+              </button>
+            </div>
+          </div>
+
+          <div className="px-1 select-none pointer-events-none" aria-hidden="true">
+            <p
+              className="font-mono font-bold uppercase text-center leading-[0.82] tracking-[0.06em] -mb-2 sm:-mb-4 whitespace-nowrap text-white/[0.05] [.um-light_&]:text-black/[0.06]"
+              style={{ fontSize: 'clamp(2.8rem, 11vw, 8.5rem)' }}
             >
-              Notis Privasi
-            </button>
-            <button
-              type="button"
-              onClick={() => navigateToTab('terms')}
-              className={`py-1 transition cursor-pointer ${
-                activeTab === 'terms'
-                  ? 'text-[#D7FF00] font-semibold'
-                  : 'text-zinc-400 hover:text-white'
-              }`}
-            >
-              Terma
-            </button>
-            <button
-              type="button"
-              onClick={() => navigateToTab('about')}
-              className={`py-1 transition cursor-pointer ${
-                activeTab === 'about'
-                  ? 'text-[#D7FF00] font-semibold'
-                  : 'text-zinc-400 hover:text-white'
-              }`}
-            >
-              About
-            </button>
-            <button
-              type="button"
-              onClick={() => setIsFeedbackModalOpen(true)}
-              className="py-1 text-zinc-400 hover:text-white transition cursor-pointer"
-            >
-              Feedback
-            </button>
+              SCRIMHUB
+            </p>
           </div>
         </footer>
         </div>
