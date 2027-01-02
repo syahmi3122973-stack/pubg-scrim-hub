@@ -2529,10 +2529,8 @@ export default function LiveCapturePanel({
                   stableRemainingTeams <= 5 &&
                   visibleAliveCards <= 5;
                 const saneFloor = isEndgameHud
-                  ? Math.max(2, visibleAliveCount + 1)
-                  : usedRanks.size < totalSquads - 5
-                  ? Math.max(2, totalSquads - usedRanks.size - 4, visibleAliveCount + 1)
-                  : Math.max(2, visibleAliveCount + 1);
+                  ? Math.max(2, estRemainingSquads - 1, visibleAliveCount + 1)
+                  : Math.max(2, estRemainingSquads - 2, visibleAliveCount + 1);
                 const saneCeil =
                   usedRanks.size >= 4 && totalSquads >= 6
                     ? Math.min(totalSquads, Math.max(2, estRemainingSquads + 2))
@@ -2543,35 +2541,36 @@ export default function LiveCapturePanel({
                     : Math.max(2, totalSquads - nextElimTotal + 1);
                 const targetRank =
                   rawCandidate < saneFloor
-                    ? Math.max(2, totalSquads - usedRanks.size)
+                    ? Math.max(2, estRemainingSquads)
                     : rawCandidate > saneCeil
                     ? Math.max(2, estRemainingSquads)
                     : Math.max(2, Math.min(totalSquads, rawCandidate));
 
                 let candidateRank = targetRank;
                 if (usedRanks.has(candidateRank)) {
+                  // On collision, prefer higher rank number (+offset) first so an earlier wipe never steals top ranks (#2-#4)
                   const maxSearchOffset = estRemainingSquads <= 6 ? 4 : totalSquads;
                   let foundNear = false;
                   for (let offset = 1; offset <= maxSearchOffset; offset += 1) {
-                    if (targetRank - offset >= 2 && !usedRanks.has(targetRank - offset)) {
-                      candidateRank = targetRank - offset;
-                      foundNear = true;
-                      break;
-                    }
                     if (targetRank + offset <= totalSquads && !usedRanks.has(targetRank + offset)) {
                       candidateRank = targetRank + offset;
                       foundNear = true;
                       break;
                     }
+                    if (targetRank - offset >= Math.max(2, saneFloor) && !usedRanks.has(targetRank - offset)) {
+                      candidateRank = targetRank - offset;
+                      foundNear = true;
+                      break;
+                    }
                   }
                   if (!foundNear) {
-                    for (let offset = maxSearchOffset + 1; offset <= totalSquads; offset += 1) {
-                      if (targetRank - offset >= 2 && !usedRanks.has(targetRank - offset)) {
-                        candidateRank = targetRank - offset;
-                        break;
-                      }
+                    for (let offset = 1; offset <= totalSquads; offset += 1) {
                       if (targetRank + offset <= totalSquads && !usedRanks.has(targetRank + offset)) {
                         candidateRank = targetRank + offset;
+                        break;
+                      }
+                      if (targetRank - offset >= 2 && !usedRanks.has(targetRank - offset)) {
+                        candidateRank = targetRank - offset;
                         break;
                       }
                     }
