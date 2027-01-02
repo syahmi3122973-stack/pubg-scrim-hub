@@ -133,9 +133,9 @@ export default function PmgcAnimStudioSection({
 
   const durationMs =
     isBanner && effectiveAnimMode === 'flare'
-      ? 3910
+      ? 3460
       : isBanner && effectiveAnimMode === 'unstoppable'
-      ? 3900
+      ? 3490
       : isTop4
       ? Math.max(1200, (Number(style?.slamMs) || 620) + 1200)
       : Math.max(2500, Number(style?.durationMs) || 6000);
@@ -287,19 +287,17 @@ export default function PmgcAnimStudioSection({
   const checkpoints =
     isBanner && effectiveAnimMode === 'flare'
       ? [
-          { label: '1. Intro & Flare', ms: 180 },
-          { label: '2. Banner Tier', ms: 750 },
-          { label: '3. Wipe & 2-Panel', ms: 1480 },
-          { label: '4. Hold', ms: 2500 },
-          { label: '5. Invert & Exit', ms: 3260 },
+          { label: '1. Banner Tier', ms: 300 },
+          { label: '2. Wipe & 2-Panel', ms: 1030 },
+          { label: '3. Hold', ms: 2050 },
+          { label: '4. Invert & Exit', ms: 2810 },
         ]
       : isBanner && effectiveAnimMode === 'unstoppable'
       ? [
-          { label: '1. Split Digit', ms: 210 },
-          { label: '2. Banner', ms: 720 },
-          { label: '3. Panel Kiri', ms: 1350 },
-          { label: '4. Hold', ms: 2450 },
-          { label: '5. Chevron Exit', ms: 3500 },
+          { label: '1. Banner', ms: 310 },
+          { label: '2. Panel Kiri', ms: 940 },
+          { label: '3. Hold', ms: 2040 },
+          { label: '4. Chevron Exit', ms: 3090 },
         ]
       : isTop4
     ? [
@@ -1024,7 +1022,7 @@ export default function PmgcAnimStudioSection({
           <div className="space-y-2.5">
             {isBanner && (effectiveAnimMode === 'flare' || effectiveAnimMode === 'unstoppable') && (
               <p className="text-[11px] text-zinc-400 rounded-md bg-[#121216] border border-white/[0.08] px-2.5 py-2">
-                Timeline 5-fasa terkunci ({effectiveAnimMode === 'flare' ? '3.91s' : '3.90s'}) — slider fasa tersuai di bawah hanya memberi kesan pada gaya <strong>PMGC Morph</strong>.
+                Timeline 4-fasa terus ke Banner ({effectiveAnimMode === 'flare' ? '3.46s' : '3.49s'}, tanpa Intro/Split Digit) — slider fasa tersuai di bawah hanya memberi kesan pada gaya <strong>PMGC Morph</strong>.
               </p>
             )}
             <SliderItem label="Kelajuan Masuk (Slam)" value={style.slamMs} min={250} max={1500} step={20} unit="ms" onChange={(v) => patch({ slamMs: v }, false)} />

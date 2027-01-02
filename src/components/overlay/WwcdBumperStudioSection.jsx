@@ -926,9 +926,42 @@ export default function WwcdBumperStudioSection({
 
               {/* Foreground Logo Controls */}
               <div className="space-y-2">
-                <span className="block text-[10px] font-bold uppercase tracking-wider text-zinc-400">
-                  Logo Depan (Fasa Akhir)
-                </span>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                    Logo Depan (Fasa Akhir)
+                  </span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={cfg.showLogo !== false}
+                    onClick={() => patchCfg({ showLogo: cfg.showLogo === false })}
+                    className={`h-6 px-2.5 rounded-full text-[9px] font-bold uppercase tracking-wider cursor-pointer transition ${
+                      cfg.showLogo !== false
+                        ? 'bg-[#D7FF00]/20 text-[#D7FF00]'
+                        : 'bg-white/[0.06] text-zinc-500'
+                    }`}
+                  >
+                    {cfg.showLogo !== false ? 'ON' : 'OFF'}
+                  </button>
+                </div>
+                <UmSlider
+                  label="Posisi Kotak Nama (X)"
+                  valueText={`${cfg.teamBarOffsetX || 0}px`}
+                  min={-420}
+                  max={420}
+                  step={4}
+                  value={cfg.teamBarOffsetX || 0}
+                  onChange={(e) => patchCfg({ teamBarOffsetX: Number(e.target.value) })}
+                />
+                <UmSlider
+                  label="Posisi Kotak Nama (Y)"
+                  valueText={`${cfg.teamBarOffsetY || 0}px`}
+                  min={-420}
+                  max={160}
+                  step={4}
+                  value={cfg.teamBarOffsetY || 0}
+                  onChange={(e) => patchCfg({ teamBarOffsetY: Number(e.target.value) })}
+                />
                 <UmSlider
                   label="Saiz Logo Depan"
                   valueText={`${cfg.logoSize}px`}

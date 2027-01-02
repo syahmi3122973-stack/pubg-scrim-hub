@@ -12,6 +12,8 @@ function surfaceBackground(c1Hex, c2Hex, opacity, surfaceStyle = 'faceted') {
 }
 
 const TOTAL_SEC = 3.91;
+const INTRO_SKIP_SEC = 0.45; // Skip Phase 1 (Intro Nombor & Anamorphic Flare) -> launch straight into Banner
+const ACTIVE_SEC = TOTAL_SEC - INTRO_SKIP_SEC;
 const STAGE_W = 1920;
 const LEFT_W = 340; // Fixed width for [killCount] + ELIMS + team logo/tag (RC)
 const CARD_H = 112;
@@ -359,11 +361,13 @@ export default function ElimKillFlareBanner({
 
       tlRef.current = tl;
 
+      // Skip Phase 1 (Intro Nombor & Flare) cleanly — launch straight into Banner
+      gsap.set([p1Num, flare], { opacity: 0, display: 'none' });
       if (isScrubMode) {
-        const clampedSec = Math.max(0, Math.min(TOTAL_SEC, previewElapsedMs / 1000));
-        tl.pause(clampedSec, false);
+        const clampedSec = Math.max(0, Math.min(ACTIVE_SEC, previewElapsedMs / 1000));
+        tl.pause(INTRO_SKIP_SEC + clampedSec, false);
       } else {
-        tl.play(0);
+        tl.play(INTRO_SKIP_SEC);
       }
     }, scope);
 
@@ -381,8 +385,8 @@ export default function ElimKillFlareBanner({
   // Smooth deterministic scrub without rebuilding timeline on every frame
   useEffect(() => {
     if (!isScrubMode || staticGuide || !tlRef.current) return;
-    const clampedSec = Math.max(0, Math.min(TOTAL_SEC, previewElapsedMs / 1000));
-    tlRef.current.pause(clampedSec, false);
+    const clampedSec = Math.max(0, Math.min(ACTIVE_SEC, previewElapsedMs / 1000));
+    tlRef.current.pause(INTRO_SKIP_SEC + clampedSec, false);
   }, [isScrubMode, staticGuide, previewElapsedMs]);
 
   const effectiveScale = Math.max(0.05, stageRatio * (Number(scale) || 1));

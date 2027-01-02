@@ -501,7 +501,7 @@ export function createWwcdTemplate2Renderer(W = 1280, H = 720) {
       ctx.shadowBlur = 22;
       drawImageBottomAnchored(ctx, customPhoto, W * 0.5, H + heroYOff, W * 0.92, H * 0.92 * holdPulse);
       ctx.restore();
-    } else if (team.logoSource) {
+    } else if (cfg.showLogo !== false && team.logoSource) {
       const logoBox = Math.round(cfg.logoSize || 275);
       const logoY = Math.round(H * ((cfg.logoY || 39) / 100) + heroYOff);
       if (cfg.logoGlow && cfg.logoGlowAmt > 0) {
@@ -528,8 +528,10 @@ export function createWwcdTemplate2Renderer(W = 1280, H = 720) {
       const barW = 472;
       const totalW = tileW + barW;
       const barH = 82;
-      const startX = Math.round((W - totalW) / 2);
-      const barY = Math.round(H * 0.725);
+      const barOffX = Number(cfg.teamBarOffsetX) || 0;
+      const barOffY = Number(cfg.teamBarOffsetY) || 0;
+      const startX = Math.round((W - totalW) / 2 + barOffX);
+      const barY = Math.round(H * 0.725 + barOffY);
 
       ctx.save();
       ctx.globalAlpha = clamp01(ltP * 1.45);

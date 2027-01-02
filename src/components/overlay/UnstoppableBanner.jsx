@@ -12,6 +12,8 @@ function surfaceBackground(c1Hex, c2Hex, opacity, surfaceStyle = 'faceted') {
 }
 
 const TOTAL_SEC = 3.9;
+const INTRO_SKIP_SEC = 0.41; // Skip Phase 1 (Split Digit Slam & Flare) -> launch straight into Banner
+const ACTIVE_SEC = TOTAL_SEC - INTRO_SKIP_SEC;
 const STAGE_W = 1920;
 const CARD_W = 580;
 const CARD_H = 112;
@@ -368,10 +370,12 @@ export default function UnstoppableBanner({
       tl.to({}, { duration: 0.01 }, TOTAL_SEC);
 
       tlRef.current = tl;
+      // Skip Phase 1 (Split Digit Slam & Flare) cleanly — launch straight into Banner
+      gsap.set([p1Wrap, flare], { opacity: 0, display: 'none' });
       if (isScrubMode) {
-        tl.pause(Math.max(0, Math.min(TOTAL_SEC, previewElapsedMs / 1000)), false);
+        tl.pause(INTRO_SKIP_SEC + Math.max(0, Math.min(ACTIVE_SEC, previewElapsedMs / 1000)), false);
       } else {
-        tl.play(0);
+        tl.play(INTRO_SKIP_SEC);
       }
     }, scope);
 
@@ -387,7 +391,7 @@ export default function UnstoppableBanner({
 
   useEffect(() => {
     if (!isScrubMode || staticGuide || !tlRef.current) return;
-    tlRef.current.pause(Math.max(0, Math.min(TOTAL_SEC, previewElapsedMs / 1000)), false);
+    tlRef.current.pause(INTRO_SKIP_SEC + Math.max(0, Math.min(ACTIVE_SEC, previewElapsedMs / 1000)), false);
   }, [isScrubMode, staticGuide, previewElapsedMs]);
 
   const effectiveScale = Math.max(0.05, stageRatio * (Number(scale) || 1));

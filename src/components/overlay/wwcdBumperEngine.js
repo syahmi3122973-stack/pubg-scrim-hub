@@ -58,12 +58,15 @@ export const DEFAULT_WWCD_BUMPER = {
   logoGlowColor: '#E01420',
 
   // Logo & Cloth Watermark
+  showLogo: true,
   logoSize: 290,
   logoY: 42,
   logoShadow: 42,
   logoGlow: false,
   logoGlowAmt: 45,
   introUseTeamLogo: false,
+  teamBarOffsetX: 0,
+  teamBarOffsetY: 0,
   watermarkEnabled: true,
   watermarkMode: 'mono', // 'mono' | 'color'
   watermarkScale: 88,
@@ -283,12 +286,15 @@ export function mergeWwcdBumper(raw) {
     heroNameColor2: normHex(r.heroNameColor2, d.heroNameColor2),
     logoGlowColor: normHex(r.logoGlowColor, d.logoGlowColor),
 
+    showLogo: r.showLogo !== false,
     logoSize: Math.round(clampNum(r.logoSize, 140, 420, d.logoSize)),
     logoY: Math.round(clampNum(r.logoY, 24, 62, d.logoY)),
     logoShadow: Math.round(clampNum(r.logoShadow, 0, 80, d.logoShadow)),
     logoGlow: Boolean(r.logoGlow),
     logoGlowAmt: Math.round(clampNum(r.logoGlowAmt, 0, 100, d.logoGlowAmt)),
     introUseTeamLogo: Boolean(r.introUseTeamLogo),
+    teamBarOffsetX: Math.round(clampNum(r.teamBarOffsetX, -420, 420, d.teamBarOffsetX)),
+    teamBarOffsetY: Math.round(clampNum(r.teamBarOffsetY, -420, 160, d.teamBarOffsetY)),
     watermarkEnabled: r.watermarkEnabled !== false,
     watermarkMode: r.watermarkMode === 'color' ? 'color' : 'mono',
     watermarkScale: Math.round(clampNum(r.watermarkScale, 45, 130, d.watermarkScale)),
@@ -1687,7 +1693,7 @@ export function createWwcdBumperRenderer() {
       }
 
       // Foreground Pop-Up: Real Team Logo
-      if (hMs >= 210 && logoSource) {
+      if (cfg.showLogo !== false && hMs >= 210 && logoSource) {
         const popP = easeOutExpo(clamp01((hMs - 210) / 280));
         const logoBox = cfg.logoSize;
         const logoY = H * (cfg.logoY / 100) + (1 - popP) * 280;
@@ -1715,6 +1721,9 @@ export function createWwcdBumperRenderer() {
         ctx.restore();
       }
 
+      const barOffX = Number(cfg.teamBarOffsetX) || 0;
+      const barOffY = Number(cfg.teamBarOffsetY) || 0;
+
       // Sliding Diagonal Hazard Chevron Band behind Lower-Third
       if (cfg.fxHazardBand && hMs >= 280) {
         const bandP = easeOutCubic(clamp01((hMs - 280) / 360));
@@ -1722,9 +1731,9 @@ export function createWwcdBumperRenderer() {
         ctx.save();
         ctx.globalAlpha = (cfg.hazardBandOpacity / 100) * bandP;
         ctx.fillStyle = cfg.hazardBandColor;
-        const bandY = H * 0.715;
+        const bandY = H * 0.715 + barOffY;
         const bandH = H * 0.21;
-        const chevronStart = W * 0.54 + drift * 0.5;
+        const chevronStart = W * 0.54 + drift * 0.5 + barOffX;
         ctx.beginPath();
         ctx.moveTo(0, bandY);
         ctx.lineTo(chevronStart, bandY);
@@ -1740,11 +1749,11 @@ export function createWwcdBumperRenderer() {
       // Lower-Third Stacked Nameplate
       if (hMs >= 290) {
         const ltP = easeOutExpo(clamp01((hMs - 290) / 320));
-        const slideX = (1 - ltP) * -90;
+        const slideX = (1 - ltP) * -90 + barOffX;
         ctx.save();
         ctx.globalAlpha = ltP;
 
-        const eyebrowY = H * 0.732;
+        const eyebrowY = H * 0.732 + barOffY;
         ctx.fillStyle = cfg.eyebrowColor;
         ctx.font = `300 ${cfg.eyebrowSize}px "Segoe UI", system-ui, -apple-system, sans-serif`;
         ctx.textBaseline = 'top';
@@ -1760,7 +1769,7 @@ export function createWwcdBumperRenderer() {
           ctx.fillStyle = cfg.eyebrowColor;
           ctx.globalAlpha = ltP * 0.84;
           const mw = ctx.measureText(metaStr).width;
-          ctx.fillText(metaStr, W - 52 - mw, eyebrowY + Math.max(0, (cfg.eyebrowSize - 18) * 0.55));
+          ctx.fillText(metaStr, W - 52 - mw + barOffX, eyebrowY + Math.max(0, (cfg.eyebrowSize - 18) * 0.55));
           ctx.globalAlpha = ltP;
         }
 
@@ -1778,7 +1787,7 @@ export function createWwcdBumperRenderer() {
         }
 
         const ang = (cfg.nameGradAngle * Math.PI) / 180;
-        const nameY = H * 0.798;
+        const nameY = H * 0.798 + barOffY;
         const nameGrad = ctx.createLinearGradient(
           52 + slideX,
           nameY,
