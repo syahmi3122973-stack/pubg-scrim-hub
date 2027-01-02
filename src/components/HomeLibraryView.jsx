@@ -331,12 +331,12 @@ function TournamentTicketCard({
   const stubBg = stubColorFromRgb(dominantRgb);
   const modePill = [meta.mode, meta.location].filter(Boolean).join(' · ');
   const detailRows = [
-    { label: 'REGISTRATION', value: meta.regDates },
-    { label: 'TOURNAMENT', value: meta.tourDates },
-    { label: 'PRIZE POOL', value: post.team_tag },
-    { label: 'OTHER PRIZES', value: meta.otherPrizes },
-    { label: 'OPEN TO', value: meta.openTo },
-    { label: 'AGE LIMIT', value: meta.ageLimit },
+    { label: 'REGISTRATION', value: meta.regDates, essential: true },
+    { label: 'TOURNAMENT', value: meta.tourDates, essential: true },
+    { label: 'PRIZE POOL', value: post.team_tag, essential: true },
+    { label: 'OTHER PRIZES', value: meta.otherPrizes, essential: false },
+    { label: 'OPEN TO', value: meta.openTo, essential: false },
+    { label: 'AGE LIMIT', value: meta.ageLimit, essential: false },
   ].filter((r) => Boolean(r.value));
 
   return (
@@ -375,31 +375,31 @@ function TournamentTicketCard({
           aria-hidden="true"
           className="absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-black/55 to-transparent pointer-events-none"
         />
-        <div className="absolute top-2.5 left-2.5 z-10">
+        <div className="absolute top-2 left-2 sm:top-2.5 sm:left-2.5 z-10">
           <TournamentStatusPill post={post} />
         </div>
-        <div className="absolute top-2.5 right-2.5 z-10 flex items-center gap-1.5">
+        <div className="absolute top-2 right-2 sm:top-2.5 sm:right-2.5 z-10 flex items-center gap-1 sm:gap-1.5">
           <button
             type="button"
             aria-label={isSaved ? 'Buang dari simpanan' : 'Simpan tournament'}
             onClick={onToggleSave}
             className={
-              'w-8 h-8 rounded-full border backdrop-blur-md flex items-center justify-center cursor-pointer transition ' +
+              'w-6 h-6 sm:w-8 sm:h-8 rounded-full border backdrop-blur-md flex items-center justify-center cursor-pointer transition ' +
               (isSaved
                 ? 'bg-[#D7FF00] text-[#09090b] border-[#D7FF00]/60'
                 : 'bg-black/60 text-white border-white/15 hover:bg-black/80')
             }
           >
-            <Bookmark className={`w-3.5 h-3.5 ${isSaved ? 'fill-current' : ''}`} aria-hidden="true" />
+            <Bookmark className={`w-3 h-3 sm:w-3.5 sm:h-3.5 ${isSaved ? 'fill-current' : ''}`} aria-hidden="true" />
           </button>
           {canDelete ? (
             <button
               type="button"
               aria-label="Padam poster"
               onClick={onDelete}
-              className="w-8 h-8 rounded-full bg-black/60 text-rose-300 border border-white/15 backdrop-blur-md flex items-center justify-center cursor-pointer hover:bg-black/80 transition"
+              className="w-6 h-6 sm:w-8 sm:h-8 rounded-full bg-black/60 text-rose-300 border border-white/15 backdrop-blur-md flex items-center justify-center cursor-pointer hover:bg-black/80 transition"
             >
-              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+              <Trash2 className="w-3 h-3 sm:w-3.5 sm:h-3.5" aria-hidden="true" />
             </button>
           ) : null}
         </div>
@@ -417,39 +417,39 @@ function TournamentTicketCard({
         />
       </div>
 
-      {/* Complete Tournament Details Stub */}
-      <div className="p-4 flex-1 flex flex-col gap-3" style={{ backgroundColor: stubBg }}>
+      {/* Complete Tournament Details Stub (compact 2-col on mobile, full table on sm+) */}
+      <div className="p-2.5 sm:p-4 flex-1 flex flex-col gap-2 sm:gap-3" style={{ backgroundColor: stubBg }}>
         {/* Title & Organizer */}
         <div className="space-y-0.5">
-          <h3 className="um-home-on-black text-[15px] sm:text-[16px] font-extrabold uppercase tracking-tight leading-snug line-clamp-2">
+          <h3 className="um-home-on-black text-[12px] sm:text-[16px] font-extrabold uppercase tracking-tight leading-tight sm:leading-snug line-clamp-2">
             {post.title}
           </h3>
-          <p className="text-[12px] text-white/75 truncate">
+          <p className="text-[10px] sm:text-[12px] text-white/75 truncate">
             by <span className="text-white/90 font-medium">{post.tournament || post.author || 'PUBG MOBILE'}</span>
           </p>
         </div>
 
         {/* Tag Pills (Format, Mode/Location, Entry, Tencent Approved) */}
         {(meta.format || modePill || meta.entry || meta.tencentApproved) ? (
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1 sm:gap-1.5">
             {meta.format ? (
-              <span className="px-2.5 py-0.5 rounded-full bg-white/[0.11] border border-white/10 text-[10px] font-bold uppercase tracking-wide text-white/95">
+              <span className="px-1.5 sm:px-2.5 py-0.5 rounded-full bg-white/[0.11] border border-white/10 text-[9px] sm:text-[10px] font-bold uppercase tracking-wide text-white/95">
                 {meta.format}
               </span>
             ) : null}
             {modePill ? (
-              <span className="px-2.5 py-0.5 rounded-full bg-white/[0.11] border border-white/10 text-[10px] font-bold uppercase tracking-wide text-white/95">
+              <span className="hidden sm:inline-flex px-2.5 py-0.5 rounded-full bg-white/[0.11] border border-white/10 text-[10px] font-bold uppercase tracking-wide text-white/95">
                 {modePill}
               </span>
             ) : null}
             {meta.entry ? (
-              <span className="px-2.5 py-0.5 rounded-full bg-white/[0.11] border border-white/10 text-[10px] font-bold uppercase tracking-wide text-white/95">
+              <span className="px-1.5 sm:px-2.5 py-0.5 rounded-full bg-white/[0.11] border border-white/10 text-[9px] sm:text-[10px] font-bold uppercase tracking-wide text-white/95">
                 {meta.entry}
               </span>
             ) : null}
             {meta.tencentApproved ? (
-              <span className="px-2.5 py-0.5 rounded-full bg-[#D7FF00] text-[#09090b] text-[10px] font-extrabold uppercase tracking-wide">
-                &#10003; TENCENT APPROVED
+              <span className="px-1.5 sm:px-2.5 py-0.5 rounded-full bg-[#D7FF00] text-[#09090b] text-[9px] sm:text-[10px] font-extrabold uppercase tracking-wide">
+                &#10003; TENCENT<span className="hidden sm:inline"> APPROVED</span>
               </span>
             ) : null}
           </div>
@@ -457,13 +457,19 @@ function TournamentTicketCard({
 
         {/* Structured Detail Rows */}
         {detailRows.length > 0 ? (
-          <dl className="pt-2.5 border-t border-dashed border-white/18 space-y-1.5 text-[11px] sm:text-[12px]">
+          <dl className="pt-2 sm:pt-2.5 border-t border-dashed border-white/18 space-y-1 sm:space-y-1.5 text-[10px] sm:text-[12px]">
             {detailRows.map((row) => (
-              <div key={row.label} className="grid grid-cols-[96px_1fr] sm:grid-cols-[104px_1fr] gap-2 items-baseline">
-                <dt className="font-mono text-[10px] uppercase tracking-[0.06em] text-white/55 shrink-0">
+              <div
+                key={row.label}
+                className={
+                  (row.essential ? 'grid' : 'hidden sm:grid') +
+                  ' grid-cols-1 sm:grid-cols-[104px_1fr] gap-0 sm:gap-2 items-baseline'
+                }
+              >
+                <dt className="font-mono text-[8.5px] sm:text-[10px] uppercase tracking-[0.06em] text-white/55 shrink-0">
                   {row.label}
                 </dt>
-                <dd className="um-home-on-black font-semibold leading-snug break-words">
+                <dd className="um-home-on-black font-semibold leading-snug break-words truncate sm:whitespace-normal">
                   {row.value}
                 </dd>
               </div>
@@ -472,17 +478,17 @@ function TournamentTicketCard({
         ) : null}
 
         {/* Bottom Action Buttons (Sign up / Daftar + Details) */}
-        <div className="mt-auto pt-2 flex items-center gap-2">
+        <div className="mt-auto pt-1.5 sm:pt-2 flex items-center gap-1.5 sm:gap-2">
           {extUrl ? (
             <a
               href={extUrl}
               target="_blank"
               rel="noopener noreferrer"
               onClick={(e) => e.stopPropagation()}
-              className="min-h-[36px] px-4 rounded-xl bg-[#D7FF00] hover:bg-[#e8ff66] text-[#09090b] text-xs font-extrabold inline-flex items-center justify-center gap-1 transition active:scale-95"
+              className="flex-1 sm:flex-initial min-h-[30px] sm:min-h-[36px] px-2 sm:px-4 rounded-lg sm:rounded-xl bg-[#D7FF00] hover:bg-[#e8ff66] text-[#09090b] text-[10px] sm:text-xs font-extrabold inline-flex items-center justify-center gap-0.5 sm:gap-1 transition active:scale-95 whitespace-nowrap"
             >
               Daftar
-              <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+              <ExternalLink className="w-3 h-3 sm:w-3.5 sm:h-3.5" aria-hidden="true" />
             </a>
           ) : null}
           <button
@@ -491,10 +497,10 @@ function TournamentTicketCard({
               e.stopPropagation();
               onOpen?.();
             }}
-            className="min-h-[36px] px-4 rounded-xl bg-white/[0.12] hover:bg-white/[0.20] border border-white/15 um-home-on-black text-xs font-bold inline-flex items-center justify-center gap-1 cursor-pointer transition active:scale-95"
+            className="flex-1 sm:flex-initial min-h-[30px] sm:min-h-[36px] px-2 sm:px-4 rounded-lg sm:rounded-xl bg-white/[0.12] hover:bg-white/[0.20] border border-white/15 um-home-on-black text-[10px] sm:text-xs font-bold inline-flex items-center justify-center gap-0.5 sm:gap-1 cursor-pointer transition active:scale-95 whitespace-nowrap"
           >
             Details
-            <ExternalLink className="w-3.5 h-3.5 opacity-80" aria-hidden="true" />
+            <ExternalLink className="hidden sm:inline w-3.5 h-3.5 opacity-80" aria-hidden="true" />
           </button>
         </div>
       </div>
@@ -658,20 +664,20 @@ function TournamentStatusPill({ post }) {
   const label = tournamentBadgeLabel(post);
   if (st === 'LIVE') {
     return (
-      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] sm:text-[11px] font-extrabold tracking-wide uppercase bg-[#D7FF00] text-[#09090b] shadow-[0_4px_14px_rgba(0,0,0,0.4)] whitespace-nowrap">
+      <span className="inline-flex items-center gap-1 px-1.5 sm:px-2.5 py-0.5 sm:py-1 rounded-full text-[8.5px] sm:text-[11px] font-extrabold tracking-wide uppercase bg-[#D7FF00] text-[#09090b] shadow-[0_4px_14px_rgba(0,0,0,0.4)] whitespace-nowrap">
         {label}
       </span>
     );
   }
   if (st === 'DONE') {
     return (
-      <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[10px] sm:text-[11px] font-extrabold tracking-wide uppercase bg-black/72 text-white/90 border border-white/15 backdrop-blur-md shadow-[0_4px_12px_rgba(0,0,0,0.4)] whitespace-nowrap">
+      <span className="inline-flex items-center px-1.5 sm:px-2.5 py-0.5 sm:py-1 rounded-full text-[8.5px] sm:text-[11px] font-extrabold tracking-wide uppercase bg-black/72 text-white/90 border border-white/15 backdrop-blur-md shadow-[0_4px_12px_rgba(0,0,0,0.4)] whitespace-nowrap">
         {label}
       </span>
     );
   }
   return (
-    <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[10px] sm:text-[11px] font-extrabold tracking-wide uppercase bg-[#e0f2fe]/95 text-[#0f172a] shadow-[0_4px_12px_rgba(0,0,0,0.3)] whitespace-nowrap">
+    <span className="inline-flex items-center px-1.5 sm:px-2.5 py-0.5 sm:py-1 rounded-full text-[8.5px] sm:text-[11px] font-extrabold tracking-wide uppercase bg-[#e0f2fe]/95 text-[#0f172a] shadow-[0_4px_12px_rgba(0,0,0,0.3)] whitespace-nowrap">
       {label}
     </span>
   );
@@ -2406,7 +2412,7 @@ export default function HomeLibraryView({
             />
 
             {filteredTournaments.length > 0 ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 items-stretch">
+              <div className="grid grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-4 items-stretch">
                 {filteredTournaments.map((post) => (
                   <TournamentTicketCard
                     key={post.id}
