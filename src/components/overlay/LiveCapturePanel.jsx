@@ -4751,6 +4751,31 @@ export default function LiveCapturePanel({
 
       const totalFound = (scanOut.results || []).length;
       const mvpLabel = scanOut.mvp ? ` • MVP: ${scanOut.mvp.ign} (${scanOut.mvp.kills}K)` : '';
+      recordForensic({
+        category: 'POST_MATCH_RESULT',
+        action: 'RESULT_COMMIT',
+        reasonCode: suspectDrops.length > 0 ? 'RESULT_KILL_DROP_WARN' : 'RESULT_COMMITTED',
+        priority: suspectDrops.length > 0 || matchedCount < totalFound ? 'high' : 'normal',
+        source: resultTargetSrc || 'A',
+        message: `${labelPrefix} MATCH ${matchTargetIdx + 1}: ${matchedCount}/${totalFound} Rank disahkan${mvpLabel}`,
+        details: {
+          matchNo: matchTargetIdx + 1,
+          labelPrefix,
+          matchedCount,
+          totalFound,
+          suspectDrops,
+          mvp: scanOut.mvp || null,
+          results: (scanOut.results || []).map((r) => ({
+            rank: r.rank,
+            slot: r.slot || null,
+            teamName: r.teamName || '',
+            totalKills: Number(r.totalKills) || 0,
+            players: (r.players || []).map((p) => ({ ign: p.ign, kills: Number(p.kills) || 0 })),
+          })),
+        },
+        cooldownMs: 0,
+        captureSnapshot: false,
+      });
       appendLog(
         matchedCount > 0 ? 'elim' : 'warn',
         `${labelPrefix} MATCH ${matchTargetIdx + 1}: ${matchedCount}/${totalFound} Rank disahkan & disync ke Sheets${mvpLabel}`
@@ -4955,7 +4980,7 @@ export default function LiveCapturePanel({
         let wwcdBlk = null;
         let secondBlk = null;
 
-        const absorbPage = (page, activeGeo) => {
+        const absorbPage = (page, activeGeo, sourceCanvas = null, sourceKey = targetSrcKey) => {
           for (const b of page.blocks || []) {
             if (b?.rank === 1) {
               wwcdBlk = voteTopTwo(b);
@@ -4970,6 +4995,40 @@ export default function LiveCapturePanel({
           setFinalizingResultMsg(
             `Imbas Result (${blocksByRank.size}${expectedTeams >= 2 ? `/${expectedTeams}` : ''} rank)…`
           );
+          if (added > 0 || blocksByRank.size === 0) {
+            recordForensic({
+              category: 'POST_MATCH_RESULT',
+              action: 'RESULT_PAGE_SCAN',
+              reasonCode: added > 0 ? 'RESULT_RANKS_ADDED' : 'RESULT_PAGE_EMPTY',
+              priority: added > 0 ? 'normal' : 'high',
+              source: sourceKey,
+              canvas: sourceCanvas,
+              message: `Result Hitam Kuning [${sourceKey}]: +${added} rank (jumlah ${blocksByRank.size}${expectedTeams >= 2 ? `/${expectedTeams}` : ''})`,
+              details: {
+                added,
+                totalCollected: blocksByRank.size,
+                expectedTeams,
+                geo: activeGeo
+                  ? {
+                      leftPanelX: activeGeo.leftPanelX,
+                      leftPanelW: activeGeo.leftPanelW,
+                      leftTop: activeGeo.leftTop,
+                      leftCardH: activeGeo.leftCardH,
+                      rightPanelX: activeGeo.rightPanelX,
+                      rightPanelW: activeGeo.rightPanelW,
+                      expectedCardH: activeGeo.expectedCardH,
+                    }
+                  : null,
+                blocks: [...(page.blocks || []), ...(page.rightBlocks || [])].map((b) => ({
+                  rank: b?.rank || 0,
+                  totalKills: Number(b?.totalKills) || 0,
+                  players: (b?.players || []).map((p) => ({ ign: p.ign, kills: Number(p.kills) || 0 })),
+                })),
+              },
+              cooldownMs: 0,
+              captureSnapshot: Boolean(sourceCanvas),
+            });
+          }
           return added;
         };
 
@@ -4994,7 +5053,7 @@ export default function LiveCapturePanel({
               includeRight: true,
               skipClipped: false,
             });
-            const got = absorbPage(ep, eGeo);
+            const got = absorbPage(ep, eGeo, ec, extraKey);
             if (got > 0) {
               appendLog('info', `Pre-seed ${got} rank daripada Sumber ${extraKey} (tanpa scroll).`);
             }
@@ -5028,7 +5087,7 @@ export default function LiveCapturePanel({
           includeRight: true,
           skipClipped: true,
         });
-        absorbPage(p0, topGeo);
+        absorbPage(p0, topGeo, topStart.canvas, targetSrcKey);
         lastSig = computePostMatchRightSignature(topStart.ctx, topGeo);
 
         // Step 1: Pass 1 (1 -> N) using ~2.0-card overlap steps (36% drag, 1 full card overlap!)
@@ -5068,7 +5127,7 @@ export default function LiveCapturePanel({
               activeGeo,
               { includeTopTwo: false, includeRight: true, skipClipped: false }
             );
-            absorbPage(tailPage, activeGeo);
+            absorbPage(tailPage, activeGeo, settled.frame.canvas, targetSrcKey);
             appendLog('info', `Pass 1 tamat di hujung bawah selepas ${step} scroll.`);
             break;
           }
@@ -5081,7 +5140,7 @@ export default function LiveCapturePanel({
             activeGeo,
             { includeTopTwo: step <= 2 || !wwcdBlk || !secondBlk, includeRight: true, skipClipped: true }
           );
-          absorbPage(page, activeGeo);
+          absorbPage(page, activeGeo, settled.frame.canvas, targetSrcKey);
         }
 
         // Step 2: Completeness Audit + Pass 2 (N -> 1 reverse overlap verification)
@@ -5127,7 +5186,7 @@ export default function LiveCapturePanel({
               activeGeo,
               { includeTopTwo: !wwcdBlk || !secondBlk, includeRight: true, skipClipped: true }
             );
-            absorbPage(page, activeGeo);
+            absorbPage(page, activeGeo, settled.frame.canvas, targetSrcKey);
           }
         }
 
@@ -5188,7 +5247,7 @@ export default function LiveCapturePanel({
               activeGeo,
               { includeTopTwo: true, includeRight: true, skipClipped: !hitWall }
             );
-            absorbPage(page, activeGeo);
+            absorbPage(page, activeGeo, settled.frame.canvas, targetSrcKey);
             if (hitWall) {
               appendLog('info', `Pass 3 Micro-Seek tamat di hujung selepas ${m} langkah halus.`);
               break;
