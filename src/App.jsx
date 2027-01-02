@@ -6642,6 +6642,63 @@ export default function App() {
     return { ok: true };
   };
 
+  const handleCreateTournamentPost = async ({
+    title,
+    organizer,
+    dateRange,
+    prizePool,
+    status,
+    badgeLabel,
+    details,
+    posterUrl,
+    externalUrl,
+  }) => {
+    if (!currentUser) {
+      setIsAuthModalOpen(true);
+      return { ok: false, error: 'Sila log masuk dahulu.' };
+    }
+    const cleanTitle = sanitizeTextInput(title, 80);
+    if (!cleanTitle) {
+      return { ok: false, error: 'Sila masukkan tajuk pertandingan.' };
+    }
+    const safeExt = externalUrl ? safeExternalUrl(externalUrl) : null;
+    if (externalUrl && !safeExt) {
+      return { ok: false, error: 'Pautan daftar / info tidak sah (guna https://).' };
+    }
+    const safePoster = posterUrl ? safeMediaUrl(posterUrl) : null;
+    const normalizedStatus = ['LIVE', 'UPCOMING', 'DONE'].includes(status) ? status : 'UPCOMING';
+    const defaultBadge =
+      normalizedStatus === 'LIVE' ? 'LIVE NOW' : normalizedStatus === 'DONE' ? 'SELESAI' : 'OPENS SOON';
+    const hostProfile = profiles.find((p) => p.id === currentUser.id);
+    const newPost = {
+      id: generateSecureToken('tour_'),
+      author: sanitizeTextInput(hostProfile?.display_name || currentUser.email?.split('@')[0] || 'Organizer', 60),
+      created_by: currentUser.id,
+      player_role: sanitizeTextInput(badgeLabel, 36) || defaultBadge,
+      team_tag: sanitizeTextInput(prizePool, 60) || '',
+      type: 'tournament_poster',
+      title: cleanTitle,
+      tournament: sanitizeTextInput(organizer, 80) || 'PUBG MOBILE',
+      rank: normalizedStatus,
+      caption: sanitizeTextInput(details, 600) || '',
+      media_type: 'image',
+      media_url: safePoster || null,
+      external_url: safeExt || null,
+      platform: null,
+      likes: 1,
+      date: sanitizeTextInput(dateRange, 60) || 'TBA',
+      tags: ['#Tournament', '#Poster'],
+    };
+    const { error } = await supabase.from('posts').insert([newPost]);
+    if (error) {
+      showToast('Tak dapat kongsi poster: ' + error.message);
+      return { ok: false, error: error.message };
+    }
+    setPosts((prev) => [newPost, ...(prev || [])]);
+    showToast('Poster pertandingan dah dikongsi!');
+    return { ok: true };
+  };
+
   const mainStageRef = useRef(null);
   const lastExpandedHomeCardRef = useRef(null);
   const lastExpandedTeamCardRef = useRef(null);
@@ -9827,6 +9884,7 @@ export default function App() {
               onOpenProfile={() => setIsProfileModalOpen(true)}
               onOpenAuth={() => setIsAuthModalOpen(true)}
               onPostLivestream={handleCreateLivestreamPost}
+              onPostTournament={handleCreateTournamentPost}
               onDeleteLivestream={handleDeletePost}
               onUploadMedia={(file) => uploadMediaToSupabase(file, 'platforms')}
             />

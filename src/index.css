@@ -3104,22 +3104,22 @@ dialog.scrim-captcha-dialog::backdrop {
 }
 
 .um-app .um-dock-fab.is-open {
-  background: rgba(110, 210, 178, 0.28);
-  border-color: rgba(167, 243, 208, 0.45);
+  background: rgba(255, 255, 255, 0.18);
+  border-color: rgba(255, 255, 255, 0.28);
   box-shadow:
-    inset 0 1px 1px rgba(255, 255, 255, 0.45),
-    0 10px 30px rgba(16, 185, 129, 0.28);
+    inset 0 1px 0 rgba(255, 255, 255, 0.32),
+    0 10px 26px -10px rgba(0, 0, 0, 0.65);
 }
 
 .um-app .um-dock-pill {
   position: absolute;
   z-index: 0;
   border-radius: 9999px;
-  background: radial-gradient(circle at 50% 20%, rgba(167, 243, 208, 0.55) 0%, rgba(82, 168, 138, 0.42) 60%, rgba(52, 118, 98, 0.5) 100%);
-  border: 1px solid rgba(209, 250, 229, 0.36);
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.22);
   box-shadow:
-    inset 0 1px 1px rgba(255, 255, 255, 0.48),
-    0 6px 20px rgba(16, 185, 129, 0.24);
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 4px 14px -4px rgba(0, 0, 0, 0.45);
   opacity: 0;
   pointer-events: none;
 }
@@ -3155,15 +3155,159 @@ dialog.scrim-captcha-dialog::backdrop {
 }
 
 .um-app.um-light .um-dock-pill {
-  background: radial-gradient(circle at 50% 20%, rgba(16, 185, 129, 0.85) 0%, rgba(5, 150, 105, 0.92) 100%);
-  border-color: rgba(255, 255, 255, 0.45);
-  box-shadow: 0 4px 14px rgba(5, 150, 105, 0.3);
+  background: #18181b;
+  border-color: rgba(0, 0, 0, 0.12);
+  box-shadow: 0 4px 12px -2px rgba(0, 0, 0, 0.24);
 }
 
 .um-app.um-light .um-dock-tab.is-active,
 .um-app.um-light .um-dock-tab.is-active span {
   color: #ffffff;
 }
+
+/* =========================================================================
+   Ultramock-Harmonized HomeLibraryView (.um-home-*)
+   Matches ScrimHub's exact --g-* dark/light surfaces & #D7FF00 brand accent.
+   ========================================================================= */
+.um-home-track {
+  background: var(--g-groove, #101012);
+  border: 1px solid rgba(0, 0, 0, 0.42);
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.55),
+    0 1px 0 rgba(255, 255, 255, 0.04);
+}
+.um-app .um-home-track[role="tablist"] {
+  background: rgba(18, 20, 24, 0.56);
+  backdrop-filter: blur(28px) saturate(185%);
+  -webkit-backdrop-filter: blur(28px) saturate(185%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 9999px;
+  padding: 4px;
+  gap: 2px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.05),
+    0 12px 28px -12px rgba(0, 0, 0, 0.65);
+}
+.um-app .um-home-track[role="tablist"] button,
+.um-app .um-home-track[role="tablist"] button[aria-selected="true"] {
+  border-radius: 9999px;
+}
+.um-home-tab-active {
+  background: #D7FF00;
+  color: #09090b;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    0 2px 10px -2px rgba(215, 255, 0, 0.4);
+}
+.um-home-tab-idle {
+  color: var(--g-ink, rgba(255, 255, 255, 0.72));
+}
+.um-home-tab-idle:hover {
+  color: var(--g-ink-strong, #ffffff);
+}
+.um-home-surface {
+  background: var(--g-card, #1c1c1f);
+  border: 1px solid var(--g-card-border, rgba(255, 255, 255, 0.06));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045);
+}
+.um-home-surface:hover {
+  background: var(--g-row-lift, #232327);
+}
+.um-home-icon-chip {
+  background: linear-gradient(160deg, var(--g-chip-top, #2c2c31), var(--g-chip-bot, #232327));
+  border: 1px solid var(--g-card-border, rgba(255, 255, 255, 0.08));
+  color: var(--g-ink-strong, #ffffff);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+.um-home-keycap {
+  background: linear-gradient(160deg, var(--g-chip-top, #2c2c31), var(--g-chip-bot, #232327));
+  border: 1px solid var(--g-card-border, rgba(255, 255, 255, 0.08));
+  color: var(--g-ink-strong, #ffffff);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09);
+}
+.um-home-cta {
+  background: #D7FF00;
+  color: #09090b;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    0 6px 18px -6px rgba(215, 255, 0, 0.35);
+}
+.um-home-cta:hover {
+  background: #e8ff66;
+}
+.um-home-minibar {
+  background: rgba(24, 24, 27, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  backdrop-filter: blur(24px) saturate(160%);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 14px 36px -10px rgba(0, 0, 0, 0.68);
+}
+.um-home-hub-glow {
+  background: radial-gradient(ellipse 80% 34% at 90% 0%, rgba(215, 255, 0, 0.12) 0%, rgba(215, 255, 0, 0.03) 45%, transparent 72%);
+}
+.um-home-tour-glow {
+  background: radial-gradient(ellipse 80% 34% at 88% 0%, rgba(56, 189, 248, 0.14) 0%, rgba(99, 102, 241, 0.05) 45%, transparent 72%);
+}
+.um-home-ink { color: var(--g-ink-strong, #ffffff); }
+.um-home-ink-mid { color: var(--g-ink, rgba(255, 255, 255, 0.72)); }
+.um-home-ink-dim { color: var(--g-ink-dim, rgba(255, 255, 255, 0.48)); }
+.um-home-divider { border-color: var(--g-divider, rgba(255, 255, 255, 0.08)); }
+
+.um-app.um-light .um-home-track {
+  border-color: rgba(0, 0, 0, 0.08);
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.08),
+    0 1px 0 rgba(255, 255, 255, 0.85);
+}
+.um-app.um-light .um-home-track[role="tablist"] {
+  background: rgba(255, 255, 255, 0.72);
+  border-color: rgba(0, 0, 0, 0.12);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    0 8px 20px -12px rgba(0, 0, 0, 0.16);
+}
+.um-app.um-light .um-home-tab-active,
+.um-app.um-light .um-home-cta {
+  background: #18181b;
+  color: #ffffff;
+  box-shadow: 0 2px 10px -2px rgba(0, 0, 0, 0.25);
+}
+.um-app.um-light .um-home-cta:hover {
+  background: #27272a;
+}
+.um-app.um-light .um-home-surface {
+  box-shadow:
+    inset 0 1px 0 #ffffff,
+    0 2px 8px -4px rgba(0, 0, 0, 0.08);
+}
+.um-app.um-light .um-home-surface:hover {
+  background: #f4f4f6;
+}
+.um-app.um-light .um-home-icon-chip,
+.um-app.um-light .um-home-keycap {
+  box-shadow:
+    inset 0 1px 0 #ffffff,
+    0 1px 3px rgba(0, 0, 0, 0.08);
+}
+.um-app.um-light .um-home-minibar {
+  background: rgba(255, 255, 255, 0.88);
+  border-color: rgba(0, 0, 0, 0.1);
+  box-shadow:
+    inset 0 1px 0 #ffffff,
+    0 12px 28px -10px rgba(0, 0, 0, 0.18);
+}
+.um-app.um-light .um-home-hub-glow {
+  background: radial-gradient(ellipse 80% 34% at 90% 0%, rgba(132, 204, 22, 0.14) 0%, transparent 70%);
+}
+.um-app.um-light .um-home-ink { color: #18181b; }
+.um-app.um-light .um-home-ink-mid { color: rgba(24, 24, 27, 0.78); }
+.um-app.um-light .um-home-ink-dim { color: #52525b; }
+.um-app.um-light .um-home-divider { border-color: rgba(0, 0, 0, 0.08); }
+.um-home-on-black { color: #ffffff !important; }
+.um-home-on-black-dim { color: rgba(255, 255, 255, 0.85) !important; }
 
 .um-app.um-light .home-card-lime,
 .um-app.um-light .home-card-pink,

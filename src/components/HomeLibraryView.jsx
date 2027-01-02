@@ -16,7 +16,6 @@ import {
   History,
   Video,
   X,
-  CalendarDays,
   Layers,
   ExternalLink,
   Trash2,
@@ -78,6 +77,85 @@ function readTopPickConfig() {
 function hasRealLogo(url) {
   const safe = safeMediaUrl(url);
   return Boolean(safe && !safe.includes(PLACEHOLDER_LOGO));
+}
+
+const LOGO_CARD_GRADIENTS = [
+  {
+    base: '#081118',
+    aura:
+      'radial-gradient(ellipse 92% 72% at 0% 96%, rgba(128, 242, 60, 0.92) 0%, rgba(46, 229, 157, 0.42) 34%, transparent 66%), radial-gradient(ellipse 78% 68% at 14% 4%, rgba(27, 179, 162, 0.72) 0%, rgba(18, 92, 118, 0.25) 45%, transparent 72%), radial-gradient(ellipse 88% 76% at 100% 94%, rgba(27, 56, 245, 0.9) 0%, rgba(14, 34, 128, 0.42) 40%, transparent 70%)',
+  },
+  {
+    base: '#120a18',
+    aura:
+      'radial-gradient(ellipse 90% 70% at 0% 96%, rgba(255, 176, 32, 0.9) 0%, rgba(249, 115, 22, 0.42) 34%, transparent 66%), radial-gradient(ellipse 76% 66% at 16% 6%, rgba(255, 77, 109, 0.68) 0%, transparent 68%), radial-gradient(ellipse 88% 76% at 100% 94%, rgba(109, 40, 217, 0.9) 0%, rgba(59, 7, 100, 0.42) 42%, transparent 72%)',
+  },
+  {
+    base: '#07101f',
+    aura:
+      'radial-gradient(ellipse 92% 72% at 0% 96%, rgba(34, 211, 238, 0.9) 0%, rgba(56, 189, 248, 0.42) 34%, transparent 66%), radial-gradient(ellipse 78% 68% at 18% 4%, rgba(14, 165, 233, 0.68) 0%, transparent 68%), radial-gradient(ellipse 88% 76% at 100% 94%, rgba(67, 56, 202, 0.92) 0%, rgba(30, 27, 75, 0.45) 42%, transparent 72%)',
+  },
+  {
+    base: '#140814',
+    aura:
+      'radial-gradient(ellipse 92% 72% at 0% 96%, rgba(244, 63, 142, 0.9) 0%, rgba(251, 113, 133, 0.4) 34%, transparent 66%), radial-gradient(ellipse 78% 68% at 14% 4%, rgba(192, 132, 252, 0.64) 0%, transparent 68%), radial-gradient(ellipse 88% 76% at 100% 94%, rgba(8, 145, 178, 0.88) 0%, rgba(8, 51, 68, 0.42) 42%, transparent 72%)',
+  },
+  {
+    base: '#09120e',
+    aura:
+      'radial-gradient(ellipse 92% 72% at 0% 96%, rgba(215, 255, 0, 0.9) 0%, rgba(74, 222, 128, 0.4) 34%, transparent 66%), radial-gradient(ellipse 78% 68% at 14% 4%, rgba(52, 211, 153, 0.62) 0%, transparent 68%), radial-gradient(ellipse 88% 76% at 100% 94%, rgba(14, 116, 144, 0.92) 0%, rgba(10, 42, 62, 0.44) 42%, transparent 72%)',
+  },
+  {
+    base: '#120e0a',
+    aura:
+      'radial-gradient(ellipse 92% 72% at 0% 96%, rgba(251, 146, 60, 0.9) 0%, rgba(250, 204, 21, 0.38) 34%, transparent 66%), radial-gradient(ellipse 78% 68% at 14% 4%, rgba(244, 63, 94, 0.58) 0%, transparent 68%), radial-gradient(ellipse 88% 76% at 100% 94%, rgba(37, 99, 235, 0.92) 0%, rgba(23, 37, 84, 0.44) 42%, transparent 72%)',
+  },
+];
+
+function logoCardGradient(seed = '') {
+  let hash = 0;
+  const s = String(seed || '');
+  for (let i = 0; i < s.length; i += 1) {
+    hash = (hash + s.charCodeAt(i) * (i + 1)) % LOGO_CARD_GRADIENTS.length;
+  }
+  return LOGO_CARD_GRADIENTS[hash];
+}
+
+function isTournamentPosterPost(post) {
+  return Boolean(post && post.type === 'tournament_poster');
+}
+
+function tournamentBadgeLabel(post) {
+  const custom = String(post?.player_role || '').trim();
+  if (custom) return custom.toUpperCase();
+  const st = String(post?.rank || '').toUpperCase();
+  if (st === 'LIVE') return 'LIVE NOW';
+  if (st === 'DONE') return 'SELESAI';
+  return 'OPENS SOON';
+}
+
+function TournamentStatusPill({ post }) {
+  const st = String(post?.rank || 'UPCOMING').toUpperCase();
+  const label = tournamentBadgeLabel(post);
+  if (st === 'LIVE') {
+    return (
+      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] sm:text-[11px] font-extrabold tracking-wide uppercase bg-[#D7FF00] text-[#09090b] shadow-[0_4px_14px_rgba(0,0,0,0.4)] whitespace-nowrap">
+        {label}
+      </span>
+    );
+  }
+  if (st === 'DONE') {
+    return (
+      <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[10px] sm:text-[11px] font-extrabold tracking-wide uppercase bg-black/72 text-white/90 border border-white/15 backdrop-blur-md shadow-[0_4px_12px_rgba(0,0,0,0.4)] whitespace-nowrap">
+        {label}
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[10px] sm:text-[11px] font-extrabold tracking-wide uppercase bg-[#e0f2fe]/95 text-[#0f172a] shadow-[0_4px_12px_rgba(0,0,0,0.3)] whitespace-nowrap">
+      {label}
+    </span>
+  );
 }
 
 function coverTone(seed = '') {
@@ -160,22 +238,22 @@ function buildPlatforms(scrims = []) {
 function StatusBadge({ live, label }) {
   if (live) {
     return (
-      <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 inline-flex items-center gap-1 whitespace-nowrap shrink-0">
-        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" aria-hidden="true" />
+      <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#D7FF00]/18 text-[#D7FF00] [.um-light_&]:bg-lime-700/15 [.um-light_&]:text-lime-800 border border-[#D7FF00]/30 [.um-light_&]:border-lime-700/25 inline-flex items-center gap-1 whitespace-nowrap shrink-0">
+        <span className="w-1.5 h-1.5 rounded-full bg-[#D7FF00] [.um-light_&]:bg-lime-700 animate-pulse" aria-hidden="true" />
         {label || 'LIVE'}
       </span>
     );
   }
   return (
-    <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-white/10 text-white/60 border border-white/15 whitespace-nowrap shrink-0">
+    <span className="um-home-surface um-home-ink-dim px-2 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap shrink-0">
       {label || 'DONE'}
     </span>
   );
 }
 
 /**
- * Apple Music Replay-style pure-black cover card:
- * Renders the logo crisp on #000000 with progressive frosted blur melting smoothly at BOTH top & bottom edges.
+ * Vibrant inner-edge gradient logo card:
+ * Renders a crisp team emblem over a calm dark core framed by a luminous multi-stop radial edge aura.
  */
 function LogoEmblem({
   src,
@@ -188,16 +266,47 @@ function LogoEmblem({
   const [failed, setFailed] = useState(false);
   const safe = safeMediaUrl(src);
   const valid = Boolean(safe && !safe.includes(PLACEHOLDER_LOGO) && !failed);
+  const palette = logoCardGradient(label || safe || '');
+
+  const gradientLayers = showEdgeBlur ? (
+    <>
+      <span
+        aria-hidden="true"
+        className="absolute inset-0 z-0 pointer-events-none"
+        style={{ background: palette.aura }}
+      />
+      <span
+        aria-hidden="true"
+        className="absolute inset-0 z-[1] pointer-events-none"
+        style={{
+          background:
+            'radial-gradient(ellipse 68% 58% at 50% 44%, rgba(8, 12, 18, 0.88) 0%, rgba(8, 12, 18, 0.56) 54%, rgba(8, 12, 18, 0.08) 100%)',
+        }}
+      />
+      <span
+        aria-hidden="true"
+        className="absolute inset-x-0 bottom-0 z-[3] h-[44%] bg-gradient-to-t from-black/70 via-black/22 to-transparent pointer-events-none"
+      />
+      <span
+        aria-hidden="true"
+        className="absolute inset-0 z-[4] rounded-[inherit] ring-1 ring-inset ring-white/15 pointer-events-none"
+      />
+    </>
+  ) : null;
+
   if (!valid) {
     return (
       <span
-        className={`relative flex items-center justify-center overflow-hidden bg-black ${className}`}
+        className={`relative flex items-center justify-center overflow-hidden ${className}`}
+        style={{ backgroundColor: showEdgeBlur ? palette.base : '#000000' }}
       >
-        <span
-          className={`absolute inset-0 bg-gradient-to-br ${coverTone(label || '')} opacity-45 blur-xl scale-125 pointer-events-none`}
-          aria-hidden="true"
-        />
-        <span className="relative z-10 text-sm font-black tracking-wide text-white/95 uppercase">
+        {gradientLayers || (
+          <span
+            className={`absolute inset-0 bg-gradient-to-br ${coverTone(label || '')} opacity-45 blur-xl scale-125 pointer-events-none`}
+            aria-hidden="true"
+          />
+        )}
+        <span className="um-home-on-black relative z-[2] text-sm font-black tracking-wide uppercase">
           {String(label || '?').slice(0, 3)}
         </span>
         {children}
@@ -205,53 +314,19 @@ function LogoEmblem({
     );
   }
   return (
-    <span className={`relative flex items-center justify-center overflow-hidden bg-black ${className}`}>
-      {/* Base crisp emblem on pure #000000 */}
+    <span
+      className={`relative flex items-center justify-center overflow-hidden ${className}`}
+      style={{ backgroundColor: showEdgeBlur ? palette.base : '#000000' }}
+    >
+      {gradientLayers}
       <img
         src={safe}
         alt={label || ''}
         loading="lazy"
         decoding="async"
         onError={() => setFailed(true)}
-        className={`relative z-[1] ${sizeClass} object-contain group-hover:scale-[1.04] transition-transform duration-300`}
+        className={`relative z-[2] ${sizeClass} object-contain drop-shadow-[0_6px_18px_rgba(0,0,0,0.45)] group-hover:scale-[1.05] transition-transform duration-300`}
       />
-
-      {showEdgeBlur ? (
-        <>
-          {/* Top progressive frosted blur melt */}
-          <img
-            src={safe}
-            alt=""
-            aria-hidden="true"
-            className="absolute inset-0 z-[2] w-full h-full object-cover scale-125 blur-[16px] opacity-65 saturate-135 pointer-events-none select-none"
-            style={{
-              WebkitMaskImage: 'linear-gradient(to bottom, rgba(0,0,0,0.95) 0%, rgba(0,0,0,0.38) 18%, rgba(0,0,0,0) 38%)',
-              maskImage: 'linear-gradient(to bottom, rgba(0,0,0,0.95) 0%, rgba(0,0,0,0.38) 18%, rgba(0,0,0,0) 38%)',
-            }}
-          />
-          <span
-            aria-hidden="true"
-            className="absolute inset-x-0 top-0 z-[3] h-[34%] bg-gradient-to-b from-black/55 via-black/15 to-transparent pointer-events-none"
-          />
-
-          {/* Bottom progressive frosted blur melt (exact Apple Music Replay signature) */}
-          <img
-            src={safe}
-            alt=""
-            aria-hidden="true"
-            className="absolute inset-0 z-[2] w-full h-full object-cover scale-125 blur-[22px] opacity-90 saturate-140 pointer-events-none select-none"
-            style={{
-              WebkitMaskImage: 'linear-gradient(to top, rgba(0,0,0,1) 0%, rgba(0,0,0,0.92) 28%, rgba(0,0,0,0) 68%)',
-              maskImage: 'linear-gradient(to top, rgba(0,0,0,1) 0%, rgba(0,0,0,0.92) 28%, rgba(0,0,0,0) 68%)',
-            }}
-          />
-          <span
-            aria-hidden="true"
-            className="absolute inset-x-0 bottom-0 z-[3] h-[54%] bg-gradient-to-t from-black/80 via-black/32 to-transparent pointer-events-none"
-          />
-        </>
-      ) : null}
-
       {children}
     </span>
   );
@@ -273,15 +348,15 @@ function SectionHeader({ icon: Icon, title, meta, onMore }) {
       className="w-full flex items-center justify-between gap-3 cursor-pointer text-left group min-h-[44px]"
     >
       <div className="flex items-center gap-2.5 min-w-0">
-        <span className="w-8 h-8 rounded-lg bg-white/[0.08] border border-white/[0.08] flex items-center justify-center text-white/90 shrink-0">
+        <span className="um-home-icon-chip w-8 h-8 rounded-lg flex items-center justify-center shrink-0">
           <Icon className="w-4 h-4" aria-hidden="true" />
         </span>
         <div className="min-w-0">
-          <h2 className="text-[16px] font-bold text-white leading-tight tracking-tight truncate">{title}</h2>
-          {meta ? <p className="text-xs text-white/50 truncate tabular-nums mt-0.5">{meta}</p> : null}
+          <h2 className="um-home-ink text-[16px] font-bold leading-tight tracking-tight truncate">{title}</h2>
+          {meta ? <p className="um-home-ink-dim text-xs truncate tabular-nums mt-0.5">{meta}</p> : null}
         </div>
       </div>
-      <ChevronRight className="w-4 h-4 text-white/45 group-hover:text-white group-hover:translate-x-0.5 transition shrink-0" aria-hidden="true" />
+      <ChevronRight className="um-home-ink-dim w-4 h-4 group-hover:translate-x-0.5 transition shrink-0" aria-hidden="true" />
     </button>
   );
 }
@@ -292,9 +367,9 @@ function QuickToolCard({ title, subtitle, seed, imageUrl, onClick }) {
     <button
       type="button"
       onClick={onClick}
-      className="w-[138px] sm:w-[168px] shrink-0 snap-start text-left cursor-pointer group active:scale-[0.97] transition"
+      className="w-[138px] sm:w-[168px] shrink-0 snap-start flex flex-col items-stretch justify-start text-left cursor-pointer group active:scale-[0.97] transition"
     >
-      <span className="block relative aspect-square rounded-2xl overflow-hidden bg-[#18181d] border border-white/10 shadow-[0_10px_26px_rgba(0,0,0,0.42)]">
+      <span className="block relative aspect-square rounded-2xl overflow-hidden bg-black border border-white/[0.08] shadow-[0_10px_24px_rgba(0,0,0,0.35)]">
         {src ? (
           <img src={src} alt="" className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform" />
         ) : (
@@ -304,8 +379,8 @@ function QuickToolCard({ title, subtitle, seed, imageUrl, onClick }) {
           <span className="block text-white text-[14px] font-bold leading-tight line-clamp-2">{title}</span>
         </span>
       </span>
-      <span className="block mt-2 text-[13px] font-semibold text-white truncate">{title}</span>
-      <span className="block text-xs text-white/50 line-clamp-2 leading-snug mt-0.5">{subtitle}</span>
+      <span className="um-home-ink block mt-2 text-[13px] font-semibold truncate">{title}</span>
+      <span className="um-home-ink-dim block text-xs line-clamp-2 leading-snug mt-0.5">{subtitle}</span>
     </button>
   );
 }
@@ -322,6 +397,7 @@ export default function HomeLibraryView({
   onOpenProfile,
   onOpenAuth,
   onPostLivestream,
+  onPostTournament,
   onDeleteLivestream,
   onUploadMedia,
 }) {
@@ -342,6 +418,23 @@ export default function HomeLibraryView({
   const [addPickKey, setAddPickKey] = useState('');
   const [uploadingSssLogo, setUploadingSssLogo] = useState(false);
   const sssLogoInputRef = useRef(null);
+
+  // Tournament poster board state
+  const [tourFormOpen, setTourFormOpen] = useState(false);
+  const [tourTitle, setTourTitle] = useState('');
+  const [tourOrganizer, setTourOrganizer] = useState('');
+  const [tourDateRange, setTourDateRange] = useState('');
+  const [tourPrize, setTourPrize] = useState('');
+  const [tourStatus, setTourStatus] = useState('UPCOMING');
+  const [tourBadge, setTourBadge] = useState('');
+  const [tourLink, setTourLink] = useState('');
+  const [tourDetails, setTourDetails] = useState('');
+  const [tourPosterFile, setTourPosterFile] = useState(null);
+  const [tourPosterPreview, setTourPosterPreview] = useState('');
+  const [tourError, setTourError] = useState('');
+  const [tourSubmitting, setTourSubmitting] = useState(false);
+  const [activePoster, setActivePoster] = useState(null);
+  const tourPosterInputRef = useRef(null);
 
   const persistTopPick = (next) => {
     setTopPickCfg(next);
@@ -473,20 +566,23 @@ export default function HomeLibraryView({
     [logoTeams, favTeamNames]
   );
 
-  const tournamentSessions = useMemo(
-    () => (scrims || []).filter((s) => (s.event_type || 'Scrim') === 'Tour'),
-    [scrims]
+  const tournamentPosters = useMemo(
+    () => (posts || []).filter(isTournamentPosterPost),
+    [posts]
   );
 
   const filteredTournaments = useMemo(
     () =>
-      tournamentSessions.filter((s) => {
-        if (tourFilter === 'LIVE' && !isLiveSession(s)) return false;
-        if (tourFilter === 'DONE' && isLiveSession(s)) return false;
-        if (query && !String(s.title || '').toLowerCase().includes(query)) return false;
+      tournamentPosters.filter((p) => {
+        const st = String(p?.rank || 'UPCOMING').toUpperCase();
+        if (tourFilter !== 'ALL' && st !== tourFilter) return false;
+        if (query) {
+          const hay = `${p.title || ''} ${p.tournament || ''} ${p.team_tag || ''} ${p.caption || ''}`.toLowerCase();
+          if (!hay.includes(query)) return false;
+        }
         return true;
       }),
-    [tournamentSessions, tourFilter, query]
+    [tournamentPosters, tourFilter, query]
   );
 
   const monthOptions = useMemo(() => {
@@ -606,26 +702,96 @@ export default function HomeLibraryView({
     persistTopPick({ ...topPickCfg, order: topPickRows.map((p) => p.id).filter((x) => x !== id) });
   };
 
-  const ambientStyle =
+  const resetTourForm = () => {
+    setTourTitle('');
+    setTourOrganizer('');
+    setTourDateRange('');
+    setTourPrize('');
+    setTourStatus('UPCOMING');
+    setTourBadge('');
+    setTourLink('');
+    setTourDetails('');
+    setTourPosterFile(null);
+    if (tourPosterPreview) {
+      URL.revokeObjectURL(tourPosterPreview);
+      setTourPosterPreview('');
+    }
+    setTourError('');
+  };
+
+  const handleTourPosterChange = (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setTourError('Pilih fail gambar poster (PNG, JPG atau WebP).');
+      return;
+    }
+    setTourError('');
+    setTourPosterFile(file);
+    if (tourPosterPreview) URL.revokeObjectURL(tourPosterPreview);
+    setTourPosterPreview(URL.createObjectURL(file));
+  };
+
+  const handleSubmitTournamentPoster = async (e) => {
+    e.preventDefault();
+    setTourError('');
+    if (!currentUser) {
+      onOpenAuth?.();
+      return;
+    }
+    if (!tourTitle.trim()) {
+      setTourError('Masukkan tajuk pertandingan.');
+      return;
+    }
+    if (tourLink.trim() && !safeExternalUrl(tourLink.trim())) {
+      setTourError('Pautan daftar / info mesti bermula dengan https://');
+      return;
+    }
+    if (!onPostTournament) {
+      setTourError('Fungsi kongsi poster belum bersedia.');
+      return;
+    }
+    setTourSubmitting(true);
+    try {
+      let posterUrl = null;
+      if (tourPosterFile && onUploadMedia) {
+        posterUrl = await onUploadMedia(tourPosterFile);
+      }
+      const res = await onPostTournament({
+        title: tourTitle.trim(),
+        organizer: tourOrganizer.trim(),
+        dateRange: tourDateRange.trim(),
+        prizePool: tourPrize.trim(),
+        status: tourStatus,
+        badgeLabel: tourBadge.trim(),
+        details: tourDetails.trim(),
+        posterUrl,
+        externalUrl: tourLink.trim(),
+      });
+      if (res?.ok) {
+        resetTourForm();
+        setTourFormOpen(false);
+      } else if (res?.error) {
+        setTourError(res.error);
+      }
+    } catch (err) {
+      setTourError(err?.message || 'Gagal muat naik poster.');
+    } finally {
+      setTourSubmitting(false);
+    }
+  };
+
+  const glowClass =
     libraryTab === 'hub' && !activeCategory
-      ? {
-          background:
-            'radial-gradient(ellipse 95% 42% at 92% 4%, rgba(235,38,60,0.52) 0%, rgba(220,82,42,0.22) 38%, rgba(6,6,8,0) 74%), radial-gradient(ellipse 65% 30% at 15% 0%, rgba(160,120,45,0.14) 0%, rgba(6,6,8,0) 70%), #060608',
-        }
+      ? 'um-home-hub-glow'
       : libraryTab === 'tournament' && !activeCategory
-      ? {
-          background:
-            'radial-gradient(ellipse 88% 34% at 88% 0%, rgba(56,118,246,0.32) 0%, rgba(124,58,237,0.16) 44%, rgba(6,6,8,0) 75%), #060608',
-        }
-      : {
-          background:
-            'radial-gradient(ellipse 80% 24% at 50% 0%, rgba(255,255,255,0.055) 0%, rgba(6,6,8,0) 70%), #060608',
-        };
+      ? 'um-home-tour-glow'
+      : '';
 
   return (
     <div
-      style={ambientStyle}
-      className="w-full max-w-xl md:max-w-3xl lg:max-w-5xl mx-auto min-h-[calc(100vh-110px)] flex flex-col rounded-none sm:rounded-[34px] px-3.5 sm:px-5 pt-2.5 sm:pt-3 pb-[calc(112px+env(safe-area-inset-bottom))] md:pb-24 text-[#f5f5f7]"
+      className={`um-home-ink w-full max-w-xl md:max-w-3xl lg:max-w-5xl mx-auto min-h-[calc(100vh-110px)] flex flex-col px-3.5 sm:px-5 pt-2.5 sm:pt-2 pb-[calc(112px+env(safe-area-inset-bottom))] md:pb-24 rounded-none sm:rounded-[28px] ${glowClass}`}
     >
       {/* Top Header: Search/Back | SCRIM · HUB · TOURNAMENT | Settings */}
       <header className="flex items-center justify-between gap-1.5 sm:gap-2 pb-3">
@@ -636,7 +802,7 @@ export default function HomeLibraryView({
             else setSearchOpen((v) => !v);
           }}
           aria-label={activeCategory ? 'Kembali' : 'Cari'}
-          className="w-10 h-10 sm:w-11 sm:h-11 rounded-full flex items-center justify-center text-white/85 hover:bg-white/10 active:scale-95 transition cursor-pointer shrink-0"
+          className="um-home-keycap w-10 h-10 sm:w-11 sm:h-11 rounded-full flex items-center justify-center active:scale-95 transition cursor-pointer shrink-0"
         >
           {activeCategory ? (
             <ChevronLeft className="w-5 h-5" aria-hidden="true" />
@@ -648,7 +814,7 @@ export default function HomeLibraryView({
         <nav
           role="tablist"
           aria-label="Pilih pustaka utama"
-          className="p-1 rounded-full bg-white/[0.08] backdrop-blur-xl border border-white/[0.11] inline-flex items-center gap-0.5 max-w-full min-w-0"
+          className="um-home-track p-1 rounded-full inline-flex items-center gap-0.5 max-w-full min-w-0"
         >
           {[
             { id: 'scrim', label: 'SCRIM' },
@@ -664,13 +830,11 @@ export default function HomeLibraryView({
                 aria-selected={active}
                 onClick={() => handleTabSwitch(tab.id)}
                 className={
-                  'min-h-[34px] px-2.5 sm:px-4 rounded-full text-[11px] sm:text-xs font-semibold tracking-wide whitespace-nowrap transition flex items-center gap-1 sm:gap-1.5 cursor-pointer shrink-0 ' +
-                  (active
-                    ? 'bg-gradient-to-b from-white/25 to-white/12 text-white shadow-[0_0_18px_rgba(255,255,255,0.14),inset_0_1px_0_rgba(255,255,255,0.28)]'
-                    : 'text-white/60 hover:text-white/90')
+                  'min-h-[34px] px-2.5 sm:px-4 rounded-full text-[11px] sm:text-xs font-bold tracking-wide whitespace-nowrap transition flex items-center gap-1 sm:gap-1.5 cursor-pointer shrink-0 ' +
+                  (active ? 'um-home-tab-active' : 'um-home-tab-idle')
                 }
               >
-                {active ? <span className="w-1.5 h-1.5 rounded-full bg-white shrink-0" aria-hidden="true" /> : null}
+                {active ? <span className="w-1.5 h-1.5 rounded-full bg-current shrink-0" aria-hidden="true" /> : null}
                 {tab.label}
               </button>
             );
@@ -681,7 +845,7 @@ export default function HomeLibraryView({
           type="button"
           onClick={() => (currentUser ? onOpenProfile?.() : onOpenAuth?.())}
           aria-label="Tetapan"
-          className="w-10 h-10 sm:w-11 sm:h-11 rounded-full flex items-center justify-center text-white/80 hover:bg-white/10 active:scale-95 transition cursor-pointer shrink-0"
+          className="um-home-keycap w-10 h-10 sm:w-11 sm:h-11 rounded-full flex items-center justify-center active:scale-95 transition cursor-pointer shrink-0"
         >
           <Settings className="w-5 h-5" aria-hidden="true" />
         </button>
@@ -690,14 +854,14 @@ export default function HomeLibraryView({
       {/* Expandable Inline Search */}
       {searchOpen && !activeCategory ? (
         <div className="pb-4">
-          <div className="flex items-center gap-2 px-3.5 h-11 rounded-2xl bg-white/[0.08] border border-white/[0.12] backdrop-blur-xl">
-            <Search className="w-4 h-4 text-white/55 shrink-0" aria-hidden="true" />
+          <div className="um-home-surface flex items-center gap-2 px-3.5 h-11 rounded-2xl">
+            <Search className="um-home-ink-dim w-4 h-4 shrink-0" aria-hidden="true" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Cari team, platform scrim, atau tournament..."
-              className="w-full bg-transparent text-sm text-white placeholder-white/45 outline-none"
+              className="um-home-ink w-full bg-transparent text-sm placeholder:opacity-50 outline-none"
               autoFocus
             />
             {searchQuery ? (
@@ -705,7 +869,7 @@ export default function HomeLibraryView({
                 type="button"
                 onClick={() => setSearchQuery('')}
                 aria-label="Padam carian"
-                className="w-7 h-7 rounded-full flex items-center justify-center text-white/60 hover:text-white cursor-pointer"
+                className="um-home-ink-dim w-7 h-7 rounded-full flex items-center justify-center cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -718,8 +882,8 @@ export default function HomeLibraryView({
       {activeCategory === 'liked' ? (
         <section className="space-y-4 pt-1">
           <div>
-            <h1 className="text-2xl font-bold text-white tracking-tight">Liked Teams</h1>
-            <p className="text-xs text-white/55 mt-0.5 tabular-nums">{favTeams.length} team ditanda kegemaran</p>
+            <h1 className="um-home-ink text-2xl font-bold tracking-tight">Liked Teams</h1>
+            <p className="um-home-ink-dim text-xs mt-0.5 tabular-nums">{favTeams.length} team ditanda kegemaran</p>
           </div>
           {favTeams.length > 0 ? (
             <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-2.5 sm:gap-3">
@@ -737,7 +901,7 @@ export default function HomeLibraryView({
                     className="w-full aspect-[4/5] rounded-2xl border border-white/[0.1] shadow-[0_10px_26px_rgba(0,0,0,0.55)]"
                   >
                     <span className="absolute inset-x-2 bottom-2.5 z-10 text-center">
-                      <span className="block text-xs font-bold text-white truncate drop-shadow">
+                      <span className="um-home-on-black block text-xs font-bold truncate drop-shadow">
                         {team.tag || team.name}
                       </span>
                     </span>
@@ -781,42 +945,42 @@ export default function HomeLibraryView({
 
           {/* Post Form or Sign-In Gate */}
           {currentUser ? (
-            <form onSubmit={handleSubmitLivestream} className="rounded-2xl bg-white/[0.06] border border-white/[0.1] p-3.5 space-y-2.5">
-              <div className="text-xs font-semibold text-white/85">Siarkan Livestream Baru</div>
+            <form onSubmit={handleSubmitLivestream} className="um-home-surface rounded-2xl p-3.5 space-y-2.5">
+              <div className="um-home-ink text-xs font-semibold">Siarkan Livestream Baru</div>
               <input
                 type="text"
                 value={liveTitle}
                 onChange={(e) => setLiveTitle(e.target.value)}
                 placeholder="Tajuk scrim (cth: SSS Malam Minggu M1–M5)"
-                className="w-full h-11 px-3.5 rounded-xl bg-black/35 border border-white/[0.12] text-sm text-white placeholder-white/40 outline-none focus:border-white/35"
+                className="um-home-track um-home-ink w-full h-11 px-3.5 rounded-xl text-sm placeholder:opacity-50 outline-none focus:ring-1 focus:ring-[#D7FF00]/60"
               />
               <input
                 type="url"
                 value={liveUrl}
                 onChange={(e) => setLiveUrl(e.target.value)}
                 placeholder="Link YouTube Live atau TikTok Live"
-                className="w-full h-11 px-3.5 rounded-xl bg-black/35 border border-white/[0.12] text-sm text-white placeholder-white/40 outline-none focus:border-white/35"
+                className="um-home-track um-home-ink w-full h-11 px-3.5 rounded-xl text-sm placeholder:opacity-50 outline-none focus:ring-1 focus:ring-[#D7FF00]/60"
               />
-              {liveError ? <p className="text-xs text-rose-300">{liveError}</p> : null}
+              {liveError ? <p className="text-xs text-rose-400">{liveError}</p> : null}
               <button
                 type="submit"
                 disabled={liveSubmitting}
-                className="w-full h-11 rounded-xl bg-white text-black text-sm font-bold flex items-center justify-center gap-2 cursor-pointer active:scale-[0.985] transition disabled:opacity-60"
+                className="um-home-cta w-full h-11 rounded-xl text-sm font-bold flex items-center justify-center gap-2 cursor-pointer active:scale-[0.985] transition disabled:opacity-60"
               >
                 <Radio className="w-4 h-4" aria-hidden="true" />
                 {liveSubmitting ? 'Menyiarkan...' : 'Siarkan Live Sekarang'}
               </button>
             </form>
           ) : (
-            <div className="rounded-2xl bg-white/[0.05] border border-white/[0.1] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="um-home-surface rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="min-w-0">
-                <div className="text-sm font-semibold text-white">Nak post livestream kau sendiri?</div>
-                <div className="text-xs text-white/55 mt-0.5">Log masuk akaun ScrimHub untuk letak link YouTube atau TikTok Live.</div>
+                <div className="um-home-ink text-sm font-semibold">Nak post livestream kau sendiri?</div>
+                <div className="um-home-ink-dim text-xs mt-0.5">Log masuk akaun ScrimHub untuk letak link YouTube atau TikTok Live.</div>
               </div>
               <button
                 type="button"
                 onClick={() => onOpenAuth?.()}
-                className="min-h-[44px] px-4 rounded-xl bg-white text-black text-xs font-bold shrink-0 cursor-pointer"
+                className="um-home-cta min-h-[44px] px-4 rounded-xl text-xs font-bold shrink-0 cursor-pointer"
               >
                 Log Masuk / Daftar
               </button>
@@ -836,7 +1000,7 @@ export default function HomeLibraryView({
                 return (
                   <div
                     key={item.id}
-                    className="rounded-2xl bg-white/[0.06] border border-white/[0.09] p-3 flex items-center gap-3"
+                    className="um-home-surface rounded-2xl p-3 flex items-center gap-3"
                   >
                     <span
                       className={`w-11 h-11 rounded-xl shrink-0 flex items-center justify-center text-xs font-black text-white ${
@@ -846,8 +1010,8 @@ export default function HomeLibraryView({
                       {isTikTok ? 'TT' : 'YT'}
                     </span>
                     <div className="flex-1 min-w-0">
-                      <div className="text-sm font-semibold text-white truncate">{item.title}</div>
-                      <div className="text-xs text-white/55 truncate">
+                      <div className="um-home-ink text-sm font-semibold truncate">{item.title}</div>
+                      <div className="um-home-ink-dim text-xs truncate">
                         {item.author || 'Host'} &middot; {isTikTok ? 'TikTok Live' : 'YouTube Live'}
                       </div>
                     </div>
@@ -857,7 +1021,7 @@ export default function HomeLibraryView({
                           href={url}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="min-h-[38px] px-3 rounded-full bg-white text-black text-xs font-bold inline-flex items-center gap-1"
+                          className="um-home-cta min-h-[38px] px-3 rounded-full text-xs font-bold inline-flex items-center gap-1"
                         >
                           Tonton
                           <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
@@ -868,7 +1032,7 @@ export default function HomeLibraryView({
                           type="button"
                           onClick={() => onDeleteLivestream?.(item.id, item.created_by)}
                           aria-label="Padam livestream"
-                          className="w-9 h-9 rounded-full bg-white/[0.08] text-rose-300 flex items-center justify-center cursor-pointer"
+                          className="um-home-keycap w-9 h-9 rounded-full text-rose-400 flex items-center justify-center cursor-pointer"
                         >
                           <Trash2 className="w-4 h-4" aria-hidden="true" />
                         </button>
@@ -916,10 +1080,8 @@ export default function HomeLibraryView({
                 type="button"
                 onClick={() => setActiveCategory(cat.id)}
                 className={
-                  'min-h-[38px] px-3.5 rounded-full text-xs font-semibold whitespace-nowrap cursor-pointer transition ' +
-                  (cat.id === activeCategoryObj.id
-                    ? 'bg-white text-black'
-                    : 'bg-white/[0.08] border border-white/[0.1] text-white/75 hover:text-white')
+                  'min-h-[38px] px-3.5 rounded-full text-xs font-bold whitespace-nowrap cursor-pointer transition ' +
+                  (cat.id === activeCategoryObj.id ? 'um-home-tab-active' : 'um-home-surface um-home-ink-mid')
                 }
               >
                 {cat.title.replace(' Platform', '')}
@@ -929,9 +1091,9 @@ export default function HomeLibraryView({
 
           {/* Master Admin Curated Controls for Top Pick Platform */}
           {activeCategoryObj.id === 'top-pick' && isMasterAdmin ? (
-            <div className="rounded-2xl bg-white/[0.06] border border-amber-400/25 p-3.5 space-y-3">
+            <div className="um-home-surface rounded-2xl p-3.5 space-y-3 border border-[#D7FF00]/25 [.um-light_&]:border-lime-700/25">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-bold text-amber-200">Panel Master &middot; Susun Top Pick &amp; Logo SSS</span>
+                <span className="text-xs font-bold text-[#D7FF00] [.um-light_&]:text-lime-800 truncate">Panel Master &middot; Top Pick &amp; Logo SSS</span>
                 <input
                   ref={sssLogoInputRef}
                   type="file"
@@ -943,7 +1105,7 @@ export default function HomeLibraryView({
                   type="button"
                   onClick={() => sssLogoInputRef.current?.click()}
                   disabled={uploadingSssLogo}
-                  className="min-h-[36px] px-3 rounded-xl bg-white text-black text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  className="um-home-cta min-h-[36px] px-3 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Upload className="w-3.5 h-3.5" aria-hidden="true" />
                   {uploadingSssLogo ? 'Muat naik...' : 'Upload Logo SSS'}
@@ -953,13 +1115,13 @@ export default function HomeLibraryView({
                 <select
                   value={addPickKey}
                   onChange={(e) => setAddPickKey(e.target.value)}
-                  className="flex-1 h-10 px-3 rounded-xl bg-black/40 border border-white/15 text-xs text-white outline-none"
+                  className="um-home-track um-home-ink flex-1 h-10 px-3 rounded-xl text-xs outline-none min-w-0"
                 >
                   <option value="">+ Tambah platform ke Top Pick...</option>
                   {platforms
                     .filter((p) => !topPickRows.some((r) => r.id === p.id))
                     .map((p) => (
-                      <option key={p.id} value={p.id} className="bg-[#111]">
+                      <option key={p.id} value={p.id} className="bg-[#111] text-white">
                         {p.name} ({p.scrims.length} sesi)
                       </option>
                     ))}
@@ -967,7 +1129,7 @@ export default function HomeLibraryView({
                 <button
                   type="button"
                   onClick={addPlatformToTopPick}
-                  className="h-10 px-3 rounded-xl bg-white/15 text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  className="um-home-keycap h-10 px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   Tambah
@@ -982,7 +1144,7 @@ export default function HomeLibraryView({
               return (
                 <div
                   key={platform.id}
-                  className="w-full rounded-2xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/[0.09] p-3 flex items-center gap-3 transition"
+                  className="um-home-surface w-full rounded-2xl p-3 flex items-center gap-3 transition"
                 >
                   <button
                     type="button"
@@ -996,8 +1158,8 @@ export default function HomeLibraryView({
                       sizeClass="w-[74%] h-[74%]"
                     />
                     <span className="flex-1 min-w-0">
-                      <span className="block text-sm font-semibold text-white truncate">{platform.name}</span>
-                      <span className="block text-xs text-white/55 truncate tabular-nums">
+                      <span className="um-home-ink block text-sm font-semibold truncate">{platform.name}</span>
+                      <span className="um-home-ink-dim block text-xs truncate tabular-nums">
                         {platform.hostName} &middot; {platform.scrims.length} sesi
                       </span>
                     </span>
@@ -1062,9 +1224,9 @@ export default function HomeLibraryView({
                   key={item.label}
                   type="button"
                   onClick={item.onClick}
-                  className="min-h-[44px] px-1.5 sm:px-2 py-2 rounded-xl flex items-center gap-1.5 sm:gap-2 text-left text-[11px] sm:text-xs font-medium text-white/90 hover:bg-white/[0.08] active:scale-[0.97] transition cursor-pointer min-w-0"
+                  className="um-home-ink-mid min-h-[44px] px-1.5 sm:px-2 py-2 rounded-xl flex items-center gap-1.5 sm:gap-2 text-left text-[11px] sm:text-xs font-medium hover:bg-white/[0.06] [.um-light_&]:hover:bg-black/[0.04] active:scale-[0.97] transition cursor-pointer min-w-0"
                 >
-                  <Icon className="w-4 h-4 sm:w-[18px] sm:h-[18px] text-white/90 shrink-0" aria-hidden="true" />
+                  <Icon className="w-4 h-4 sm:w-[18px] sm:h-[18px] shrink-0" aria-hidden="true" />
                   <span className="whitespace-nowrap truncate">{item.label}</span>
                 </button>
               );
@@ -1094,8 +1256,8 @@ export default function HomeLibraryView({
                       className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
                     />
                   </div>
-                  <div className="mt-2 text-[13px] sm:text-sm font-semibold text-white leading-tight line-clamp-2">{cat.title}</div>
-                  <div className="text-xs text-white/50 line-clamp-2 leading-snug mt-0.5">{cat.subtitle}</div>
+                  <div className="um-home-ink mt-2 text-[13px] sm:text-sm font-semibold leading-tight line-clamp-2">{cat.title}</div>
+                  <div className="um-home-ink-dim text-xs line-clamp-2 leading-snug mt-0.5">{cat.subtitle}</div>
                 </button>
               ))}
             </Shelf>
@@ -1124,7 +1286,7 @@ export default function HomeLibraryView({
                         src={team.logo_url}
                         label={team.tag || team.name}
                         className="w-full aspect-[4/5] rounded-2xl border border-white/[0.12] shadow-[0_10px_28px_rgba(0,0,0,0.62)]"
-                        sizeClass="w-[74%] h-[74%] -translate-y-2.5"
+                        sizeClass="w-[68%] h-[68%] -translate-y-3"
                       >
                         <span
                           role="button"
@@ -1142,7 +1304,7 @@ export default function HomeLibraryView({
                           <Heart className={`w-3 h-3 ${isFav ? 'fill-black' : ''}`} aria-hidden="true" />
                         </span>
                         <span className="absolute inset-x-2 bottom-2.5 z-10 text-center">
-                          <span className="block text-xs font-bold text-white truncate drop-shadow-[0_2px_8px_rgba(0,0,0,0.7)]">
+                          <span className="um-home-on-black block text-xs font-bold truncate drop-shadow-[0_2px_8px_rgba(0,0,0,0.7)]">
                             {team.tag || team.name}
                           </span>
                         </span>
@@ -1162,17 +1324,17 @@ export default function HomeLibraryView({
       {!activeCategory && libraryTab === 'hub' ? (
         <div className="space-y-6 pt-1">
           <div className="flex items-center justify-between gap-2">
-            <h1 className="text-3xl font-bold tracking-tight text-white">Replay</h1>
-            <span className="px-3.5 py-1.5 rounded-full bg-white/[0.1] border border-white/[0.12] text-xs font-semibold text-white tabular-nums">
+            <h1 className="um-home-ink text-3xl font-bold tracking-tight">Replay</h1>
+            <span className="um-home-keycap px-3.5 py-1.5 rounded-full text-xs font-semibold tabular-nums">
               {monthOptions[0]?.year || new Date().getFullYear()}
             </span>
           </div>
 
-          <div className="flex items-center gap-5 border-b border-white/10 pb-2 text-sm font-semibold overflow-x-auto [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <div className="um-home-divider flex items-center gap-5 border-b pb-2 text-sm font-semibold overflow-x-auto [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             <button
               type="button"
               onClick={() => setSelectedMonth('ALL')}
-              className={`whitespace-nowrap cursor-pointer transition ${selectedMonth === 'ALL' ? 'text-white' : 'text-white/40 hover:text-white/75'}`}
+              className={`whitespace-nowrap cursor-pointer transition ${selectedMonth === 'ALL' ? 'um-home-ink' : 'um-home-ink-dim hover:opacity-80'}`}
             >
               All
             </button>
@@ -1181,16 +1343,16 @@ export default function HomeLibraryView({
                 key={m.key}
                 type="button"
                 onClick={() => setSelectedMonth(m.key)}
-                className={`whitespace-nowrap cursor-pointer transition ${selectedMonth === m.key ? 'text-white' : 'text-white/40 hover:text-white/75'}`}
+                className={`whitespace-nowrap cursor-pointer transition ${selectedMonth === m.key ? 'um-home-ink' : 'um-home-ink-dim hover:opacity-80'}`}
               >
                 {m.label}
               </button>
             ))}
           </div>
 
-          <p className="text-xl leading-snug text-white/60 font-medium">
+          <p className="um-home-ink-mid text-xl leading-snug font-medium">
             You tracked{' '}
-            <strong className="text-white font-bold tabular-nums">{hubScopedScrims.length} scrims</strong>{' '}
+            <strong className="um-home-ink font-bold tabular-nums">{hubScopedScrims.length} scrims</strong>{' '}
             {selectedMonth === 'ALL'
               ? 'overall.'
               : `in ${monthOptions.find((m) => m.key === selectedMonth)?.full || 'this month'}.`}
@@ -1218,14 +1380,14 @@ export default function HomeLibraryView({
                       className="w-full h-full rounded-2xl border border-white/[0.12] shadow-[0_14px_34px_rgba(0,0,0,0.62)]"
                       sizeClass="w-[72%] h-[72%] -translate-y-2.5"
                     >
-                      <span className="absolute top-3 left-3.5 z-10 text-2xl font-bold text-white/95 tabular-nums leading-none drop-shadow-[0_2px_10px_rgba(0,0,0,0.75)]">
+                      <span className="um-home-on-black absolute top-3 left-3.5 z-10 text-2xl font-bold tabular-nums leading-none drop-shadow-[0_2px_10px_rgba(0,0,0,0.75)]">
                         {idx + 1}
                       </span>
                       <span className="absolute inset-x-3 bottom-3.5 z-10 text-center block">
-                        <span className="block text-sm font-bold text-white truncate drop-shadow-[0_2px_10px_rgba(0,0,0,0.8)]">
+                        <span className="um-home-on-black block text-sm font-bold truncate drop-shadow-[0_2px_10px_rgba(0,0,0,0.8)]">
                           {team.name}
                         </span>
-                        <span className="block text-xs text-white/85 tabular-nums mt-0.5 drop-shadow">
+                        <span className="um-home-on-black-dim block text-xs tabular-nums mt-0.5 drop-shadow">
                           {Number(team.totalPoints) || 0} pts &middot; {Number(team.totalWWCD) || 0} WWCD
                         </span>
                       </span>
@@ -1265,15 +1427,15 @@ export default function HomeLibraryView({
                     key={s.id || idx}
                     type="button"
                     onClick={() => onOpenScrim?.(s)}
-                    className="w-full flex items-center gap-3 py-1.5 px-1.5 rounded-xl hover:bg-white/[0.06] transition cursor-pointer text-left"
+                    className="w-full flex items-center gap-3 py-1.5 px-2 rounded-xl hover:bg-white/[0.05] [.um-light_&]:hover:bg-black/[0.04] transition cursor-pointer text-left"
                   >
-                    <span className="w-4 text-xs font-bold text-white/80 tabular-nums text-center shrink-0">
+                    <span className="um-home-ink-dim w-4 text-xs font-bold tabular-nums text-center shrink-0">
                       {idx + 1}
                     </span>
                     <LogoEmblem src={s.logo_url} label={s.title} className="w-10 h-10 rounded-lg border border-white/10 shrink-0" sizeClass="w-[74%] h-[74%]" />
                     <span className="flex-1 min-w-0">
-                      <span className="block text-sm font-semibold text-white truncate">{s.title}</span>
-                      <span className="block text-xs text-white/50 truncate">
+                      <span className="um-home-ink block text-sm font-semibold truncate">{s.title}</span>
+                      <span className="um-home-ink-dim block text-xs truncate">
                         {s.host_name || 'Scrim Hub'} &middot; {s.date || 'TBA'}
                       </span>
                     </span>
@@ -1304,13 +1466,14 @@ export default function HomeLibraryView({
         </div>
       ) : null}
 
-      {/* TAB 3: TOURNAMENT */}
+      {/* TAB 3: TOURNAMENT — Community Poster & Info Board */}
       {!activeCategory && libraryTab === 'tournament' ? (
-        <div className="space-y-5 pt-1">
+        <div className="space-y-4 sm:space-y-5 pt-1">
           <div className="flex flex-wrap items-center gap-2">
             {[
               { id: 'ALL', label: 'Semua' },
               { id: 'LIVE', label: 'LIVE' },
+              { id: 'UPCOMING', label: 'Akan Datang' },
               { id: 'DONE', label: 'Selesai' },
             ].map((f) => (
               <button
@@ -1318,10 +1481,8 @@ export default function HomeLibraryView({
                 type="button"
                 onClick={() => setTourFilter(f.id)}
                 className={
-                  'min-h-[38px] px-3.5 rounded-full text-xs font-semibold cursor-pointer transition ' +
-                  (tourFilter === f.id
-                    ? 'bg-white text-black'
-                    : 'bg-white/[0.08] border border-white/[0.1] text-white/75 hover:text-white')
+                  'min-h-[38px] px-3.5 rounded-full text-xs font-bold cursor-pointer transition whitespace-nowrap ' +
+                  (tourFilter === f.id ? 'um-home-tab-active' : 'um-home-surface um-home-ink-mid')
                 }
               >
                 {f.label}
@@ -1329,47 +1490,367 @@ export default function HomeLibraryView({
             ))}
             <button
               type="button"
-              onClick={() => onNavigate?.('register')}
-              className="ml-auto min-h-[38px] px-3.5 rounded-full bg-blue-500/20 border border-blue-400/30 text-blue-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              onClick={() => {
+                if (!currentUser) {
+                  onOpenAuth?.();
+                  return;
+                }
+                setTourFormOpen((v) => !v);
+              }}
+              className="um-home-cta ml-auto min-h-[38px] px-3.5 rounded-full text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition active:scale-95"
             >
-              <CalendarDays className="w-3.5 h-3.5" aria-hidden="true" />
-              Portal
+              {tourFormOpen ? <X className="w-3.5 h-3.5" aria-hidden="true" /> : <Plus className="w-3.5 h-3.5" aria-hidden="true" />}
+              {tourFormOpen ? 'Tutup' : 'Kongsi Poster'}
             </button>
           </div>
 
-          <section className="space-y-2.5">
+          {tourFormOpen ? (
+            <form onSubmit={handleSubmitTournamentPoster} className="um-home-surface rounded-2xl p-3.5 sm:p-4 space-y-3 overflow-hidden min-w-0">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <h3 className="um-home-ink text-sm font-bold">Kongsi Poster Pertandingan</h3>
+                  <p className="um-home-ink-dim text-xs">Terbuka untuk komuniti kongsi poster &amp; maklumat kejohanan.</p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start min-w-0">
+                {/* Poster Upload + Accurate 16:10 Preview */}
+                <div className="min-w-0">
+                  <input
+                    ref={tourPosterInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={handleTourPosterChange}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => tourPosterInputRef.current?.click()}
+                    className="w-full aspect-[16/10] rounded-xl overflow-hidden bg-black/40 border border-dashed border-white/20 [.um-light_&]:border-black/20 flex flex-col items-center justify-center gap-1.5 cursor-pointer hover:border-[#D7FF00]/60 transition relative group"
+                  >
+                    {tourPosterPreview ? (
+                      <>
+                        <img src={tourPosterPreview} alt="Pratonton poster" className="w-full h-full object-cover" />
+                        <span className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-xs font-bold text-white gap-1.5">
+                          <Upload className="w-4 h-4" aria-hidden="true" /> Tukar Poster
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <Upload className="w-5 h-5 um-home-ink-dim" aria-hidden="true" />
+                        <span className="um-home-ink-mid text-xs font-semibold">Muat naik poster (16:10)</span>
+                        <span className="um-home-ink-dim text-[11px]">PNG, JPG atau WebP · Maks 5MB</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                {/* Fields */}
+                <div className="space-y-2.5 min-w-0">
+                  <input
+                    type="text"
+                    value={tourTitle}
+                    onChange={(e) => setTourTitle(e.target.value)}
+                    placeholder="Tajuk pertandingan (cth. Piala Presiden AZH) *"
+                    className="um-home-track um-home-ink w-full min-w-0 h-10 px-3 rounded-xl text-xs placeholder:opacity-50 outline-none focus:ring-1 focus:ring-[#D7FF00]/60"
+                  />
+                  <div className="grid grid-cols-1 min-[420px]:grid-cols-2 gap-2 min-w-0">
+                    <input
+                      type="text"
+                      value={tourOrganizer}
+                      onChange={(e) => setTourOrganizer(e.target.value)}
+                      placeholder="Penganjur"
+                      className="um-home-track um-home-ink w-full min-w-0 h-10 px-3 rounded-xl text-xs placeholder:opacity-50 outline-none focus:ring-1 focus:ring-[#D7FF00]/60"
+                    />
+                    <input
+                      type="text"
+                      value={tourDateRange}
+                      onChange={(e) => setTourDateRange(e.target.value)}
+                      placeholder="Tarikh (2 Jan – 24 Jan)"
+                      className="um-home-track um-home-ink w-full min-w-0 h-10 px-3 rounded-xl text-xs placeholder:opacity-50 outline-none focus:ring-1 focus:ring-[#D7FF00]/60"
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 min-[420px]:grid-cols-2 gap-2 min-w-0">
+                    <input
+                      type="text"
+                      value={tourPrize}
+                      onChange={(e) => setTourPrize(e.target.value)}
+                      placeholder="RM 16,000 prize pool"
+                      className="um-home-track um-home-ink w-full min-w-0 h-10 px-3 rounded-xl text-xs placeholder:opacity-50 outline-none focus:ring-1 focus:ring-[#D7FF00]/60"
+                    />
+                    <input
+                      type="text"
+                      value={tourBadge}
+                      onChange={(e) => setTourBadge(e.target.value)}
+                      placeholder="Badge (OPENS 9 JAN)"
+                      className="um-home-track um-home-ink w-full min-w-0 h-10 px-3 rounded-xl text-xs placeholder:opacity-50 outline-none focus:ring-1 focus:ring-[#D7FF00]/60"
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                    {[
+                      { id: 'UPCOMING', label: 'Akan Datang' },
+                      { id: 'LIVE', label: 'LIVE NOW' },
+                      { id: 'DONE', label: 'Selesai' },
+                    ].map((s) => (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => setTourStatus(s.id)}
+                        className={
+                          'flex-1 min-w-0 min-h-[34px] px-2 rounded-full text-[11px] font-bold cursor-pointer transition whitespace-nowrap ' +
+                          (tourStatus === s.id ? 'um-home-tab-active' : 'um-home-track um-home-ink-mid')
+                        }
+                      >
+                        {s.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <input
+                type="url"
+                value={tourLink}
+                onChange={(e) => setTourLink(e.target.value)}
+                placeholder="Pautan pendaftaran / WhatsApp / info (https://... pilihan)"
+                className="um-home-track um-home-ink w-full min-w-0 h-10 px-3 rounded-xl text-xs placeholder:opacity-50 outline-none focus:ring-1 focus:ring-[#D7FF00]/60"
+              />
+              <textarea
+                rows={2}
+                value={tourDetails}
+                onChange={(e) => setTourDetails(e.target.value)}
+                placeholder="Maklumat tambahan: slot, yuran, mod squad/solo, nombor hubungi..."
+                className="um-home-track um-home-ink w-full min-w-0 px-3 py-2 rounded-xl text-xs placeholder:opacity-50 outline-none focus:ring-1 focus:ring-[#D7FF00]/60 resize-none"
+              />
+
+              {tourError ? <p className="text-xs text-rose-400 font-medium">{tourError}</p> : null}
+
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetTourForm();
+                    setTourFormOpen(false);
+                  }}
+                  className="um-home-surface um-home-ink-mid min-h-[38px] px-4 rounded-full text-xs font-semibold cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={tourSubmitting}
+                  className="um-home-cta min-h-[38px] px-5 rounded-full text-xs font-extrabold cursor-pointer disabled:opacity-50"
+                >
+                  {tourSubmitting ? 'Menyiarkan...' : 'Siarkan Poster'}
+                </button>
+              </div>
+            </form>
+          ) : null}
+
+          <section className="space-y-3">
             <SectionHeader
               icon={Trophy}
-              title="Tournament"
-              meta={`${filteredTournaments.length} kejohanan`}
-              onMore={() => onNavigate?.('history')}
+              title="Poster Pertandingan"
+              meta={`${filteredTournaments.length} siaran komuniti`}
+              onMore={() => {
+                if (!currentUser) onOpenAuth?.();
+                else setTourFormOpen(true);
+              }}
             />
+
             {filteredTournaments.length > 0 ? (
-              <div className="space-y-2">
-                {filteredTournaments.map((session) => (
-                  <button
-                    key={session.id}
-                    type="button"
-                    onClick={() => onOpenScrim?.(session)}
-                    className="w-full rounded-2xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/[0.09] p-3 flex items-center gap-3 cursor-pointer text-left transition"
-                  >
-                    <LogoEmblem src={session.logo_url} label={session.title} className="w-11 h-11 rounded-xl border border-white/10 shrink-0" sizeClass="w-[74%] h-[74%]" />
-                    <span className="flex-1 min-w-0">
-                      <span className="block text-sm font-semibold text-white truncate">{session.title}</span>
-                      <span className="block text-xs text-white/55 truncate">
-                        {session.host_name || 'Host'} &middot; {session.date || 'TBA'}
-                      </span>
-                    </span>
-                    <StatusBadge live={isLiveSession(session)} />
-                  </button>
-                ))}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 sm:gap-4">
+                {filteredTournaments.map((post) => {
+                  const posterSrc = safeMediaUrl(post.media_url);
+                  const canDelete =
+                    currentUser && (isMasterAdmin || post.created_by === currentUser.id);
+                  const metaParts = [post.tournament, post.team_tag].filter(Boolean).join(' · ');
+                  return (
+                    <article
+                      key={post.id}
+                      onClick={() => setActivePoster(post)}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setActivePoster(post);
+                        }
+                      }}
+                      className="um-home-surface rounded-2xl overflow-hidden flex flex-col text-left cursor-pointer group active:scale-[0.985] transition shadow-[0_12px_28px_-14px_rgba(0,0,0,0.55)]"
+                    >
+                      <div className="relative aspect-[16/10] w-full overflow-hidden bg-black">
+                        {posterSrc ? (
+                          <img
+                            src={posterSrc}
+                            alt={post.title}
+                            loading="lazy"
+                            decoding="async"
+                            className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                          />
+                        ) : (
+                          <span
+                            className={`absolute inset-0 bg-gradient-to-br ${coverTone(post.title || post.id)} flex items-center justify-center`}
+                          >
+                            <Trophy className="w-10 h-10 text-white/45" aria-hidden="true" />
+                          </span>
+                        )}
+                        <span
+                          aria-hidden="true"
+                          className="absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-black/65 to-transparent pointer-events-none"
+                        />
+                        <div className="absolute top-2.5 left-2.5 z-10">
+                          <TournamentStatusPill post={post} />
+                        </div>
+                        {canDelete ? (
+                          <button
+                            type="button"
+                            aria-label="Padam poster"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onDeleteLivestream?.(post.id, post.created_by);
+                            }}
+                            className="absolute top-2.5 right-2.5 z-10 w-8 h-8 rounded-full bg-black/65 text-rose-300 border border-white/15 backdrop-blur-md flex items-center justify-center cursor-pointer hover:bg-black/85 transition"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                        ) : null}
+                      </div>
+
+                      <div className="p-3.5 sm:p-4 space-y-1 flex-1 flex flex-col justify-center">
+                        <p className="text-[12px] font-bold tracking-tight tabular-nums text-[#D7FF00] [.um-light_&]:text-lime-700 truncate">
+                          {post.date || 'TBA'}
+                        </p>
+                        <h3 className="um-home-ink text-[15px] sm:text-[16px] font-extrabold tracking-tight leading-snug uppercase line-clamp-2">
+                          {post.title}
+                        </h3>
+                        <p className="um-home-ink-dim text-[12px] sm:text-[13px] truncate">
+                          {metaParts || post.author || 'Komuniti ScrimHub'}
+                        </p>
+                      </div>
+                    </article>
+                  );
+                })}
               </div>
             ) : (
-              <div className="rounded-2xl bg-white/[0.04] border border-white/[0.08] p-8 text-center">
-                <p className="text-sm text-white/60">Belum ada rekod tournament sepadan.</p>
+              <div className="um-home-surface rounded-2xl p-8 text-center space-y-3">
+                <span className="um-home-icon-chip w-11 h-11 rounded-2xl flex items-center justify-center mx-auto">
+                  <Trophy className="w-5 h-5" aria-hidden="true" />
+                </span>
+                <div className="space-y-1">
+                  <p className="um-home-ink text-sm font-bold">Belum ada poster pertandingan</p>
+                  <p className="um-home-ink-dim text-xs max-w-xs mx-auto">
+                    Kongsi poster dan maklumat kejohanan supaya pemain &amp; team lain mudah jumpa dan daftar.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!currentUser) onOpenAuth?.();
+                    else setTourFormOpen(true);
+                  }}
+                  className="um-home-cta min-h-[38px] px-4 rounded-full text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                  Kongsi Poster Pertama
+                </button>
               </div>
             )}
           </section>
+        </div>
+      ) : null}
+
+      {/* Poster Detail Modal */}
+      {activePoster ? (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => setActivePoster(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label={activePoster.title}
+        >
+          <div
+            className="um-home-surface w-full max-w-lg rounded-t-3xl sm:rounded-3xl overflow-hidden max-h-[90vh] flex flex-col shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="relative bg-black shrink-0">
+              {safeMediaUrl(activePoster.media_url) ? (
+                <img
+                  src={safeMediaUrl(activePoster.media_url)}
+                  alt={activePoster.title}
+                  className="w-full max-h-[48vh] object-contain bg-black"
+                />
+              ) : (
+                <div className={`w-full aspect-[16/10] bg-gradient-to-br ${coverTone(activePoster.title || activePoster.id)} flex items-center justify-center`}>
+                  <Trophy className="w-12 h-12 text-white/50" aria-hidden="true" />
+                </div>
+              )}
+              <div className="absolute top-3 left-3">
+                <TournamentStatusPill post={activePoster} />
+              </div>
+              <button
+                type="button"
+                onClick={() => setActivePoster(null)}
+                aria-label="Tutup"
+                className="absolute top-3 right-3 w-9 h-9 rounded-full bg-black/70 text-white border border-white/15 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="p-4 sm:p-5 space-y-3 overflow-y-auto">
+              <div className="space-y-1">
+                <p className="text-xs font-bold tabular-nums text-[#D7FF00] [.um-light_&]:text-lime-700">
+                  {activePoster.date || 'TBA'}
+                </p>
+                <h2 className="um-home-ink text-lg font-extrabold uppercase leading-tight">
+                  {activePoster.title}
+                </h2>
+                <p className="um-home-ink-mid text-xs font-medium">
+                  {[activePoster.tournament, activePoster.team_tag].filter(Boolean).join(' · ') || 'PUBG MOBILE'}
+                </p>
+              </div>
+
+              {activePoster.caption ? (
+                <p className="um-home-ink-mid text-sm leading-relaxed whitespace-pre-line">
+                  {activePoster.caption}
+                </p>
+              ) : null}
+
+              <p className="um-home-ink-dim text-xs pt-1 border-t um-home-divider">
+                Dikongsi oleh <strong className="um-home-ink-mid font-semibold">{activePoster.author || 'Komuniti'}</strong>
+              </p>
+
+              <div className="flex items-center gap-2 pt-1">
+                {safeExternalUrl(activePoster.external_url) ? (
+                  <a
+                    href={safeExternalUrl(activePoster.external_url)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="um-home-cta flex-1 min-h-[42px] px-4 rounded-full text-xs font-extrabold inline-flex items-center justify-center gap-1.5"
+                  >
+                    <ExternalLink className="w-4 h-4" aria-hidden="true" />
+                    Buka Pautan / Daftar
+                  </a>
+                ) : null}
+                {currentUser && (isMasterAdmin || activePoster.created_by === currentUser.id) ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const id = activePoster.id;
+                      const owner = activePoster.created_by;
+                      setActivePoster(null);
+                      onDeleteLivestream?.(id, owner);
+                    }}
+                    className="um-home-surface min-h-[42px] px-4 rounded-full text-xs font-bold text-rose-400 inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    Padam
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          </div>
         </div>
       ) : null}
 
@@ -1379,7 +1860,7 @@ export default function HomeLibraryView({
           <button
             type="button"
             onClick={() => setActiveCategory('livestream')}
-            className="w-full md:max-w-[440px] mx-auto flex items-center gap-3 px-3 py-2 rounded-[22px] bg-[#1c1c20]/86 border border-white/[0.12] backdrop-blur-2xl shadow-[0_12px_34px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.12)] active:scale-[0.985] transition cursor-pointer"
+            className="um-home-minibar w-full md:max-w-[440px] mx-auto flex items-center gap-3 px-3 py-2 rounded-[22px] active:scale-[0.985] transition cursor-pointer"
           >
             <span
               className={`w-11 h-11 rounded-xl shrink-0 relative flex items-center justify-center text-xs font-black text-white ${
@@ -1389,19 +1870,19 @@ export default function HomeLibraryView({
               }`}
             >
               {activeLivestream.platform === 'tiktok' ? 'TT' : 'YT'}
-              <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 ring-2 ring-[#1c1c20] animate-pulse" aria-hidden="true" />
+              <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#D7FF00] ring-2 ring-[#18181b] animate-pulse" aria-hidden="true" />
             </span>
             <span className="min-w-0 flex-1 text-left">
-              <span className="block text-[13px] font-semibold text-white truncate">{activeLivestream.title}</span>
-              <span className="block text-xs text-white/60 truncate">
+              <span className="um-home-ink block text-[13px] font-semibold truncate">{activeLivestream.title}</span>
+              <span className="um-home-ink-dim block text-xs truncate">
                 {activeLivestream.author || 'Host'} &middot; {activeLivestream.platform === 'tiktok' ? 'TikTok Live' : 'YouTube Live'}
               </span>
             </span>
-            <span className="w-8 h-8 rounded-full flex items-center justify-center text-emerald-300 shrink-0">
+            <span className="w-8 h-8 rounded-full flex items-center justify-center text-[#D7FF00] [.um-light_&]:text-lime-700 shrink-0">
               <Radio className="w-4 h-4" aria-hidden="true" />
             </span>
-            <span className="w-9 h-9 rounded-full bg-white/[0.14] text-white flex items-center justify-center shrink-0">
-              <Play className="w-4 h-4 fill-white ml-0.5" aria-hidden="true" />
+            <span className="um-home-cta w-9 h-9 rounded-full flex items-center justify-center shrink-0">
+              <Play className="w-4 h-4 fill-current ml-0.5" aria-hidden="true" />
             </span>
           </button>
         </div>
