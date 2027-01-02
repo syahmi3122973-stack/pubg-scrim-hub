@@ -6697,7 +6697,17 @@ export default function App() {
     title,
     organizer,
     dateRange,
+    regDates,
+    tourDates,
     prizePool,
+    otherPrizes,
+    format,
+    mode,
+    location,
+    entry,
+    tencentApproved,
+    openTo,
+    ageLimit,
     status,
     badgeLabel,
     details,
@@ -6720,6 +6730,22 @@ export default function App() {
     const normalizedStatus = ['LIVE', 'UPCOMING', 'DONE'].includes(status) ? status : 'UPCOMING';
     const defaultBadge =
       normalizedStatus === 'LIVE' ? 'LIVE NOW' : normalizedStatus === 'DONE' ? 'SELESAI' : 'OPENS SOON';
+    const cleanTourDates = sanitizeTextInput(tourDates || dateRange, 60);
+    const cleanRegDates = sanitizeTextInput(regDates, 60);
+    const metaPayload = {
+      __v: 1,
+      format: sanitizeTextInput(format, 24) || 'SQUAD',
+      mode: sanitizeTextInput(mode, 24) || 'ONLINE',
+      location: sanitizeTextInput(location, 60) || '',
+      entry: sanitizeTextInput(entry, 40) || '',
+      tencentApproved: Boolean(tencentApproved),
+      regDates: cleanRegDates || '',
+      tourDates: cleanTourDates || '',
+      otherPrizes: sanitizeTextInput(otherPrizes, 80) || '',
+      openTo: sanitizeTextInput(openTo, 120) || '',
+      ageLimit: sanitizeTextInput(ageLimit, 80) || '',
+      notes: sanitizeTextInput(details, 400) || '',
+    };
     const hostProfile = profiles.find((p) => p.id === currentUser.id);
     const newPost = {
       id: generateSecureToken('tour_'),
@@ -6731,13 +6757,13 @@ export default function App() {
       title: cleanTitle,
       tournament: sanitizeTextInput(organizer, 80) || 'PUBG MOBILE',
       rank: normalizedStatus,
-      caption: sanitizeTextInput(details, 600) || '',
+      caption: JSON.stringify(metaPayload),
       media_type: 'image',
       media_url: safePoster || null,
       external_url: safeExt || null,
       platform: null,
       likes: 1,
-      date: sanitizeTextInput(dateRange, 60) || 'TBA',
+      date: cleanTourDates || cleanRegDates || 'TBA',
       tags: ['#Tournament', '#Poster'],
     };
     const { error } = await supabase.from('posts').insert([newPost]);

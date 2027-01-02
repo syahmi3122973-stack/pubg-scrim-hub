@@ -251,17 +251,56 @@ function extractYouTubeVideoId(url = '') {
 }
 
 function stubColorFromRgb(rgb) {
-  if (!rgb) return '#202227';
+  if (!rgb) return '#18242b';
   const [r, g, b] = rgb;
   // Deep, muted cinema-ticket stub tone guaranteeing high white-text contrast
-  const sr = Math.round(r * 0.38 + 18);
-  const sg = Math.round(g * 0.38 + 20);
-  const sb = Math.round(b * 0.4 + 24);
+  const sr = Math.round(r * 0.34 + 16);
+  const sg = Math.round(g * 0.34 + 18);
+  const sb = Math.round(b * 0.36 + 22);
   return `rgb(${sr}, ${sg}, ${sb})`;
 }
 
+function parseTournamentMeta(post) {
+  const raw = String(post?.caption || '').trim();
+  if (raw.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        return {
+          format: parsed.format || '',
+          mode: parsed.mode || '',
+          location: parsed.location || '',
+          entry: parsed.entry || '',
+          tencentApproved: Boolean(parsed.tencentApproved),
+          regDates: parsed.regDates || '',
+          tourDates: parsed.tourDates || post?.date || '',
+          otherPrizes: parsed.otherPrizes || '',
+          openTo: parsed.openTo || '',
+          ageLimit: parsed.ageLimit || '',
+          notes: parsed.notes || '',
+        };
+      }
+    } catch {
+      // fall through to legacy plain-text caption
+    }
+  }
+  return {
+    format: '',
+    mode: '',
+    location: '',
+    entry: '',
+    tencentApproved: false,
+    regDates: '',
+    tourDates: post?.date || '',
+    otherPrizes: '',
+    openTo: raw || '',
+    ageLimit: '',
+    notes: '',
+  };
+}
+
 /**
- * Cinema-Ticket Tournament Poster Card (portrait poster + notched perforated stub + dominant-color footer)
+ * Cinema-Ticket Tournament Poster Card with complete community tournament details
  */
 function TournamentTicketCard({
   post,
@@ -272,6 +311,8 @@ function TournamentTicketCard({
   onDelete,
 }) {
   const posterSrc = safeMediaUrl(post.media_url);
+  const extUrl = safeExternalUrl(post.external_url);
+  const meta = parseTournamentMeta(post);
   const [dominantRgb, setDominantRgb] = useState(() =>
     posterSrc && DOMINANT_COLOR_CACHE.has(posterSrc) ? DOMINANT_COLOR_CACHE.get(posterSrc) : null
   );
@@ -288,6 +329,15 @@ function TournamentTicketCard({
   }, [posterSrc]);
 
   const stubBg = stubColorFromRgb(dominantRgb);
+  const modePill = [meta.mode, meta.location].filter(Boolean).join(' · ');
+  const detailRows = [
+    { label: 'REGISTRATION', value: meta.regDates },
+    { label: 'TOURNAMENT', value: meta.tourDates },
+    { label: 'PRIZE POOL', value: post.team_tag },
+    { label: 'OTHER PRIZES', value: meta.otherPrizes },
+    { label: 'OPEN TO', value: meta.openTo },
+    { label: 'AGE LIMIT', value: meta.ageLimit },
+  ].filter((r) => Boolean(r.value));
 
   return (
     <article
@@ -301,10 +351,10 @@ function TournamentTicketCard({
           onOpen?.();
         }
       }}
-      className="relative rounded-[18px] overflow-hidden flex flex-col text-left cursor-pointer group active:scale-[0.98] transition shadow-[0_14px_28px_-12px_rgba(0,0,0,0.48)] [.um-light_&]:shadow-[0_12px_24px_-10px_rgba(0,0,0,0.22)] ring-1 ring-inset ring-white/10"
+      className="relative rounded-[20px] overflow-hidden flex flex-col text-left cursor-pointer group active:scale-[0.99] transition shadow-[0_14px_30px_-12px_rgba(0,0,0,0.48)] [.um-light_&]:shadow-[0_12px_26px_-10px_rgba(0,0,0,0.22)] ring-1 ring-inset ring-white/10"
       style={{ backgroundColor: stubBg }}
     >
-      {/* Top Portrait Poster */}
+      {/* Top Portrait Poster (keeps full QR codes & art visible) */}
       <div className="relative aspect-[3/4] w-full overflow-hidden bg-[#111216]">
         {posterSrc ? (
           <img
@@ -312,7 +362,7 @@ function TournamentTicketCard({
             alt={post.title}
             loading="lazy"
             decoding="async"
-            className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+            className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
           />
         ) : (
           <span
@@ -325,16 +375,16 @@ function TournamentTicketCard({
           aria-hidden="true"
           className="absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-black/55 to-transparent pointer-events-none"
         />
-        <div className="absolute top-2 left-2 z-10">
+        <div className="absolute top-2.5 left-2.5 z-10">
           <TournamentStatusPill post={post} />
         </div>
-        <div className="absolute top-2 right-2 z-10 flex items-center gap-1">
+        <div className="absolute top-2.5 right-2.5 z-10 flex items-center gap-1.5">
           <button
             type="button"
             aria-label={isSaved ? 'Buang dari simpanan' : 'Simpan tournament'}
             onClick={onToggleSave}
             className={
-              'w-7 h-7 rounded-full border backdrop-blur-md flex items-center justify-center cursor-pointer transition ' +
+              'w-8 h-8 rounded-full border backdrop-blur-md flex items-center justify-center cursor-pointer transition ' +
               (isSaved
                 ? 'bg-[#D7FF00] text-[#09090b] border-[#D7FF00]/60'
                 : 'bg-black/60 text-white border-white/15 hover:bg-black/80')
@@ -347,7 +397,7 @@ function TournamentTicketCard({
               type="button"
               aria-label="Padam poster"
               onClick={onDelete}
-              className="w-7 h-7 rounded-full bg-black/60 text-rose-300 border border-white/15 backdrop-blur-md flex items-center justify-center cursor-pointer hover:bg-black/80 transition"
+              className="w-8 h-8 rounded-full bg-black/60 text-rose-300 border border-white/15 backdrop-blur-md flex items-center justify-center cursor-pointer hover:bg-black/80 transition"
             >
               <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
@@ -367,30 +417,85 @@ function TournamentTicketCard({
         />
       </div>
 
-      {/* Bottom Ticket-Stub Metadata Block */}
-      <div className="p-3 sm:p-3.5 flex-1 flex flex-col justify-between gap-2.5" style={{ backgroundColor: stubBg }}>
+      {/* Complete Tournament Details Stub */}
+      <div className="p-4 flex-1 flex flex-col gap-3" style={{ backgroundColor: stubBg }}>
+        {/* Title & Organizer */}
         <div className="space-y-0.5">
-          <h3 className="um-home-on-black text-[13px] sm:text-[14px] font-extrabold tracking-tight leading-snug line-clamp-2">
+          <h3 className="um-home-on-black text-[15px] sm:text-[16px] font-extrabold uppercase tracking-tight leading-snug line-clamp-2">
             {post.title}
           </h3>
-          <p className="text-[11px] text-white/75 truncate">
-            {post.tournament || post.author || 'PUBG MOBILE'}
+          <p className="text-[12px] text-white/75 truncate">
+            by <span className="text-white/90 font-medium">{post.tournament || post.author || 'PUBG MOBILE'}</span>
           </p>
         </div>
 
-        <div className="pt-2 border-t border-dashed border-white/20 grid grid-cols-2 gap-2">
-          <div className="min-w-0">
-            <span className="block text-[9px] sm:text-[10px] uppercase tracking-wider text-white/55">Tarikh</span>
-            <span className="um-home-on-black block text-[11px] font-semibold tabular-nums truncate">
-              {post.date || 'TBA'}
-            </span>
+        {/* Tag Pills (Format, Mode/Location, Entry, Tencent Approved) */}
+        {(meta.format || modePill || meta.entry || meta.tencentApproved) ? (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {meta.format ? (
+              <span className="px-2.5 py-0.5 rounded-full bg-white/[0.11] border border-white/10 text-[10px] font-bold uppercase tracking-wide text-white/95">
+                {meta.format}
+              </span>
+            ) : null}
+            {modePill ? (
+              <span className="px-2.5 py-0.5 rounded-full bg-white/[0.11] border border-white/10 text-[10px] font-bold uppercase tracking-wide text-white/95">
+                {modePill}
+              </span>
+            ) : null}
+            {meta.entry ? (
+              <span className="px-2.5 py-0.5 rounded-full bg-white/[0.11] border border-white/10 text-[10px] font-bold uppercase tracking-wide text-white/95">
+                {meta.entry}
+              </span>
+            ) : null}
+            {meta.tencentApproved ? (
+              <span className="px-2.5 py-0.5 rounded-full bg-[#D7FF00] text-[#09090b] text-[10px] font-extrabold uppercase tracking-wide">
+                &#10003; TENCENT APPROVED
+              </span>
+            ) : null}
           </div>
-          <div className="min-w-0 text-right">
-            <span className="block text-[9px] sm:text-[10px] uppercase tracking-wider text-white/55">Prize</span>
-            <span className="um-home-on-black block text-[11px] font-semibold tabular-nums truncate">
-              {post.team_tag || 'TBA'}
-            </span>
-          </div>
+        ) : null}
+
+        {/* Structured Detail Rows */}
+        {detailRows.length > 0 ? (
+          <dl className="pt-2.5 border-t border-dashed border-white/18 space-y-1.5 text-[11px] sm:text-[12px]">
+            {detailRows.map((row) => (
+              <div key={row.label} className="grid grid-cols-[96px_1fr] sm:grid-cols-[104px_1fr] gap-2 items-baseline">
+                <dt className="font-mono text-[10px] uppercase tracking-[0.06em] text-white/55 shrink-0">
+                  {row.label}
+                </dt>
+                <dd className="um-home-on-black font-semibold leading-snug break-words">
+                  {row.value}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        ) : null}
+
+        {/* Bottom Action Buttons (Sign up / Daftar + Details) */}
+        <div className="mt-auto pt-2 flex items-center gap-2">
+          {extUrl ? (
+            <a
+              href={extUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(e) => e.stopPropagation()}
+              className="min-h-[36px] px-4 rounded-xl bg-[#D7FF00] hover:bg-[#e8ff66] text-[#09090b] text-xs font-extrabold inline-flex items-center justify-center gap-1 transition active:scale-95"
+            >
+              Daftar
+              <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+            </a>
+          ) : null}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpen?.();
+            }}
+            className="min-h-[36px] px-4 rounded-xl bg-white/[0.12] hover:bg-white/[0.20] border border-white/15 um-home-on-black text-xs font-bold inline-flex items-center justify-center gap-1 cursor-pointer transition active:scale-95"
+          >
+            Details
+            <ExternalLink className="w-3.5 h-3.5 opacity-80" aria-hidden="true" />
+          </button>
         </div>
       </div>
     </article>
@@ -888,8 +993,17 @@ export default function HomeLibraryView({
   const [tourFormOpen, setTourFormOpen] = useState(false);
   const [tourTitle, setTourTitle] = useState('');
   const [tourOrganizer, setTourOrganizer] = useState('');
+  const [tourRegDates, setTourRegDates] = useState('');
   const [tourDateRange, setTourDateRange] = useState('');
   const [tourPrize, setTourPrize] = useState('');
+  const [tourOtherPrizes, setTourOtherPrizes] = useState('');
+  const [tourFormat, setTourFormat] = useState('SQUAD');
+  const [tourMode, setTourMode] = useState('ONLINE');
+  const [tourLocation, setTourLocation] = useState('');
+  const [tourEntry, setTourEntry] = useState('FREE ENTRY');
+  const [tourTencentApproved, setTourTencentApproved] = useState(false);
+  const [tourOpenTo, setTourOpenTo] = useState('');
+  const [tourAgeLimit, setTourAgeLimit] = useState('');
   const [tourStatus, setTourStatus] = useState('UPCOMING');
   const [tourBadge, setTourBadge] = useState('');
   const [tourLink, setTourLink] = useState('');
@@ -1180,8 +1294,17 @@ export default function HomeLibraryView({
   const resetTourForm = () => {
     setTourTitle('');
     setTourOrganizer('');
+    setTourRegDates('');
     setTourDateRange('');
     setTourPrize('');
+    setTourOtherPrizes('');
+    setTourFormat('SQUAD');
+    setTourMode('ONLINE');
+    setTourLocation('');
+    setTourEntry('FREE ENTRY');
+    setTourTencentApproved(false);
+    setTourOpenTo('');
+    setTourAgeLimit('');
     setTourStatus('UPCOMING');
     setTourBadge('');
     setTourLink('');
@@ -1236,8 +1359,18 @@ export default function HomeLibraryView({
       const res = await onPostTournament({
         title: tourTitle.trim(),
         organizer: tourOrganizer.trim(),
+        regDates: tourRegDates.trim(),
+        tourDates: tourDateRange.trim(),
         dateRange: tourDateRange.trim(),
         prizePool: tourPrize.trim(),
+        otherPrizes: tourOtherPrizes.trim(),
+        format: tourFormat,
+        mode: tourMode,
+        location: tourLocation.trim(),
+        entry: tourEntry.trim(),
+        tencentApproved: tourTencentApproved,
+        openTo: tourOpenTo.trim(),
+        ageLimit: tourAgeLimit.trim(),
         status: tourStatus,
         badgeLabel: tourBadge.trim(),
         details: tourDetails.trim(),
@@ -2098,14 +2231,30 @@ export default function HomeLibraryView({
                       type="text"
                       value={tourOrganizer}
                       onChange={(e) => setTourOrganizer(e.target.value)}
-                      placeholder="Penganjur"
+                      placeholder="Penganjur (cth. KELAB AZH)"
+                      className="um-home-track um-home-ink w-full min-w-0 h-10 px-3 rounded-xl text-xs placeholder:opacity-50 outline-none focus:ring-1 focus:ring-[#D7FF00]/60"
+                    />
+                    <input
+                      type="text"
+                      value={tourBadge}
+                      onChange={(e) => setTourBadge(e.target.value)}
+                      placeholder="Badge (OPENS 9 JAN)"
+                      className="um-home-track um-home-ink w-full min-w-0 h-10 px-3 rounded-xl text-xs placeholder:opacity-50 outline-none focus:ring-1 focus:ring-[#D7FF00]/60"
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 min-[420px]:grid-cols-2 gap-2 min-w-0">
+                    <input
+                      type="text"
+                      value={tourRegDates}
+                      onChange={(e) => setTourRegDates(e.target.value)}
+                      placeholder="Tarikh daftar (1 Dec – 1 Jan)"
                       className="um-home-track um-home-ink w-full min-w-0 h-10 px-3 rounded-xl text-xs placeholder:opacity-50 outline-none focus:ring-1 focus:ring-[#D7FF00]/60"
                     />
                     <input
                       type="text"
                       value={tourDateRange}
                       onChange={(e) => setTourDateRange(e.target.value)}
-                      placeholder="Tarikh (2 Jan – 24 Jan)"
+                      placeholder="Tarikh match (2 Jan – 24 Jan)"
                       className="um-home-track um-home-ink w-full min-w-0 h-10 px-3 rounded-xl text-xs placeholder:opacity-50 outline-none focus:ring-1 focus:ring-[#D7FF00]/60"
                     />
                   </div>
@@ -2114,14 +2263,65 @@ export default function HomeLibraryView({
                       type="text"
                       value={tourPrize}
                       onChange={(e) => setTourPrize(e.target.value)}
-                      placeholder="RM 16,000 prize pool"
+                      placeholder="Prize Pool (RM 150,000)"
                       className="um-home-track um-home-ink w-full min-w-0 h-10 px-3 rounded-xl text-xs placeholder:opacity-50 outline-none focus:ring-1 focus:ring-[#D7FF00]/60"
                     />
                     <input
                       type="text"
-                      value={tourBadge}
-                      onChange={(e) => setTourBadge(e.target.value)}
-                      placeholder="Badge (OPENS 9 JAN)"
+                      value={tourOtherPrizes}
+                      onChange={(e) => setTourOtherPrizes(e.target.value)}
+                      placeholder="Hadiah lain (cth. TBD / Trofi)"
+                      className="um-home-track um-home-ink w-full min-w-0 h-10 px-3 rounded-xl text-xs placeholder:opacity-50 outline-none focus:ring-1 focus:ring-[#D7FF00]/60"
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 min-[420px]:grid-cols-3 gap-2 min-w-0">
+                    <select
+                      value={tourFormat}
+                      onChange={(e) => setTourFormat(e.target.value)}
+                      className="um-home-track um-home-ink w-full min-w-0 h-10 px-3 rounded-xl text-xs outline-none"
+                    >
+                      <option value="SQUAD" className="bg-white text-zinc-900">SQUAD</option>
+                      <option value="DUO" className="bg-white text-zinc-900">DUO</option>
+                      <option value="SOLO" className="bg-white text-zinc-900">SOLO</option>
+                    </select>
+                    <select
+                      value={tourMode}
+                      onChange={(e) => setTourMode(e.target.value)}
+                      className="um-home-track um-home-ink w-full min-w-0 h-10 px-3 rounded-xl text-xs outline-none"
+                    >
+                      <option value="ONLINE" className="bg-white text-zinc-900">ONLINE</option>
+                      <option value="OFFLINE" className="bg-white text-zinc-900">OFFLINE</option>
+                    </select>
+                    <input
+                      type="text"
+                      value={tourEntry}
+                      onChange={(e) => setTourEntry(e.target.value)}
+                      placeholder="Yuran (FREE ENTRY)"
+                      className="um-home-track um-home-ink w-full min-w-0 h-10 px-3 rounded-xl text-xs placeholder:opacity-50 outline-none focus:ring-1 focus:ring-[#D7FF00]/60"
+                    />
+                  </div>
+                  {tourMode === 'OFFLINE' ? (
+                    <input
+                      type="text"
+                      value={tourLocation}
+                      onChange={(e) => setTourLocation(e.target.value)}
+                      placeholder="Lokasi offline (cth. KUALA LUMPUR)"
+                      className="um-home-track um-home-ink w-full min-w-0 h-10 px-3 rounded-xl text-xs placeholder:opacity-50 outline-none focus:ring-1 focus:ring-[#D7FF00]/60"
+                    />
+                  ) : null}
+                  <div className="grid grid-cols-1 min-[420px]:grid-cols-2 gap-2 min-w-0">
+                    <input
+                      type="text"
+                      value={tourOpenTo}
+                      onChange={(e) => setTourOpenTo(e.target.value)}
+                      placeholder="Open to (cth. ALL MALAYSIAN PLAYERS)"
+                      className="um-home-track um-home-ink w-full min-w-0 h-10 px-3 rounded-xl text-xs placeholder:opacity-50 outline-none focus:ring-1 focus:ring-[#D7FF00]/60"
+                    />
+                    <input
+                      type="text"
+                      value={tourAgeLimit}
+                      onChange={(e) => setTourAgeLimit(e.target.value)}
+                      placeholder="Age limit (cth. 16 and above)"
                       className="um-home-track um-home-ink w-full min-w-0 h-10 px-3 rounded-xl text-xs placeholder:opacity-50 outline-none focus:ring-1 focus:ring-[#D7FF00]/60"
                     />
                   </div>
@@ -2144,6 +2344,15 @@ export default function HomeLibraryView({
                       </button>
                     ))}
                   </div>
+                  <label className="inline-flex items-center gap-2 text-xs font-semibold um-home-ink-mid cursor-pointer select-none pt-0.5">
+                    <input
+                      type="checkbox"
+                      checked={tourTencentApproved}
+                      onChange={(e) => setTourTencentApproved(e.target.checked)}
+                      className="w-4 h-4 accent-[#D7FF00] rounded cursor-pointer"
+                    />
+                    <span>&#10003; Tencent Approved</span>
+                  </label>
                 </div>
               </div>
 
@@ -2197,7 +2406,7 @@ export default function HomeLibraryView({
             />
 
             {filteredTournaments.length > 0 ? (
-              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-3.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 items-stretch">
                 {filteredTournaments.map((post) => (
                   <TournamentTicketCard
                     key={post.id}
@@ -2282,23 +2491,76 @@ export default function HomeLibraryView({
             </div>
 
             <div className="p-4 sm:p-5 space-y-3 overflow-y-auto">
-              <div className="space-y-1">
-                <p className="text-xs font-bold tabular-nums text-[#D7FF00] [.um-light_&]:text-lime-700">
-                  {activePoster.date || 'TBA'}
-                </p>
-                <h2 className="um-home-ink text-lg font-extrabold uppercase leading-tight">
-                  {activePoster.title}
-                </h2>
-                <p className="um-home-ink-mid text-xs font-medium">
-                  {[activePoster.tournament, activePoster.team_tag].filter(Boolean).join(' · ') || 'PUBG MOBILE'}
-                </p>
-              </div>
+              {(() => {
+                const m = parseTournamentMeta(activePoster);
+                const modePill = [m.mode, m.location].filter(Boolean).join(' · ');
+                const rows = [
+                  { label: 'REGISTRATION', value: m.regDates },
+                  { label: 'TOURNAMENT', value: m.tourDates },
+                  { label: 'PRIZE POOL', value: activePoster.team_tag },
+                  { label: 'OTHER PRIZES', value: m.otherPrizes },
+                  { label: 'OPEN TO', value: m.openTo },
+                  { label: 'AGE LIMIT', value: m.ageLimit },
+                ].filter((r) => Boolean(r.value));
+                return (
+                  <>
+                    <div className="space-y-1">
+                      <h2 className="um-home-ink text-lg font-extrabold uppercase leading-tight">
+                        {activePoster.title}
+                      </h2>
+                      <p className="um-home-ink-mid text-xs font-medium">
+                        by {activePoster.tournament || activePoster.author || 'PUBG MOBILE'}
+                      </p>
+                    </div>
 
-              {activePoster.caption ? (
-                <p className="um-home-ink-mid text-sm leading-relaxed whitespace-pre-line">
-                  {activePoster.caption}
-                </p>
-              ) : null}
+                    {(m.format || modePill || m.entry || m.tencentApproved) ? (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {m.format ? (
+                          <span className="um-home-keycap px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide">
+                            {m.format}
+                          </span>
+                        ) : null}
+                        {modePill ? (
+                          <span className="um-home-keycap px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide">
+                            {modePill}
+                          </span>
+                        ) : null}
+                        {m.entry ? (
+                          <span className="um-home-keycap px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide">
+                            {m.entry}
+                          </span>
+                        ) : null}
+                        {m.tencentApproved ? (
+                          <span className="px-2.5 py-0.5 rounded-full bg-[#D7FF00] text-[#09090b] text-[10px] font-extrabold uppercase tracking-wide">
+                            &#10003; TENCENT APPROVED
+                          </span>
+                        ) : null}
+                      </div>
+                    ) : null}
+
+                    {rows.length > 0 ? (
+                      <dl className="pt-2.5 border-t um-home-divider space-y-1.5 text-xs">
+                        {rows.map((row) => (
+                          <div key={row.label} className="grid grid-cols-[108px_1fr] gap-2 items-baseline">
+                            <dt className="um-home-ink-dim font-mono text-[10px] uppercase tracking-[0.06em]">
+                              {row.label}
+                            </dt>
+                            <dd className="um-home-ink font-semibold leading-snug break-words">
+                              {row.value}
+                            </dd>
+                          </div>
+                        ))}
+                      </dl>
+                    ) : null}
+
+                    {m.notes ? (
+                      <p className="um-home-ink-mid text-sm leading-relaxed whitespace-pre-line pt-1">
+                        {m.notes}
+                      </p>
+                    ) : null}
+                  </>
+                );
+              })()}
 
               <p className="um-home-ink-dim text-xs pt-1 border-t um-home-divider">
                 Dikongsi oleh <strong className="um-home-ink-mid font-semibold">{activePoster.author || 'Komuniti'}</strong>
