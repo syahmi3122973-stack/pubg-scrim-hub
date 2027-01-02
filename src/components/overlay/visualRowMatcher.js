@@ -207,8 +207,17 @@ export function findAbsentDnsSlots(gate, activeRows = [], { extraSeenSlots = [],
     ...(gate.bootstrappedSlots || []),
     ...(extraSeenSlots || []),
   ]);
-  // Safety floor: only mark absent slots after seeing a real multi-team lobby on screen
+  // Safety floor: only mark absent slots after seeing a real multi-team lobby spanning both top & bottom halves
   if (seen.size < 4) return [];
+  const activeSlots = (activeRows || [])
+    .filter((r) => r && !r.hidden && !r.locked && String(r.teamName || '').trim())
+    .map((r, i) => Number(r.slot) || i + 1)
+    .sort((a, b) => a - b);
+  if (activeSlots.length >= 12) {
+    const sawTopHalf = [...seen].some((s) => s <= activeSlots[2]);
+    const sawBottomHalf = [...seen].some((s) => s >= activeSlots[Math.floor(activeSlots.length / 2)]);
+    if (!sawTopHalf || !sawBottomHalf) return [];
+  }
 
   const absent = [];
   for (let i = 0; i < (activeRows || []).length; i += 1) {

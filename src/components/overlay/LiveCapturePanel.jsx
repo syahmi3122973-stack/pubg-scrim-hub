@@ -4705,6 +4705,7 @@ export default function LiveCapturePanel({
           source: nextTracked[slotNum]?.source || 'OCR',
           kills: res.totalKills,
           eliminated: res.rank > 1,
+          ...(res.rank > 1 ? { aliveCount: 0, aliveMask: [false, false, false, false] } : {}),
           elimRank: rankNum,
           matchedSheet: true,
         };
@@ -4712,6 +4713,7 @@ export default function LiveCapturePanel({
           ...(nextStability[slotNum] || {}),
           kills: res.totalKills,
           eliminated: res.rank > 1,
+          ...(res.rank > 1 ? { confirmedAliveCount: 0 } : {}),
           elimRank: rankNum,
           pendingKills: null,
           pendingKillsCount: 0,
@@ -4923,14 +4925,18 @@ export default function LiveCapturePanel({
 
       try {
         const effectiveRoster = buildEffectiveResultRoster();
-        const expectedTeams = effectiveRoster.filter(
+        const playingRoster = effectiveRoster.filter((t) => {
+          const st = stabilityRef.current?.[Number(t.slot)];
+          return !st?.absentDns;
+        });
+        const expectedTeams = playingRoster.filter(
           (t) =>
             (t.players && t.players.length > 0) ||
             t.teamTag ||
             (t.teamName && !/^(TEAM|SQUAD|SLOT)\s*\d*$/i.test(t.teamName))
         ).length;
-        // Real lobby player ceiling from IGN count (handles 3-man squads & absent slots strictly!)
-        const expectedTotalPlayers = effectiveRoster.reduce(
+        // Real lobby player ceiling from IGN count (handles 3-man squads & absent DNS slots strictly!)
+        const expectedTotalPlayers = playingRoster.reduce(
           (sum, t) => sum + (Array.isArray(t.players) ? t.players.filter(Boolean).length : 0),
           0
         );
@@ -5196,7 +5202,7 @@ export default function LiveCapturePanel({
         }
 
         const finalAudit = auditResultCompleteness(blocksByRank, expectedTeams, expectedTotalPlayers);
-        if (!finalAudit.conservationOk) {
+        if (!finalAudit.conservationOk && !rondoRecallModeRef.current) {
           const msg = `Amaran Matematik PUBG: Jumlah kill dikesan (${finalAudit.totalKills}) melebihi siling pemain sebenar (${finalAudit.maxPossibleKills} daripada ${finalAudit.initialPlayers} IGN) — semak semula kad bacaan tinggi.`;
           setSensorAlertBanner(msg);
           appendLog('warn', msg);
