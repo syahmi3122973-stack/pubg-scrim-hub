@@ -5026,7 +5026,7 @@ export default function LiveCapturePanel({
                       expectedCardH: activeGeo.expectedCardH,
                     }
                   : null,
-                blocks: [...(page.blocks || []), ...(page.rightBlocks || [])].map((b) => ({
+                blocks: (page.blocks?.length ? page.blocks : page.rightBlocks || []).map((b) => ({
                   rank: b?.rank || 0,
                   totalKills: Number(b?.totalKills) || 0,
                   players: (b?.players || []).map((p) => ({ ign: p.ign, kills: Number(p.kills) || 0 })),

@@ -1950,10 +1950,9 @@ export async function extractMatchResultsFromFiles(files, attendanceRoster = [],
       const geo = detectResultTableGeometry(ctx, width, height);
       const candidates = [];
 
-      // Expand left card margin slightly so 16:9 full IGNs & 2nd-place players never clip on left edge
-      const leftPad = Math.round(geo.leftPanelW * 0.14);
-      const scanLeftX = Math.max(8, geo.leftPanelX - leftPad);
-      const scanLeftW = geo.leftPanelW + (geo.leftPanelX - scanLeftX);
+      // geo.leftPanelX already locks onto the real Card #1 left border (since d9c6ca0); no extra leftPad needed
+      const scanLeftX = geo.leftPanelX;
+      const scanLeftW = geo.leftPanelW;
 
       if (!blocksByRank.has(1)) {
         const b1 = await readRankBlockFromRegion(worker, canvas, ctx, {
@@ -2180,10 +2179,9 @@ export async function extractPostMatchTopTwoFromCanvas(
           withWorker: (fn) => fn(workerOrPool),
         };
 
-  // Expand left box edge closer to the trophy icon so 16:9 IGNs (starting at ~14% X) are never clipped
-  const leftPad = Math.round(geo.leftPanelW * 0.14);
-  const scanLeftX = Math.max(8, geo.leftPanelX - leftPad);
-  const scanLeftW = geo.leftPanelW + (geo.leftPanelX - scanLeftX);
+  // geo.leftPanelX already locks onto the real Card #1 left border (since d9c6ca0); no extra leftPad needed
+  const scanLeftX = geo.leftPanelX;
+  const scanLeftW = geo.leftPanelW;
 
   const [b1, b2] = await Promise.all([
     exec.withWorker((w) =>
