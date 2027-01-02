@@ -1157,17 +1157,22 @@ export default function LiveCapturePanel({
         });
       }
     }
-    // In Triple (A+B+C), let B skip slots already read on A, and let C skip slots read on A/B (cuts ~30-45% OCR load)
+    // In Triple (A+B+C), let B skip slots already read on A, and lock C strictly to Slots #21, #22, #23 (cuts ~70% OCR load on C)
     let skipSlotsSet = null;
-    if (captureModeRef.current === 'triple' && (slotKey === 'B' || slotKey === 'C')) {
+    if (captureModeRef.current === 'triple' && slotKey === 'C') {
+      const skipForC = new Set();
+      for (let s = 1; s <= 30; s += 1) {
+        if (s !== 21 && s !== 22 && s !== 23) skipForC.add(s);
+      }
+      skipSlotsSet = skipForC;
+    } else if (captureModeRef.current === 'triple' && slotKey === 'B') {
       const covered = new Set();
-      const priorKeys = slotKey === 'B' ? ['A'] : ['A', 'B'];
-      for (const pk of priorKeys) {
-        if (!streamsRef.current[pk]) continue;
-        const prevScan = lastScanRefs.current[pk];
-        if (!prevScan?.ok || !Array.isArray(prevScan.cards)) continue;
-        for (const c of prevScan.cards) {
-          if (c?.isOccupied && c.slot && !c.shiftedFrameSuspect) covered.add(Number(c.slot));
+      if (streamsRef.current.A) {
+        const prevScan = lastScanRefs.current.A;
+        if (prevScan?.ok && Array.isArray(prevScan.cards)) {
+          for (const c of prevScan.cards) {
+            if (c?.isOccupied && c.slot && !c.shiftedFrameSuspect) covered.add(Number(c.slot));
+          }
         }
       }
       if (covered.size > 0) skipSlotsSet = covered;
@@ -1984,8 +1989,10 @@ export default function LiveCapturePanel({
             });
             continue;
           }
-          if (captureModeRef.current === 'triple' && slotKey === 'C' && claimedSlotsInCycle.has(Number(card.slot))) {
-            continue;
+          if (captureModeRef.current === 'triple' && slotKey === 'C') {
+            const cSlot = Number(card.slot);
+            if (cSlot !== 21 && cSlot !== 22 && cSlot !== 23) continue;
+            if (claimedSlotsInCycle.has(cSlot)) continue;
           }
           claimedSlotsInCycle.add(Number(card.slot));
           if ((card.badgeDensity ?? 0) >= 0.45) {
@@ -6403,7 +6410,7 @@ export default function LiveCapturePanel({
               : 'Contoh: BlueStacks memaparkan Slot #14 – #22'
           )}
         {captureMode === 'triple' &&
-          renderSourceCard('C', 'Sumber C — Page 3 (Bawah)', 'Fokus automatik baki Slot #20–#22 (tanpa ADB)')}
+          renderSourceCard('C', 'Sumber C — Page 3 (Bawah)', 'Fokus khas Slot #21, #22 & #23 sahaja (tanpa ADB)')}
       </div>
         </>
       )}
