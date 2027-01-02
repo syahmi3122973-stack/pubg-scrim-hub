@@ -1,7 +1,9 @@
 /**
  * Pure Canvas 2D renderer for WWCD Bumper Template 2 ("Gold Kinetic").
- * Mirrors the verified EffectCraft master composition (`WWCD_Bumper_Template2.ecproj`)
- * at 60fps for Animation Studio, Stage, Mini Stage, Local OBS, and Remote OBS.
+ * Precision-matched to the reference video: auto-fitted ultra-condensed typography,
+ * hairline vector outlines, dark espresso carbon-weave sheen with crisp curved bronze
+ * rims, curved-slash chicken platter offscreen silhouette, connected C-bar zoom slam,
+ * slatted gold->dark reveal transition (zero blank frames), and clean non-overlapping HUD.
  */
 
 export const WWCD_T2_FINAL_START_MS = 2800;
@@ -12,7 +14,7 @@ const easeOutExpo = (t) => (t >= 1 ? 1 : 1 - Math.pow(2, -10 * t));
 const easeInOutQuart = (t) =>
   t < 0.5 ? 8 * t * t * t * t : 1 - Math.pow(-2 * t + 2, 4) / 2;
 
-function hexToRgb(hex, fallback = [18, 10, 4]) {
+function hexToRgb(hex, fallback = [12, 7, 3]) {
   const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || '').trim());
   if (!m) return fallback;
   const n = parseInt(m[1], 16);
@@ -31,58 +33,82 @@ function hash01(n) {
 }
 
 /**
- * Draws the exact roast-chicken-on-trapezoid-platter silhouette (matches EffectCraft PNG asset)
- * scaled into a centered box of `w` × `w * 0.633`.
+ * Draws the roast-chicken-on-trapezoid-platter onto an isolated canvas with
+ * crisp curved black slash separating the right drumstick from the breast dome
+ * (matching reference frame t=0.25s cleanly with zero overdraw artifacts).
  */
-function drawRoastChickenPlatter(ctx, cx, cy, w, color) {
-  const sx = w / 1200;
-  const sy = sx;
-  ctx.save();
-  ctx.translate(cx - 600 * sx, cy - 380 * sy);
-  ctx.scale(sx, sy);
-  ctx.fillStyle = color;
+function buildChickenSprite(colorHex) {
+  if (typeof document === 'undefined') return null;
+  const cw = 900;
+  const ch = 570;
+  const c = document.createElement('canvas');
+  c.width = cw;
+  c.height = ch;
+  const g = c.getContext('2d');
+  g.save();
+  g.scale(cw / 1200, ch / 760);
+  g.fillStyle = colorHex;
 
-  // Main breast dome body
-  ctx.beginPath();
-  ctx.moveTo(172, 360);
-  ctx.bezierCurveTo(225, 180, 415, 82, 662, 102);
-  ctx.bezierCurveTo(620, 192, 596, 305, 614, 424);
-  ctx.lineTo(748, 424);
-  ctx.bezierCurveTo(732, 455, 690, 468, 620, 468);
-  ctx.lineTo(225, 468);
-  ctx.bezierCurveTo(132, 462, 76, 412, 112, 350);
-  ctx.bezierCurveTo(136, 332, 158, 342, 172, 360);
-  ctx.closePath();
-  ctx.fill();
+  // Breast dome body + tail nub (left)
+  g.beginPath();
+  g.moveTo(165, 368);
+  g.bezierCurveTo(222, 178, 420, 82, 682, 108);
+  g.bezierCurveTo(646, 196, 622, 310, 646, 434);
+  g.lineTo(760, 434);
+  g.bezierCurveTo(735, 466, 690, 474, 625, 474);
+  g.lineTo(225, 474);
+  g.bezierCurveTo(132, 468, 76, 418, 112, 355);
+  g.bezierCurveTo(135, 336, 154, 348, 165, 368);
+  g.closePath();
+  g.fill();
 
-  // Drumstick & thigh (right side separated by crisp curved slash)
-  ctx.beginPath();
-  ctx.moveTo(696, 138);
-  ctx.bezierCurveTo(755, 98, 856, 118, 928, 188);
-  ctx.bezierCurveTo(980, 235, 1030, 175, 1062, 92);
-  ctx.bezierCurveTo(1088, 42, 1148, 58, 1125, 112);
-  ctx.bezierCurveTo(1166, 116, 1162, 174, 1110, 180);
-  ctx.bezierCurveTo(1072, 256, 998, 358, 888, 412);
-  ctx.bezierCurveTo(790, 458, 695, 470, 648, 468);
-  ctx.bezierCurveTo(618, 345, 638, 215, 696, 138);
-  ctx.closePath();
-  ctx.fill();
+  // Drumstick & thigh (right)
+  g.beginPath();
+  g.moveTo(705, 134);
+  g.bezierCurveTo(765, 96, 862, 118, 932, 186);
+  g.bezierCurveTo(985, 236, 1034, 172, 1068, 88);
+  g.bezierCurveTo(1096, 36, 1152, 54, 1130, 110);
+  g.bezierCurveTo(1168, 114, 1164, 176, 1110, 182);
+  g.bezierCurveTo(1070, 260, 996, 366, 884, 420);
+  g.bezierCurveTo(785, 466, 692, 474, 645, 474);
+  g.bezierCurveTo(622, 348, 642, 212, 705, 134);
+  g.closePath();
+  g.fill();
 
-  // Carve curved diagonal slash between body and drumstick using destination-out?
-  // No — drawing on a main canvas needs exact background cut OR separate non-overlapping paths.
-  // The two Bezier paths above already leave a crisp natural gap cleanly with zero overdraw!
+  // Carve crisp curved diagonal slash + tapered underside arc like reference t=0.25s
+  g.globalCompositeOperation = 'destination-out';
+  g.fillStyle = '#000';
+  g.beginPath();
+  g.moveTo(676, 78);
+  g.bezierCurveTo(628, 184, 608, 304, 628, 434);
+  g.lineTo(654, 432);
+  g.bezierCurveTo(638, 310, 658, 194, 712, 92);
+  g.closePath();
+  g.fill();
 
-  // Trapezoid serving platter
-  ctx.beginPath();
-  ctx.moveTo(38, 512);
-  ctx.lineTo(1142, 512);
-  ctx.bezierCurveTo(1118, 608, 1062, 692, 990, 702);
-  ctx.lineTo(180, 702);
-  ctx.bezierCurveTo(114, 692, 58, 608, 38, 512);
-  ctx.closePath();
-  ctx.fill();
+  g.beginPath();
+  g.moveTo(718, 444);
+  g.bezierCurveTo(818, 424, 916, 372, 1004, 286);
+  g.lineTo(1038, 316);
+  g.bezierCurveTo(942, 412, 838, 466, 718, 470);
+  g.closePath();
+  g.fill();
 
-  ctx.restore();
+  g.globalCompositeOperation = 'source-over';
+  g.fillStyle = colorHex;
+
+  // Clean trapezoid serving platter with crisp dark horizontal gap beneath body
+  g.beginPath();
+  g.moveTo(42, 526);
+  g.lineTo(1140, 526);
+  g.bezierCurveTo(1118, 622, 1062, 698, 990, 706);
+  g.lineTo(182, 706);
+  g.bezierCurveTo(114, 698, 60, 622, 42, 526);
+  g.closePath();
+  g.fill();
+
+  g.restore();
+  return c;
 }
 
 function drawImageContain(ctx, img, cx, cy, maxW, maxH) {
@@ -105,77 +131,104 @@ function drawImageBottomAnchored(ctx, img, cx, bottomY, maxW, maxH) {
   ctx.drawImage(img, cx - dw / 2, bottomY - dh, dw, dh);
 }
 
-function drawCondensedText(ctx, text, cx, cy, opts) {
+const FONT_STACK = 'Impact, "Arial Narrow", "Bahnschrift Condensed", sans-serif';
+const BASE_FONT_PX = 160;
+const BASE_CAP_H = 128; // empirical Impact cap height at 160px
+
+/**
+ * Draws a single row strictly auto-fitted to `[targetW, targetH]` so long or custom
+ * phrases NEVER overflow the frame, with crisp non-bloated hairline stroke outlines.
+ */
+function drawFittedRow(ctx, text, cx, cy, targetW, targetH, opts = {}) {
   const {
-    fontPx,
-    scaleX = 1,
-    scaleY = 1,
     fill = null,
     stroke = null,
-    strokeWidth = 2,
-    letterSpacing = 0,
+    strokePx = 1.35,
+    letterSpacing = 2,
+    scaleMul = 1.0,
+    skewX = 0,
+    maxNaturalScaleX = 0.92,
   } = opts;
+  const str = String(text || '').toUpperCase();
+  if (!str) return { w: 0, h: 0 };
+
   ctx.save();
+  ctx.font = `900 ${BASE_FONT_PX}px ${FONT_STACK}`;
+  if ('letterSpacing' in ctx) ctx.letterSpacing = `${letterSpacing}px`;
+  const rawW = Math.max(1, ctx.measureText(str).width);
+  const sy = (targetH / BASE_CAP_H) * scaleMul;
+  const sxFit = (targetW / rawW) * scaleMul;
+  const sx = Math.min(sxFit, sy * maxNaturalScaleX);
+
   ctx.translate(cx, cy);
-  ctx.scale(scaleX, scaleY);
-  ctx.font = `900 ${fontPx}px Impact, "Arial Narrow", "Segoe UI", sans-serif`;
+  if (skewX) ctx.transform(1, 0, skewX, 1, 0, 0);
+  ctx.scale(sx, sy);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  if ('letterSpacing' in ctx) ctx.letterSpacing = `${letterSpacing}px`;
+
   if (stroke) {
     ctx.strokeStyle = stroke;
-    ctx.lineWidth = strokeWidth;
+    ctx.lineWidth = Math.max(0.8, strokePx / Math.sqrt(Math.max(0.15, sx * sy)));
     ctx.lineJoin = 'round';
-    ctx.strokeText(text, 0, 0);
+    ctx.miterLimit = 2;
+    ctx.strokeText(str, 0, 4);
   }
   if (fill) {
     ctx.fillStyle = fill;
-    ctx.fillText(text, 0, 0);
+    ctx.fillText(str, 0, 4);
   }
   ctx.restore();
+  return { w: rawW * sx, h: BASE_CAP_H * sy };
 }
 
 /**
- * Draws a single row of Phase 4 kinetic letter-by-letter fill-in flicker text.
+ * Phase 4 kinetic letter-by-letter fill-in flicker matching REF t=2.22s–2.47s:
+ * strictly auto-fitted to `[targetW, targetH]` with hairline outline & staged taupe fill.
  */
-function drawKineticFlickerText(ctx, text, cx, cy, opts) {
-  const { fontPx, scaleX = 1, scaleY = 1, inkColor, p, letterSpacing = 4 } = opts;
+function drawFittedFlickerRow(ctx, text, cx, cy, targetW, targetH, opts = {}) {
+  const { inkColor, p = 0, letterSpacing = 2, maxNaturalScaleX = 0.92 } = opts;
+  const str = String(text || '').toUpperCase();
+  if (!str) return;
+
   ctx.save();
-  ctx.translate(cx, cy);
-  ctx.scale(scaleX, scaleY);
-  ctx.font = `900 ${fontPx}px Impact, "Arial Narrow", "Segoe UI", sans-serif`;
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
+  ctx.font = `900 ${BASE_FONT_PX}px ${FONT_STACK}`;
   if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
 
-  const chars = Array.from(String(text || ''));
+  const chars = Array.from(str);
   const widths = chars.map((ch) => ctx.measureText(ch).width + letterSpacing);
-  const totalW = widths.reduce((a, b) => a + b, 0) - (chars.length > 0 ? letterSpacing : 0);
-  let x = -totalW / 2;
+  const rawW = Math.max(1, widths.reduce((a, b) => a + b, 0) - letterSpacing);
+  const sy = targetH / BASE_CAP_H;
+  const sx = Math.min(targetW / rawW, sy * maxNaturalScaleX);
 
-  // Deterministic discrete step every ~55ms for crisp broadcast flicker
-  const stepIdx = Math.floor(p * 11);
+  ctx.translate(cx, cy);
+  ctx.scale(sx, sy);
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+
+  const strokeW = Math.max(0.85, 1.35 / Math.sqrt(Math.max(0.15, sx * sy)));
+  const stepIdx = Math.floor(p * 12);
+  let x = -rawW / 2;
 
   for (let i = 0; i < chars.length; i += 1) {
     const ch = chars[i];
     const cw = widths[i];
     if (ch !== ' ') {
-      const lockThreshold = 0.25 + (i / Math.max(1, chars.length - 1)) * 0.55;
-      const rnd = hash01(i * 17.3 + stepIdx * 7.1);
-      const isSolid = p >= lockThreshold || p >= 0.86 || (p > 0.08 && rnd > 0.56);
-      const isDim = !isSolid && rnd > 0.28 && p > 0.12;
+      const rnd = hash01(i * 19.7 + stepIdx * 11.3);
+      const lockAt = 0.35 + (i / Math.max(1, chars.length - 1)) * 0.45;
+      const isSolid = p >= 0.86 || (p >= lockAt && rnd > 0.25) || (p > 0.06 && rnd > 0.62);
+      const isDim = !isSolid && p > 0.14 && rnd > 0.3;
+
+      ctx.strokeStyle = inkColor;
+      ctx.lineWidth = strokeW;
+      ctx.lineJoin = 'round';
+      ctx.strokeText(ch, x, 4);
+
       if (isSolid) {
         ctx.fillStyle = inkColor;
-        ctx.fillText(ch, x, 0);
-      } else {
-        ctx.strokeStyle = inkColor;
-        ctx.lineWidth = 2.4;
-        ctx.lineJoin = 'round';
-        ctx.strokeText(ch, x, 0);
-        if (isDim) {
-          ctx.fillStyle = rgba(inkColor, 0.35);
-          ctx.fillText(ch, x, 0);
-        }
+        ctx.fillText(ch, x, 4);
+      } else if (isDim) {
+        ctx.fillStyle = rgba(inkColor, 0.42);
+        ctx.fillText(ch, x, 4);
       }
     }
     x += cw;
@@ -188,8 +241,16 @@ export function createWwcdTemplate2Renderer(W = 1280, H = 720) {
   let darkBgKey = '';
   let goldBgCanvas = null;
   let goldBgKey = '';
+  let chickenSprites = {};
   let squadPhotoImg = null;
   let squadPhotoUrlLoaded = '';
+
+  function getChickenSprite(colorHex) {
+    if (!chickenSprites[colorHex]) {
+      chickenSprites[colorHex] = buildChickenSprite(colorHex);
+    }
+    return chickenSprites[colorHex];
+  }
 
   function ensureDarkBg(cfg) {
     const key = `${cfg.t2BgColor}|${cfg.t2SheenColor}|${cfg.t2GoldColor}`;
@@ -201,10 +262,10 @@ export function createWwcdTemplate2Renderer(W = 1280, H = 720) {
     c.width = W;
     c.height = H;
     const g = c.getContext('2d');
-    const [br, bg, bb] = hexToRgb(cfg.t2BgColor, [18, 10, 4]);
+    const [br, bg, bb] = hexToRgb(cfg.t2BgColor, [12, 7, 3]);
     const [sr, sg, sb] = hexToRgb(cfg.t2SheenColor, [208, 157, 108]);
 
-    // Low-res procedural diagonal weave sheen stretched cleanly for speed & silk smoothness
+    // Deep dark espresso base matching reference contrast (far darker than v1!)
     const tw = 320;
     const th = 180;
     const tc = document.createElement('canvas');
@@ -217,35 +278,54 @@ export function createWwcdTemplate2Renderer(W = 1280, H = 720) {
       const ny = y / th;
       for (let x = 0; x < tw; x += 1) {
         const nx = x / tw;
-        const dBeam = nx * 0.72 + ny * 0.68 - 0.88;
+        // Tight diagonal satin shaft upper-right corner (not a muddy center blob)
+        const dBeam = nx * 0.78 + ny * 0.62 - 0.96;
         const beam =
-          Math.exp(-(dBeam * dBeam) / 0.036) *
-          (0.32 + 0.68 * clamp01(nx * 0.9 - ny * 0.25 + 0.2));
-        const r1 = Math.hypot((nx - 0.18) * 1.05, (ny - 0.82) * 0.95);
-        const arcTL = Math.exp(-((r1 - 0.96) ** 2) / 0.0014) * 0.42;
-        const r2 = Math.hypot((nx - 0.08) * 0.95, (ny - 0.08) * 1.0);
-        const arcBR = Math.exp(-((r2 - 1.18) ** 2) / 0.00055) * 0.88;
-        const lum = clamp01(beam * 0.78 + arcBR * 0.9 + arcTL * 0.45);
+          Math.exp(-(dBeam * dBeam) / 0.011) *
+          (0.18 + 0.82 * clamp01(nx * 1.15 - ny * 0.45 + 0.1));
+        const cornerGlow = Math.exp(-((nx - 0.96) ** 2 + (ny - 0.04) ** 2) / 0.08) * 0.34;
+        const rimLeft = Math.exp(-((nx * 0.88 + ny * 0.46 - 0.08) ** 2) / 0.0022) * 0.25;
+        const lum = clamp01(beam * 0.62 + cornerGlow + rimLeft);
         const idx = (y * tw + x) * 4;
-        d[idx] = Math.round(br + (sr - br) * lum);
-        d[idx + 1] = Math.round(bg + (sg - bg) * lum);
-        d[idx + 2] = Math.round(bb + (sb - bb) * lum);
+        d[idx] = Math.round(br * 0.75 + (sr - br * 0.75) * lum);
+        d[idx + 1] = Math.round(bg * 0.75 + (sg - bg * 0.75) * lum);
+        d[idx + 2] = Math.round(bb * 0.75 + (sb - bb * 0.75) * lum);
         d[idx + 3] = 255;
       }
     }
     tg.putImageData(img, 0, 0);
     g.drawImage(tc, 0, 0, W, H);
 
-    // Crisp diagonal brushed weave lines overlay (subtle filmic carbon-bronze look)
+    // Subtle diagonal carbon-weave lines concentrated lightly over frame
     g.save();
-    g.strokeStyle = rgba(cfg.t2SheenColor, 0.085);
-    g.lineWidth = 1.5;
-    for (let i = -H; i < W + H; i += 7) {
+    g.strokeStyle = rgba(cfg.t2SheenColor, 0.065);
+    g.lineWidth = 1;
+    for (let i = -H; i < W + H; i += 6) {
       g.beginPath();
       g.moveTo(i, 0);
       g.lineTo(i - H * 0.85, H);
       g.stroke();
     }
+    g.restore();
+
+    // Crisp sweeping metallic bronze arc rims matching REF t=1.00s & t=1.50s
+    g.save();
+    g.strokeStyle = rgba(cfg.t2GoldColor || '#E4BE84', 0.42);
+    g.lineWidth = 2.5;
+    g.beginPath();
+    g.arc(W * 0.05, H * 0.04, W * 1.03, 0.05, 0.62);
+    g.stroke();
+    g.strokeStyle = rgba(cfg.t2SheenColor || '#D09D6C', 0.26);
+    g.lineWidth = 18;
+    g.beginPath();
+    g.arc(W * 0.05, H * 0.04, W * 1.06, 0.02, 0.65);
+    g.stroke();
+    // Subtle dark-bronze curved bracket top-left
+    g.strokeStyle = rgba(cfg.t2SheenColor || '#D09D6C', 0.22);
+    g.lineWidth = 2;
+    g.beginPath();
+    g.arc(W * 0.85, H * 0.92, W * 0.92, Math.PI * 1.1, Math.PI * 1.32);
+    g.stroke();
     g.restore();
 
     darkBgCanvas = c;
@@ -265,19 +345,19 @@ export function createWwcdTemplate2Renderer(W = 1280, H = 720) {
     const [gr, gg, gb] = hexToRgb(cfg.t2GoldColor, [228, 190, 132]);
 
     const grad = g.createLinearGradient(0, 0, W, H);
-    grad.addColorStop(0, `rgb(${Math.min(255, gr + 16)},${Math.min(255, gg + 16)},${Math.min(255, gb + 16)})`);
-    grad.addColorStop(0.45, `rgb(${gr},${gg},${gb})`);
-    grad.addColorStop(0.75, `rgb(${Math.max(0, gr - 22)},${Math.max(0, gg - 22)},${Math.max(0, gb - 20)})`);
-    grad.addColorStop(1, `rgb(${Math.max(0, gr - 8)},${Math.max(0, gg - 10)},${Math.max(0, gb - 12)})`);
+    grad.addColorStop(0, `rgb(${Math.min(255, gr + 10)},${Math.min(255, gg + 10)},${Math.min(255, gb + 12)})`);
+    grad.addColorStop(0.5, `rgb(${gr},${gg},${gb})`);
+    grad.addColorStop(1, `rgb(${Math.max(0, gr - 20)},${Math.max(0, gg - 22)},${Math.max(0, gb - 22)})`);
     g.fillStyle = grad;
     g.fillRect(0, 0, W, H);
 
-    // Subtle diagonal satin light fold across center
-    const sheen = g.createLinearGradient(W * 0.15, H, W * 0.85, 0);
-    sheen.addColorStop(0, 'rgba(255,255,255,0)');
-    sheen.addColorStop(0.48, 'rgba(255,248,225,0.22)');
-    sheen.addColorStop(0.55, 'rgba(255,255,255,0)');
-    g.fillStyle = sheen;
+    // Subtle soft diagonal satin folds (matching REF t=2.22s)
+    const sheen1 = g.createLinearGradient(W * 0.05, H, W * 0.72, 0);
+    sheen1.addColorStop(0, 'rgba(255,250,235,0)');
+    sheen1.addColorStop(0.45, 'rgba(255,248,225,0.2)');
+    sheen1.addColorStop(0.54, 'rgba(90,62,28,0.08)');
+    sheen1.addColorStop(1, 'rgba(255,250,235,0)');
+    g.fillStyle = sheen1;
     g.fillRect(0, 0, W, H);
 
     goldBgCanvas = c;
@@ -304,49 +384,222 @@ export function createWwcdTemplate2Renderer(W = 1280, H = 720) {
     return null;
   }
 
-  function drawTopHud(ctx, color, labelLeft = 'WINNER', labelRight = 'WINNER') {
+  function drawTopHud(ctx, color, showMetaText = '') {
     ctx.save();
-    const y = Math.round(H * 0.044);
-    ctx.fillStyle = rgba(color, 0.72);
+    const y = Math.round(H * 0.042);
+    ctx.fillStyle = rgba(color, 0.76);
     ctx.strokeStyle = rgba(color, 0.45);
-    ctx.lineWidth = 1.2;
+    ctx.lineWidth = 1.1;
     ctx.font = '700 10px "Segoe UI", system-ui, sans-serif';
     ctx.textBaseline = 'middle';
     if ('letterSpacing' in ctx) ctx.letterSpacing = '4px';
 
     ctx.textAlign = 'left';
-    ctx.fillText(labelLeft, Math.round(W * 0.14), y);
+    ctx.fillText('WINNER', Math.round(W * 0.14), y);
     ctx.textAlign = 'right';
-    ctx.fillText(labelRight, Math.round(W * 0.86), y);
+    ctx.fillText('WINNER', Math.round(W * 0.86), y);
 
-    // Center hairline divider + corner ticks
     ctx.beginPath();
-    ctx.moveTo(W * 0.28, y);
+    ctx.moveTo(W * 0.27, y);
     ctx.lineTo(W * 0.42, y);
     ctx.moveTo(W * 0.58, y);
-    ctx.lineTo(W * 0.72, y);
+    ctx.lineTo(W * 0.73, y);
     ctx.stroke();
 
-    // Small corner registration marks
-    ctx.strokeStyle = rgba(color, 0.55);
-    ctx.lineWidth = 1.5;
-    const m = 28;
-    const tick = 8;
+    if (showMetaText) {
+      ctx.textAlign = 'center';
+      ctx.fillStyle = rgba(color, 0.85);
+      ctx.font = '700 11px "Segoe UI", system-ui, sans-serif';
+      if ('letterSpacing' in ctx) ctx.letterSpacing = '2.5px';
+      ctx.fillText(showMetaText, W * 0.5, y);
+    }
+
+    // Crisp corner registration marks
+    ctx.strokeStyle = rgba(color, 0.58);
+    ctx.lineWidth = 1.4;
+    const m = 24;
+    const tick = 7;
     ctx.beginPath();
-    ctx.moveTo(m, m + tick);
-    ctx.lineTo(m, m);
-    ctx.lineTo(m + tick, m);
-    ctx.moveTo(W - m - tick, m);
-    ctx.lineTo(W - m, m);
-    ctx.lineTo(W - m, m + tick);
-    ctx.moveTo(m, H - m - tick);
-    ctx.lineTo(m, H - m);
-    ctx.lineTo(m + tick, H - m);
-    ctx.moveTo(W - m - tick, H - m);
-    ctx.lineTo(W - m, H - m);
-    ctx.lineTo(W - m, H - m - tick);
+    ctx.moveTo(m, m + tick); ctx.lineTo(m, m); ctx.lineTo(m + tick, m);
+    ctx.moveTo(W - m - tick, m); ctx.lineTo(W - m, m); ctx.lineTo(W - m, m + tick);
+    ctx.moveTo(m, H - m - tick); ctx.lineTo(m, H - m); ctx.lineTo(m + tick, H - m);
+    ctx.moveTo(W - m - tick, H - m); ctx.lineTo(W - m, H - m); ctx.lineTo(W - m, H - m - tick);
     ctx.stroke();
     ctx.restore();
+  }
+
+  function renderGoldPhase4Body(ctx, p, cfg, row2Text, goldCol, inkCol) {
+    const goldBg = ensureGoldBg(cfg);
+    if (goldBg) ctx.drawImage(goldBg, 0, 0, W, H);
+    else {
+      ctx.fillStyle = goldCol;
+      ctx.fillRect(0, 0, W, H);
+    }
+    const targetW = W * 0.90;
+    const rowH = H * 0.232;
+    drawFittedRow(ctx, row2Text, W * 0.5, H * 0.215, targetW, rowH, {
+      stroke: rgba(inkCol, 0.75),
+      strokePx: 1.05,
+      letterSpacing: 7,
+      maxNaturalScaleX: 0.72,
+    });
+    drawFittedFlickerRow(ctx, row2Text, W * 0.5, H * 0.495, targetW, rowH, {
+      inkColor: inkCol,
+      p,
+      letterSpacing: 7,
+      maxNaturalScaleX: 0.72,
+    });
+    drawFittedRow(ctx, row2Text, W * 0.5, H * 0.775, targetW, rowH, {
+      stroke: rgba(inkCol, 0.75),
+      strokePx: 1.05,
+      letterSpacing: 7,
+      maxNaturalScaleX: 0.72,
+    });
+    const tinyInk = getChickenSprite(inkCol);
+    if (tinyInk) drawImageContain(ctx, tinyInk, W * 0.5, H * 0.946, 48, 32);
+    drawTopHud(ctx, inkCol);
+  }
+
+  function renderDarkPhase5Body(ctx, hMs, cfg, team, goldCol, creamCol, inkCol, row1Text, row2Text) {
+    const darkBg = ensureDarkBg(cfg);
+    if (darkBg) ctx.drawImage(darkBg, 0, 0, W, H);
+    else {
+      ctx.fillStyle = cfg.t2BgColor || '#120A04';
+      ctx.fillRect(0, 0, W, H);
+    }
+
+    const holdPulse = 1 + Math.sin(hMs / 950) * 0.012;
+
+    // 3 giant stacked backdrop typography rows — STRICTLY fitted inside viewport width
+    drawFittedRow(ctx, row1Text, W * 0.5, H * 0.225, W * 0.92, H * 0.252, {
+      fill: creamCol,
+      letterSpacing: 7,
+      maxNaturalScaleX: 0.76,
+    });
+    drawFittedRow(ctx, row2Text, W * 0.5, H * 0.495, W * 0.92, H * 0.245, {
+      fill: creamCol,
+      letterSpacing: 7,
+      maxNaturalScaleX: 0.75,
+    });
+    // Bottom edge hairline hollow gold outline row (cleanly tucked lower so bar pops!)
+    drawFittedRow(ctx, row1Text, W * 0.5, H * 0.965, W * 0.92, H * 0.245, {
+      stroke: rgba(goldCol, 0.55),
+      strokePx: 1.05,
+      letterSpacing: 7,
+      maxNaturalScaleX: 0.76,
+    });
+
+    // Center hero visual: uploaded Squad Photo cutout PNG > real team logo PNG
+    const customPhoto = ensureSquadPhoto(cfg.t2SquadPhotoDataUrl);
+    const heroIn = easeOutExpo(clamp01((hMs - 30) / 280));
+    const heroYOff = (1 - heroIn) * 58;
+
+    if (customPhoto) {
+      ctx.save();
+      ctx.globalAlpha = heroIn;
+      ctx.shadowColor = 'rgba(0,0,0,0.62)';
+      ctx.shadowBlur = 22;
+      drawImageBottomAnchored(ctx, customPhoto, W * 0.5, H + heroYOff, W * 0.92, H * 0.92 * holdPulse);
+      ctx.restore();
+    } else if (team.logoSource) {
+      const logoBox = Math.round(cfg.logoSize || 275);
+      const logoY = Math.round(H * ((cfg.logoY || 39) / 100) + heroYOff);
+      if (cfg.logoGlow && cfg.logoGlowAmt > 0) {
+        const rad = logoBox * 0.78;
+        const halo = ctx.createRadialGradient(W / 2, logoY, rad * 0.1, W / 2, logoY, rad);
+        halo.addColorStop(0, rgba(goldCol, (cfg.logoGlowAmt / 100) * 0.65 * heroIn));
+        halo.addColorStop(1, rgba(goldCol, 0));
+        ctx.fillStyle = halo;
+        ctx.fillRect(W / 2 - rad, logoY - rad, rad * 2, rad * 2);
+      }
+      ctx.save();
+      ctx.globalAlpha = heroIn;
+      ctx.shadowColor = 'rgba(0,0,0,0.88)';
+      ctx.shadowBlur = Math.max(14, Number(cfg.logoShadow ?? 42));
+      ctx.shadowOffsetY = 14;
+      drawImageContain(ctx, team.logoSource, W * 0.5, logoY, logoBox * holdPulse, logoBox * holdPulse);
+      ctx.restore();
+    }
+
+    // Lower-third Cream Emblem Tile + Dark Translucent Bronze Bar + Gold Wipe Cap
+    if (hMs >= 120) {
+      const ltP = easeOutExpo(clamp01((hMs - 120) / 360));
+      const tileW = 92;
+      const barW = 472;
+      const totalW = tileW + barW;
+      const barH = 82;
+      const startX = Math.round((W - totalW) / 2);
+      const barY = Math.round(H * 0.725);
+
+      ctx.save();
+      ctx.globalAlpha = clamp01(ltP * 1.45);
+
+      // Cream square tile (#E9E1D8)
+      ctx.fillStyle = '#E9E1D8';
+      ctx.fillRect(startX, barY, tileW, barH);
+
+      // Dark bronze translucent bar (#26180C) with crisp hairline gold border
+      const revealW = Math.round(barW * ltP);
+      ctx.fillStyle = 'rgba(30,19,9,0.92)';
+      ctx.fillRect(startX + tileW, barY, revealW, barH);
+      ctx.strokeStyle = rgba(goldCol, 0.45);
+      ctx.lineWidth = 1.25;
+      ctx.strokeRect(startX + tileW, barY, revealW, barH);
+
+      // Tag inside cream tile (slightly slanted athletic mark matching ref K9!)
+      const tagStr = String(team.tag || 'WIN').toUpperCase().slice(0, 5);
+      if (customPhoto && team.logoSource) {
+        drawImageContain(ctx, team.logoSource, startX + tileW / 2, barY + barH / 2, tileW - 18, barH - 18);
+      } else {
+        drawFittedRow(ctx, tagStr, startX + tileW / 2, barY + barH / 2, tileW - 18, barH * 0.62, {
+          fill: inkCol,
+          skewX: -0.1,
+          letterSpacing: 1,
+          maxNaturalScaleX: 0.92,
+        });
+      }
+
+      // Team name inside bronze bar
+      if (ltP > 0.3) {
+        const teamName = String(
+          (cfg.teamNameOverride || '').trim() || team.name || 'WINNER'
+        ).toUpperCase();
+        const nameAlpha = clamp01((ltP - 0.3) / 0.55);
+        ctx.save();
+        ctx.globalAlpha = nameAlpha;
+        drawFittedRow(
+          ctx,
+          teamName,
+          startX + tileW + barW / 2,
+          barY + barH / 2,
+          barW - 44,
+          Math.min(48, Math.max(32, Math.round((cfg.heroNameSize || 74) * 0.58))),
+          {
+            fill: '#E9E1D8',
+            letterSpacing: 4,
+            maxNaturalScaleX: 0.85,
+          }
+        );
+        ctx.restore();
+      }
+
+      // Sweeping gold wipe cap flashing across end during reveal (2920–3320ms)
+      if (hMs >= 120 && hMs <= 520) {
+        const wp = clamp01((hMs - 120) / 400);
+        const capX = startX + Math.round(wp * totalW);
+        ctx.fillStyle = rgba(goldCol, 1 - wp * 0.85);
+        ctx.fillRect(Math.min(startX + totalW - 14, capX), barY, 16, barH);
+      }
+
+      ctx.restore();
+    }
+
+    // Place Match · Elims · Slot cleanly in the TOP HUD center slot — ZERO collision with bottom text!
+    const metaStr = cfg.showMeta
+      ? (cfg.matchMetaOverride || '').trim() ||
+        `${team.match || 'MATCH 1'}  ·  ${team.kills ?? 0} ELIMS  ·  #${team.slot || '01'}`
+      : '';
+    drawTopHud(ctx, goldCol, metaStr);
   }
 
   function renderTemplate2Frame(ctx, tMs, cfg, team = {}, opts = {}) {
@@ -364,312 +617,180 @@ export function createWwcdTemplate2Renderer(W = 1280, H = 720) {
     const row1Text = String(cfg.t2TopPhrase || 'WINNER WINNER').toUpperCase();
     const row2Text = String(cfg.t2BottomPhrase || 'CHICKEN DINNER!').toUpperCase();
 
-    const darkBg = ensureDarkBg(cfg);
-    if (darkBg) ctx.drawImage(darkBg, 0, 0, W, H);
-    else {
-      ctx.fillStyle = cfg.t2BgColor || '#120A04';
-      ctx.fillRect(0, 0, W, H);
-    }
+    // Hard clip to viewport bounds so no animation can ever bleed outside the 16:9 canvas
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, W, H);
+    ctx.clip();
 
-    // PHASE 1: 0 – 420ms | Roast Chicken Platter Zoom-Down + Solid WWCD
+    // PHASE 1: 0 – 420ms | Roast Chicken Platter Zoom-Down + Narrow Tall WWCD
     if (t < 420) {
-      const p = clamp01(t / 420);
-      const scaleP = p < 0.35 ? 1.0 + (1 - easeOutCubic(p / 0.35)) * 0.28 : 1.0 - easeInOutQuart((p - 0.35) / 0.65) * 0.78;
-      const alpha = p > 0.78 ? 1 - (p - 0.78) / 0.22 : 1;
+      const darkBg = ensureDarkBg(cfg);
+      if (darkBg) ctx.drawImage(darkBg, 0, 0, W, H);
 
-      ctx.save();
-      ctx.globalAlpha = alpha;
-      // Subtle radial motion blur ghost behind chicken during fast zoom
-      if (p > 0.35 && p < 0.92) {
+      const p = clamp01(t / 420);
+      const scaleP =
+        p < 0.35
+          ? 1.0 + (1 - easeOutCubic(p / 0.35)) * 0.24
+          : 1.0 - easeInOutQuart((p - 0.35) / 0.65) * 0.72;
+      const alpha = p > 0.78 ? 1 - (p - 0.78) / 0.22 : 1;
+      const sprite = getChickenSprite(chickenCol);
+
+      if (sprite) {
         ctx.save();
-        ctx.globalAlpha = alpha * 0.22;
-        drawRoastChickenPlatter(ctx, W * 0.5, H * 0.51, W * 0.96 * (scaleP * 1.12), chickenCol);
+        ctx.globalAlpha = alpha;
+        // Soft radial motion ghost matching ref t=0.25s
+        if (p > 0.1) {
+          ctx.save();
+          ctx.globalAlpha = alpha * 0.22;
+          drawImageContain(ctx, sprite, W * 0.5, H * 0.515, W * 1.06 * scaleP, H * 0.99 * scaleP);
+          ctx.restore();
+        }
+        drawImageContain(ctx, sprite, W * 0.5, H * 0.515, W * 0.98 * scaleP, H * 0.94 * scaleP);
         ctx.restore();
       }
-      drawRoastChickenPlatter(ctx, W * 0.5, H * 0.51, W * 0.94 * scaleP, chickenCol);
-      ctx.restore();
 
-      drawCondensedText(ctx, shortText, W * 0.455, H * 0.465, {
-        fontPx: 148,
-        scaleX: 1.08,
-        scaleY: 1.02,
+  // Narrow tall WWCD nestled cleanly on the chicken body just above the platter gap
+      drawFittedRow(ctx, shortText, W * 0.455, H * 0.485, W * 0.305, H * 0.145, {
         fill: goldCol,
-        letterSpacing: 16,
+        letterSpacing: 36,
+        maxNaturalScaleX: 0.72,
       });
 
       drawTopHud(ctx, goldCol);
     }
-    // PHASE 2: 420 – 1250ms | Vertical Accent Bar + WWCD Zoom Slam + Whip Exit
+    // PHASE 2: 420 – 1250ms | W C D Zoom Slam + Connected C-Bar + Bold Snap + Whip Exit
     else if (t < 1250) {
-      const p = clamp01((t - 420) / 830);
-      let s = 1.0;
+      const darkBg = ensureDarkBg(cfg);
+      if (darkBg) ctx.drawImage(darkBg, 0, 0, W, H);
+
+      let targetW = W * 0.34;
+      let targetH = H * 0.22;
       let tx = W * 0.5;
       let blurStreak = 0;
 
       if (t < 640) {
-        const up = easeOutExpo(clamp01((t - 420) / 180));
-        s = 1.0 + up * 3.15;
-        blurStreak = up * 0.35;
+        // Peak shows FULL W  C  D cleanly across screen (NOT zoomed off-edge!)
+        const up = easeOutExpo(clamp01((t - 420) / 170));
+        targetW = W * (0.34 + up * 0.68);
+        targetH = H * (0.22 + up * 0.34);
+        blurStreak = up * 0.32;
       } else if (t < 860) {
-        const dn = easeOutCubic(clamp01((t - 640) / 200));
-        s = 4.15 - dn * 3.15;
-        blurStreak = (1 - dn) * 0.25;
-      } else if (t < 1250) {
+        const dn = easeOutCubic(clamp01((t - 640) / 190));
+        targetW = W * (1.02 - dn * 0.68);
+        targetH = H * (0.56 - dn * 0.34);
+        blurStreak = (1 - dn) * 0.22;
+      } else {
+        // Hold crisp large WWCD (ref t=1.00s) then whip-blur exit right
         const whip = easeInOutQuart(clamp01((t - 960) / 280));
-        tx = W * 0.5 + whip * W * 1.05;
-        blurStreak = Math.sin(whip * Math.PI) * 0.65;
+        tx = W * 0.5 + whip * W * 1.1;
+        blurStreak = Math.sin(whip * Math.PI) * 0.6;
       }
 
-      // Vertical gold slash bar shooting up under C
-      if (t >= 480 && t <= 760) {
-        const bp = clamp01((t - 480) / 280);
-        const bh = 88 * Math.sin(bp * Math.PI);
+      // Crisp vertical gold bar connected directly underneath the center curve of C (REF t=0.75s)
+      if (t >= 460 && t <= 760) {
+        const bp = clamp01((t - 460) / 300);
+        const barH = Math.round(H * 0.21 * Math.sin(bp * Math.PI));
         ctx.fillStyle = goldCol;
-        ctx.fillRect(W * 0.535, H * 0.64 - bh * 0.4, 15, bh);
+        ctx.fillRect(Math.round(W * 0.635 - 11), Math.round(H * 0.675), 22, barH);
       }
 
-      if (blurStreak > 0.05) {
-        for (const off of [-22, -11, 11, 22]) {
+      const rowOpts = {
+        fill: goldCol,
+        letterSpacing: t < 840 ? 42 : 12,
+        maxNaturalScaleX: 0.78,
+      };
+      if (blurStreak > 0.04) {
+        for (const off of [-20, -10, 10, 20]) {
           ctx.save();
-          ctx.globalAlpha = blurStreak * 0.22;
-          drawCondensedText(ctx, shortText, tx + off * blurStreak * 2.2, H * 0.52, {
-            fontPx: 148 * s,
-            scaleX: 1.08,
-            scaleY: 1.02,
-            fill: goldCol,
-            letterSpacing: 16 * s,
-          });
+          ctx.globalAlpha = blurStreak * 0.2;
+          drawFittedRow(ctx, shortText, tx + off * blurStreak * 2.4, H * 0.51, targetW, targetH, rowOpts);
           ctx.restore();
         }
       }
       ctx.save();
-      ctx.globalAlpha = clamp01(1 - (p - 0.9) * 10);
-      drawCondensedText(ctx, shortText, tx, H * 0.52, {
-        fontPx: 148 * s,
-        scaleX: 1.08,
-        scaleY: 1.02,
-        fill: goldCol,
-        letterSpacing: 16 * s,
-      });
+      ctx.globalAlpha = clamp01(1 - (t - 1150) / 100);
+      drawFittedRow(ctx, shortText, tx, H * 0.51, targetW, targetH, rowOpts);
       ctx.restore();
 
-      drawRoastChickenPlatter(ctx, W * 0.5, H * 0.946, 56, goldCol);
+      const tinyGold = getChickenSprite(goldCol);
+      if (tinyGold) drawImageContain(ctx, tinyGold, W * 0.5, H * 0.946, 48, 32);
       drawTopHud(ctx, goldCol);
     }
-    // PHASE 3: 1250 – 1960ms | Triple-Row WINNER WINNER (Outline / Solid / Outline)
+    // PHASE 3: 1250 – 1960ms | Triple-Row WINNER WINNER (Hairline Outline / Solid / Outline)
     else if (t < 1960) {
-      const p = clamp01((t - 1250) / 710);
-      const popS = 1.0 + (1 - easeOutExpo(clamp01((t - 1250) / 180))) * 0.14;
+      const darkBg = ensureDarkBg(cfg);
+      if (darkBg) ctx.drawImage(darkBg, 0, 0, W, H);
 
-      // Sweeping diagonal satin gold sheen behind letters
+      const p = clamp01((t - 1250) / 710);
+      const popS = 1.0 + (1 - easeOutExpo(clamp01((t - 1250) / 170))) * 0.1;
+
+      // Crisp diagonal golden satin ribbon slicing behind upper-right letters
       ctx.save();
-      const beamX = -W * 0.3 + p * W * 0.65;
-      const beam = ctx.createLinearGradient(beamX, H, beamX + W * 0.55, 0);
+      const beamX = -W * 0.28 + p * W * 0.58;
+      const beam = ctx.createLinearGradient(beamX, H, beamX + W * 0.52, 0);
       beam.addColorStop(0, 'rgba(228,190,132,0)');
-      beam.addColorStop(0.5, rgba(cfg.t2SheenColor || '#D09D6C', 0.34));
+      beam.addColorStop(0.5, rgba(cfg.t2SheenColor || '#D09D6C', 0.3));
       beam.addColorStop(1, 'rgba(228,190,132,0)');
       ctx.fillStyle = beam;
       ctx.fillRect(0, 0, W, H);
       ctx.restore();
 
-      const rowOpts = { fontPx: 185, scaleX: 1.06, scaleY: 1.18, letterSpacing: 6 };
-      drawCondensedText(ctx, row1Text, W * 0.5, H * 0.22, { ...rowOpts, stroke: goldCol, strokeWidth: 2.2 });
-      drawCondensedText(ctx, row1Text, W * 0.5, H * 0.505, {
-        ...rowOpts,
-        scaleX: rowOpts.scaleX * popS,
-        scaleY: rowOpts.scaleY * popS,
-        fill: goldCol,
+      const targetW = W * 0.915;
+      const rowH = H * 0.232;
+      drawFittedRow(ctx, row1Text, W * 0.5, H * 0.215, targetW, rowH, {
+        stroke: rgba(goldCol, 0.78),
+        strokePx: 1.05,
+        letterSpacing: 8,
+        maxNaturalScaleX: 0.72,
       });
-      drawCondensedText(ctx, row1Text, W * 0.5, H * 0.79, { ...rowOpts, stroke: goldCol, strokeWidth: 2.2 });
+      drawFittedRow(ctx, row1Text, W * 0.5, H * 0.495, targetW, rowH, {
+        fill: goldCol,
+        scaleMul: popS,
+        letterSpacing: 8,
+        maxNaturalScaleX: 0.72,
+      });
+      drawFittedRow(ctx, row1Text, W * 0.5, H * 0.775, targetW, rowH, {
+        stroke: rgba(goldCol, 0.78),
+        strokePx: 1.05,
+        letterSpacing: 8,
+        maxNaturalScaleX: 0.72,
+      });
 
-      drawRoastChickenPlatter(ctx, W * 0.5, H * 0.946, 56, goldCol);
+      const tinyGold = getChickenSprite(goldCol);
+      if (tinyGold) drawImageContain(ctx, tinyGold, W * 0.5, H * 0.946, 48, 32);
       drawTopHud(ctx, goldCol);
     }
     // PHASE 4: 1960 – 2800ms | Hard Invert Gold Satin + Kinetic Flicker CHICKEN DINNER!
     else if (t < 2800) {
       const p = clamp01((t - 1960) / 840);
-      const goldBg = ensureGoldBg(cfg);
-      if (goldBg) ctx.drawImage(goldBg, 0, 0, W, H);
-      else {
-        ctx.fillStyle = goldCol;
-        ctx.fillRect(0, 0, W, H);
-      }
-
-      const rowOpts = { fontPx: 162, scaleX: 1.06, scaleY: 1.24, letterSpacing: 5 };
-      drawCondensedText(ctx, row2Text, W * 0.5, H * 0.22, { ...rowOpts, stroke: inkCol, strokeWidth: 2.2 });
-      drawKineticFlickerText(ctx, row2Text, W * 0.5, H * 0.505, {
-        fontPx: rowOpts.fontPx,
-        scaleX: rowOpts.scaleX,
-        scaleY: rowOpts.scaleY,
-        inkColor: inkCol,
-        p,
-        letterSpacing: rowOpts.letterSpacing,
-      });
-      drawCondensedText(ctx, row2Text, W * 0.5, H * 0.79, { ...rowOpts, stroke: inkCol, strokeWidth: 2.2 });
-
-      drawRoastChickenPlatter(ctx, W * 0.5, H * 0.946, 56, inkCol);
-      drawTopHud(ctx, inkCol);
+      renderGoldPhase4Body(ctx, p, cfg, row2Text, goldCol, inkCol);
     }
-    // PHASE 5: 2800ms – end | Giant 3-Row Backdrop + Squad Photo OR Team Logo + Lower-Third Tile Bar
+    // PHASE 5: 2800ms – end | Slatted Reveal Transition (NO blank frame!) -> Backdrop + Hero + Bar
     else {
       const hMs = t - 2800;
-      const wipeP = easeOutExpo(clamp01(hMs / 240));
-      const holdPulse = 1 + Math.sin(hMs / 950) * 0.015;
+      const revealDur = 260;
 
-      // Fast horizontal gold panel wipe out from Phase 4
-      if (wipeP < 1) {
+      if (hMs < revealDur) {
+        // Draw Phase 4 underneath while slatted vertical bronze panels reveal Phase 5 cleanly!
+        renderGoldPhase4Body(ctx, 1.0, cfg, row2Text, goldCol, inkCol);
+        const rp = easeOutExpo(clamp01(hMs / revealDur));
+        const slats = 4;
+        const slatW = W / slats;
         ctx.save();
         ctx.beginPath();
-        ctx.rect(0, 0, W * wipeP, H);
+        for (let i = 0; i < slats; i += 1) {
+          const delay = i * 0.1;
+          const sp = clamp01((rp - delay) / (1 - delay * 0.5));
+          const wOpen = slatW * sp;
+          if (wOpen > 1) ctx.rect(i * slatW, 0, wOpen + 1, H);
+        }
         ctx.clip();
-      }
-
-      // 3 giant stacked backdrop typography rows
-      drawCondensedText(ctx, row1Text, W * 0.5, H * 0.245, {
-        fontPx: 192,
-        scaleX: 1.08,
-        scaleY: 1.22,
-        fill: creamCol,
-        letterSpacing: 6,
-      });
-      drawCondensedText(ctx, row2Text, W * 0.5, H * 0.525, {
-        fontPx: 168,
-        scaleX: 1.07,
-        scaleY: 1.2,
-        fill: creamCol,
-        letterSpacing: 5,
-      });
-      drawCondensedText(ctx, row1Text, W * 0.5, H * 0.96, {
-        fontPx: 190,
-        scaleX: 1.08,
-        scaleY: 1.18,
-        stroke: goldCol,
-        strokeWidth: 2.2,
-        letterSpacing: 6,
-      });
-
-      // Center hero visual: uploaded Squad Photo cutout PNG > real team logo PNG
-      const customPhoto = ensureSquadPhoto(cfg.t2SquadPhotoDataUrl);
-      const heroIn = easeOutExpo(clamp01((hMs - 40) / 300));
-      const heroYOff = (1 - heroIn) * 65;
-
-      if (customPhoto) {
-        ctx.save();
-        ctx.globalAlpha = heroIn;
-        ctx.shadowColor = 'rgba(0,0,0,0.65)';
-        ctx.shadowBlur = 24;
-        drawImageBottomAnchored(ctx, customPhoto, W * 0.5, H + heroYOff, W * 0.92, H * 0.92 * holdPulse);
+        renderDarkPhase5Body(ctx, hMs, cfg, team, goldCol, creamCol, inkCol, row1Text, row2Text);
         ctx.restore();
-      } else if (team.logoSource) {
-        const logoBox = Math.round(cfg.logoSize || 290);
-        const logoY = Math.round(H * ((cfg.logoY || 42) / 100) + heroYOff);
-        if (cfg.logoGlow && cfg.logoGlowAmt > 0) {
-          const rad = logoBox * 0.78;
-          const halo = ctx.createRadialGradient(W / 2, logoY, rad * 0.1, W / 2, logoY, rad);
-          halo.addColorStop(0, rgba(goldCol, (cfg.logoGlowAmt / 100) * 0.65 * heroIn));
-          halo.addColorStop(1, rgba(goldCol, 0));
-          ctx.fillStyle = halo;
-          ctx.fillRect(W / 2 - rad, logoY - rad, rad * 2, rad * 2);
-        }
-        ctx.save();
-        ctx.globalAlpha = heroIn;
-        ctx.shadowColor = 'rgba(0,0,0,0.85)';
-        ctx.shadowBlur = Math.max(12, Number(cfg.logoShadow ?? 40));
-        ctx.shadowOffsetY = 14;
-        drawImageContain(ctx, team.logoSource, W * 0.5, logoY, logoBox * holdPulse, logoBox * holdPulse);
-        ctx.restore();
+      } else {
+        renderDarkPhase5Body(ctx, hMs, cfg, team, goldCol, creamCol, inkCol, row1Text, row2Text);
       }
-
-      // Lower-third Cream Emblem Tile + Dark Translucent Bronze Bar + Gold Wipe Cap
-      if (hMs >= 130) {
-        const ltP = easeOutExpo(clamp01((hMs - 130) / 360));
-        const barW = 508;
-        const tileW = 92;
-        const totalW = tileW + barW;
-        const barH = 88;
-        const startX = Math.round((W - totalW) / 2);
-        const barY = Math.round(H * 0.728);
-
-        ctx.save();
-        ctx.globalAlpha = clamp01(ltP * 1.4);
-
-        // Cream square tile (#E9E1D8)
-        ctx.fillStyle = '#E9E1D8';
-        ctx.fillRect(startX, barY, tileW, barH);
-
-        // Dark bronze translucent bar (#26180C) with gold hairline border
-        const revealW = Math.round(barW * ltP);
-        ctx.fillStyle = 'rgba(38,24,12,0.92)';
-        ctx.fillRect(startX + tileW, barY, revealW, barH);
-        ctx.strokeStyle = rgba(goldCol, 0.45);
-        ctx.lineWidth = 1.5;
-        ctx.strokeRect(startX + tileW, barY, revealW, barH);
-
-        // Tag inside cream tile (short team tag or mini logo)
-        const tagStr = String(team.tag || 'WIN').toUpperCase().slice(0, 5);
-        if (customPhoto && team.logoSource) {
-          drawImageContain(ctx, team.logoSource, startX + tileW / 2, barY + barH / 2, tileW - 18, barH - 18);
-        } else {
-          drawCondensedText(ctx, tagStr, startX + tileW / 2, barY + barH / 2 + 2, {
-            fontPx: tagStr.length > 3 ? 34 : 44,
-            fill: inkCol,
-            letterSpacing: 1,
-          });
-        }
-
-        // Team name inside bronze bar
-        if (ltP > 0.35) {
-          const teamName = String(
-            (cfg.teamNameOverride || '').trim() || team.name || 'WINNER'
-          ).toUpperCase();
-          const nameAlpha = clamp01((ltP - 0.35) / 0.55);
-          ctx.save();
-          ctx.globalAlpha = nameAlpha;
-          const maxTextW = barW - 44;
-          let fontPx = Math.min(54, Math.max(30, Math.round((cfg.heroNameSize || 74) * 0.64)));
-          ctx.font = `900 ${fontPx}px Impact, "Arial Narrow", "Segoe UI", sans-serif`;
-          const rawW = ctx.measureText(teamName).width;
-          if (rawW > maxTextW) {
-            fontPx = Math.max(24, Math.floor(fontPx * (maxTextW / rawW)));
-          }
-          drawCondensedText(ctx, teamName, startX + tileW + barW / 2, barY + barH / 2 + 2, {
-            fontPx,
-            fill: '#E9E1D8',
-            letterSpacing: 2,
-          });
-          ctx.restore();
-        }
-
-        // Sweeping gold wipe cap flashing across end during reveal (2920–3320ms)
-        if (hMs >= 130 && hMs <= 540) {
-          const wp = clamp01((hMs - 130) / 410);
-          const capX = startX + Math.round(wp * totalW);
-          ctx.fillStyle = rgba(goldCol, 1 - wp * 0.85);
-          ctx.fillRect(Math.min(startX + totalW - 14, capX), barY, 16, barH);
-        }
-
-        // Optional meta strip directly below name bar (Match · Kills · Slot)
-        if (cfg.showMeta) {
-          const metaStr =
-            (cfg.matchMetaOverride || '').trim() ||
-            `${team.match || 'MATCH 1'}  ·  ${team.kills ?? 0} ELIMS  ·  SLOT #${team.slot || '01'}`;
-          ctx.save();
-          ctx.globalAlpha = clamp01((hMs - 260) / 280) * 0.82;
-          ctx.font = '700 13px "Segoe UI", system-ui, sans-serif';
-          ctx.fillStyle = goldCol;
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'top';
-          if ('letterSpacing' in ctx) ctx.letterSpacing = '3px';
-          ctx.fillText(metaStr, W * 0.5, barY + barH + 14);
-          ctx.restore();
-        }
-
-        ctx.restore();
-      }
-
-      drawTopHud(ctx, goldCol);
-
-      if (wipeP < 1) ctx.restore();
 
       if (fadeOutAtEnd && t >= totalMs - 340) {
         const outP = easeInOutQuart(clamp01((t - (totalMs - 340)) / 340));
@@ -677,6 +798,8 @@ export function createWwcdTemplate2Renderer(W = 1280, H = 720) {
         ctx.fillRect(0, 0, W, H);
       }
     }
+
+    ctx.restore();
   }
 
   return { renderTemplate2Frame };
